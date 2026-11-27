@@ -486,11 +486,6 @@ def get_subagent_collector_timeout() -> float:
     return get_infrastructure_config().background_execution.subagent_collector_timeout
 
 
-def get_subagent_orphan_collector_timeout() -> float:
-    """Orphan collector idle timeout; resets on any subagent progress."""
-    return get_infrastructure_config().background_execution.subagent_orphan_collector_timeout
-
-
 def get_event_storage_backend() -> str:
     return get_infrastructure_config().background_execution.event_storage_backend
 

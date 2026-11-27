@@ -181,9 +181,8 @@ background_execution:
   # Event storage backend configuration
   event_storage_backend: redis  # Backend for event buffering: "redis" or "memory"
 
-  # Subagent collector timeouts
+  # Subagent collector timeout
   subagent_collector_timeout: 120        # Initial collector deadline in seconds (waits for subagents after main turn ends)
-  subagent_orphan_collector_timeout: 600 # Idle timeout in seconds for orphan collector — resets on any subagent progress (new events, tool calls)
 
   # Streaming & queue settings
   subagent_task_max_wait: 30            # Max seconds to wait for subagent task to appear in registry

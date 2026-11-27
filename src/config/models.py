@@ -58,9 +58,6 @@ class BackgroundExecutionConfig(BaseModel):
     subagent_collector_timeout: float = Field(
         default=120, description="Initial subagent collector timeout in seconds"
     )
-    subagent_orphan_collector_timeout: float = Field(
-        default=600, description="Orphan subagent collector idle timeout in seconds"
-    )
 
     # Streaming & queue settings
     subagent_task_max_wait: int = Field(

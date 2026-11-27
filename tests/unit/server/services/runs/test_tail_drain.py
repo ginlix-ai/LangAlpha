@@ -48,14 +48,7 @@ def clocks(monkeypatch):
         lambda: SimpleNamespace(run_timeout=0.1),
     )
     monkeypatch.setattr(tail_drain, "TAIL_DRAIN_SLACK_S", 0.0)
-    monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.tail_drain.CANCEL_UNWIND_TIMEOUT",
-        0.2,
-    )
-    monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.tail_drain.SUBAGENT_CLOSE_TIMEOUT_S",
-        0.0,
-    )
+    monkeypatch.setattr(tail_drain, "STOP_UNWIND_S", 0.2)
 
 
 async def _drain(registry, guard):
