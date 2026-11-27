@@ -1368,6 +1368,12 @@ describe('the stream contract', () => {
     expect(readStreamMessage('not json')).toBeNull();
   });
 
+  it('reads a page the showing tab went to, which names no tab', () => {
+    expect(readStreamMessage(JSON.stringify({ type: 'url', url: 'https://accounts.example/signin' })))
+      .toEqual({ kind: 'page', url: 'https://accounts.example/signin', tab: null });
+    expect(readStreamMessage(JSON.stringify({ type: 'url' }))).toBeNull();
+  });
+
   it('encodes the mouse and keys the way the page needs them', () => {
     const shift = { ...NO_MODIFIERS, shift: true };
     const [mouse] = encodeInput({ kind: 'mouse', event: 'down', x: 1, y: 2, button: 'left', clickCount: 2, modifiers: shift });

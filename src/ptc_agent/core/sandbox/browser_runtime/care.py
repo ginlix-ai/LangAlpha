@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import IO
 
 from . import daemon, engine, hold, host, launch, signin, system
-from .protocol import ENGINE_PROFILE_PREFIX, lock, locked, state_file, write_state
+from .protocol import ENGINE_PROFILE_PREFIX, ENGINE_SCREEN_AUTH_PREFIX, VIRTUAL_SCREEN, lock, locked, state_file, write_state
 from .system import Process
 
 #: Share of the computer's memory in use past which no more browser is opened: a tab
@@ -277,7 +277,7 @@ class Look:
             for p in self.processes
             if p.argv[:1] == [self.host.chrome]
             and p.uid == uid
-            and (on := _profile(p)) is not None
+            and (on := profile_of(p)) is not None
             and (on == kept or (_throwaway(on) and ours in p.argv and not kept_only))
         ]
 
@@ -400,10 +400,30 @@ class Look:
         seen = self.close(reaped)
         for p in reaped:
             # The kept profile stays, sign-ins and all, for the next browser.
-            profile = _profile(p)
+            profile = profile_of(p)
             if profile and _throwaway(profile):
                 shutil.rmtree(profile, ignore_errors=True)
+        seen._end_screens_left_behind()
         return seen
+
+    def _end_screens_left_behind(self) -> None:
+        """End each virtual screen (``window.on_own_screen``) whose daemon is
+        gone, which the daemon ends only when it exits on its own. Any engine's,
+        since one with no daemon serves no browser; one whose daemon still runs
+        is left to it, another engine's on the same machine included. Nothing
+        else of the browser goes with it: what lasted as long as the browser
+        went with its Chrome."""
+        uid = os.getuid()
+        running = {p.pid: p for p in self.processes}
+        for p in self.processes:
+            auth = _screen_auth(p)
+            parent = running.get(p.ppid)
+            if p.uid != uid or auth is None or (parent is not None and _is_engine(parent)):
+                continue
+            with suppress(OSError):
+                os.kill(p.pid, signal.SIGKILL)
+            with suppress(OSError):
+                os.unlink(auth)
 
     def _tree(self, tops: Iterable[Process]) -> list[Process]:
         """Each of *tops* and every process under it, each once. Chrome's own
@@ -446,11 +466,29 @@ def _kept_may_start() -> bool:
     return launched.kept if launched else signin.kept()
 
 
-def _profile(browser: Process) -> str | None:
+def profile_of(browser: Process) -> str | None:
     for arg in browser.argv:
         if arg.startswith("--user-data-dir="):
             return arg.split("=", 1)[1].rstrip("/")
     return None
+
+
+def _screen_auth(p: Process) -> str | None:
+    """The authority file of a virtual screen an engine started, or None for
+    any other process. The engine names the file, which only it writes."""
+    if not p.argv or os.path.basename(p.argv[0]) != VIRTUAL_SCREEN:
+        return None
+    for flag, value in zip(p.argv, p.argv[1:]):
+        if flag == "-auth" and os.path.basename(value).startswith(ENGINE_SCREEN_AUTH_PREFIX):
+            return value
+    return None
+
+
+def _is_engine(p: Process) -> bool:
+    """Whether *p* runs an engine, this runtime's or another's: each release's
+    file is named for it, whatever folder holds it."""
+    name = os.path.basename(p.exe or (p.argv[0] if p.argv else ""))
+    return name.startswith("agent-browser")
 
 
 def _throwaway(profile: str) -> bool:

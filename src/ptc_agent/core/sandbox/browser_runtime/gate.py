@@ -331,6 +331,7 @@ def _chosen(h: Host) -> Launch:
         chosen,
         kept=signin.kept(),
         window=window.chosen(),
+        screen=window.on_own_screen(),
         engine=engine.pinned(h),
         page_width=page_width,
         page_height=page_height,
