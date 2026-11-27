@@ -40,6 +40,7 @@ import type { ModelRowStatus } from './chat-input.modelPicker';
 import { claudeCodeHold, isClaudeCodeModel } from '@/lib/claudeCode';
 import { useStepsHold } from '@/hooks/useClaudeCodeSteps';
 import { followErrorLink } from '@/lib/desktop';
+import { useOpenConsolePage } from '@/components/AccountPortal/PortalHost';
 import { useMediumHold } from '@/pages/ChatAgent/hooks/useMediumAction';
 import { usePlanReader } from '@/hooks/useClaudeCodePlan';
 import { creditsRefused, pickerPlanHold, planOutOf } from '@/lib/claudeCodePlan';
@@ -304,6 +305,7 @@ function ChatInput({
 }: ChatInputProps & { ref?: React.Ref<ChatInputHandle> }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const openConsole = useOpenConsolePage();
   const isMobile = useIsMobile();
   const { preferences, isLoaded: preferencesRead } = usePreferences();
   const marketWatchEnabled = useFeatureEnabled('market_watch');
@@ -1018,7 +1020,7 @@ function ChatInput({
         const { link } = hold;
         return {
           unavailable: t(hold.messageKey, hold.messageValues),
-          fix: link ? () => followErrorLink(link, navigate) : undefined,
+          fix: link ? () => followErrorLink(link, navigate, openConsole) : undefined,
         };
       }
       const planOut = planOutOf(preferences?.other_preference);

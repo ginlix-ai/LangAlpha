@@ -515,10 +515,14 @@ export function openConsolePage(url: string, { inPlace = false }: { inPlace?: bo
 }
 
 /** Follows an error's link from code rather than an anchor: a console page
- *  as `openConsolePage` opens one, a destination outside this SPA in a new
- *  tab, and anything else as a route. */
-export function followErrorLink(link: PageLinkSpec, navigate: (to: string) => void) {
-  if (link.console) openConsolePage(link.url);
+ *  with `openConsole` (where the app shows the console's pages itself), a
+ *  destination outside this SPA in a new tab, and anything else as a route. */
+export function followErrorLink(
+  link: PageLinkSpec,
+  navigate: (to: string) => void,
+  openConsole: (url: string) => void = openConsolePage,
+) {
+  if (link.console) openConsole(link.url);
   else if (link.external) window.open(link.url, '_blank', 'noopener,noreferrer');
   else navigate(link.url);
 }

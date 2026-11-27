@@ -11,7 +11,7 @@ import type { ClaudeCodeSteps as Steps } from '@/hooks/useClaudeCodeSteps';
 import { useNow } from '@/hooks/useNow';
 import { useTurnOnClaudeCode } from '@/hooks/useTurnOnClaudeCode';
 import { CLAUDE_CODE_CHOICE_URL, CLAUDE_CODE_MIN_TIER } from '@/lib/claudeCode';
-import { openConsolePage } from '@/lib/desktop';
+import { useOpenConsolePage } from '@/components/AccountPortal/PortalHost';
 import { planPageUrl } from '@/lib/planTrip';
 import { userSessionStorage } from '@/lib/userStorage';
 import { cn } from '@/lib/utils';
@@ -230,6 +230,7 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const openConsole = useOpenConsolePage();
   const status = useClaudeCodeStatus();
   const { plan, medium, token, home } = steps;
   const size = tierLabel(t, CLAUDE_CODE_MIN_TIER);
@@ -300,7 +301,7 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
               <Button type="button" size="sm" className="tap-target" onClick={() => {
                 userSessionStorage.setItem(PLAN_BEFORE_KEY, plan.current ?? '');
                 setPlanBefore(plan.current ?? '');
-                openConsolePage(planUrl, { inPlace: plansOpenInPlace() });
+                openConsole(planUrl, { inPlace: plansOpenInPlace() });
               }}>
                 {t(`${K}.plan.choose`)}
               </Button>
