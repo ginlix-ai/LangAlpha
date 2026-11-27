@@ -708,7 +708,7 @@ async def _handle_resume(
             )
 
         logger.info(
-            "Resuming completed task in background",
+            "Resuming task in background",
             task_id=target_task_id,
             display_id=task.display_id,
             checkpoint_ns=task.task_id,
