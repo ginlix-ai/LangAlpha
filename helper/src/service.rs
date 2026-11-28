@@ -84,14 +84,15 @@ struct Held {
 }
 
 impl Held {
-    fn start(paired: Paired, identity: Arc<Identity>, busy: &Busy) -> Result<Self> {
+    fn start(paired: Paired, identity: Arc<Identity>, dir: &Path, busy: &Busy) -> Result<Self> {
         let gateway = Arc::new(Gateway::new(&paired, identity.tunnel_key.clone())?);
         let machine = Machine::new(
             identity.account.clone(),
             identity.host_key.clone(),
             paired.authorized()?,
             busy.clone(),
-        );
+        )
+        .for_folder(dir);
         let (publish, connection) = watch::channel(Connection::Connecting);
         let task = tokio::spawn(tunnel::hold(gateway.clone(), Arc::new(machine), publish));
         Ok(Self {
@@ -167,7 +168,7 @@ impl Service {
         }
         let held = Identity::load(dir).and_then(|loaded| {
             loaded
-                .map(|(identity, paired)| Held::start(paired, Arc::new(identity), &busy))
+                .map(|(identity, paired)| Held::start(paired, Arc::new(identity), dir, &busy))
                 .transpose()
         });
         let held = held.unwrap_or_else(|e| {
@@ -327,7 +328,7 @@ async fn pair_with(
     let offer = pair::offer(url, &identity, account_key.clone(), deadline)
         .await
         .map_err(|e| (e, keep()))?;
-    let held = match Held::start(offer.paired.clone(), identity.clone(), busy) {
+    let held = match Held::start(offer.paired.clone(), identity.clone(), dir, busy) {
         Ok(held) => held,
         Err(e) => return Err((offer.stop(PairError::Local(e)).await, keep())),
     };
