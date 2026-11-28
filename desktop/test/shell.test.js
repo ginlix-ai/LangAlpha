@@ -1905,11 +1905,12 @@ describe('the bridge says what the shell can do', () => {
     const bridge = loadPreload().langalphaDesktop
     const callable = Object.keys(bridge).filter((k) => typeof bridge[k] === 'function').sort()
     assert.deepEqual(callable, [
-      'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'disableRemoteControl',
-      'enableRemoteControl', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideMenubar',
-      'hideUpdates', 'installUpdate', 'notify', 'onDesktopSettings', 'onMenuCommand', 'onNotificationAction', 'onTrayRefresh',
-      'onUpdateState', 'openExternal', 'openInMain',
-      'savePdf', 'setAttention', 'setDesktopSettings', 'setMenuCommands', 'setTheme', 'setTrayItems',
+      'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
+      'enableRemoteControl', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
+      'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserPage', 'onBrowserTouched',
+      'onDesktopSettings', 'onMenuCommand',
+      'onNotificationAction', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
+      'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setTheme', 'setTrayItems', 'showBrowser',
     ])
   })
 
