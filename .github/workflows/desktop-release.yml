@@ -73,6 +73,9 @@ jobs:
     with:
       version: ${{ inputs.version }}
       environment: desktop-release
+    # The environment's secrets reach a called workflow only when the caller
+    # passes them on; without this its Mac builds come out unsigned, with no feed.
+    secrets: inherit
 
   release:
     needs: build
