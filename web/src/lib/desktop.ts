@@ -313,6 +313,14 @@ export interface DesktopBridge {
   setTheme?(theme: 'light' | 'dark', preference?: 'light' | 'dark' | 'auto'): void;
   openExternal?(url: string): Promise<void>;
   /**
+   * Whether this page now shows the account console in a frame of its own.
+   * While it does, a console return the browser hands back comes here
+   * (`onConsoleReturn`) rather than to a console window. Editions with a console.
+   */
+  setConsoleFramed?(framed: boolean): void;
+  /** A console return for the page's frame of the console: the console URL a browser handed back. */
+  onConsoleReturn?(callback: (url: string) => void): () => void;
+  /**
    * Render this page to a PDF and let the user choose where it lands, with no
    * print dialog in between. Added in shell 0.1.2; feature-detect it.
    */
@@ -460,6 +468,32 @@ export function isDesktopShell(): boolean {
 }
 
 /**
+ * Whether the shell can have the account console framed in this page: it
+ * takes the console's ways out from the page, since its bridge reaches only
+ * the window's top page, and hands the page what the browser brings back.
+ */
+export function canFrameConsole(): boolean {
+  return has('openExternal') && has('setConsoleFramed') && has('onConsoleReturn');
+}
+
+/** Tell the shell whether this page shows the console framed now. */
+export function setConsoleFramed(framed: boolean): void {
+  fire('setConsoleFramed', framed);
+}
+
+/** Hear the console returns the browser hands back to this page's frame. */
+export function onConsoleReturn(callback: (url: string) => void): () => void {
+  return listen('onConsoleReturn', callback);
+}
+
+/** Open `url` in the system browser. False where there is no shell to ask. */
+export async function openExternal(url: string): Promise<boolean> {
+  if (!has('openExternal')) return false;
+  await call('openExternal', [url]);
+  return true;
+}
+
+/**
  * Whether this page runs in the desktop app on a Mac that can pair itself,
  * so adding a computer here means this Mac. Read where the first run decides
  * to ask, and where a way out offers to set this Mac up.
@@ -481,10 +515,14 @@ export function openConsolePage(url: string, { inPlace = false }: { inPlace?: bo
 }
 
 /** Follows an error's link from code rather than an anchor: a console page
- *  as `openConsolePage` opens one, a destination outside this SPA in a new
- *  tab, and anything else as a route. */
-export function followErrorLink(link: PageLinkSpec, navigate: (to: string) => void) {
-  if (link.console) openConsolePage(link.url);
+ *  with `openConsole` (where the app shows the console's pages itself), a
+ *  destination outside this SPA in a new tab, and anything else as a route. */
+export function followErrorLink(
+  link: PageLinkSpec,
+  navigate: (to: string) => void,
+  openConsole: (url: string) => void = openConsolePage,
+) {
+  if (link.console) openConsole(link.url);
   else if (link.external) window.open(link.url, '_blank', 'noopener,noreferrer');
   else navigate(link.url);
 }

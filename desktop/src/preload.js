@@ -105,6 +105,24 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
     facts.consoleReturns === true ? ['integration-login', 'integration-install', 'console-return'] : [],
   ),
 
+  // The app shows the console's pages in a frame of its own Settings, where
+  // this bridge does not reach: the console hands each way out to the app,
+  // and a return the browser hands back goes to that frame. Only in an
+  // edition with a console.
+  ...(facts.consoleReturns === true
+    ? {
+        /**
+         * Whether this page now shows the console in a frame of its own. A
+         * console return the browser hands back while it does goes to the
+         * page (`onConsoleReturn`), not to a console window. Forgotten when
+         * the page loads again.
+         */
+        setConsoleFramed: (framed) => ipcRenderer.send('shell:console-framed', framed === true),
+        /** A console return for the page's frame: the console URL the link named. */
+        onConsoleReturn: (callback) => subscribe('shell:console-return', callback),
+      }
+    : {}),
+
   /**
    * Tell the shell which theme the page settled on, so the window background
    * matches the page. A mismatch shows as a coloured band during a live resize,
