@@ -536,3 +536,61 @@ def test_only_an_area_or_words_keep_a_rect():
         CommentAnchor.model_validate(
             {"kind": "block", "lines": "7", "quote": "x", "rect": rect}
         )
+
+
+@pytest.mark.asyncio
+async def test_a_422_quotes_back_only_the_start_of_a_long_text():
+    """An error quotes the value it refused, which may be megabytes (a
+    picture as base64): the answer carries its start, not the whole of it."""
+    from fastapi.exceptions import RequestValidationError
+    from httpx import ASGITransport, AsyncClient
+
+    from src.server.app.artifacts import router
+    from src.server.app.setup import _request_validation_handler
+    from tests.conftest import create_test_app
+
+    app = create_test_app(router)
+    app.add_exception_handler(RequestValidationError, _request_validation_handler)
+    body = {
+        "body": "why here?",
+        "anchor": {"kind": "region", "boxes": [{"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}]},
+        "pictures": [{"box": 0, "data": "!" * 50_000}],
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        resp = await c.post(
+            "/api/v1/artifacts/00000000-0000-0000-0000-00000000000a/comments", json=body
+        )
+    assert resp.status_code == 422
+    (error,) = resp.json()["detail"]
+    assert error["loc"] == ["body", "pictures", 0, "data"]
+    assert error["input"] == "!" * 2000
+    assert len(resp.content) < 3000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body", [("a" * 1999 + "é" * 600).encode(), b"\xff\xfe"], ids=["split", "not-utf8"]
+)
+async def test_a_body_that_is_no_json_is_a_422_not_a_500(body):
+    """A body that is no JSON is quoted back as its bytes: cut where a
+    character spans the cut, or not UTF-8 at all, it is still a 422."""
+    from fastapi.exceptions import RequestValidationError
+    from httpx import ASGITransport, AsyncClient
+
+    from src.server.app.artifacts import router
+    from src.server.app.setup import _request_validation_handler
+    from tests.conftest import create_test_app
+
+    app = create_test_app(router)
+    app.add_exception_handler(RequestValidationError, _request_validation_handler)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        resp = await c.post(
+            "/api/v1/artifacts/00000000-0000-0000-0000-00000000000a/comments",
+            content=body,
+            headers={"content-type": "text/plain"},
+        )
+    assert resp.status_code == 422
+    (error,) = resp.json()["detail"]
+    assert error["loc"] == ["body"]
+    assert len(error["input"]) <= 2000
+

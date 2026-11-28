@@ -770,3 +770,162 @@ class TestSearch:
 
         assert fake.fetching == 0
         assert not [t for t in asyncio.all_tasks() - others if not t.done()]
+
+
+COMMENT = "0b6c1a52-3f0e-4c1d-9a51-6d2f2b7c9e10"
+PICTURE = f".agents/drive/.comments/{COMMENT}/box-1.png"
+
+
+def _png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (2, 2), "red").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+class TestCommentPictures:
+    """A Drive comment's picture is read by Read through the Drive, as a PNG
+    in a space is, and only by Read: the folder is no space, so nothing lists,
+    searches or writes it, and a picture of another person's comment, or a
+    path no picture could have, is one that does not exist."""
+
+    @pytest.fixture
+    def stored(self, monkeypatch):
+        """The comment pictures as the database holds them, by owner."""
+        held = {(USER, COMMENT, "box-1.png"): _png()}
+        asked: list[tuple[str, str, str]] = []
+
+        async def comment_picture(*, user_id, comment_id, name):
+            asked.append((user_id, comment_id, name))
+            return held.get((user_id, comment_id, name))
+
+        monkeypatch.setattr(
+            "src.server.database.artifacts.comments.comment_picture", comment_picture
+        )
+        return SimpleNamespace(held=held, asked=asked)
+
+    @pytest.mark.asyncio
+    async def test_read_attaches_the_owners_picture(self, fake, run, stored):
+        from langchain_core.messages import ToolMessage
+
+        from ptc_agent.agent.middleware.file_operations.multimodal import MultimodalMiddleware
+
+        backend, _, (read, _write, _edit) = _tools()
+        run("run-1")
+        mw = MultimodalMiddleware(sandbox=backend)
+
+        async def handler(request):
+            out = await read.ainvoke(request.tool_call["args"])
+            return ToolMessage(content=out, tool_call_id="tc-1")
+
+        for spelled in (PICTURE, f"{FOLDER}/{PICTURE}", f"/{PICTURE}"):
+            request = SimpleNamespace(
+                tool_call={"name": "Read", "args": {"file_path": spelled}, "id": "tc-1"}
+            )
+            result = await mw.awrap_tool_call(request, handler)
+            assert result.content[-1]["type"] == "image_url", spelled
+        assert set(stored.asked) == {(USER, COMMENT, "box-1.png")}
+        backend.sandbox.adownload_file_bytes_capped.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "path",
+        [
+            # Another person's comment, or none at all.
+            f".agents/drive/.comments/{COMMENT}/box-2.png",
+            ".agents/drive/.comments/00000000-0000-0000-0000-000000000000/box-1.png",
+            # No picture could be here.
+            ".agents/drive/.comments/not-a-comment/box-1.png",
+            f".agents/drive/.comments/{COMMENT}/notes.png",
+            f".agents/drive/.comments/{COMMENT}/box-1.png/x.png",
+            f".agents/drive/.comments/{COMMENT}.png",
+            ".agents/drive/.comments/box-1.png",
+        ],
+    )
+    async def test_anything_else_there_is_not_found(self, fake, run, stored, path):
+        backend, _ = _build()
+        run("run-1")
+        assert await backend.adownload_file_bytes_capped(path, lambda _: 1 << 20) is None
+
+    @pytest.mark.asyncio
+    async def test_the_real_lookup_refuses_a_malformed_id_or_name_unasked(self, fake, run):
+        from src.server.database.artifacts.comments import comment_picture
+
+        # Refused before any query, so a malformed id never reaches a UUID cast.
+        for comment_id, name in (("x", "box-1.png"), (COMMENT, "../box-1.png"), (COMMENT, "box-0.png")):
+            assert await comment_picture(user_id=USER, comment_id=comment_id, name=name) is None
+
+    @pytest.mark.asyncio
+    async def test_another_user_is_asked_as_themselves(self, fake, run, stored):
+        gates = resolve_identity_gates(
+            store=None, user_id="user-2", own_data=True, workspace_id="ws-1",
+            disable_subagents=False, drive=True,
+        )
+        backend, _ = build_filesystem_backend(
+            backend=_sandbox(), gates=gates, store=None, user_id="user-2", workspace_id="ws-1",
+        )
+        run("run-1")
+        assert await backend.adownload_file_bytes_capped(PICTURE, lambda _: 1 << 20) is None
+        assert stored.asked == [("user-2", COMMENT, "box-1.png")]
+
+    @pytest.mark.asyncio
+    async def test_a_picture_over_the_reads_cap_is_refused_as_any_file(self, fake, run, stored):
+        from ptc_agent.core.sandbox.files import FileOverCap
+
+        backend, _ = _build()
+        run("run-1")
+        size = len(stored.held[(USER, COMMENT, "box-1.png")])
+        heads: list[bytes] = []
+
+        def cap(head: bytes) -> int:
+            heads.append(head)
+            return size - 1
+
+        with pytest.raises(FileOverCap) as over:
+            await backend.adownload_file_bytes_capped(PICTURE, cap)
+        assert over.value.limit == size - 1
+        # The cap is chosen from the picture's first bytes, as for a Drive file.
+        assert heads == [b"\x89PNG\r\n\x1a\n"]
+        assert await backend.adownload_file_bytes_capped(PICTURE, lambda _: size) is not None
+
+    @pytest.mark.asyncio
+    async def test_nothing_lists_searches_or_writes_there(self, fake, run, stored):
+        backend, _, (read, write, edit) = _tools()
+        fake.files["notes/a.md"] = b"ZEPH\n"
+        run("run-1")
+        folder = f".agents/drive/.comments/{COMMENT}"
+
+        glob = create_glob_tool(backend)
+        grep = create_grep_tool(backend)
+        assert "comments" not in await glob.ainvoke({"pattern": "**/*", "path": ".agents/drive"})
+        assert "box-1" not in await glob.ainvoke({"pattern": "**/*", "path": folder})
+        assert "box-1" not in await grep.ainvoke({"pattern": "PNG", "path": ".agents/drive"})
+        assert "box-1" not in await grep.ainvoke({"pattern": "PNG", "path": folder})
+
+        out = await write.ainvoke({"file_path": PICTURE, "content": "x"})
+        assert out.startswith("ERROR:") and "is not a file in the Drive" in out
+        out = await edit.ainvoke({"file_path": PICTURE, "old_string": "a", "new_string": "b"})
+        assert "is not a file in the Drive" in out
+        # A text Read of something else there finds nothing.
+        assert (await read.ainvoke({"file_path": f"{folder}/box-1.txt"})).startswith(
+            "ERROR: File not found"
+        )
+        assert fake.writes == []
+        backend.sandbox.awrite_text.assert_not_called()
+        assert stored.asked == []
+
+    @pytest.mark.asyncio
+    async def test_a_lookup_that_fails_refuses_the_read_rather_than_ending_the_turn(
+        self, fake, run, monkeypatch
+    ):
+        async def down(**_kw):
+            raise OSError("database gone")
+
+        monkeypatch.setattr("src.server.database.artifacts.comments.comment_picture", down)
+        backend, _ = _build()
+        run("run-1")
+        with pytest.raises(DriveRefused, match="try again shortly"):
+            await backend.adownload_file_bytes_capped(PICTURE, lambda _: 1 << 20)
