@@ -892,13 +892,23 @@ certificate is what makes `codesign --verify` pass, and it says nothing about
 whether Apple has ever seen the bundle; the notarization ticket is what
 Gatekeeper asks for on first launch, so a signed build without one is refused
 exactly like an unsigned one. `electron-builder.yml` commits `identity: null`
-and `notarize: false`, because someone with neither credential still has to be
+and `afterSign: null`, because someone with neither credential still has to be
 able to run `dist`, and `scripts/build.mjs` replaces each line when the
 credentials for it arrive: a certificate in `CSC_LINK` or `CSC_NAME` for the
 first, and a complete notarytool authentication for the second (an Apple ID with
 an app-specific password, an App Store Connect API key, or a keychain profile).
-A partial set counts as none, since `notarize: true` with nothing to authenticate
+A partial set counts as none, since notarizing with nothing to authenticate
 with packages for twenty minutes and then fails at the submission.
+
+**Notarization is ours, not electron-builder's.** Its own notarizer (`notarize`,
+committed `false` for good) holds one connection to Apple for the whole queue,
+often half an hour, and fails the build when one request in it drops, which the
+Intel runners do often enough to fail releases. `scripts/notarize.mjs` uploads
+and waits in separate calls and retries only the one that failed, so a lost
+wait waits on the same submission again; stapling is retried too, since the
+ticket comes from Apple as well. It notarizes the `.app` as the `afterSign` hook,
+before any target is built from it, so the DMG and the updater's zip carry the
+stapled app.
 
 `CSC_NAME` takes the certificate's name **without** the `Developer ID
 Application:` prefix that `security find-identity` prints, which is the whole
@@ -916,7 +926,7 @@ bundle Apple has never seen, so a notarized build is also put through
 reaches a user as an app that will not open.
 
 **The disk image needs the same two gates as the app it carries.**
-electron-builder notarizes the `.app` and then builds the DMG around it, so the
+The `.app` is notarized before the DMG is built around it, so the
 image itself is never submitted; Gatekeeper assesses a downloaded image on its
 own signature, and refuses an unsigned one however well notarized its contents
 are. `dmg.sign: true` covers the first gate (it is off by default), and

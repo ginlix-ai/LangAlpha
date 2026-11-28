@@ -43,22 +43,22 @@
    "  output: dist/${EDITION}"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -127,22 +127,22 @@
    "  identity: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -179,14 +179,14 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ]
  ],
  "darwin-arm64.oss.thin.no-helper.notarize.feed": [
@@ -221,32 +221,32 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -355,22 +355,22 @@
    "      to: \"Library/LaunchAgents/ai.langalpha.desktop.oss.helper.plist\""
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -499,22 +499,22 @@
    "  identity: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -581,14 +581,14 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ]
  ],
  "darwin-arm64.oss.thin.helper.notarize.feed": [
@@ -653,32 +653,32 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -727,22 +727,22 @@
    "  output: dist/${EDITION}"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -811,22 +811,22 @@
    "  identity: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -903,7 +903,7 @@
    "      arch: [arm64, x64]"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ]
@@ -980,27 +980,27 @@
    "      arch: [arm64, x64]"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -1087,7 +1087,7 @@
    "  identity: null"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ]
@@ -1174,27 +1174,27 @@
    "  identity: null"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -1281,17 +1281,17 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ]
@@ -1378,37 +1378,37 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -1510,7 +1510,7 @@
    "      arch: [arm64, x64]"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ]
@@ -1612,27 +1612,27 @@
    "      arch: [arm64, x64]"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -1744,7 +1744,7 @@
    "  identity: null"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ]
@@ -1856,27 +1856,27 @@
    "  identity: null"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -1988,17 +1988,17 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ]
@@ -2110,37 +2110,37 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -2229,22 +2229,22 @@
    "    filter: [\"**/*\"]"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -2353,22 +2353,22 @@
    "  identity: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -2527,22 +2527,22 @@
    "      - langalpha-oss"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -2721,22 +2721,22 @@
    "  identity: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -2828,14 +2828,14 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ]
  ],
  "darwin-arm64.saas.thin.no-helper.notarize.feed": [
@@ -2925,32 +2925,32 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -3169,22 +3169,22 @@
    "      to: \"Library/LaunchAgents/ai.langalpha.desktop.helper.plist\""
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -3423,22 +3423,22 @@
    "  identity: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -3560,14 +3560,14 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ]
  ],
  "darwin-arm64.saas.thin.helper.notarize.feed": [
@@ -3687,32 +3687,32 @@
    "  identity: null"
   ],
   [
-   114,
+   119,
    "+",
-   "  notarize: true"
+   "afterSign: \"/ROOT/desktop/scripts/notarize.mjs\""
   ],
   [
-   114,
+   119,
    "-",
-   "  notarize: false"
+   "afterSign: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -3871,22 +3871,22 @@
    "      - langalpha-oss"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -4065,22 +4065,22 @@
    "  identity: null"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -4157,7 +4157,7 @@
    "      arch: [arm64, x64]"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ]
@@ -4234,27 +4234,27 @@
    "      arch: [arm64, x64]"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
@@ -4356,7 +4356,7 @@
    "      arch: [arm64, x64]"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ]
@@ -4458,27 +4458,27 @@
    "      arch: [arm64, x64]"
   ],
   [
-   117,
+   122,
    "+",
    "  format: ULFO"
   ],
   [
-   158,
+   163,
    "+",
    "publish:"
   ],
   [
-   158,
+   163,
    "+",
    "  provider: generic"
   ],
   [
-   158,
+   163,
    "+",
    "  url: \"https://updates.example.com/desktop\""
   ],
   [
-   158,
+   163,
    "-",
    "publish: null"
   ]
