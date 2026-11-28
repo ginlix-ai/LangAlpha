@@ -131,7 +131,9 @@ class BackgroundSubagentMiddleware(AgentMiddleware):
         self, task: "BackgroundTask", prompt: str, *, input_id: str | None = None
     ) -> tuple[str, str | None]:
         """Send the main agent's follow-up into the task's live run through
-        the server's outbox. ``("accepted", input_id)``, ``("not_running",
+        the server's outbox, marked Send now: a command the subagent waits on
+        is set aside, still running, for it to read the follow-up, however
+        busy the command is. ``("accepted", input_id)``, ``("not_running",
         status)`` when the run ended or was stopped first (``status`` is its
         ledger status, when known), or ``("unavailable", None)``."""
         inbox = self.registry.report_inbox
@@ -147,6 +149,7 @@ class BackgroundSubagentMiddleware(AgentMiddleware):
                 sender="agent",
                 input_id=input_id,
             )
+                send_now=True,
         except Exception as e:
             logger.error(
                 "Failed to send follow-up", task_id=task.task_id, error=str(e)

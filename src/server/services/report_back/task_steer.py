@@ -80,6 +80,7 @@ def task_steer_payload(
     user_id: str | None = None,
     workspace_id: str | None = None,
     written_by: MemberSender | None = None,
+    send_now: bool = False,
 ) -> dict[str, Any]:
     # Half a surrogate pair gets through the request's JSON parser but cannot
     # be stored as JSONB or encoded for the wire.
@@ -98,6 +99,8 @@ def task_steer_payload(
     if written_by is not None:
         # The member who wrote it, as the task's run tags it (``take_task``).
         payload[MEMBER_SENDER_KEY] = written_by.to_record()
+    if send_now:
+        payload["send_now"] = True
     return payload
 
 
@@ -112,8 +115,10 @@ async def admit_task_message(
     input_id: str | None = None,
     workspace_id: str | None = None,
     written_by: MemberSender | None = None,
+    send_now: bool = False,
 ) -> dict[str, Any]:
-    """Accept a message into ``task_run_id``, the task's live run.
+    """Accept a message into ``task_run_id``, the task's live run, marked
+    Send now with ``send_now`` (``send_steer_now``).
 
     ``{"state": "accepted" | "duplicate", "input_id", "position"}``, or
     ``{"state": "not_running"}``. A resend of an accepted ``input_id`` gets
@@ -144,6 +149,7 @@ async def admit_task_message(
             user_id=user_id,
             workspace_id=workspace_id,
             written_by=written_by,
+            send_now=send_now,
         ),
         idempotency_key=task_steer_key(thread_id, task_id, input_id),
     )
