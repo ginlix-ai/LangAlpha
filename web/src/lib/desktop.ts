@@ -371,6 +371,54 @@ export interface DesktopBridge {
   onUpdateState?(callback: (state: DesktopUpdateState) => void): () => void;
   /** The page no longer shows the update, so the shell offers it itself again. Absent on an older shell. */
   hideUpdates?(): Promise<void>;
+  /**
+   * The agent's browser, when this app hosts it as native tabs: place the
+   * active tab over `bounds` in this window. False when there is no host or no tab.
+   */
+  showBrowser?(bounds: BrowserBounds): Promise<boolean>;
+  /** Take the native view back out of this window. */
+  hideBrowser?(): Promise<void>;
+  /**
+   * While on, the live view is out of the window so web overlays can draw where
+   * it was; turning it on answers a still of the page (a data URL) for the page
+   * to draw there, or null.
+   */
+  coverBrowser?(on: boolean): Promise<string | null>;
+  /** Pushed on every navigation, title and tab change. */
+  onBrowserPage?(callback: (page: BrowserPage) => void): () => void;
+  /** The browser as it is now; null with no browser in this app. */
+  getBrowserPage?(): Promise<BrowserPage | null>;
+  /**
+   * Whether the person holds the page now. Once the page has said, the shell
+   * keeps their input off a page they do not hold. Absent on an older shell.
+   */
+  setBrowserHeld?(on: boolean): void;
+  /** The person's first mouse or key input in the shown view, once per `showBrowser`. */
+  onBrowserTouched?(callback: () => void): () => void;
+  /** Heard every few seconds while the person uses the shown view. */
+  onBrowserActive?(callback: () => void): () => void;
+  /** Shift+Esc in the shown view: the person hands the page back. */
+  onBrowserHandBack?(callback: () => void): () => void;
+  /** Open the page in the real Chrome, where a Google sign-in is accepted. */
+  openChromeSignin?(): Promise<{ ok: boolean; reason?: string }>;
+}
+
+/** CSS pixels in the page's viewport; the shell scales them by the window's zoom. */
+export interface BrowserBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** What the natively hosted browser is showing, as far as the page reads it. */
+export interface BrowserPage {
+  url: string | null;
+  tabs: { id: string; url: string; active: boolean }[];
+  /** A Google sign-in page refuses embedded browsers; offer the real Chrome window. */
+  needsChrome: boolean;
+  /** `'open'` while the person signs in in Chrome; a shell before it says nothing. */
+  chromeSignin?: 'open' | null;
 }
 
 /**
@@ -742,4 +790,81 @@ export function openInMain(path: string): void {
 /** Menu bar page only: close the panel. */
 export function hideMenubar(): void {
   fire('hideMenubar');
+}
+
+/**
+ * The desktop app's side of the agent's browser where the app hosts it as
+ * native tabs, every call of it in one place. Each one answers quietly on a
+ * shell that lacks it or throws, as every helper here does.
+ */
+export interface NativeBrowserHost {
+  /** Resolves false when the shell placed nothing. */
+  show: (bounds: BrowserBounds) => Promise<boolean>;
+  hide: () => Promise<void>;
+  /** The still of the page the shell answers when covering, or null. */
+  cover: (on: boolean) => Promise<string | null>;
+  /** The page as it is now: pushes come only on a change. Null where this
+   *  shell does not host the computer's browser (another run of the app on
+   *  this Mac does) or cannot say, so the view streams it instead. */
+  pageNow: () => Promise<BrowserPage | null>;
+  onPage: (listener: (page: BrowserPage) => void) => () => void;
+  onTouched: (listener: () => void) => () => void;
+  /**
+   * The person is using the shown page, heard every few seconds while they do,
+   * so a hold they keep using does not count as idle. Null on a shell that does
+   * not say, where a hold is handed back only by looking away.
+   */
+  onActive: ((listener: () => void) => () => void) | null;
+  /** Shift+Esc in the native page, which takes the keys itself. */
+  onHandBack: (listener: () => void) => () => void;
+  /** Null on a shell that cannot open Chrome for a Google sign-in. */
+  openChromeSignin: (() => Promise<{ ok: boolean; reason?: string }>) | null;
+  /**
+   * Hear the person's next first touch. The shell reports one touch per
+   * placing, so the view is placed again where it is.
+   */
+  armTouch: () => void;
+  /**
+   * Whether the person holds the page. The shell lets their input reach the
+   * page only while they do, and their first click or key on one they do not
+   * hold is only the touch.
+   */
+  setHeld: (on: boolean) => void;
+}
+
+/**
+ * The app's native browser, or null on a shell that cannot draw it in its
+ * window or cannot keep the person's input off a page they do not hold, where
+ * the stream draws it instead.
+ */
+export function nativeBrowserHost(): NativeBrowserHost | null {
+  if (!has('showBrowser') || !has('setBrowserHeld')) return null;
+  let placed: BrowserBounds | null = null;
+  const show = async (bounds: BrowserBounds) => (await ask('showBrowser', bounds)) === true;
+  return {
+    show: (bounds) => {
+      placed = bounds;
+      return show(bounds);
+    },
+    hide: async () => {
+      placed = null;
+      await ask('hideBrowser');
+    },
+    cover: async (on) => {
+      const still = await ask('coverBrowser', on);
+      return typeof still === 'string' && still.startsWith('data:image/') ? still : null;
+    },
+    pageNow: async () => (await ask('getBrowserPage')) ?? null,
+    onPage: (listener) => listen('onBrowserPage', listener),
+    onTouched: (listener) => listen('onBrowserTouched', listener),
+    onActive: has('onBrowserActive') ? (listener) => listen('onBrowserActive', listener) : null,
+    onHandBack: (listener) => listen('onBrowserHandBack', listener),
+    openChromeSignin: has('openChromeSignin')
+      ? async () => (await ask('openChromeSignin')) ?? { ok: false }
+      : null,
+    armTouch: () => {
+      if (placed) void show(placed);
+    },
+    setHeld: (on) => { fire('setBrowserHeld', on); },
+  };
 }

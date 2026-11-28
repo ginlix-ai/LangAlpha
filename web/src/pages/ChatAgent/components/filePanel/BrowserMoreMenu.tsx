@@ -22,16 +22,20 @@ import { QUALITY_CHOICES, isQualityChoice, useBrowserQuality } from '../browserQ
  * reconnect the view, the computer's live view quality, the same setting as its
  * details, so a choice reaches the next browser the computer opens, and close
  * the browser, which otherwise closes only when the agent closes it or it goes
- * unused.
+ * unused. Where the desktop app draws the page natively, the quality is only
+ * that of the stream other devices watch, and the note says so.
  */
 export function BrowserMoreMenu({
   computer,
+  native = false,
   pageUrl,
   onReconnect,
   reconnecting,
   onClose,
 }: {
   computer: Computer | null;
+  /** The page is drawn natively here, so no quality applies to this view. */
+  native?: boolean;
   /** The page's address, or null on a blank page. */
   pageUrl: string | null;
   onReconnect: () => void;
@@ -94,7 +98,9 @@ export function BrowserMoreMenu({
                   {value === 'retina' && retinaHeld
                     ? t('computer.browserQuality.retinaFallback', 'Retina needs 2 or more CPUs, so this computer uses Sharp.') + ' '
                     : ''}
-                  {t('filePanel:browser.qualityNote', 'Applies the next time the browser opens.')}
+                  {native
+                    ? t('filePanel:browser.qualityNoteNative', 'This Mac shows the page natively. This sets how it looks from your other devices, the next time the browser opens.')
+                    : t('filePanel:browser.qualityNote', 'Applies the next time the browser opens.')}
                 </p>
               </DropdownMenuSubContent>
             </DropdownMenuSub>

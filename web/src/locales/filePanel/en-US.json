@@ -86,6 +86,7 @@
     "lostControl": "You don't have control of the browser anymore.",
     "unreachable": "The page couldn't be reached from this computer.",
     "qualityNote": "Applies the next time the browser opens.",
+    "qualityNoteNative": "This Mac shows the page natively. This sets how it looks from your other devices, the next time the browser opens.",
     "noAnswer": "The computer didn't answer. Try again in a moment.",
     "reload": "Reload",
     "openOutside": "Open in your browser",
@@ -93,6 +94,10 @@
     "copyAddress": "Copy address",
     "heldNote": "You have the browser. The agent waits until you hand it back.",
     "heldKeys": "Shift+Esc to hand back",
+    "needsChrome": "Google signs in only in Chrome.",
+    "openChrome": "Open Chrome",
+    "chromeSigningIn": "Sign in in the Chrome window. This page goes on once you're signed in.",
+    "noChrome": "Google signs in only in Chrome, and this Mac has no Chrome.",
     "agent": "Agent",
     "doing": {
       "opening": "Opening {{detail}}",
