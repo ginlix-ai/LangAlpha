@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TextAnchor } from '@/types/artifacts';
 import { pdfSpots } from '../pdfSpots';
-import { wordsByPlace, wordsOfSpans } from '../pdfWords';
+import { onceEach, wordsByPlace, wordsOfSpans } from '../pdfWords';
 
 /** A page as react-pdf draws it: lines of words as spans, each line ended by a `<br>`, and the end marker once laid out. */
 function layer(lines: string[], drawn = true): string {
@@ -311,10 +311,26 @@ describe('the words a picked block holds', () => {
     expect(wordsOfSpans(root, boxes)).toBe('Revenue 130.5 171.2');
   });
 
+  it('reads words printed twice in one place, as faked bold is, once', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<span>Revenue</span><span>Revenue</span><span>rose</span><span>Revenue</span>';
+    const [a, b, c, d] = [...root.children] as [Element, Element, Element, Element];
+    const boxes = onceEach([[a, { x: 0.1, y: 0.1, w: 0.06, h: 0.01 }], [b, { x: 0.1008, y: 0.1, w: 0.06, h: 0.01 }], [c, { x: 0.17, y: 0.1, w: 0.04, h: 0.01 }], [d, { x: 0.1, y: 0.3, w: 0.06, h: 0.01 }]]);
+    expect(wordsOfSpans(root, new Map(boxes))).toBe('Revenue rose Revenue');
+  });
+
   it('reads a chart or a table by where its words are, not the order they were drawn in', () => {
     const at = (text: string, x: number, y: number) => ({ text, box: { x, y, w: 0.04 * text.length / 5, h: 0.012 } });
     expect(wordsByPlace([
       at('Q2', 0.5, 0.5), at('Q1', 0.3, 0.5), at('10', 0.1, 0.3), at('20', 0.1, 0.2), at('Figure 1: Revenue', 0.1, 0.1),
     ])).toBe('Figure 1: Revenue 20 10 Q1 Q2');
+  });
+
+  it('reads a row of right-to-left words from the right, and the rows beside it from the left', () => {
+    const at = (text: string, x: number, y: number) => ({ text, box: { x, y, w: 0.1, h: 0.012 } });
+    expect(wordsByPlace([
+      at('2023', 0.1, 0.1), at('הכנסות', 0.6, 0.1), at('שנתיות', 0.4, 0.1), at('Q1', 0.1, 0.3), at('Q2', 0.4, 0.3),
+    ])).toBe('הכנסות שנתיות 2023 Q1 Q2');
+    expect(wordsByPlace([at('٢٠٢٣', 0.4, 0.1), at('Q1', 0.1, 0.1)])).toBe('Q1 ٢٠٢٣');
   });
 });

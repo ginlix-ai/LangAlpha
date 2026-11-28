@@ -147,6 +147,18 @@ describe('draftHeading', () => {
     expect(draftHeading(t, { ...area, count: 70 })).toEqual({ label: 'pageViewer:comments.areaTitle {"count":70}', quote: 'Chart, Table' });
   });
 
+  it('names one block picked on a PDF page by its page and quotes its words, and a drawn box by itself', () => {
+    const box = { page: 3, x: 0.1, y: 0.1, w: 0.5, h: 0.1 };
+    expect(draftHeading(t, { kind: 'region', boxes: [{ ...box, quote: 'Revenue rose 12%.' }] })).toEqual({
+      label: 'pageViewer:comments.onPage {"page":3}',
+      quote: 'chat.artifactComments.message.quote {"quote":"Revenue rose 12%."}',
+    });
+    expect(draftHeading(t, { kind: 'region', boxes: [box] })).toEqual({ label: 'pageViewer:comments.onBoxOnPage {"page":3}', quote: null });
+    expect(draftHeading(t, { kind: 'region', boxes: [{ ...box, quote: 'Revenue rose 12%.' }, box] })).toEqual({
+      label: 'pageViewer:comments.partsTitle {"count":2}', quote: null,
+    });
+  });
+
   it('names a block nothing in the file names by its lines', () => {
     expect(draftHeading(t, { kind: 'block', lines: '6', quote: 'MAX_PAYOUT = 0.75' }).label).toBe('pageViewer:comments.onLine {"line":"6"}');
     expect(draftHeading(t, { kind: 'block', lines: '6-8' }).label).toBe('pageViewer:comments.onLines {"lines":"6-8"}');
