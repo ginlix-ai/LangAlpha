@@ -341,6 +341,15 @@ describe('boxes on a picture, as the API takes them', () => {
     expect(pick({ kind: 'region', boxes: [{ page: 2, ...box }, { page: 3, ...box }] })?.anchor).toMatchObject({ boxes: [{ page: 2 }, { page: 3 }] });
   });
 
+  it('keeps the words a picked block holds, cut to the limit, and none on a point', () => {
+    expect(pick({ kind: 'region', boxes: [{ page: 1, ...box, quote: '  Revenue rose 12%.  ' }] })?.anchor).toEqual({
+      kind: 'region', boxes: [{ page: 1, ...box, quote: 'Revenue rose 12%.' }],
+    });
+    const long = pick({ kind: 'region', boxes: [{ ...box, quote: 'x'.repeat(2500) }] })?.anchor;
+    expect(long?.kind === 'region' && long.boxes[0]?.quote).toHaveLength(2000);
+    expect(pick({ kind: 'region', boxes: [{ x: 0.5, y: 0.5, w: 0, h: 0, quote: 'words' }] })).toBeNull();
+  });
+
   it('never takes a picture from the page: the app writes it', () => {
     expect(pick({ kind: 'region', boxes: [{ ...box, picture: '../secret.png' }] })?.anchor).toEqual({ kind: 'region', boxes: [box] });
   });

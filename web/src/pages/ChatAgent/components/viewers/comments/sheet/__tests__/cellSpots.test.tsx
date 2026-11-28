@@ -60,16 +60,16 @@ describe('a range of cells, as a comment names it', () => {
 describe('cellSpots', () => {
   it('saves a clicked cell of a CSV as a cells anchor with no sheet, by its A1 name and value', () => {
     const { spots, cell } = setup();
-    const spot = spots.spotAt(cell(3, 4))!;
+    const spot = spots.spotAt(cell(3, 4), 0, 0)!;
     expect(spots.anchorOf([spot])).toEqual({ kind: 'cells', ranges: [{ range: 'D3', values: '231' }] });
     expect(spots.labelOf(spot)).toBe('D3 · COGS, Q3');
   });
 
   it('keeps one spot per range and lists several in reading order', () => {
     const { spots, cell } = setup();
-    const d4 = spots.spotAt(cell(4, 4))!;
-    const b2 = spots.spotAt(cell(2, 2))!;
-    expect(spots.spotAt(cell(4, 4))).toBe(d4);
+    const d4 = spots.spotAt(cell(4, 4), 0, 0)!;
+    const b2 = spots.spotAt(cell(2, 2), 0, 0)!;
+    expect(spots.spotAt(cell(4, 4), 0, 0)).toBe(d4);
     const parts = joined([d4], [b2], partModel(spots));
     expect(spots.anchorOf(parts)).toEqual({
       kind: 'cells',
@@ -81,7 +81,7 @@ describe('cellSpots', () => {
     const { strategy, spots, cell } = setup({ ...viewOf(ROWS), sheet: 'Model', sheets: ['Model'] });
     const column = strategy.find({ kind: 'cells', sheet: 'Model', ranges: [{ range: 'D2:D4' }] });
     const range = column && 'parts' in column ? column.parts[0]![0] : null;
-    const inside = spots.spotAt(cell(3, 4))!;
+    const inside = spots.spotAt(cell(3, 4), 0, 0)!;
     expect(range).not.toBeNull();
     expect(spots.holds!(range!, inside)).toBe(true);
     expect(spots.holds!(inside, range!)).toBe(false);

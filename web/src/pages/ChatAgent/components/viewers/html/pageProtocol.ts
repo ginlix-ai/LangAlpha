@@ -367,11 +367,12 @@ const cellsAnchor = z.pipe(
 
 /**
  * A box on an image or a PDF page, as fractions of it from its top-left; a
- * point has no size. Its picture is the app's to write, never the page's.
+ * point has no size, and no words. Its picture is the app's to write, never
+ * the page's.
  */
 const regionBox = z.pipe(
-  z.object({ page: z.optional(z.int().check(z.gte(1), z.lte(100_000))), x: unit, y: unit, w: unit, h: unit })
-    .check(z.refine((b) => b.x + b.w <= 1 + EDGE_SLACK && b.y + b.h <= 1 + EDGE_SLACK && (b.w === 0) === (b.h === 0))),
+  z.object({ page: z.optional(z.int().check(z.gte(1), z.lte(100_000))), x: unit, y: unit, w: unit, h: unit, quote: text(ANCHOR_LIMITS.quote) })
+    .check(z.refine((b) => b.x + b.w <= 1 + EDGE_SLACK && b.y + b.h <= 1 + EDGE_SLACK && (b.w === 0) === (b.h === 0) && !(b.w === 0 && b.quote))),
   z.transform((b) => defined(b)),
 );
 

@@ -398,3 +398,75 @@ async def test_the_agent_s_last_save_is_one_descent_of_its_index(space, test_db_
             )
         ).fetchall()
     assert "ix_drive_versions_agent_thread" in " ".join(str(r) for r in plan)
+
+
+# --- a Drive comment's pictures (migration 156) ---------------------------------
+
+_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+_REGION = {
+    "kind": "region",
+    "boxes": [
+        {"page": 1, "x": 0.1, "y": 0.1, "w": 0.3, "h": 0.2, "quote": "Revenue",
+         "picture": "box-1.png"},
+    ],
+}
+
+
+async def _pictured(space):
+    from src.server.database.artifacts.comments import CommentPicture
+
+    user_id, *_, record = await _setup(space)
+    comment = await artifacts.create_comment(
+        user_id=user_id, artifact_id=record.artifact_id, anchor=_REGION, body="this one",
+        caller=user_id, delivery="note",
+        pictures=(CommentPicture("box-1.png", "image/png", _PNG),),
+    )
+    return user_id, record, comment
+
+
+async def test_a_drive_comment_keeps_its_pictures_for_its_owner_alone(space):
+    from src.server.database.artifacts.comments import comment_picture
+
+    user_id, _, comment = await _pictured(space)
+    assert comment.anchor["boxes"][0]["picture"] == "box-1.png"
+    found = await comment_picture(user_id=user_id, comment_id=comment.comment_id, name="box-1.png")
+    assert found == _PNG
+    for who, name in ((user_id, "box-2.png"), ("someone-else", "box-1.png")):
+        assert await comment_picture(user_id=who, comment_id=comment.comment_id, name=name) is None
+
+
+async def test_a_deleted_comment_takes_its_pictures(space, test_db_pool):
+    user_id, record, comment = await _pictured(space)
+    deleted = await artifacts.delete_comment(
+        user_id=user_id, artifact_id=record.artifact_id, comment_id=comment.comment_id
+    )
+    # Nothing for the workspace folder's cleanup to remove.
+    assert deleted.pictures == ()
+    async with test_db_pool.connection() as conn:
+        left = await (
+            await conn.execute(
+                "SELECT count(*) AS n FROM artifact_comment_pictures WHERE comment_id = %s",
+                (comment.comment_id,),
+            )
+        ).fetchone()
+    assert left["n"] == 0
+
+
+async def test_a_comment_whose_picture_cannot_be_kept_is_not_kept(space, test_db_pool):
+    from src.server.database.artifacts.comments import CommentPicture
+
+    user_id, *_, record = await _setup(space)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        await artifacts.create_comment(
+            user_id=user_id, artifact_id=record.artifact_id, anchor=_REGION, body="this one",
+            caller=user_id, delivery="note",
+            pictures=(CommentPicture("box-1.png", "image/jpeg", _PNG),),
+        )
+    async with test_db_pool.connection() as conn:
+        left = await (
+            await conn.execute(
+                "SELECT count(*) AS n FROM artifact_comments WHERE artifact_id = %s",
+                (record.artifact_id,),
+            )
+        ).fetchone()
+    assert left["n"] == 0

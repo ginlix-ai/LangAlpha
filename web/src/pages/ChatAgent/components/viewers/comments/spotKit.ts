@@ -250,6 +250,19 @@ export function laidMarks<V>({ field, keyOf, isPoint }: {
       laid.set(key, { el, pass: Math.max(pass + keepFor, had?.pass ?? 0) });
       return el;
     },
+    /** What a mark laid in `host` holds, the first that `same` takes. */
+    find(host: Element, same: (value: V) => boolean): V | null {
+      for (const { el } of laid.values()) {
+        const value = host.contains(el) ? markValue<V>(el, field) : null;
+        if (value && same(value)) return value;
+      }
+      return null;
+    },
+    /** `spot` now holds `value`: what it marks was read again. Its place and key stay. */
+    hold(spot: HTMLElement, value: V): void {
+      const json = JSON.stringify(value);
+      if (spot.dataset[field] !== json) spot.dataset[field] = json;
+    },
     /** The mark of these a click on `target` is on, if any. */
     spotAt(target: Element): Element | null {
       const spot = target.closest(`.${MARK_CLASS}`);

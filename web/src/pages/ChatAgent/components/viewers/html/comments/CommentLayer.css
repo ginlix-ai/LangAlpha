@@ -7,6 +7,20 @@
   pointer-events: none;
 }
 
+/* What is drawn on the page itself (the outline, a word's fill, an area, its
+   parts) stops at the layer's edge, as the page under it does: a block
+   scrolled half out of view must not paint over the toolbar beside it. The
+   few pixels past the edge are the ring of a spot that sits flush against
+   it. The comment box and the pins are kept inside by placement instead,
+   since a box may need the room past the edge. */
+.page-comments-marks {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  pointer-events: none;
+}
+
 /* What a click would pick, in the comment layer's pick color: blue, which a
    page's own greys cannot pass for in either theme, and which keeps amber
    for what a comment marks. A grey that suited the app's theme vanished over
@@ -57,6 +71,11 @@
   background: var(--color-bg-elevated);
   border: 1px solid var(--color-border-muted);
   transition: opacity var(--motion-exit) var(--ease-out);
+}
+/* A spot at the layer's top has no room above it: its label sits inside. */
+.page-comments-outline-label[data-inside] {
+  bottom: auto;
+  left: 4px;
 }
 /* The box names the picked spot; the chip would only repeat it. */
 .page-comments-outline[data-picked] .page-comments-outline-label {

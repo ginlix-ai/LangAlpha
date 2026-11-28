@@ -10,12 +10,15 @@ import {
   squash, wordsAround,
 } from '../spotKit';
 import type { Edges, Found, SpotStrategy } from '../spotStrategy';
+import { NOT_TEXT } from '../glyphs';
 import { SOURCE_LINES_ATTR } from './sourceLines';
 
 const BLOCK = `[${SOURCE_LINES_ATTR}]`;
 const HEADINGS = 'h1,h2,h3,h4,h5,h6';
 /** Text the reader does not see: KaTeX's MathML copy of each formula. */
 const UNSEEN = '.katex-mathml';
+/** What a block holds that is no words: a press on one draws an area. */
+const NOT_WORDS = `${NOT_TEXT},img,picture,video,canvas,iframe`;
 
 function blockOf(node: Node): Element | null {
   return (node instanceof Element ? node : node.parentElement)?.closest(BLOCK) ?? null;
@@ -151,6 +154,21 @@ export function markdownSpots(root: Element): SpotStrategy {
         ...(label ? { label } : {}),
         ...wordsAround(range, start === end ? start : root, start === end ? start : root, shownText),
       };
+    },
+
+    // Inside a block's words, between its lines and past a short line's end; in a table, inside the cell's
+    // own, so a drag from the blank between two cells still picks rows.
+    selects(x, y) {
+      const under = document.elementFromPoint(x, y);
+      const block = under && blockOf(under);
+      if (!under || !block || !root.contains(block) || under.closest(NOT_WORDS)) return false;
+      const cell = under.closest('td,th');
+      if (block.localName === 'tr' && !cell) return false;
+      const range = document.createRange();
+      range.selectNodeContents(cell && block.contains(cell) ? cell : block);
+      if (!/\S/.test(range.toString())) return false;
+      const r = range.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     },
 
     fresh() {

@@ -146,12 +146,14 @@ async def create_comment(
     owner_id = access.owner_id
     body.check_against(artifact.kind)
     file_sha256, title = body.file_fields(artifact.kind)
+    anchor, pictures = body.stored()
     with db_errors():
         await _require_reached(access, x_user_id, body.thread_id)
         comment = await artifacts_db.create_comment(
             user_id=owner_id,
             artifact_id=artifact.artifact_id,
-            anchor=body.anchor.model_dump(exclude_none=True),
+            anchor=anchor,
+            pictures=pictures,
             body=body.body,
             delivery=body.delivery,
             thread_id=body.thread_id,

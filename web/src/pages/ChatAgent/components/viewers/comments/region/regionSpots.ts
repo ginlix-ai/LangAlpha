@@ -24,6 +24,13 @@ export interface RegionSurfaces {
   of(page: number | undefined): Surface | { parked: Element } | null;
   /** Whether a click drops a point, besides a drag drawing a box. */
   points: boolean;
+  /**
+   * The block of a surface's own content at (x, y), in client coordinates,
+   * where the surface reads any (a PDF page's paragraphs, tables and
+   * charts): a click picks it whole, as a box with the words inside it,
+   * `quote`, empty where it holds none.
+   */
+  blockAt?(x: number, y: number): { surface: Surface; edges: Edges; quote: string } | null;
 }
 
 /** The least a box is across, in pixels: a shorter drag is a slip, not a box. */
@@ -33,6 +40,14 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
 /** A box's side, never rounded to nothing: on a surface over 12,000px a 6px side would be, and a box of no width is no box. */
 const side = (n: number) => Math.max(0.001, round3(n));
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+
+/** How far a block's box may move between two reads of its page (a zoom redraws it, and its ink lands a pixel off) and still be the one already marked. */
+const SAME_BLOCK = 0.004;
+
+function sameBlock(a: ArtifactCommentRegionBox, b: ArtifactCommentRegionBox): boolean {
+  return (a.page ?? 0) === (b.page ?? 0) && b.w > 0
+    && (['x', 'y', 'w', 'h'] as const).every((k) => Math.abs(a[k] - b[k]) <= SAME_BLOCK);
+}
 
 function keyOf(b: ArtifactCommentRegionBox): string {
   return `${b.page ?? ''}|${b.x}|${b.y}|${b.w}|${b.h}`;
@@ -77,12 +92,53 @@ export function regionSpots(surfaces: RegionSurfaces, base: SpotStrategy | null 
     return { ...(surface.page ? { page: surface.page } : {}), x, y, w, h };
   };
 
+  /** The surface's block at (x, y), as fractions of it. */
+  const blockHere = (x: number, y: number) => {
+    const block = surfaces.blockAt?.(x, y);
+    const read = block && fractions(block.surface, block.edges);
+    return block && read ? { block, read } : null;
+  };
+
+  /** `spot` marking `box`, holding the words the block it marks shows now, or none where it shows none. */
+  const quoted = (spot: HTMLElement, box: ArtifactCommentRegionBox, quote: string): HTMLElement => {
+    // Marked before the page's words were laid out, by a comment saved without them, or off a drawing of the
+    // page that has since changed: the words are the page's as it is.
+    const { quote: _had, ...rest } = box;
+    marks.hold(spot, quote ? { ...rest, quote } : rest);
+    return spot;
+  };
+
+  /**
+   * The mark of the surface's block at (x, y), laid as a drawn box is, and
+   * kept through the next pass as one is: the pointer outlines it before any
+   * pass names it.
+   */
+  const blockUnder = (x: number, y: number): HTMLElement | null => {
+    const here = blockHere(x, y);
+    if (!here) return null;
+    // The box it is already marked by, where it is: picked again, it is taken out, not added beside itself.
+    const box = marks.find(here.block.surface.el, (had) => sameBlock(here.read, had)) ?? here.read;
+    return quoted(lay(here.block.surface, box, 1), box, here.block.quote);
+  };
+
+  /** A mark under the pointer, which, where it marks the block there, holds that block's words. */
+  const markAt = (spot: Element, x: number, y: number): Element => {
+    const box = marks.valueOf(spot);
+    const here = box && blockHere(x, y);
+    if (here && sameBlock(here.read, box) && spot instanceof HTMLElement) quoted(spot, box, here.block.quote);
+    return spot;
+  };
+
   const picker: SpotPicker = {
-    spotAt: marks.spotAt,
+    spotAt(target, x, y) {
+      const mark = marks.spotAt(target);
+      return mark ? markAt(mark, x, y) : blockUnder(x, y);
+    },
     spotsIn: () => [],
     labelOf: () => null,
     anchorOf(spots) {
-      const boxes = spots.flatMap((s) => boxOf(s) ?? []).slice(0, MAX_REGION_BOXES);
+      // A new comment's picture is made as it is saved: a mark shared with a saved comment holds that one's.
+      const boxes = spots.flatMap((s) => boxOf(s) ?? []).slice(0, MAX_REGION_BOXES).map(({ picture: _saved, ...box }) => box);
       // All on pages or none: a picture has no pages, and a PDF's every box is on one.
       return boxes.length ? { kind: 'region', boxes } : null;
     },

@@ -66,12 +66,27 @@ export function areaTitle(t: TFunction, anchor: Pick<ArtifactCommentAnchor, 'cou
   return t('pageViewer:comments.areaTitle', { count: anchor.count ?? anchor.elements?.length ?? 0 });
 }
 
-/** One box or point by itself, as a draft's heading and a card's spot line name it. */
+/**
+ * One box or point by itself, as a draft's heading and a card's spot line
+ * name it. A block picked on a PDF page is named by its words, as words
+ * selected there are.
+ */
 function regionPhrase(t: TFunction, a: RegionAnchor): string {
   if (a.boxes.length > 1) return t('pageViewer:comments.partsTitle', { count: a.boxes.length });
   const [box] = a.boxes as [ArtifactCommentRegionBox];
   if (box.w === 0) return t('pageViewer:comments.onPoint');
+  if (box.quote) return t('pageViewer:comments.onQuote', { quote: oneLine(box.quote, 36) });
   return box.page ? t('pageViewer:comments.onBoxOnPage', { page: box.page }) : t('pageViewer:comments.onBox');
+}
+
+/** A new comment on one picked block: its page, with its words under it, as selected words are headed. */
+function regionHeading(t: TFunction, a: RegionAnchor): Heading {
+  const [box] = a.boxes;
+  if (a.boxes.length !== 1 || !box?.quote) return { label: regionPhrase(t, a), quote: null };
+  return {
+    label: box.page ? t('pageViewer:comments.onPage', { page: box.page }) : t('pageViewer:comments.onBox'),
+    quote: t('chat.artifactComments.message.quote', { quote: box.quote }),
+  };
 }
 
 /** Marks on a chart: one by its heading, several by how many. */
@@ -146,7 +161,8 @@ const KINDS = {
     phrase: (t, a) => onLabel(t, oneLine(cellsPlace(a), 60)),
     outline: 'list',
   },
-  // Boxes are named by their order and page: what they hold is in the picture.
+  // Boxes are named by their order and page: what they hold is in the picture. A block picked on a page is
+  // named by the start of its words.
   region: {
     place: () => undefined,
     partEntries: (a) => a.boxes,
@@ -154,9 +170,10 @@ const KINDS = {
     partLabels: (a, t) => a.boxes.map((b, i) => {
       const n = i + 1;
       if (b.w === 0) return t('pageViewer:comments.partPoint', { n });
+      if (b.quote) return oneLine(b.quote, 36);
       return b.page ? t('pageViewer:comments.partBoxOnPage', { n, page: b.page }) : t('pageViewer:comments.partBox', { n });
     }),
-    heading: (t, a) => ({ label: regionPhrase(t, a), quote: null }),
+    heading: regionHeading,
     phrase: regionPhrase,
     outline: 'list',
   },

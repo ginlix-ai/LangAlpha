@@ -1,10 +1,12 @@
 /**
- * The picture of each box a comment holds, written into the workspace as the
- * comment is saved so the agent can open it: the box with a margin around
- * it, the box outlined. Written only then, so a box let go leaves no file.
+ * The picture of each box a comment holds, made as the comment is saved so
+ * the agent can open it: the box with a margin around it, the box outlined.
+ * Written into the workspace's folder, or, where the file is in no workspace
+ * (the Drive), sent with the comment itself. Made only then, so a box let go
+ * leaves nothing.
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type { ArtifactCommentAnchor, ArtifactCommentRegionBox } from '@/types/artifacts';
+import type { ArtifactCommentAnchor, ArtifactCommentRegionBox, CommentPicture } from '@/types/artifacts';
 import { uploadWorkspaceFile } from '../../../../utils/api/files';
 
 /** Where pictures go, as the API takes a box's `picture`. */
@@ -33,6 +35,12 @@ export interface PictureSource {
   maxScale: number;
 }
 
+/** What a save sends once its pictures are made: the anchor, naming those written, and those that go with the comment. */
+export interface Pictured {
+  anchor: ArtifactCommentAnchor;
+  pictures?: CommentPicture[];
+}
+
 /**
  * Writes the pictures a new comment's anchor needs as the comment on `at` (a
  * file's path, or a chart's id) is saved, and answers the anchor that names
@@ -43,10 +51,21 @@ export type PictureWriter = (
   at: { workspaceId: string; path: string },
 ) => Promise<ArtifactCommentAnchor>;
 
+/**
+ * Makes the pictures a new comment's anchor needs where there is no folder
+ * to write them in (a Drive file is in no workspace's): they go with the
+ * comment itself, each by its box's place in the anchor.
+ */
+export type PictureAttacher = (anchor: ArtifactCommentAnchor) => Promise<CommentPicture[]>;
+
 /** The writer for boxes on an image or a PDF's pages, cut from `source`. */
 export function regionPictures(source: PictureSource): PictureWriter {
   return (anchor, at) => withPictures(anchor, { ...at, source });
 }
+
+/** The most one picture sent with a comment weighs, and all of one comment's together, in bytes: under what the API takes. */
+const ATTACHED_EACH = 1024 * 1024;
+const ATTACHED_ALL = 6 * 1024 * 1024;
 
 /** The box and its margin, kept on the surface. */
 export function cropOf(box: ArtifactCommentRegionBox): Crop {
@@ -59,6 +78,20 @@ export function cropOf(box: ArtifactCommentRegionBox): Crop {
 
 /** The picture of `box` as a PNG, or null where the surface cannot be read. */
 export async function pictureOf(source: PictureSource, box: ArtifactCommentRegionBox): Promise<Blob | null> {
+  const canvas = await pictureCanvas(source, box);
+  return canvas && encoded(canvas, 'image/png');
+}
+
+/** A canvas as an image file, or null where it may not be read (a picture of another origin). */
+async function encoded(canvas: HTMLCanvasElement, type: 'image/png' | 'image/jpeg', quality?: number): Promise<Blob | null> {
+  try {
+    return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+  } catch {
+    return null;
+  }
+}
+
+async function pictureCanvas(source: PictureSource, box: ArtifactCommentRegionBox): Promise<HTMLCanvasElement | null> {
   const size = await source.size(box);
   if (!size?.width || !size.height) return null;
   const crop = cropOf(box);
@@ -82,12 +115,77 @@ export async function pictureOf(source: PictureSource, box: ArtifactCommentRegio
     ctx.lineWidth = width;
     ctx.strokeRect(at.x, at.y, at.w, at.h);
   }
-  // A canvas read from a picture of another origin throws here; it has none to give.
-  try {
-    return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-  } catch {
-    return null;
+  return canvas;
+}
+
+/**
+ * The picture of `box` light enough to send with a comment: a PNG, which
+ * keeps small print sharp, or a JPEG where the PNG is too heavy (a photo, a
+ * dense chart), drawn smaller where that is still too heavy: a picture that
+ * shows less detail says more than none. Null where the surface cannot be
+ * read.
+ */
+async function lightPicture(source: PictureSource, box: ArtifactCommentRegionBox): Promise<Blob | null> {
+  const canvas = await pictureCanvas(source, box);
+  if (!canvas) return null;
+  const png = await encoded(canvas, 'image/png');
+  if (!png || png.size <= ATTACHED_EACH) return png;
+  for (const [scale, quality] of LIGHTER) {
+    const flat = flattened(canvas, scale);
+    const jpeg = flat && await encoded(flat, 'image/jpeg', quality);
+    if (jpeg && jpeg.size <= ATTACHED_EACH) return jpeg;
   }
+  return null;
+}
+
+/** What a picture too heavy as a PNG is tried as, in turn: a JPEG at this scale and quality. */
+const LIGHTER = [[1, 0.85], [1, 0.6], [0.7, 0.8], [0.5, 0.8], [0.35, 0.8]] as const;
+
+/** `canvas` at `scale` on white, as a page is: a JPEG has no see-through. */
+function flattened(canvas: HTMLCanvasElement, scale: number): HTMLCanvasElement | null {
+  const flat = document.createElement('canvas');
+  flat.width = Math.max(1, Math.round(canvas.width * scale));
+  flat.height = Math.max(1, Math.round(canvas.height * scale));
+  const ctx = flat.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, flat.width, flat.height);
+  ctx.drawImage(canvas, 0, 0, flat.width, flat.height);
+  return flat;
+}
+
+async function base64Of(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/**
+ * The attacher for boxes on an image or a PDF's pages, cut from `source`. A
+ * box whose picture cannot be read, or that would take the comment past what
+ * it may carry, goes without one: it still says where it is.
+ */
+export function attachedPictures(source: PictureSource): PictureAttacher {
+  return async (anchor) => {
+    if (anchor.kind !== 'region') return [];
+    const drawn = await inTurns(anchor.boxes, PICTURES_AT_ONCE, async (box) => {
+      if (box.w === 0) return null;
+      try {
+        return await lightPicture(source, box);
+      } catch {
+        return null;
+      }
+    });
+    const pictures: CommentPicture[] = [];
+    let weight = 0;
+    for (const [box, blob] of drawn.entries()) {
+      if (!blob || weight + blob.size > ATTACHED_ALL) continue;
+      weight += blob.size;
+      pictures.push({ box, data: await base64Of(blob) });
+    }
+    return pictures;
+  };
 }
 
 /**

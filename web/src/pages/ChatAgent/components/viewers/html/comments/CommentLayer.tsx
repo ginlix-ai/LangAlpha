@@ -7,6 +7,7 @@ import { storageUser } from '@/lib/userStorage';
 import { AnimatePresence } from '@/lib/framer';
 import { useStableHandler } from '@/hooks/useStableHandler';
 import type { ArtifactComment, ArtifactCommentAnchor, ArtifactTarget } from '@/types/api';
+import type { Pictured } from '../../comments/region/regionPictures';
 import { basename } from '../../../../utils/fileRefResolver';
 import { useWorkspaceFolders } from '../../../../contexts/WorkspaceContext';
 import type { FrameView } from '../BridgedFrame';
@@ -98,7 +99,7 @@ export interface CommentLayerProps {
    * none. Asked only for a draft on the document on screen. Left out, the
    * anchor is saved as picked.
    */
-  beforeSave?: (anchor: ArtifactCommentAnchor) => Promise<ArtifactCommentAnchor>;
+  beforeSave?: (anchor: ArtifactCommentAnchor) => Promise<Pictured>;
   /**
    * The live file's hash where the surface already holds it (a Drive file's
    * `sha256`), stored with a new comment on it. Left out, a workspace file's
@@ -224,7 +225,7 @@ export default function CommentLayer({
   const saving = useRef(false);
   // What `beforeSave` made of the draft's anchor: a retry after a failed save
   // sends it again rather than writing a second set of pictures.
-  const prepared = useRef<{ from: ArtifactCommentAnchor; to: ArtifactCommentAnchor } | null>(null);
+  const prepared = useRef<{ from: ArtifactCommentAnchor; to: Pictured } | null>(null);
   // Every new comment starts here: a pick (comment mode), the words chip and
   // the selection toolbar, none of which a layer that only reads offers.
   const startDraft = (pick: PagePick, how: PickHow) => {
@@ -335,11 +336,12 @@ export default function CommentLayer({
       const from = draft.anchor;
       // Pictures are cut from what is on screen: a draft carried onto another
       // document (a chart switched to another symbol) is saved without them.
-      const anchor = !beforeSave || !draftHere ? from : prepared.current?.from === from ? prepared.current.to : await beforeSave(from);
-      prepared.current = { from, to: anchor };
+      const to = !beforeSave || !draftHere ? { anchor: from } : prepared.current?.from === from ? prepared.current.to : await beforeSave(from);
+      prepared.current = { from, to };
       comment = await sending.layer.actions.create({
         target: { kind: held.kind, path: draft.path },
-        anchor,
+        anchor: to.anchor,
+        pictures: to.pictures,
         body: box.text.trim(),
         route,
         fileSha: draft.path === docPath ? (fileSha ?? status?.live_sha256 ?? null) : null,

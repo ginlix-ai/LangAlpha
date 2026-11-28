@@ -28,7 +28,7 @@ from ptc_agent.agent.backends.results import (
 from ptc_agent.agent.backends.read_window import MAX_READ_CHARS
 from ptc_agent.agent.backends.text_grep import PageGrep
 from ptc_agent.agent.middleware._utils import run_ids
-from ptc_agent.core.paths import DRIVE_PERSONAL, name_fold
+from ptc_agent.core.paths import DRIVE_COMMENTS, DRIVE_PERSONAL, name_fold
 from ptc_agent.core.sandbox.drive_mount import DRIVE_NOT_HERE, DriveDisk
 from ptc_agent.core.sandbox.files import FileOverCap
 from ptc_agent.core.sandbox.livefs_mount import CallContext
@@ -467,7 +467,14 @@ class DriveRoute:
     ) -> bytes | None:
         """The file's bytes for a Read that attaches them (a PDF, an image),
         refusing past ``cap`` of its first bytes, as the sandbox's own
-        download does; None where there is no file."""
+        download does; None where there is no file.
+
+        A Drive comment's picture is read here too, at
+        ``.comments/<comment id>/<name>``, and only here: it is no file of a
+        space, so nothing lists, searches or writes that folder."""
+        folder, inner = self._split(filepath)
+        if folder == DRIVE_COMMENTS:
+            return await self._comment_picture(filepath, inner, cap)
         found = await self._content(filepath)
         if found is None:
             return None
@@ -482,6 +489,31 @@ class DriveRoute:
             # Bytes the store could not hand over now: a refusal the Read
             # tool words, as a text read's is, not an error that ends the turn.
             raise DriveRefused(refusal(e, self._shown(filepath))) from None
+
+    async def _comment_picture(
+        self, path: str, inner: str, cap: Callable[[bytes], int]
+    ) -> bytes | None:
+        # Imported on first use, as ``drive_service`` is.
+        from src.server.database.artifacts.comments import comment_picture
+
+        comment_id, _, name = inner.partition("/")
+        if not comment_id or not name or "/" in name:
+            return None
+        try:
+            data = await comment_picture(
+                user_id=self._user_id, comment_id=comment_id, name=name
+            )
+        except Exception as e:  # noqa: BLE001 - a refusal the Read tool words
+            logger.warning("Comment picture read failed", error_type=e.__class__.__name__)
+            raise DriveRefused(
+                refusal(DriveError("unavailable", "down"), self._shown(path))
+            ) from None
+        if data is None:
+            return None
+        limit = cap(data[:8])
+        if len(data) > limit:
+            raise FileOverCap(limit)
+        return data
 
     # -- writes -----------------------------------------------------------
 

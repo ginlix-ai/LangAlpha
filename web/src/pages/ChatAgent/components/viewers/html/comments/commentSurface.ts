@@ -30,11 +30,11 @@ export interface CommentSurface {
   /** Where a comment the file no longer shows can be seen as it was made: an earlier version, named. */
   outdatedLink?: (comment: ArtifactComment) => { label: string; open: () => void } | null;
   /**
-   * A box's picture for the agent is written with its comment, where the
-   * viewer draws one. False where there is no workspace folder to keep it
-   * in (the Drive), so the box goes without one.
+   * Where a box's picture for the agent is kept, where the viewer draws one:
+   * left out, in the workspace's folder; `comment`, with the comment itself,
+   * where the file is in no workspace's folder (the Drive).
    */
-  keepsPictures?: boolean;
+  pictures?: 'comment';
 }
 
 const PANEL: CommentSurface = {};
