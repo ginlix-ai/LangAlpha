@@ -1,8 +1,10 @@
 'use strict'
 
 const { spawn } = require('node:child_process')
-const net = require('node:net')
 const { setTimeout: sleep } = require('node:timers/promises')
+
+const { pollUntil } = require('../poll')
+const { canConnect, freePort, canBind } = require('../ports')
 
 /**
  * Sits on a pipe only this process holds, and when the pipe closes the parent is
@@ -129,56 +131,6 @@ async function runToEnd(options, { signal, timeoutMs = 0 } = {}) {
   }
   signal?.throwIfAborted()
   return handle
-}
-
-/**
- * Asks `check` every `every` ms until it answers yes, for at most `ms` or `tries`,
- * and gives up early once `alive` says no. An abort rejects, even right after a
- * yes, so a run cancelled while it waited never counts as ready.
- */
-async function pollUntil(check, { ms = Infinity, tries = Infinity, every, signal, alive = () => true }) {
-  // A monotonic clock, which on a Mac stands still while it sleeps, so a lid closed
-  // mid-start does not spend the wait.
-  const deadline = performance.now() + ms
-  for (let i = 0; i < tries && performance.now() < deadline && alive(); i++) {
-    signal?.throwIfAborted()
-    const yes = await check()
-    signal?.throwIfAborted()
-    if (yes) return true
-    if (i + 1 < tries) await sleep(every, undefined, { signal, ref: false })
-  }
-  return false
-}
-
-/** Does anything accept a TCP connection there. */
-function canConnect(port, host = '127.0.0.1', timeoutMs = 1000) {
-  return new Promise((resolve) => {
-    const socket = net.connect({ port, host })
-    const finish = (ok) => { socket.destroy(); resolve(ok) }
-    socket.setTimeout(timeoutMs, () => finish(false))
-    socket.once('connect', () => finish(true))
-    socket.once('error', () => finish(false))
-  })
-}
-
-/** A port free right now, from the OS. Whoever uses it still has to survive losing the race for it. */
-function freePort(host = '127.0.0.1') {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer()
-    server.once('error', reject)
-    server.listen(0, host, () => {
-      const { port } = server.address()
-      server.close(() => resolve(port))
-    })
-  })
-}
-
-function canBind(port, host = '127.0.0.1') {
-  return new Promise((resolve) => {
-    const server = net.createServer()
-    server.once('error', () => resolve(false))
-    server.listen(port, host, () => server.close(() => resolve(true)))
-  })
 }
 
 /**

@@ -21,7 +21,8 @@
     "dist": "node scripts/write-build-config.mjs && node scripts/make-icons.mjs && node scripts/build.mjs"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.9",
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "electron": "^43.4.0",
