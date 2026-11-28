@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple, get_args
 
 from fastapi import HTTPException
-from ptc_agent.core.paths import drive_file_path
+from ptc_agent.core.paths import drive_comment_folder, drive_file_path
 
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import ClaimedComment
@@ -202,8 +202,8 @@ def _fraction(value: float) -> str:
 
 
 def _picture_line(picture: str, place: FilePlace | None, parts: _Parts) -> str:
-    """A picture written for the agent, named as a ``<file>`` in its
-    workspace is: it sits in that workspace's folder."""
+    """A picture made for the agent, named under the place it is opened from
+    (``_pictures_place``), as a ``<file>`` is under its workspace's folder."""
     prefix = place.prefix if place else ""
     parts.add("pictures")
     if place and place.computer:
@@ -217,9 +217,10 @@ def _picture_line(picture: str, place: FilePlace | None, parts: _Parts) -> str:
 def _render_region(
     anchor: dict[str, Any], place: FilePlace | None, parts: _Parts
 ) -> list[str]:
-    """Boxes on an image or a PDF's pages, each with the picture written for
-    it, named as the comment's ``<file>`` is; a page is named where the boxes
-    move to it, so one page reads once."""
+    """Boxes on an image or a PDF's pages, each with the words the page shows
+    inside it and the picture written for it, named as the comment's
+    ``<file>`` is; a page is named where the boxes move to it, so one page
+    reads once."""
     lines = ['<anchor kind="region">']
     page = None
     for box in anchor.get("boxes") or []:
@@ -239,6 +240,8 @@ def _render_region(
             f"<box>x {_fraction(x)} to {_fraction(min(x + w, 1))}, "
             f"y {_fraction(y)} to {_fraction(min(y + h, 1))} {on}, from its top-left</box>"
         )
+        if quote := _text(box.get("quote")):
+            lines.append(f"<quote>{quote}</quote>")
         if picture := box.get("picture"):
             lines.append(_picture_line(picture, place, parts))
     lines.append("</anchor>")
@@ -328,6 +331,15 @@ def _render_file(
     return f"{opening}{_data(place.prefix + comment.place)}</file>"
 
 
+def _pictures_place(comment: ClaimedComment, place: FilePlace | None) -> FilePlace | None:
+    """Where a comment's pictures are opened: a Drive comment's are kept with
+    it and read through the Drive at its own folder, the same from every
+    turn; any other comment's sit in its workspace's folder, as its file does."""
+    if comment.kind == "drive":
+        return FilePlace(f"{drive_comment_folder(comment.comment_id)}/")
+    return place
+
+
 def _render_comment(
     comment: ClaimedComment, place: FilePlace | None, parts: _Parts
 ) -> str:
@@ -337,7 +349,7 @@ def _render_comment(
     ]
     if title := _text(comment.title):
         lines.append(f"<title>{title}</title>")
-    lines.extend(_render_anchor(comment.anchor, place, parts))
+    lines.extend(_render_anchor(comment.anchor, _pictures_place(comment, place), parts))
     if comment.earlier:
         lines.append("<earlier>")
         for author, body in comment.earlier[-_EARLIER_MESSAGES:]:
@@ -405,9 +417,14 @@ def _cells_place(anchor: dict[str, Any]) -> str | None:
 
 
 def _shown_anchor(anchor: dict[str, Any], key: str) -> str | None:
-    # Cells have no label of their own: their place is what names them.
+    # Cells have no label of their own: their place is what names them. One
+    # block picked on a page is quoted by the words inside it, as words
+    # selected there are.
+    boxes = anchor.get("boxes") or []
     if key == "label" and anchor.get("kind") == "cells":
         value = _cells_place(anchor)
+    elif key == "quote" and anchor.get("kind") == "region" and len(boxes) == 1:
+        value = boxes[0].get("quote")
     else:
         value = anchor.get(key)
     if not isinstance(value, str) or not value.strip():

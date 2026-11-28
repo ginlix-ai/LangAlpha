@@ -36,6 +36,7 @@ os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -1662,18 +1663,40 @@ async def _sandbox_failure_handler(request: Request, exc: Exception) -> JSONResp
     )
 
 
+# The most of one refused text a 422 quotes back.
+_QUOTED_BACK_CHARS = 2000
+
+
+def _quoted_back(value: Any) -> Any:
+    """What a 422 says of a refused request, each long text in it cut short."""
+    if isinstance(value, bytes):
+        # Read as text here: the encoder decodes bytes strictly, so a cut that
+        # splits a character, or a body that is no UTF-8, would end as a 500.
+        return value[:_QUOTED_BACK_CHARS].decode(errors="replace")
+    if isinstance(value, str) and len(value) > _QUOTED_BACK_CHARS:
+        return value[:_QUOTED_BACK_CHARS]
+    if isinstance(value, dict):
+        return {k: _quoted_back(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_quoted_back(v) for v in value]
+    return value
+
+
 async def _request_validation_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    """FastAPI's own 422, with any non-finite number it quotes back as null.
+    """FastAPI's own 422, with any non-finite number it quotes back as null
+    and any long text it quotes back cut short.
 
     A body is read by Python's JSON, which takes a raw ``NaN`` or
     ``Infinity``, and an error that quotes the value it refused cannot be
-    written as JSON with one in it: the 422 would end as a 500."""
-    return JSONResponse(
-        status_code=422,
-        content={"detail": drop_non_finite(jsonable_encoder(exc.errors()))},
-    )
+    written as JSON with one in it: the 422 would end as a 500. A body may
+    also carry megabytes in one field (a picture as base64), and an error
+    quotes the field it refused, or the whole body: sent back whole, a
+    refused request would cost its size again to answer."""
+    # Cut before it is encoded: a body that is no JSON is quoted as its bytes.
+    detail = jsonable_encoder(_quoted_back(exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": drop_non_finite(detail)})
 
 
 async def _policy_denied_handler(request: Request, exc: PolicyDenied):

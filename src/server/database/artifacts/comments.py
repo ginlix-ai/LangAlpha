@@ -27,7 +27,7 @@ from src.server.database.artifacts.records import (
 )
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.pool import get_db_connection
-from src.server.utils.pg_sanitize import SafeJson
+from src.server.utils.pg_sanitize import SafeJson, normalize_uuid
 
 Delivery = Literal["note", "queued", "sent"]
 Status = Literal["open", "resolved"]
@@ -315,6 +315,7 @@ async def create_comment(
     thread_id: str | None = None,
     file_sha256: str | None = None,
     title: str | None = None,
+    pictures: tuple[CommentPicture, ...] = (),
     caller: str,
 ) -> Comment:
     """The owner's new comment on the live file, a chart or a Drive file
@@ -326,6 +327,8 @@ async def create_comment(
     must be a thread its comments may go to. A comment is never created sent:
     only a chat send carries one to the agent (``delivery.claim_comments``).
     The owner has read what they just wrote, so their cursor starts at it.
+    A Drive comment's ``pictures`` are written with it, so its anchor never
+    names one that is not there.
     """
     async with get_db_connection() as conn:
         async with conn.transaction():
@@ -381,6 +384,15 @@ async def create_comment(
                     ),
                 )
                 comment_id = (await cur.fetchone())["comment_id"]
+                if pictures:
+                    await cur.executemany(
+                        """
+                        INSERT INTO artifact_comment_pictures
+                            (comment_id, name, content_type, content)
+                        VALUES (%s, %s, %s, %s)
+                        """,
+                        [(comment_id, p.name, p.content_type, p.content) for p in pictures],
+                    )
                 # The row is this transaction's until it commits: no other
                 # writer can reach it, so the lock is already held.
                 seq = await append_message(
@@ -636,6 +648,66 @@ class DeletedComment:
 #: Where a comment's picture is written for the agent: the workspace's own
 #: comments folder, so a stored path can only name a picture the app wrote.
 PICTURE_PATH = r"^\.agents/comments/[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(png|jpg|jpeg)$"
+#: A Drive comment's picture, named by the server after its box (n from 1):
+#: kept beside the comment (``artifact_comment_pictures``), not in a folder.
+DRIVE_PICTURE_NAME = r"^box-[1-9][0-9]?\.(png|jpg)$"
+
+PictureType = Literal["image/png", "image/jpeg"]
+#: What a picture may be, by its first bytes, and the extension its name takes.
+_PICTURE_TYPES: tuple[tuple[bytes, PictureType, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", "image/png", "png"),
+    (b"\xff\xd8\xff", "image/jpeg", "jpg"),
+)
+
+
+def picture_type(content: bytes) -> tuple[PictureType, str]:
+    """A picture's type and its name's extension, read off its first bytes
+    and never taken from the sender; ``ValueError`` for any other file."""
+    for magic, content_type, extension in _PICTURE_TYPES:
+        if content.startswith(magic):
+            return content_type, extension
+    raise ValueError("a picture is a PNG or a JPEG")
+
+
+@dataclass(frozen=True)
+class CommentPicture:
+    """A picture a Drive comment is saved with."""
+
+    name: str
+    content_type: PictureType
+    content: bytes
+
+    @classmethod
+    def of_box(cls, box: int, content: bytes) -> CommentPicture:
+        """The picture of the anchor's box at index ``box``, named after it
+        as ``DRIVE_PICTURE_NAME`` reads."""
+        content_type, extension = picture_type(content)
+        return cls(f"box-{box + 1}.{extension}", content_type, content)
+
+
+async def comment_picture(*, user_id: str, comment_id: str, name: str) -> bytes | None:
+    """A Drive comment's picture, when the comment is on a record of
+    ``user_id``'s; None for anything else, so another person's picture reads
+    as one that does not exist."""
+    comment_id = normalize_uuid(comment_id) or ""
+    if not comment_id or not re.fullmatch(DRIVE_PICTURE_NAME, name):
+        return None
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT p.content
+                  FROM artifact_comment_pictures p
+                  JOIN artifact_comments c ON c.comment_id = p.comment_id
+                  JOIN share_links l ON l.artifact_id = c.artifact_id
+                  JOIN workspaces w ON w.workspace_id = l.workspace_id
+                 WHERE p.comment_id = %s AND p.name = %s AND l.kind = 'drive'
+                   AND w.user_id = %s AND w.status <> 'deleted'
+                """,
+                (comment_id, name, user_id),
+            )
+            row = await cur.fetchone()
+    return None if row is None else bytes(row["content"])
 
 
 def anchor_pictures(anchor: dict[str, Any]) -> list[str]:
