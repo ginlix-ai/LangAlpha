@@ -20,7 +20,7 @@ from ptc_agent.agent.middleware.background_subagent.registry import TaskRunRejec
 from ptc_agent.config.agent import RunModel
 
 from src.server.contracts.run_times import epoch_ms
-from src.server.contracts.status import REPORT_BACK_STATUSES
+from src.server.contracts.status import REPORT_BACK_STATUSES, TaskStopOutcome
 from src.server.database import replay_facts as facts_db
 from src.server.database.runs import subagent_runs as sr_db
 
@@ -470,6 +470,14 @@ class SubagentRunCoordinator:
         return await sr_db.request_task_run_cancel(
             task_run_id, thread_id=self.thread_id
         )
+
+    async def stop_task_for_agent(self, task_id: str, *, wait: bool) -> TaskStopOutcome:
+        """The main agent's stop of one of this thread's tasks (boundary
+        adapter for ``Task(action="stop")``; ``stop_subagent_task_for_agent``
+        owns it)."""
+        from src.server.services.cancel_dispatch import stop_subagent_task_for_agent
+
+        return await stop_subagent_task_for_agent(self.thread_id, task_id, wait=wait)
 
     # ------------------------------------------------------------- internals
 

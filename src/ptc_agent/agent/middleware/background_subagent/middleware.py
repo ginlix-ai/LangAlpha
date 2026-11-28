@@ -21,6 +21,7 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
     TaskRunRejected,
 )
+from ptc_agent.agent.middleware.background_subagent.task import task_not_found
 from ptc_agent.agent.middleware.background_subagent.spawn import (
     NamespaceUnfenced,
     RunLedgerUnavailable,
@@ -148,8 +149,8 @@ class BackgroundSubagentMiddleware(AgentMiddleware):
                 content=prompt,
                 sender="agent",
                 input_id=input_id,
-            )
                 send_now=True,
+            )
         except Exception as e:
             logger.error(
                 "Failed to send follow-up", task_id=task.task_id, error=str(e)
@@ -551,7 +552,7 @@ class BackgroundSubagentMiddleware(AgentMiddleware):
             task = await self._hydrate_from_checkpoint(tid, parent_thread_id)
         if task is None:
             return ToolMessage(
-                content=f"Error: Task-{tid} not found.",
+                content=task_not_found(tid),
                 tool_call_id=tool_call_id,
                 name="Task",
                 status="error",

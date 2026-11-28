@@ -184,10 +184,11 @@ async def live_task_run(thread_id: str, task_id: str) -> dict | None:
     return run
 
 
-async def unresumable(thread_id: str, task_id: str) -> str | None:
-    """Why a resume of the task would be refused for good, else None. The
+async def steers_cannot_resume(thread_id: str, task_id: str) -> str | None:
+    """Why the task's waiting steers cannot resume it, else None: the
     ledger's view of the refusals ``Task(action="resume")`` makes that no
-    retry can lift; one that can (a contended namespace) is left to it."""
+    retry can lift (one that can, a contended namespace, is left to it), and
+    a stop, which only an explicit resume undoes."""
     from ptc_agent.agent.middleware.background_subagent.task import (
         WORKFLOW_SUBAGENT_TYPE,
     )
@@ -292,7 +293,7 @@ async def _divert(
             f"Task-{task_id} on {thread_id} kept ending under its steers' hand-off"
         )
     ids = [str(j["hook_outbox_id"]) for j in jobs]
-    reason = await unresumable(thread_id, task_id)
+    reason = await steers_cannot_resume(thread_id, task_id)
     if reason:
         await _settle(jobs, fence=fence)
         logger.info(f"{_LOG} Steers {ids} for Task-{task_id} closed: {reason}")

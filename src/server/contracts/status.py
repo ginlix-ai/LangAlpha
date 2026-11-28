@@ -211,6 +211,14 @@ CREDIT_STOP_ERROR_TYPE = "credit_stop"
 # ledger, so neither may follow a name in code.
 RESTART_INTERRUPTED_META = "interrupted_by_restart"
 RESTART_STOP_ERROR_TYPE = "restart"
+# The main agent's stop of its own subagent (``Task(action="stop")``), stamped
+# with the cancel intent as the run's failure: unlike the user's stop, it
+# leaves the task to be resumed.
+AGENT_STOP_ERROR_TYPE = "agent_stop"
+# What came of the main agent's stop of a task, the reply it is given.
+TaskStopOutcome = Literal[
+    "stopped", "stopping", "already_stopped", "already_finished", "not_found"
+]
 # Beside the mark on a turn the system stopped for another reason than a
 # restart, to be resumed the same way: ``computer_lost`` for a Claude Code
 # turn whose CLI's computer stopped answering, which the resume words.

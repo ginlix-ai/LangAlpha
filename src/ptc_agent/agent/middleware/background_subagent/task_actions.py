@@ -1,14 +1,15 @@
-"""Task-tool action routing: init / update / resume for background subagents.
+"""Task-tool action routing: init / update / resume / stop for background subagents.
 
 ``handle_task_action`` is the dispatcher behind
-``BackgroundSubagentMiddleware.awrap_tool_call``; the three per-action
-handlers share the writer spawn pipeline in ``_spawn_writer``.
+``BackgroundSubagentMiddleware.awrap_tool_call``; init and resume share the
+writer spawn pipeline in ``_spawn_writer``.
 """
 
+import asyncio
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 import structlog
 from langchain_core.messages import ToolMessage
@@ -28,9 +29,12 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
 )
 from ptc_agent.agent.middleware.background_subagent.task import (
     WORKFLOW_SUBAGENT_TYPE,
+    TaskAction,
     bare_task_id,
+    missing_task_argument,
+    resume_call,
+    task_not_found,
 )
-from ptc_agent.agent.middleware.background_subagent.outcomes import is_credit_stop
 from ptc_agent.agent.middleware.background_subagent.spawn import (
     SpawnSetupError,
     SpawnStoppedError,
@@ -72,20 +76,27 @@ async def handle_task_action(
     request: ToolCallRequest,
     handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
 ) -> ToolMessage | Command:
-    """Route an intercepted Task tool call by its ``action`` argument.
+    """Route an intercepted Task tool call by its ``action`` argument, once
+    the arguments that action requires are there (``missing_task_argument``).
 
     1. ``action="update"`` + ``task_id`` → send a follow-up into the running task
     2. ``action="resume"`` + ``task_id`` → reset a completed or stopped task and respawn it
-    3. ``action="init"`` (default) → new task spawn
+    3. ``action="stop"`` + ``task_id`` → stop the running task, leaving it resumable
+    4. ``action="init"`` (default) → new task spawn
     """
     tool_call = request.tool_call
     tool_call_id = tool_call.get("id", "unknown")
     if not tool_call_id or tool_call_id == "unknown":
         raise RuntimeError("Tool call ID is required for background tasks")
     args = tool_call.get("args", {})
-    description = args.get("description", "unknown task")
-    prompt = args.get("prompt", "")
     action = args.get("action", "init")
+    if action not in get_args(TaskAction):
+        # Malformed: the Task tool's own schema refuses it in place.
+        return await handler(request)
+    if missing := missing_task_argument(action, args.get("description"), args.get("prompt")):
+        return _refusal(missing, tool_call_id)
+    description = args.get("description") or ""
+    prompt = args.get("prompt") or ""
     target_task_id = bare_task_id(args.get("task_id"))
     subagent_type = args.get("subagent_type")
     model = args.get("model")
@@ -117,6 +128,13 @@ async def handle_task_action(
         "run_id"
     ) or runtime_config.get("run_id")
 
+    if action == "stop":
+        return await _handle_stop(
+            mw,
+            target_task_id=target_task_id,
+            parent_thread_id=parent_thread_id,
+            tool_call_id=tool_call_id,
+        )
     if action == "update":
         if ask:
             return ToolMessage(
@@ -448,6 +466,77 @@ async def _handle_update(
     )
 
 
+_STOP_WAIT_S = 10.0
+"""How long a stop waits for this worker's own writer of the task to end."""
+
+
+async def _handle_stop(
+    mw: "BackgroundSubagentMiddleware",
+    *,
+    target_task_id: str | None,
+    parent_thread_id: str,
+    tool_call_id: str,
+) -> ToolMessage:
+    """STOP: the user's stop of a task of this thread, settled as the agent's
+    through the run ledger's port (@@@@stop_task_for_agent@@@@), so it reaches a
+    writer on any worker."""
+    resolved = await mw._resolve_or_error(
+        target_task_id, parent_thread_id, tool_call_id, action_name="stop"
+    )
+    if isinstance(resolved, ToolMessage):
+        return resolved
+    task = resolved
+    if task.terminal_status == "never_started":
+        return _refusal(
+            f"Error: {task.display_id} never started ({task.error}), so there is "
+            f"nothing to stop.",
+            tool_call_id,
+        )
+    cannot_stop = f"Error: could not stop {task.display_id} just now. Try again."
+    ledger = mw.registry.run_ledger
+    if ledger is None:
+        return _refusal(cannot_stop, tool_call_id)
+    # This worker's own writer ends the run, so it is the one thing to wait
+    # on here; any other writer is waited on through the ledger.
+    writer = task.asyncio_task if task.asyncio_task and not task.asyncio_task.done() else None
+    try:
+        outcome = await ledger.stop_task_for_agent(task.task_id, wait=writer is None)
+    except Exception:
+        logger.warning("task stop failed", task_id=task.task_id, exc_info=True)
+        return _refusal(cannot_stop, tool_call_id)
+    if outcome == "stopping" and writer is not None:
+        await asyncio.wait({writer}, timeout=_STOP_WAIT_S)
+        if writer.done():
+            outcome = "stopped"
+    if outcome == "not_found":
+        return _refusal(task_not_found(task.task_id), tool_call_id)
+    if outcome in ("already_stopped", "already_finished"):
+        ended = "was already stopped" if outcome == "already_stopped" else "already finished"
+        return _refusal(
+            f"Error: {task.display_id} {ended}, so there is nothing to stop. "
+            f'TaskOutput(task_id="{task.task_id}") has what it left.',
+            tool_call_id,
+        )
+    logger.info("Stopped task for the agent", task_id=task.task_id, outcome=outcome)
+    resume = (
+        ""
+        if task.subagent_type == WORKFLOW_SUBAGENT_TYPE
+        else f" Its prior work is preserved: {resume_call(task.task_id)} continues "
+        f"it with new instructions."
+    )
+    return ToolMessage(
+        content=(
+            f"Stopped **{task.display_id}**."
+            if outcome == "stopped"
+            else f"Stopping **{task.display_id}**; it is still winding down."
+        )
+        + " It does not report back."
+        + resume,
+        tool_call_id=tool_call_id,
+        name="Task",
+    )
+
+
 async def _handle_resume(
     mw: "BackgroundSubagentMiddleware",
     request: ToolCallRequest,
@@ -478,18 +567,6 @@ async def _handle_resume(
     if isinstance(resolved, ToolMessage):
         return resolved
     task = resolved
-
-    # A credit stop spells itself as a cancel everywhere else on purpose, but
-    # it is the one kind of stop whose checkpoint is meant to be re-entered:
-    # the resume reminder lists exactly these tasks and tells the model to
-    # resume them.
-    if task.cancelled and not is_credit_stop(task.result):
-        return ToolMessage(
-            content=f"Error: Task-{target_task_id} was cancelled and cannot be resumed.",
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
-        )
 
     # Never-started tasks are refused here rather than retried through the
     # resume pipeline: there is no checkpoint to continue from, and a resume
