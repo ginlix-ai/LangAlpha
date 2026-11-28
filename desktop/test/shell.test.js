@@ -2577,16 +2577,16 @@ describe('the committed package is unsigned and un-notarized', () => {
   test('both switches are committed in the off position', () => {
     const yml = read('electron-builder.yml')
     assert.match(yml, /^ {2}identity: null$/m, 'signing is not disabled by default')
-    // The one that is easy to lose: electron-builder signs whenever a
-    // certificate is present but submits to Apple only when told, so a config
-    // without this line ships a signed build Gatekeeper still refuses.
-    assert.match(yml, /^ {2}notarize: false$/m, 'notarization is not stated at all')
+    assert.match(yml, /^afterSign: null$/m, 'notarization is not stated at all')
+    // electron-builder's own notarizer fails the whole build on one dropped
+    // request in a half-hour wait; scripts/notarize.mjs retries it instead.
+    assert.match(yml, /^ {2}notarize: false$/m, "electron-builder's own notarizer is not off")
   })
 
   test('build.mjs targets exactly those two lines', () => {
     const build = read('scripts/build.mjs')
     assert.ok(build.includes('/^ {2}identity: null\\r?$/m'), 'the identity marker moved')
-    assert.ok(build.includes('/^ {2}notarize: false\\r?$/m'), 'the notarize marker moved')
+    assert.ok(build.includes('/^afterSign: null\\r?$/m'), 'the afterSign marker moved')
   })
 
   // Not a switch build.mjs flips: unlike the two above, this one is committed on.
@@ -2602,8 +2602,7 @@ describe('the committed package is unsigned and un-notarized', () => {
   // actually download is the one that is refused.
   test('the disk image is submitted and stapled', () => {
     const build = read('scripts/build.mjs')
-    assert.ok(build.includes("'notarytool', 'submit'"), 'disk images are never submitted')
-    assert.ok(build.includes("'stapler', 'staple'"), 'disk images are never stapled')
+    assert.match(build, /await notarize\(dmg\)\s+await staple\(dmg\)/, 'disk images are never submitted and stapled')
     assert.ok(build.includes("context:primary-signature"), 'the DMG is assessed with the wrong Gatekeeper context')
   })
 })

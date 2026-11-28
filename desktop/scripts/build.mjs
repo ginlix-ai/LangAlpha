@@ -15,13 +15,14 @@
  *     the package. Without it there is simply no update metadata, which is a
  *     quiet way to ship a build that can never update itself.
  */
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { helperExtraFiles, helperProblem } from './helper-bundle.mjs'
 import { HELPER_BINARY, launchAgentPlist } from './launch-agent.mjs'
+import { notarize, notarizeAuth as findNotarizeAuth, staple } from './notarize.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.join(here, '..')
@@ -40,16 +41,10 @@ const signing = !!((process.env.CSC_LINK || '').trim() || (process.env.CSC_NAME 
 // unsigned one is, so getting a certificate without turning this on buys
 // nothing a user can see.
 //
-// electron-builder reads the credentials itself; what has to be decided here is
-// whether a complete set exists, because asking it to notarize with none is a
-// twenty-minute package that fails at the submission. Three ways to authenticate
-// notarytool, and a partial set is not one of them.
+// scripts/notarize.mjs does the submitting, for the app and the disk image;
+// what has to be decided here is whether a complete set of credentials exists.
 const env = (name) => (process.env[name] || '').trim()
-const notarizeAuth =
-  (env('APPLE_ID') && env('APPLE_APP_SPECIFIC_PASSWORD') && env('APPLE_TEAM_ID') && 'APPLE_ID') ||
-  (env('APPLE_API_KEY') && env('APPLE_API_KEY_ID') && env('APPLE_API_ISSUER') && 'APPLE_API_KEY') ||
-  (env('APPLE_KEYCHAIN_PROFILE') && 'APPLE_KEYCHAIN_PROFILE') ||
-  null
+const notarizeAuth = findNotarizeAuth()
 // Only on macOS: notarytool ships with Xcode, and the mac block is not read on
 // the runners that build the other two platforms anyway.
 const notarizing = signing && !!notarizeAuth && process.platform === 'darwin'
@@ -104,7 +99,7 @@ if (signing) {
 }
 
 if (notarizing) {
-  replace(/^ {2}notarize: false\r?$/m, '  notarize: true', 'notarize: false')
+  replace(/^afterSign: null\r?$/m, () => `afterSign: ${JSON.stringify(path.join(here, 'notarize.mjs'))}`, 'afterSign: null')
   console.log(`[build] notarization enabled (${notarizeAuth})`)
 } else if (signing && process.platform === 'darwin') {
   // Loud, because this is the shape of a release that looks finished in every
@@ -422,8 +417,8 @@ if (signing && process.platform === 'darwin') {
   }
 }
 
-// electron-builder notarizes the .app and then builds the DMG around it, so the
-// disk image itself is never submitted. Gatekeeper assesses a downloaded image on
+// The .app is notarized in electron-builder's afterSign hook, before the DMG is
+// built around it, so the disk image itself is never submitted. Gatekeeper assesses a downloaded image on
 // its own signature and ticket rather than on the app inside, so an unstapled DMG
 // is refused on open however well notarized its contents are. That is the file
 // the download page serves, which makes it the one that has to pass.
@@ -443,60 +438,26 @@ if (notarizing && !passthrough.includes('--dir')) {
     // time this was measured, and serialising them adds that to every release
     // for every architecture.
     console.log(`[build] submitting ${dmgs.length} disk image(s) to Apple; this waits on their queue`)
-    const submissions = await Promise.all(dmgs.map(submitForNotarization))
+    const results = await Promise.allSettled(dmgs.map(async (dmg) => {
+      await notarize(dmg)
+      await staple(dmg)
+    }))
     let failed = false
-    for (const { artifact, code, output } of submissions) {
-      const rel = path.relative(root, artifact)
-      if (code !== 0) {
+    results.forEach((result, i) => {
+      const rel = path.relative(root, dmgs[i])
+      if (result.status === 'rejected') {
         console.error(`[build] notarization failed for ${rel}`)
-        console.error(output.trim())
+        console.error(result.reason.message)
         failed = true
-        continue
-      }
-      const staple = spawnSync('xcrun', ['stapler', 'staple', artifact], { encoding: 'utf8' })
-      if (staple.status !== 0) {
-        console.error(`[build] could not staple ${rel}`)
-        console.error(((staple.stdout || '') + (staple.stderr || '')).trim())
-        failed = true
-        continue
+        return
       }
       // `-t open` with the primary-signature context, not `-t exec`: that is the
       // assessment Gatekeeper runs against a quarantined disk image, and the one
       // that returned `rejected` on every DMG built before this block existed.
-      console.log(`[build] notarized: ${rel} (${spctlSource(artifact, 'open')})`)
-    }
+      console.log(`[build] notarized: ${rel} (${spctlSource(dmgs[i], 'open')})`)
+    })
     if (failed) process.exit(1)
   }
-}
-
-/** Resolves rather than rejects, so one bad artifact still reports the others. */
-function submitForNotarization(artifact) {
-  return new Promise((resolve) => {
-    const child = spawn('xcrun', ['notarytool', 'submit', artifact, ...notarytoolAuth(), '--wait'])
-    let output = ''
-    child.stdout.on('data', (d) => { output += d })
-    child.stderr.on('data', (d) => { output += d })
-    child.on('error', (err) => resolve({ artifact, code: 1, output: err.message }))
-    child.on('close', (code) => resolve({ artifact, code, output }))
-  })
-}
-
-/**
- * notarytool takes the same three credential shapes detected above and spells
- * each differently. Derived from `notarizeAuth` so the image is submitted with
- * whatever authenticated the app, rather than a second, independent guess.
- */
-function notarytoolAuth() {
-  if (notarizeAuth === 'APPLE_API_KEY') {
-    return ['--key', env('APPLE_API_KEY'), '--key-id', env('APPLE_API_KEY_ID'), '--issuer', env('APPLE_API_ISSUER')]
-  }
-  if (notarizeAuth === 'APPLE_ID') {
-    // notarytool offers no way to pass this off the command line, so it is
-    // visible to `ps` for the length of the submission. The API key path has no
-    // such exposure, which is one more reason CI uses it.
-    return ['--apple-id', env('APPLE_ID'), '--password', env('APPLE_APP_SPECIFIC_PASSWORD'), '--team-id', env('APPLE_TEAM_ID')]
-  }
-  return ['--keychain-profile', env('APPLE_KEYCHAIN_PROFILE')]
 }
 
 /**
