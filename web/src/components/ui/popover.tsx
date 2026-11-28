@@ -3,6 +3,7 @@ import * as PopoverPrimitive from "@radix-ui/react-popover"
 
 import { cn } from "@/lib/utils"
 import { closeAutoFocus } from "@/lib/inputModality"
+import { useOverlayRef } from "@/lib/overlayLayer"
 
 const Popover = PopoverPrimitive.Root
 
@@ -13,15 +14,18 @@ const PopoverAnchor = PopoverPrimitive.Anchor
 const PopoverClose = PopoverPrimitive.Close
 
 function PopoverContent({
+  ref,
   className,
   align = "center",
   sideOffset = 4,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+  const overlay = useOverlayRef(ref)
   return (
     <PopoverPrimitive.Portal forceMount={props.forceMount}>
       <PopoverPrimitive.Content
+        ref={overlay}
         data-slot="popover"
         align={align}
         sideOffset={sideOffset}

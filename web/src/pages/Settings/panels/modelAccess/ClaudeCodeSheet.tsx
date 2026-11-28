@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Cloud, ExternalLink, KeyRound, Laptop, SquareTerminal } from 'lucide-react';
@@ -581,37 +581,35 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
         </Button>
       )}
 
-      {token && createPortal(
-        <ClaudeCodeTokenModal target={token.target} action={token.action} onClose={() => setToken(null)} />,
-        document.body,
-      )}
-      {turningOff && createPortal(
-        <ModalShell
-          labelId={offTitleId}
-          title={t(S + '.turnOff.title')}
-          onClose={() => setTurningOff(false)}
-          width="narrow"
-          stacked
-          footer={(
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" size="sm" className="tap-target" onClick={() => setTurningOff(false)}>{t('common.cancel')}</Button>
-              <Button
-                type="button"
-                size="sm"
-                className="tap-target"
-                disabled={toggle.isPending || custodyLoading}
-                onClick={() => void turn(false).then((done) => done && setTurningOff(false))}
-              >
-                {t(S + '.turnOff.confirm')}
-              </Button>
+      {token && <OverlayPortal><ClaudeCodeTokenModal target={token.target} action={token.action} onClose={() => setToken(null)} /></OverlayPortal>}
+      {turningOff && (
+        <OverlayPortal>
+          <ModalShell
+            labelId={offTitleId}
+            title={t(S + '.turnOff.title')}
+            onClose={() => setTurningOff(false)}
+            width="narrow"
+            stacked
+            footer={(
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" size="sm" className="tap-target" onClick={() => setTurningOff(false)}>{t('common.cancel')}</Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="tap-target"
+                  disabled={toggle.isPending || custodyLoading}
+                  onClick={() => void turn(false).then((done) => done && setTurningOff(false))}
+                >
+                  {t(S + '.turnOff.confirm')}
+                </Button>
+              </div>
+            )}
+          >
+            <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+              {t(storedMayGo ? S + '.turnOff.bodyStored' : S + '.turnOff.body')}
             </div>
-          )}
-        >
-          <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-            {t(storedMayGo ? S + '.turnOff.bodyStored' : S + '.turnOff.body')}
-          </div>
-        </ModalShell>,
-        document.body,
+          </ModalShell>
+        </OverlayPortal>
       )}
     </div>
   );

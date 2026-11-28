@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 import { closeAutoFocus, focusIsLost } from "@/lib/inputModality"
 import { useIsMobile } from "@/hooks/useIsMobile"
+import { ModalOverlay } from "./overlay-portal"
 
 // A sheet whose gesture fails to load still opens and closes, it just does not
 // swipe. index.html's preload listener reports a chunk a deploy removed.
@@ -153,6 +154,7 @@ function DialogContent({
           >
             {children}
           </div>
+          <ModalOverlay />
           {/* Hidden close button for swipe dismiss */}
           <DialogPrimitive.Close ref={closeRef} className="hidden" aria-hidden />
           {/* Content renders only while open, so this loads on first open. */}
@@ -185,6 +187,7 @@ function DialogContent({
         onCloseAutoFocus={handleCloseAutoFocus}
         {...props}>
         {children}
+        <ModalOverlay />
         {variant !== 'command' && <DialogPrimitive.Close
           className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
           <X className="h-4 w-4" />

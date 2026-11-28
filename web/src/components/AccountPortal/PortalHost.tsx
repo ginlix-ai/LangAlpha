@@ -164,6 +164,10 @@ export function PortalHostProvider({ children }: { children: ReactNode }) {
   return (
     <PortalHostContext.Provider value={value}>
       {children}
+      {/* Settings' own page laid over its slot, not an overlay: it draws only
+          on /settings and is hidden elsewhere, where counting it would cover
+          a Browser tab it never crosses. */}
+      {/* eslint-disable-next-line no-restricted-syntax */}
       {enabled && wanted && createPortal(
         <PortalFrame key={userId ?? ''} slot={slot} setStatus={setStatus} onNav={setNav} returning={returning} onReturned={returned} />,
         document.body,

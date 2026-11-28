@@ -3,6 +3,7 @@ import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
 
 import { cn } from "@/lib/utils"
 import { closeAutoFocus } from "@/lib/inputModality"
+import { useOverlayRef } from "@/lib/overlayLayer"
 import { DESTRUCTIVE_ITEM, ITEM_BOX, ITEM_HIGHLIGHT } from "./dropdown-menu"
 
 const ContextMenu = ContextMenuPrimitive.Root
@@ -12,14 +13,17 @@ const ContextMenuTrigger = ContextMenuPrimitive.Trigger
 const ContextMenuGroup = ContextMenuPrimitive.Group
 
 function ContextMenuContent({
+  ref,
   className,
   collisionPadding = 8,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
+  const overlay = useOverlayRef(ref)
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
+        ref={overlay}
         data-slot="menu"
         collisionPadding={collisionPadding}
         onCloseAutoFocus={closeAutoFocus(onCloseAutoFocus)}
