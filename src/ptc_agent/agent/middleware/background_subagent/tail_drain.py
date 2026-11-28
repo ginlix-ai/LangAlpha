@@ -27,12 +27,14 @@ logger = structlog.get_logger(__name__)
 # Past a tail writer's clock: the stream close a subagent gets at its clock's
 # end, with room for a workflow run's terminal bookkeeping.
 TAIL_DRAIN_SLACK_S = 300.0
+# How long a writer stopped past its clock may take to unwind.
+STOP_UNWIND_S = SUBAGENT_CLOSE_TIMEOUT_S + CANCEL_UNWIND_TIMEOUT
 # How long a settled task's writer may go on unwinding, and so how often the
 # drain looks again for tasks that settled while it waited.
 SETTLED_UNWIND_S = 1800.0
 
 
-def _longest_writer_clock() -> float | None:
+def longest_writer_clock() -> float | None:
     """How long past the run's end a tail writer can still be inside its clock,
     or None with no subagent clock. Both clocks started before the run ended:
     a subagent's (``_with_own_deadline``) and a workflow run's ``run_timeout``."""
@@ -62,7 +64,7 @@ async def drain_tail_writers(
     catch writers registered meanwhile.
     """
     loop = asyncio.get_running_loop()
-    clock = _longest_writer_clock()
+    clock = longest_writer_clock()
     started = loop.time()
     clock_end = None if clock is None else started + clock
     first_settled: dict[str, float] = {}
@@ -115,9 +117,7 @@ async def drain_tail_writers(
             writers=len(stopped),
         )
         if stopped:
-            await asyncio.wait(
-                stopped, timeout=SUBAGENT_CLOSE_TIMEOUT_S + CANCEL_UNWIND_TIMEOUT
-            )
+            await asyncio.wait(stopped, timeout=STOP_UNWIND_S)
         stuck |= {writer for writer in stopped if not writer.done()}
     if stuck:
         raise TimeoutError(

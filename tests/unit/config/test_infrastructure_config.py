@@ -67,14 +67,9 @@ class TestBackgroundExecutionSubagentTimeouts:
         cfg = BackgroundExecutionConfig(subagent_collector_timeout=60)
         assert cfg.subagent_collector_timeout == 60
 
-    def test_subagent_orphan_collector_timeout(self):
-        cfg = BackgroundExecutionConfig(subagent_orphan_collector_timeout=300)
-        assert cfg.subagent_orphan_collector_timeout == 300
-
     def test_defaults(self):
         cfg = BackgroundExecutionConfig()
         assert cfg.subagent_collector_timeout == 120
-        assert cfg.subagent_orphan_collector_timeout == 600
 
 
 class TestCompactionTimeoutValidation:
@@ -130,7 +125,6 @@ class TestInfrastructureConfigComplete:
             "background_execution": {
                 "max_concurrent_workflows": 50,
                 "subagent_collector_timeout": 60,
-                "subagent_orphan_collector_timeout": 300,
             },
             "redis": {
                 "cache_enabled": True,

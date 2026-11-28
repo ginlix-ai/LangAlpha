@@ -995,11 +995,9 @@ async def test_settled_but_uncancelled_task_appends_still_land() -> None:
 
 @pytest.mark.asyncio
 async def test_a_childs_progress_counts_as_its_owners() -> None:
-    """The orphan collector's idle timer resets on ``last_updated_at``, and it
-    watches an owner alone — owner-children are not claimed until the owner
-    settles. A workflow parent emits nothing between ``child_started`` and
-    ``child_done``, so without this a fan-out whose children legitimately run
-    past the idle timeout reads as abandoned and loses its collector.
+    """A workflow parent emits nothing between ``child_started`` and
+    ``child_done``, so its ``last_updated_at``, which TaskOutput shows as when
+    it last changed, moves with its children's text.
     """
     registry = BackgroundTaskRegistry()
     owner = await registry.register(
