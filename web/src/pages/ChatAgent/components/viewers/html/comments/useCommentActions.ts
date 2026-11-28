@@ -12,7 +12,7 @@ import {
   updateArtifactComment,
   type CommentTarget,
 } from '@/pages/ChatAgent/utils/api/artifacts';
-import type { ArtifactComment, ArtifactCommentAnchor, ArtifactKind, ArtifactTarget } from '@/types/api';
+import type { ArtifactComment, ArtifactCommentAnchor, ArtifactKind, ArtifactTarget, CommentPicture } from '@/types/api';
 import { sendLook, type CommentSendStore } from '../../../artifactComments/commentSendStore';
 import type { ArtifactCommentSender } from '../../../artifactComments/sendContext';
 import type { SendLook } from '../../../artifactComments/commentSendStore';
@@ -37,6 +37,8 @@ export interface CommentActions {
     fileSha: string | null;
     /** The document's title when picked, kept with the comment. */
     title: string | null;
+    /** Pictures of the anchor's boxes that go with the comment, on a Drive file. */
+    pictures?: CommentPicture[];
   }) => Promise<ArtifactComment>;
   reply: (comment: ArtifactComment, body: string, route: CommentRoute) => Promise<ArtifactComment>;
   setDelivery: (comment: ArtifactComment, route: HoldRoute) => Promise<void>;
@@ -121,7 +123,7 @@ export function useCommentActions({ workspaceId, sender, sends, entryId = null }
 
   const send = useCallback<CommentActions['send']>((comment, to) => post(comment, to, false), [post]);
 
-  const create = useCallback<CommentActions['create']>(async ({ target, anchor, body, route, fileSha, title }) => {
+  const create = useCallback<CommentActions['create']>(async ({ target, anchor, body, route, fileSha, title, pictures }) => {
     const id = (await ensure(workspaceId, target)).artifact_id;
     const comment = await createArtifactComment(id, {
       anchor,
@@ -129,6 +131,7 @@ export function useCommentActions({ workspaceId, sender, sends, entryId = null }
       ...holdFields(route.kind === 'send' ? { kind: 'note' } : route),
       ...(fileSha && { file_sha256: fileSha }),
       ...(title && { title }),
+      ...(pictures?.length && { pictures }),
     });
     settle(id, comment.kind, comment);
     if (route.kind === 'send') post(comment, route.to, true);

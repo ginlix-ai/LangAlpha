@@ -27,8 +27,8 @@ export const DRIVE_FILE_TAB = 'drive-file';
  * shows a queue; in a chat's Drive tab the chat does, so the owner's
  * preference holds as for a file beside it.
  */
-export const DRIVE_COMMENT_SURFACE: CommentSurface = { enter: 'send', pickAnyChat: true, keepsPictures: false };
-export const DRIVE_TAB_COMMENT_SURFACE: CommentSurface = { pickAnyChat: true, keepsPictures: false };
+export const DRIVE_COMMENT_SURFACE: CommentSurface = { enter: 'send', pickAnyChat: true, pictures: 'comment' };
+export const DRIVE_TAB_COMMENT_SURFACE: CommentSurface = { pickAnyChat: true, pictures: 'comment' };
 
 export interface DriveFileComments {
   /** What the file's viewer draws its comment layer for, on which bytes; null where the file takes none now. */
