@@ -7,6 +7,7 @@
  */
 import type { AreaAnchor, ArtifactCommentAnchor, BlockAnchor, CellsAnchor, ChartAnchor, PartEntry, RegionAnchor, TextAnchor } from '@/types/artifacts';
 
+import type { Caret } from './glyphs';
 import type { Edges } from './pinRoom';
 
 export type { Edges };
@@ -18,13 +19,23 @@ export type { Edges };
  */
 export type Found = { parts: (Element[] | null)[] } | { range: Range } | { parked: Element; show?: () => void };
 
+/** A selection the page makes itself: where it starts, and where it reaches for a pointer at (x, y). */
+export interface PageSelection {
+  start: Caret;
+  to(x: number, y: number): Caret | null;
+}
+
 /** What a click in the app saves: a Markdown block or a run of code, a range of cells, several as an area, boxes on a picture, or marks on a chart. */
 export type SpotAnchor = BlockAnchor | CellsAnchor | AreaAnchor | RegionAnchor | ChartAnchor;
 
 /** What a click or a drag picks, in a viewer whose content has spots: a Markdown block, a line of code, a range of cells. */
 export interface SpotPicker {
-  /** The spot a click on `target` picks, or null where nothing takes a comment. */
-  spotAt(target: Element): Element | null;
+  /**
+   * The spot a click on `target`, at (x, y), picks, or null where nothing
+   * takes a comment. Most spots are the elements under the pointer; one read
+   * off what the viewer draws (a block of a PDF page) is found by the point.
+   */
+  spotAt(target: Element, x: number, y: number): Element | null;
   /** The spots a box dragged over the content touches, in document order. */
   spotsIn(box: Edges): Element[];
   /** What the outline under the pointer names a spot by. */
@@ -90,6 +101,19 @@ export interface SpotStrategy {
   spots?: SpotPicker;
   /** The anchor of words selected in the content, already grown to whole words; left out where words take none (a sheet's cells). */
   words?(range: Range): TextAnchor | null;
+  /**
+   * Whether a press at (x, y), on no letter, still selects words: inside a
+   * block of text, between its lines or past a line's end. Left out, only a
+   * press on a letter does.
+   */
+  selects?(x: number, y: number): boolean;
+  /**
+   * The selection a press at (x, y) starts, in a viewer whose words are laid
+   * one by one over a picture of the page (a PDF): a press between two of
+   * them starts no selection of the browser's, so the page makes it. Left
+   * out, or null, the browser's own serves, as in text that flows.
+   */
+  selection?(x: number, y: number): PageSelection | null;
   /** The part of selected words one comment holds, where that is less than all (a PDF's, the page they start on); left out, all of them. */
   clip?(range: Range): Range;
 }

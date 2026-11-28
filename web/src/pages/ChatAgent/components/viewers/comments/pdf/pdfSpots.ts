@@ -3,7 +3,9 @@
  * canvas, and only pages near the viewport are drawn at all, so a comment is
  * saved by its page and its words, and found again on that page once its
  * text layer is drawn; until then it waits in the page's slot (`parked`).
- * A drag off the words draws a box on the page instead (`pdfRegions`).
+ * A click picks the block under it (a paragraph, a table, a chart), saved as
+ * a box with the words inside it, and a drag on blank paper draws a box
+ * (`pdfRegions`).
  */
 import type { TextAnchor } from '@/types/artifacts';
 import { MAX_SELECTION, type Nearness, type TextSource, clip, findQuote, squash, textSource, wordsAround } from '../spotKit';
@@ -11,6 +13,8 @@ import { type Reading, placeFraction } from '../pageText';
 import type { Found, SpotStrategy } from '../spotStrategy';
 import { regionSpots, type RegionSurfaces } from '../region/regionSpots';
 import { seenText } from './seenText';
+import { pdfBlocks, type PdfBlocks } from './pdfBlocks';
+import { wordsIn } from './pdfWords';
 
 /**
  * `seenText` as the quote search applies it, a character at a time. A text
@@ -24,71 +28,30 @@ const SEEN: Reading = Object.assign((text: string) => seenText(text), { same: (t
 const PAGE = '.pdf-page[data-pdf-slot]';
 const LAYER = '.textLayer';
 
+/** The page a slot holds, 1-based. */
+function pageNumber(slot: Element): number | null {
+  const index = Number(slot.getAttribute('data-pdf-slot'));
+  return Number.isInteger(index) ? index + 1 : null;
+}
+
+/** The slot of `root`'s page under (x, y), in client coordinates. */
+function slotUnder(root: Element, x: number, y: number): HTMLElement | null {
+  const slot = document.elementFromPoint(x, y)?.closest<HTMLElement>(PAGE);
+  return slot && root.contains(slot) ? slot : null;
+}
+
 /** The page an element is on, 1-based, with its text layer; null outside a page's words. */
 function pageOf(node: Node): { page: number; layer: Element } | null {
   const el = node instanceof Element ? node : node.parentElement;
   const slot = el?.closest(PAGE);
   const layer = slot?.querySelector(LAYER);
-  const index = Number(slot?.getAttribute('data-pdf-slot'));
-  return slot && layer && Number.isInteger(index) ? { page: index + 1, layer } : null;
+  const page = slot ? pageNumber(slot) : null;
+  return layer && page !== null ? { page, layer } : null;
 }
 
 /** react-pdf appends this once pdf.js has laid out every word of the layer. */
 function drawn(layer: Element | null): layer is Element {
   return !!layer?.querySelector(':scope > .endOfContent');
-}
-
-/**
- * A character of a script written without spaces between its words: Han,
- * kana, CJK punctuation and full-width forms (CSS Text's East Asian wide
- * characters, Hangul left out, since Korean spaces its words).
- */
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\u30fc\uff00-\uffef]/u;
-
-/**
- * What a line break between `before` and `after` reads as: nothing between
- * two characters of a script with no spaces between its words, as CSS
- * collapses a segment break there, else a space. Each side's own character
- * decides, so a break between Han and Latin is a space.
- */
-function lineBreak(before: string, after: string): string {
-  const last = String.fromCodePoint(before.codePointAt(before.length - 1) ?? 32);
-  const tail = before.length > 1 && /[\udc00-\udfff]/.test(last) ? before.slice(-2) : last;
-  const first = String.fromCodePoint(after.codePointAt(0) ?? 32);
-  return UNSPACED.test(tail) && UNSPACED.test(first) ? '' : ' ';
-}
-
-/**
- * The words in a range as a reader reads them (`seenText`). pdf.js ends a
- * line with a `<br>` rather than a space, which `Range.toString` drops, so
- * two lines' words would run together in what the agent reads; between two
- * Chinese or Japanese characters the break is no space at all. A quote saved
- * with a space there is found all the same, since quotes are compared with
- * every space dropped (`normal`).
- */
-export function wordsIn(range: Range): string {
-  const root = range.commonAncestorContainer;
-  if (root instanceof Text) return seenText(root.data.slice(range.startOffset, range.endOffset));
-  // Text read so far, and a break waiting for the text after it.
-  let out = '';
-  let broken = false;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (!range.intersectsNode(n)) continue;
-    if (n instanceof Text) {
-      const from = n === range.startContainer ? range.startOffset : 0;
-      const to = n === range.endContainer ? range.endOffset : n.data.length;
-      const text = seenText(n.data.slice(from, to));
-      if (!text) continue;
-      if (broken) out += lineBreak(out, text);
-      broken = false;
-      out += text;
-    } else if ((n as Element).localName === 'br') {
-      broken = true;
-    }
-  }
-  // A break with nothing after it still ends the line.
-  return broken ? `${out} ` : out;
 }
 
 /** `range` kept to one layer's words: a selection running onto the next page is its first page's. */
@@ -188,17 +151,27 @@ export function pdfSpots(root: Element): SpotStrategy {
   };
 }
 
-/** A PDF's pages as surfaces a box is drawn on: each page's slot, which has the page's size before the page is drawn. */
-function pdfSurfaces(root: Element): RegionSurfaces {
+/**
+ * A PDF's pages as surfaces a box is drawn on: each page's slot, which has
+ * the page's size before the page is drawn. `blocks` reads a drawn page's
+ * blocks.
+ */
+function pdfSurfaces(root: Element, blocks: PdfBlocks): RegionSurfaces {
   return {
     points: false,
+    blockAt(x, y) {
+      const slot = slotUnder(root, x, y);
+      const page = slot && pageNumber(slot);
+      const block = slot && page ? blocks.at(slot, x, y) : null;
+      return slot && page && block ? { surface: { el: slot, page }, edges: block.edges, quote: block.quote } : null;
+    },
     // By the slots' boxes: the point a drag began at may have scrolled out of view, where nothing is under it.
     at(x, y) {
       for (const slot of root.querySelectorAll<HTMLElement>(PAGE)) {
         const r = slot.getBoundingClientRect();
         if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
-        const index = Number(slot.getAttribute('data-pdf-slot'));
-        return Number.isInteger(index) ? { el: slot, page: index + 1 } : null;
+        const page = pageNumber(slot);
+        return page === null ? null : { el: slot, page };
       }
       return null;
     },
@@ -211,7 +184,28 @@ function pdfSurfaces(root: Element): RegionSurfaces {
   };
 }
 
-/** A PDF's comments: words selected on a page, or boxes drawn on it. */
+/** A PDF's comments: a block picked on a page, words selected in one, or a box drawn on blank paper. */
 export function pdfRegions(root: Element): SpotStrategy {
-  return regionSpots(pdfSurfaces(root), pdfSpots(root));
+  const blocks = pdfBlocks();
+  const spots = regionSpots(pdfSurfaces(root, blocks), pdfSpots(root));
+  return {
+    ...spots,
+    dispose() {
+      spots.dispose?.();
+      blocks.dispose();
+    },
+    // Inside a block of words a press selects them, between its lines too; in a chart or on blank paper it draws.
+    selects(x, y) {
+      const slot = slotUnder(root, x, y);
+      return !!slot && blocks.at(slot, x, y)?.kind === 'text';
+    },
+    // A text layer's words are spans laid one by one, and a press between them starts the browser nowhere.
+    // Off every page, the selection reaches as far as the pointer goes on the page it began on.
+    selection(x, y) {
+      const began = slotUnder(root, x, y);
+      const start = began && blocks.caretNear(began, x, y);
+      if (!began || !start) return null;
+      return { start, to: (px, py) => blocks.caretNear(slotUnder(root, px, py) ?? began, px, py, start.node) };
+    },
+  };
 }

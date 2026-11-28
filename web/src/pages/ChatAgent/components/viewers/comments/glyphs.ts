@@ -9,9 +9,16 @@
 /** How far outside a character's box, in px, still counts as on it. */
 const GLYPH_SLOP = 2;
 /** Text in these is a control's or a drawing's, not words a reader selects. */
-const NOT_TEXT = 'svg,button,input,textarea,select,option';
+export const NOT_TEXT = 'svg,button,input,textarea,select,option';
 
-function caretAt(x: number, y: number): { node: Node; offset: number } | null {
+/** A place between two characters. */
+export interface Caret {
+  node: Node;
+  offset: number;
+}
+
+/** Where the browser would put the caret for a press at (x, y). */
+function caretAt(x: number, y: number): Caret | null {
   if (typeof document.caretPositionFromPoint === 'function') {
     const pos = document.caretPositionFromPoint(x, y);
     return pos?.offsetNode ? { node: pos.offsetNode, offset: pos.offset } : null;

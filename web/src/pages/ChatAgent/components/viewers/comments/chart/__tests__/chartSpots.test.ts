@@ -84,8 +84,8 @@ describe('chartSpots', () => {
     const [old] = before.spots!.draw!({ left: 121, top: 150, right: 164, bottom: 300 }, { x: 121, y: 150 });
     // The chart kept while another was shown: a new page's strategy over the same content.
     const after = chartSpots(plane(), el);
-    expect(before.spots!.spotAt(old!)).toBe(old);
-    expect(after.spots!.spotAt(old!)).toBeNull();
+    expect(before.spots!.spotAt(old!, 0, 0)).toBe(old);
+    expect(after.spots!.spotAt(old!, 0, 0)).toBeNull();
     const page = new ViewerPage(el, el, before, { path: 'NVDA:1day', emit: () => {}, schedule: () => () => {} });
     page.attach()();
     expect(old!.isConnected).toBe(false);

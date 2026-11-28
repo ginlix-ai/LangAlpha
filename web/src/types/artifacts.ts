@@ -232,7 +232,16 @@ export interface ArtifactCommentRegionBox {
   y: number;
   w: number;
   h: number;
+  /** The words the page holds inside it, where it is a block picked on a PDF page: a paragraph, a table, a chart's labels. */
+  quote?: string;
   picture?: string;
+}
+
+/** A box's picture sent with a new comment on a Drive file, which has no workspace folder to keep one in: `box` counts the anchor's boxes from 0. */
+export interface CommentPicture {
+  box: number;
+  /** The PNG or JPEG, base64. */
+  data: string;
 }
 
 /**
@@ -493,6 +502,8 @@ export interface CreateArtifactCommentRequest {
   file_sha256?: string;
   /** The document's title as the bridge read it. */
   title?: string;
+  /** Pictures of the anchor's boxes, on a Drive file only. */
+  pictures?: CommentPicture[];
 }
 
 export interface AddArtifactCommentMessageRequest {

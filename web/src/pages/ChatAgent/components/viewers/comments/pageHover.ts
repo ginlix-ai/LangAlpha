@@ -11,7 +11,7 @@ const HOLD_MS = 60;
 
 export class PageHover {
   /** Where the pointer is over the content, while it is. */
-  pointer: { x: number; y: number } | null = null;
+  private pointer: { x: number; y: number } | null = null;
   private hovered: Element | null = null;
   private hold: ReturnType<typeof setTimeout> | null = null;
   private last = '';
@@ -27,17 +27,22 @@ export class PageHover {
     private readonly pickable: (spot: Element) => Element,
   ) {}
 
-  private spotUnder(target: EventTarget | null): Element | null {
-    const spot = target instanceof Element && this.content.contains(target) ? (this.picker?.spotAt(target) ?? null) : null;
+  private spotUnder(target: EventTarget | null, x: number, y: number): Element | null {
+    const spot = target instanceof Element && this.content.contains(target) ? (this.picker?.spotAt(target, x, y) ?? null) : null;
     return spot && this.pickable(spot);
   }
 
   /** The pointer is over `target` at (x, y). */
   at(target: EventTarget | null, x: number, y: number): void {
     this.pointer = { x, y };
-    const spot = this.spotUnder(target);
+    const spot = this.spotUnder(target, x, y);
     if (spot) {
-      this.set(spot);
+      // Still the outlined spot: the viewer's pass moves the outline as the layout moves.
+      if (spot !== this.hovered) this.set(spot);
+      else if (this.hold) {
+        clearTimeout(this.hold);
+        this.hold = null;
+      }
       return;
     }
     // Crossing the gap between two spots: the next one usually comes within a frame or two.
@@ -45,7 +50,7 @@ export class PageHover {
     this.hold = setTimeout(() => {
       this.hold = null;
       const p = this.pointer;
-      if (!p || !this.spotUnder(document.elementFromPoint(p.x, p.y))) this.set(null);
+      if (!p || !this.spotUnder(document.elementFromPoint(p.x, p.y), p.x, p.y)) this.set(null);
     }, HOLD_MS);
   }
 
@@ -70,6 +75,9 @@ export class PageHover {
 
   /** Where the spot under the pointer is now, unless that is what was last said. */
   report(): void {
+    // The spot left the page (one read off it is laid for a pass or two): the one where the pointer still is.
+    const p = this.pointer;
+    if (this.hovered && !this.hovered.isConnected && p) this.hovered = this.spotUnder(document.elementFromPoint(p.x, p.y), p.x, p.y);
     const spot = this.hovered?.isConnected ? this.hovered : null;
     const edges = spot ? this.anchors.edgesOfSpots([spot]) : null;
     const wire: PageToViewerWire = spot && edges

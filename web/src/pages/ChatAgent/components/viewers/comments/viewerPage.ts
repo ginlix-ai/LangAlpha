@@ -109,6 +109,8 @@ export class ViewerPage {
       readKeys: (e) => this.readModifier(e),
       // A press adding parts takes spots, so on glyphs too it draws an area.
       selectsWords: (x, y, extend) => !this.picker || (!extend && this.wordsAt(x, y)),
+      selection: (x, y) => this.strategy.selection?.(x, y) ?? null,
+      picksWord: (e) => !this.key.adds(e) && !!this.strategy.words && glyphAt(e.clientX, e.clientY, this.content),
       began: () => this.anchors.markPending(null),
       dragging: (phase) => {
         this.hover.set(null);
@@ -130,6 +132,7 @@ export class ViewerPage {
     c.addEventListener('mousedown', (e) => this.tracker.mouseDown(e), capture);
     for (const type of GUARDED) c.addEventListener(type, (e) => this.guard(e), capture);
     c.addEventListener('click', (e) => this.onClick(e), capture);
+    c.addEventListener('dblclick', (e) => this.onDoubleClick(e), capture);
     c.addEventListener('dragstart', (e) => { if (this.mode && this.tracker.underway) e.preventDefault(); }, capture);
     c.addEventListener('pointerover', (e) => this.onPointerOver(e), capture);
     c.addEventListener('pointermove', (e) => this.onHoverMove(e), { passive: true, signal });
@@ -338,7 +341,7 @@ export class ViewerPage {
     e.stopPropagation();
     const click = this.tracker.click(e);
     if (!click || e.detail > 1 || e.button !== 0 || !(e.target instanceof Element)) return;
-    const spot = this.picker?.spotAt(e.target) ?? this.picker?.pointAt?.(e.clientX, e.clientY) ?? null;
+    const spot = this.picker?.spotAt(e.target, e.clientX, e.clientY) ?? this.picker?.pointAt?.(e.clientX, e.clientY) ?? null;
     if (click.adds) {
       this.key.set(this.key.held, false);
       if (spot) this.sendParts(this.parts.toggled(spot));
@@ -347,6 +350,13 @@ export class ViewerPage {
     // A click the pointer made ends the latest press; a key's ends none.
     const message = spot ? this.spotMessage([spot], { press: click.press }) : null;
     if (message) this.sendSpot(message);
+  }
+
+  /** A double-click on a word picks the word, which the browser selected at its second press. */
+  private onDoubleClick(e: MouseEvent): void {
+    if (!this.mode || e.button !== 0 || !this.selectedRange()) return;
+    const press = this.tracker.wordPress();
+    if (press) this.composeText(press);
   }
 
   /**
@@ -366,7 +376,7 @@ export class ViewerPage {
     const spots = this.parts.join([], found, MAX_AREA_COUNT);
     if (!spots.length) {
       const under = document.elementFromPoint(area.x, area.y);
-      const spot = under && this.within(under) ? (this.picker?.spotAt(under) ?? null) : null;
+      const spot = under && this.within(under) ? (this.picker?.spotAt(under, area.x, area.y) ?? null) : null;
       if (spot) spots.push(spot);
     }
     const message = spots.length ? this.spotMessage(spots, { press: area.press }) : null;
@@ -444,13 +454,17 @@ export class ViewerPage {
     }
     if (!this.mode || e.pointerType === 'touch' || this.tracker.pressing()) return;
     this.readModifier(e);
-    this.hover.pointer = { x: e.clientX, y: e.clientY };
+    // On every move, not only as an element is crossed: a spot read off the page changes with none crossed.
+    this.hover.at(e.target, e.clientX, e.clientY);
     this.showCursor(this.key.on ? 'copy' : !this.picker || this.wordsAt(e.clientX, e.clientY) ? 'text' : 'crosshair');
   }
 
-  /** Whether a press here selects words: on glyphs, in a viewer that saves words at all (a sheet saves cells). */
+  /**
+   * Whether a press here selects words: on glyphs, or where the viewer says
+   * a block of words is, in a viewer that saves words at all (a sheet saves cells).
+   */
   private wordsAt(x: number, y: number): boolean {
-    return !!this.strategy.words && glyphAt(x, y, this.content);
+    return !!this.strategy.words && (glyphAt(x, y, this.content) || !!this.strategy.selects?.(x, y));
   }
 
   /** What a click under a still pointer takes changed: the spot, or the part around it. */

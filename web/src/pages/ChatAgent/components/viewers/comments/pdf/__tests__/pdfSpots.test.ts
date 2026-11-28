@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TextAnchor } from '@/types/artifacts';
 import { pdfSpots } from '../pdfSpots';
+import { wordsByPlace, wordsOfSpans } from '../pdfWords';
 
 /** A page as react-pdf draws it: lines of words as spans, each line ended by a `<br>`, and the end marker once laid out. */
 function layer(lines: string[], drawn = true): string {
@@ -289,5 +290,31 @@ describe('pdfSpots: the same words over and over on one page', () => {
     const root = filler(30);
     const { rect: _rect, ...before } = pdfSpots(root).words!(onLine(root, 12))!;
     expect(foundLine(root, before)).toBe(2);
+  });
+});
+
+describe('the words a picked block holds', () => {
+  it('reads a block of words in the layer\'s order, a line break a space, or nothing between two Chinese characters', () => {
+    const root = column([layer(['Revenue rose 12% to', '$338M in Q3.', 'Costs fell.', '贷款总量合理增', '长，受疫情']) ]);
+    const spans = [...slot(root, 0).querySelectorAll('span')];
+    const layerEl = slot(root, 0).querySelector('.textLayer')!;
+    const boxes = new Map(spans.map((s, i) => [s as Element, { x: 0.1, y: 0.1 + i * 0.05, w: 0.5, h: 0.03 }]));
+    expect(wordsOfSpans(layerEl, new Map([...boxes].slice(0, 2)))).toBe('Revenue rose 12% to $338M in Q3.');
+    expect(wordsOfSpans(layerEl, new Map([...boxes].slice(3)))).toBe('贷款总量合理增长，受疫情');
+  });
+
+  it('parts two spans of one line by a space where a blank is between them, and not where one runs on from the other', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<span>Reve</span><span>nue</span><span>130.5</span><span>171.2</span>';
+    const [a, b, c, d] = [...root.children] as [Element, Element, Element, Element];
+    const boxes = new Map([[a, { x: 0.1, y: 0.1, w: 0.04, h: 0.01 }], [b, { x: 0.14, y: 0.1, w: 0.03, h: 0.01 }], [c, { x: 0.4, y: 0.1, w: 0.05, h: 0.01 }], [d, { x: 0.6, y: 0.1, w: 0.05, h: 0.01 }]]);
+    expect(wordsOfSpans(root, boxes)).toBe('Revenue 130.5 171.2');
+  });
+
+  it('reads a chart or a table by where its words are, not the order they were drawn in', () => {
+    const at = (text: string, x: number, y: number) => ({ text, box: { x, y, w: 0.04 * text.length / 5, h: 0.012 } });
+    expect(wordsByPlace([
+      at('Q2', 0.5, 0.5), at('Q1', 0.3, 0.5), at('10', 0.1, 0.3), at('20', 0.1, 0.2), at('Figure 1: Revenue', 0.1, 0.1),
+    ])).toBe('Figure 1: Revenue 20 10 Q1 Q2');
   });
 });
