@@ -299,6 +299,52 @@ async def test_no_loopback_for_a_cloud_computer_or_a_shared_workspaces_member():
     assert member.state == "running" and member.local_url is None
 
 
+@pytest.mark.asyncio
+async def test_a_browser_the_desktop_app_hosts_is_native_for_its_owner():
+    """The app on that machine shows it in place of the stream."""
+    sandbox = _own_machine(_status(running=True, token=TOKEN, port=22097, host="desktop"))
+    view = await browser_view(sandbox, "ws-1", "c-1")
+    assert view.state == "running" and view.native is True
+    # The stream stays, for any view the app does not draw.
+    assert view.url and view.local_url
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"host": "engine"},
+        # A runtime from before the desktop could host the browser says nothing.
+        {},
+        {"host": "Desktop"},
+        {"host": True},
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_browser_chrome_runs_is_not_native(fields: dict):
+    sandbox = _own_machine(_status(running=True, token=TOKEN, port=22097, **fields))
+    view = await browser_view(sandbox, "ws-1", "c-1")
+    assert view.state == "running" and view.native is False
+
+
+@pytest.mark.asyncio
+async def test_native_is_never_said_to_a_cloud_computer_or_a_shared_workspaces_member():
+    cloud = await browser_view(_sandbox(_status(running=True, token=TOKEN, host="desktop")), "ws-1", "c-1")
+    assert cloud.native is False
+    sandbox = _own_machine(_status(running=True, token=TOKEN, port=22097, host="desktop"))
+    with (
+        patch.object(module, "preview_base", return_value=None),
+        patch.object(module, "publish", AsyncMock(return_value="https://p.example.com/")),
+    ):
+        member = await browser_view(sandbox, "ws-1", "c-1", viewer_id="member-1")
+    assert member.state == "running" and member.native is False
+
+
+@pytest.mark.asyncio
+async def test_a_browser_that_is_not_running_is_never_native():
+    idle = await browser_view(_own_machine(_status(host="desktop")), "ws-1", "c-1")
+    assert idle.state == "idle" and idle.native is False
+
+
 def test_whether_a_machine_sets_its_browser_up_is_its_providers():
     """The runtime a provider builds does not carry the flag, which left every
     machine of the person's own reading as one built before the browser."""
