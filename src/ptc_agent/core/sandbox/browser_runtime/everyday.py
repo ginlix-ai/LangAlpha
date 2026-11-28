@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from . import care, choices, launch
+from . import care, choices, desktop_host, launch
 from .browsers import BROWSERS, Browser
 from .devtools import DevTools, DevToolsError
 from .protocol import BringRefusal, Status
@@ -177,8 +177,14 @@ def bring_signins(browser: str, profile: str, start: Callable[[float], Status]) 
             # would go with it, undo a sign-out, or land in the other's profile.
             return _refused("not_kept")
         try:
-            address = launched.run(seen.host, "get", "cdp-url", timeout=_DEVTOOLS_WAIT_S)
+            # One the desktop app hosts is reached at its gate, which sets the
+            # cookies in the profile its tabs keep sign-ins in.
+            address = launched.attach or launched.run(seen.host, "get", "cdp-url", timeout=_DEVTOOLS_WAIT_S)
             if not address:
+                return _refused("failed")
+            if launched.attach and not desktop_host.deliver(launched.attach, now):
+                # An app that has not taken the save these come under would set
+                # them where it keeps no sign-ins, or before an erase it owes.
                 return _refused("failed")
             with DevTools(address, timeout=_DEVTOOLS_WAIT_S) as devtools:
                 count, refused = _set_cookies(devtools, found)

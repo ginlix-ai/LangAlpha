@@ -11,7 +11,8 @@ a whole when the view is larger, so the page always fills the panel.
 Two sizes stand. One the agent set itself (``set viewport``, ``set device``,
 ``--device``), since it is testing that size, until its browser closes
 (``Launch.agent_sized``). And a window on the person's screen, which they
-size. While a person holds the page, no other viewer's view sizes it, another
+size, or a tab the desktop app hosts, which takes the size of the app's own
+view of it (``Launch.attach``). While a person holds the page, no other viewer's view sizes it, another
 holder's included, so another panel never resizes what they are using.
 
 The size is set on the tab that shows, as the engine sets it, so a tab opened
@@ -70,7 +71,7 @@ def fit(viewer: str, width: int, height: int) -> tuple[int, int] | Literal["kept
         launched = seen.pin_engine(launch.current())
         if launched is None:
             return None
-        if launched.window or launched.agent_sized:
+        if not launched.fits_viewer:
             return KEPT
         page = size(width, height, launched.page_max)
         return page if _resize(launched, seen.host, *page, launched.stream.scale) else None
