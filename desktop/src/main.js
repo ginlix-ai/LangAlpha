@@ -362,6 +362,7 @@ function createMainWindow(url) {
   recordWindowFacts(mainWindow, { chromeHidden, role: 'main' })
 
   attachPolicy(mainWindow, { isMainWindow: true })
+  mainWindow.webContents.on('did-navigate', (event) => framesConsole.delete(event.sender))
   watchLoads(mainWindow, { onFinish: (url, status) => glance.onMainLoadedApp(url, status) })
   lifecycle.watchQuitCancel(mainWindow)
   mainWindow.on('closed', () => {
@@ -618,7 +619,20 @@ function openDeepLink(win, raw, base) {
  * Restored as well as raised: the window may have been minimized while the
  * browser had the user, and show() does not bring a minimized window back.
  */
+// The main window's page while it shows the console in a frame of its own
+// Settings (`shell:console-framed`). Forgotten at every load of the page.
+const framesConsole = new WeakSet()
+
 function openConsoleReturn(url) {
+  // Sent out from the app's own frame of the console: back to that frame,
+  // where the page that sent it is, rather than to a console window.
+  if (lastSentOutWindow === mainWindow && alive(mainWindow) && framesConsole.has(mainWindow.webContents)) {
+    mainWindow.webContents.send('shell:console-return', url)
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+    return mainWindow
+  }
   const showsConsole = (w) => alive(w)
     && (w === platformWindow || (w === mainWindow && origins.isPlatform(w.webContents.getURL())))
   let win = [lastSentOutWindow, mainWindow, platformWindow].find(showsConsole)
@@ -707,6 +721,13 @@ function enterApp(origin) {
 
 function registerIpc() {
   ipcMain.handle('shell:open-external', openExternallyFrom)
+  // The main window's own page only: the one a console return can go back to.
+  ipcMain.on('shell:console-framed', (event, framed) => {
+    const win = appSenderWindow(event, { accepts: (w) => w === mainWindow })
+    if (!win) return
+    if (framed === true) framesConsole.add(win.webContents)
+    else framesConsole.delete(win.webContents)
+  })
   // Synchronous because the preload needs the answer before the page's first
   // script runs: index.html stamps the frame from it ahead of the bundle. A
   // window the shell did not record gets null, which the preload reads as

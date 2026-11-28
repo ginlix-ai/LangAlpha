@@ -313,6 +313,14 @@ export interface DesktopBridge {
   setTheme?(theme: 'light' | 'dark', preference?: 'light' | 'dark' | 'auto'): void;
   openExternal?(url: string): Promise<void>;
   /**
+   * Whether this page now shows the account console in a frame of its own.
+   * While it does, a console return the browser hands back comes here
+   * (`onConsoleReturn`) rather than to a console window. Editions with a console.
+   */
+  setConsoleFramed?(framed: boolean): void;
+  /** A console return for the page's frame of the console: the console URL a browser handed back. */
+  onConsoleReturn?(callback: (url: string) => void): () => void;
+  /**
    * Render this page to a PDF and let the user choose where it lands, with no
    * print dialog in between. Added in shell 0.1.2; feature-detect it.
    */
@@ -457,6 +465,32 @@ async function ask<K extends Method>(name: K, ...args: Args<K>): Promise<Awaited
  */
 export function isDesktopShell(): boolean {
   return desktop !== undefined;
+}
+
+/**
+ * Whether the shell can have the account console framed in this page: it
+ * takes the console's ways out from the page, since its bridge reaches only
+ * the window's top page, and hands the page what the browser brings back.
+ */
+export function canFrameConsole(): boolean {
+  return has('openExternal') && has('setConsoleFramed') && has('onConsoleReturn');
+}
+
+/** Tell the shell whether this page shows the console framed now. */
+export function setConsoleFramed(framed: boolean): void {
+  fire('setConsoleFramed', framed);
+}
+
+/** Hear the console returns the browser hands back to this page's frame. */
+export function onConsoleReturn(callback: (url: string) => void): () => void {
+  return listen('onConsoleReturn', callback);
+}
+
+/** Open `url` in the system browser. False where there is no shell to ask. */
+export async function openExternal(url: string): Promise<boolean> {
+  if (!has('openExternal')) return false;
+  await call('openExternal', [url]);
+  return true;
 }
 
 /**
