@@ -15,7 +15,9 @@ function show(
   refusal: BrowserVisitRefusal | null = null,
   phase: BrowserPhase = 'live',
 ) {
-  const state: BrowserViewState = { phase, pageUrl, control, frame: null, agent: null, visiting: null };
+  const state: BrowserViewState = {
+    phase, pageUrl, control, frame: null, agent: null, visiting: null, native: null,
+  };
   const view = {
     subscribe: () => () => {},
     getSnapshot: () => state,
