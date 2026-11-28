@@ -537,7 +537,9 @@ async def finalize_task_run(
                                 THEN NOW()
                             ELSE cancel_requested_at
                         END,
-                        failure = COALESCE(%s::jsonb, failure),
+                        -- Only a cancel stamp writes a failure ahead of this one,
+                        -- and the stop it names is the run's.
+                        failure = COALESCE(failure, %s::jsonb),
                         final_checkpoint_id = COALESCE(%s, final_checkpoint_id),
                         finalized_at = NOW()
                         -- usage_settled_at is deliberately not stamped here:
@@ -603,7 +605,7 @@ async def _settle_steers(
         thread_id=str(run_row["thread_id"]),
         task_id=str(run_row["task_id"]),
         # A cancelled ending counts even unstamped: the stamp is best-effort
-        # ahead of a local stop, and a stop never resumes the task.
+        # ahead of a local stop, whose steers go back rather than resume it.
         cancelled=(run_row.get("failure") or {}).get("error_type") != RESTART_STOP_ERROR_TYPE
         and (
             run_row.get("cancel_requested_at") is not None
@@ -650,7 +652,10 @@ async def finalize_task_run_idempotent(**kwargs) -> Dict[str, Any]:
 
 
 async def request_task_run_cancel(
-    task_run_id: str, thread_id: Optional[str] = None
+    task_run_id: str,
+    thread_id: Optional[str] = None,
+    *,
+    failure: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Durable cancel intent; idempotent, never a recorded losing cancel.
 
@@ -658,16 +663,18 @@ async def request_task_run_cancel(
     runs.lifecycle.request_run_cancel). Returns {"state": "requested"|
     "already_requested"|"already_terminal"|"not_found", "run": row|None}.
     The stamp settles the run's steers in its transaction, so none is
-    accepted, or read, past it.
+    accepted, or read, past it. ``failure`` is stamped with it, and kept
+    by the finalize over any failure the run ends with.
     """
     sql = """
         UPDATE subagent_runs
-        SET cancel_requested_at = NOW()
+        SET cancel_requested_at = NOW(),
+            failure = COALESCE(%s::jsonb, failure)
         WHERE task_run_id = %s
           AND status = 'in_progress'
           AND cancel_requested_at IS NULL
     """
-    params: list = [task_run_id]
+    params: list = [SafeJson(failure) if failure is not None else None, task_run_id]
     if thread_id is not None:
         sql += "  AND thread_id = %s\n"
         params.append(thread_id)

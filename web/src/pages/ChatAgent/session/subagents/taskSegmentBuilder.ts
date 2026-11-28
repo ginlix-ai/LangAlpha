@@ -57,6 +57,8 @@ export function deriveTaskSegment(
   if (toolCall.name !== 'task' && toolCall.name !== 'Task') return null;
 
   const action = normalizeAction((args.action as string) || (args.task_id ? 'resume' : 'init'));
+  // A stop starts nothing: the task's own card settles as stopped.
+  if (action === 'stop') return null;
   const prompt = (args.prompt as string) || description;
   const subagentType = (args.subagent_type as string) || 'general-purpose';
 

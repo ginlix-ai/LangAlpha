@@ -67,7 +67,7 @@ async def _divert(outbox: _Outbox, runs: list, jobs: list[dict], *, unresumable=
         settle,
         patch(_ACTIVE, new=AsyncMock(side_effect=runs)),
         patch.object(
-            task_steer, "unresumable", new=AsyncMock(return_value=unresumable)
+            task_steer, "steers_cannot_resume", new=AsyncMock(return_value=unresumable)
         ),
     ):
         return await task_steer._divert("t-1", "k7Xm2p", jobs, fence=_FENCE)

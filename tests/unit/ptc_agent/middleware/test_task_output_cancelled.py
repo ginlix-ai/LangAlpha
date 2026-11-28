@@ -23,6 +23,7 @@ from ptc_agent.agent.middleware.background_subagent.outcomes import (
     Outcome,
     SubagentTimeLimitError,
 )
+from src.server.contracts.status import AGENT_STOP_ERROR_TYPE
 from ptc_agent.agent.middleware.background_subagent.tools import (
     _delivered_result_text,
     create_task_output_tool,
@@ -329,15 +330,15 @@ async def test_a_task_a_restart_stopped_reads_as_resumable_from_the_ledger():
     result, _ = await tool.coroutine(task_id="k7Xm2p")
 
     assert "paused by a restart" in result
-    assert 'Task(action="resume", task_id="k7Xm2p")' in result
+    assert 'Task(action="resume", task_id="k7Xm2p", prompt="...")' in result
     assert "cannot be resumed" not in result
 
 
 @pytest.mark.asyncio
-async def test_an_ordinary_cancel_still_reads_as_unresumable():
+async def test_an_ordinary_cancel_resumes_only_on_the_users_word():
     """The complement, and the reason the branch is on the error type rather
-    than on the status: telling the model to resume a timeout kill would be
-    the opposite error, made just as silently."""
+    than on the status: a stop with no type of its own is the user's, or one
+    nobody can name, so the model resumes it only when the user asks."""
     run = {
         "status": "cancelled",
         "task_run_id": "run-1",
@@ -347,8 +348,7 @@ async def test_an_ordinary_cancel_still_reads_as_unresumable():
 
     result, _ = await tool.coroutine(task_id="k7Xm2p")
 
-    assert "cannot be resumed" in result
-    assert 'Task(action="resume"' not in result
+    assert 'Task(action="resume", task_id="k7Xm2p", prompt="...") only if the user asks' in result
 
 
 @pytest.mark.asyncio
@@ -414,3 +414,49 @@ async def test_a_task_the_ledger_shows_in_progress_is_pending_on_another_worker(
 
     assert is_pending_read(await _read(create_task_output_tool(running), "k7Xm2p"))
     assert not is_pending_read(await _read(create_task_output_tool(finished), "k7Xm2p"))
+
+
+@pytest.mark.asyncio
+async def test_a_task_the_agent_stopped_reads_as_its_own_stop_from_the_ledger():
+    run = {
+        "status": "cancelled",
+        "task_run_id": "run-1",
+        "failure": {"error_type": AGENT_STOP_ERROR_TYPE, "error": "stopped by the agent"},
+    }
+    tool = create_task_output_tool(_ledger_middleware(run))
+
+    result, _ = await tool.coroutine(task_id="k7Xm2p")
+
+    assert result == (
+        "Task-k7Xm2p was stopped by you before it finished; no result was produced. "
+        'Its prior work is preserved. Resume it with Task(action="resume", '
+        'task_id="k7Xm2p", prompt="...") if the work is still needed.'
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_task_the_user_stopped_resumes_only_on_their_word():
+    task = SimpleNamespace(
+        task_id="k7Xm2p",
+        display_id="Task-k7Xm2p",
+        subagent_type="research",
+        completed=True,
+        terminal_status="cancelled",
+        asyncio_task=None,
+        result={"success": False, "status": "cancelled", "error": "Cancelled"},
+        result_seen=False,
+    )
+    registry = MagicMock()
+    registry.run_ledger = None
+    registry.get_by_task_id = AsyncMock(return_value=task)
+    registry.mark_result_delivered = AsyncMock()
+    middleware = MagicMock()
+    middleware.registry = registry
+
+    reply, _ = await create_task_output_tool(middleware).coroutine(task_id="k7Xm2p")
+
+    assert reply == (
+        "**Task-k7Xm2p** (research) was stopped by the user before it finished; no "
+        'result was produced. Resume it with Task(action="resume", task_id="k7Xm2p", '
+        'prompt="...") only if the user asks.'
+    )

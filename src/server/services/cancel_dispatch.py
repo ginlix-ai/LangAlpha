@@ -11,7 +11,13 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from src.server.contracts.status import Stopper, chases_hand_offs, gives_back
+from src.server.contracts.status import (
+    AGENT_STOP_ERROR_TYPE,
+    Stopper,
+    TaskStopOutcome,
+    chases_hand_offs,
+    gives_back,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -363,6 +369,45 @@ async def cancel_subagent_task(
         )
         outcome["returned_steers"] = []
     return outcome
+
+
+async def stop_subagent_task_for_agent(
+    thread_id: str, task_id: str, *, wait: bool
+) -> TaskStopOutcome:
+    """The main agent's stop of a task of its thread (@@@@Task(action="stop")@@@@).
+
+    The user's stop, its cancel intent stamped here first with
+    @@@@AGENT_STOP_ERROR_TYPE@@@@ as the run's failure. That one guarded stamp
+    decides whose stop it is: whichever worker ends the run settles it as the
+    agent's, and a stop the user asked for first stays theirs
+    (@@@@already_stopped@@@@). @@@@_cancel_subagent_task@@@@ then reaches the writer,
+    its own stamp leaving this one in place. With @@@@wait@@@@, waited on until
+    the run leaves @@@@in_progress@@@@. Raises on a ledger or transport failure.
+    """
+    from src.server.database.runs import subagent_runs as sr_db
+    from src.server.services.report_back.steer import wait_run_settled
+
+    active = await sr_db.get_active_task_run(thread_id, task_id)
+    if active is None:
+        status = (await sr_db.get_latest_run_statuses(thread_id, [task_id])).get(task_id)
+        if status is None:
+            return "not_found"
+        return "already_stopped" if status == "cancelled" else "already_finished"
+    task_run_id = str(active["task_run_id"])
+    intent = await sr_db.request_task_run_cancel(
+        task_run_id,
+        thread_id=thread_id,
+        failure={"error": "stopped by the agent", "error_type": AGENT_STOP_ERROR_TYPE},
+    )
+    run = intent["run"] or {}
+    if intent["state"] in ("already_terminal", "not_found"):
+        return "already_stopped" if run.get("status") == "cancelled" else "already_finished"
+    if (run.get("failure") or {}).get("error_type") != AGENT_STOP_ERROR_TYPE:
+        return "already_stopped"
+    await _cancel_subagent_task(thread_id, task_id, task_run_id)
+    if wait and await wait_run_settled(task_run_id, task=True):
+        return "stopped"
+    return "stopping"
 
 
 async def _cancel_subagent_task(

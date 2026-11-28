@@ -59,6 +59,35 @@ def bare_task_id(task_id: str | None) -> str | None:
     return task_id
 
 
+def resume_call(task_id: str) -> str:
+    """The Task call that resumes ``task_id``, as the agent's notices show it."""
+    return f'Task(action="resume", task_id="{task_id}", prompt="...")'
+
+
+def task_not_found(task_id: str) -> str:
+    """The error for a task id this thread has no task under."""
+    return (
+        f"Error: {_DISPLAY_PREFIX}{task_id} not found in this thread. Check the "
+        f"task_id; ThreadStatus lists this thread's tasks."
+    )
+
+
+#: What a Task call does; its meaning is in the Task description's Args.
+TaskAction = Literal["init", "update", "resume", "stop"]
+
+
+def missing_task_argument(
+    action: str, description: str | None, prompt: str | None
+) -> str | None:
+    """The error for an argument ``action`` requires that the call left
+    out, or None. ``stop`` needs neither."""
+    if action == "init" and not description:
+        return 'Error: description is required for "init".'
+    if action in ("init", "update", "resume") and not prompt:
+        return f'Error: prompt is required for "{action}".'
+    return None
+
+
 WORKFLOW_SUBAGENT_TYPE = "workflow"
 """The ``subagent_type`` a workflow run's task carries.
 
