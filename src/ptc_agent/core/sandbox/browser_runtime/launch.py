@@ -44,6 +44,9 @@ _UNSET = (
     "AGENT_BROWSER_PROXY_USERNAME", "AGENT_BROWSER_PROXY_PASSWORD", "AGENT_BROWSER_CA_CERT",
     "AGENT_BROWSER_CLEAR_CA_CERT", "AGENT_BROWSER_USE_SYSTEM_CA", "AGENT_BROWSER_NO_XVFB",
 )
+# A screen a browser on one of its own would otherwise draw on instead: a
+# person's desktop on a machine of their own.
+_DESKTOP_DISPLAY = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
 # The page's size: a laptop's 16:10, which every stream quality's frame scales
 # evenly. The engine's own window is 1280 by 720, and Chrome keeps part of a
 # window for its toolbar, drawn or not: 143 pixels in the image's Chrome for
@@ -77,8 +80,9 @@ _ENGINE_ENV = {
 @dataclass(frozen=True)
 class Launch:
     """The user agent, empty for the engine's own, the live view's quality,
-    whether the browser runs on the kept profile (``signin``), and whether it
-    shows as a window on the machine's screen (``window``).
+    whether the browser runs on the kept profile (``signin``), whether it
+    shows as a window on the machine's screen (``window``), and whether it
+    runs headed on a virtual screen of its own no one sees (``screen``).
 
     ``closing`` marks the launch of a browser a command means to close, after
     working on it or not: the command runs on the launch as it is, since a
@@ -106,6 +110,7 @@ class Launch:
     closing: bool = False
     kept: bool = False
     window: bool = False
+    screen: bool = False
     engine: str = ""
     page_width: int = 0
     page_height: int = 0
@@ -127,6 +132,10 @@ class Launch:
         for name in _UNSET:
             env.pop(name, None)
         env.update(_ENGINE_ENV)
+        if self.screen:
+            # The engine starts its own screen only where none is set.
+            for name in _DESKTOP_DISPLAY:
+                env.pop(name, None)
         env.update(
             {
                 # Every request goes through the proxy, loopback too, which
@@ -198,13 +207,14 @@ class Launch:
         }
         if self.kept:
             env["AGENT_BROWSER_PROFILE"] = signin.profile()
-        if self.window:
+        if self.window or self.screen:
             env["AGENT_BROWSER_HEADED"] = "1"
-        else:
+        if not self.window:
             # An open Chrome holds memory the computer's other work needs, so one
-            # left unused ends well before the engine's default hour. A window is
-            # left to the engine, which keeps a headed one open: it cannot see the
-            # person using it, and they close it themselves.
+            # left unused ends well before the engine's default hour, and one on
+            # a screen of its own too, which the default never closes. A window
+            # is left to the engine, which keeps a headed one open by default:
+            # it cannot see the person using it, and they close it themselves.
             env["AGENT_BROWSER_IDLE_TIMEOUT_MS"] = str(IDLE_CLOSE_S * 1000)
         return env
 

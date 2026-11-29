@@ -191,13 +191,18 @@ function activeTab(tabs: unknown): PageEvent {
 
 /** A message off the stream, or null for one the viewer has no use for. */
 export function readStreamMessage(raw: unknown): StreamEvent | null {
-  let message: { type?: unknown; seq?: unknown; data?: unknown; metadata?: { deviceWidth?: unknown } | null; tabs?: unknown };
+  let message: {
+    type?: unknown; seq?: unknown; data?: unknown; metadata?: { deviceWidth?: unknown } | null; tabs?: unknown; url?: unknown;
+  };
   try {
     message = JSON.parse(String(raw));
   } catch {
     return null;
   }
   if (message.type === 'tabs') return activeTab(message.tabs);
+  // The showing tab went to another page: the engine names its tabs only after
+  // a command, so a person following a link there is known by this alone.
+  if (message.type === 'url') return typeof message.url === 'string' ? { kind: 'page', url: message.url, tab: null } : null;
   if (message.type !== 'frame' || typeof message.data !== 'string') return null;
   const width = message.metadata?.deviceWidth;
   return {

@@ -92,6 +92,11 @@ CHROME_POLICY_FILE = "/etc/opt/chrome_for_testing/policies/managed/langalpha.jso
 #: profile of its own is not the engine's, and neither it nor its profile is
 #: ever the runtime's to end.
 ENGINE_PROFILE_PREFIX = "agent-browser-chrome-"
+#: How the engine names the authority file of a virtual screen it starts for a
+#: headed browser (``window.on_own_screen``).
+ENGINE_SCREEN_AUTH_PREFIX = "agent-browser-xauth-"
+#: The program the engine starts that virtual screen with.
+VIRTUAL_SCREEN = "Xvfb"
 
 #: Where the engine's stream listens, on loopback only.
 STREAM_PORT = 9223

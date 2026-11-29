@@ -38,6 +38,7 @@ from ptc_agent.core.sandbox.browser_runtime import (
     relay,
     signin,
     system,
+    tabs,
     window,
     wrapper,
 )
@@ -737,6 +738,8 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(system, "_CGROUP", tmp_path)
     monkeypatch.setattr(system, "_MEMINFO", tmp_path / "no-meminfo")
     monkeypatch.setattr(quality.os, "cpu_count", lambda: 1)
+    # No virtual screen, whatever the machine running the tests has installed.
+    monkeypatch.setattr(window.shutil, "which", lambda name: None)
     monkeypatch.setattr(relay, "ensure", lambda wait_s=0.0: True)
     monkeypatch.setattr(proxy, "ensure", lambda: True)
     monkeypatch.setattr(care.Look, "engine_gone", lambda self: False)
@@ -3161,3 +3164,182 @@ def test_every_top_level_domain_is_one_whole_label():
 )
 def test_a_name_in_another_script_names_a_site_only_under_a_real_domain(typed, goes):
     assert protocol.typed_address(typed) == goes
+
+
+def test_a_browser_on_a_screen_of_its_own_runs_headed_off_the_desktop(state, monkeypatch):
+    """Headless Chrome names itself in its user agent, which sign-in pages
+    refuse, so it runs headed on a screen the engine starts, never on a
+    desktop the machine has, and closes when unused as a headless one does."""
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("XAUTHORITY", "/home/person/.Xauthority")
+    h = host.current()
+    screen = Launch("", "retina", screen=True).engine_env(os.environ, h)
+    assert screen["AGENT_BROWSER_HEADED"] == "1"
+    assert screen["AGENT_BROWSER_IDLE_TIMEOUT_MS"] == "1200000"
+    assert "--force-device-scale-factor=2" in screen["AGENT_BROWSER_ARGS"].split("\n")
+    assert not {"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"} & screen.keys()
+    window_env = Launch("", "standard", window=True).engine_env(os.environ, h)
+    assert window_env["DISPLAY"] == ":0"
+
+
+@pytest.mark.parametrize(
+    ("platform", "xvfb", "shown", "screen"),
+    [
+        ("linux", "/usr/bin/Xvfb", False, True),
+        ("linux", None, False, False),
+        ("darwin", "/opt/X11/bin/Xvfb", False, False),
+        # A window is headed already, on the person's own screen.
+        ("linux", "/usr/bin/Xvfb", True, False),
+    ],
+)
+def test_a_browser_starts_on_a_screen_of_its_own_where_one_can_run(state, monkeypatch, platform, xvfb, shown, screen):
+    monkeypatch.setattr(window.sys, "platform", platform)
+    monkeypatch.setattr(window.shutil, "which", lambda name: xvfb if name == "Xvfb" else None)
+    monkeypatch.setattr(window, "chosen", lambda: shown)
+    assert _check("act").screen is screen
+
+
+def test_an_open_browser_keeps_whether_it_runs_on_a_screen_of_its_own(state, monkeypatch):
+    """A browser from before the screen keeps running headless until it closes."""
+    monkeypatch.setattr(window, "on_own_screen", lambda: False)
+    assert not _check("act").screen
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    monkeypatch.setattr(gate.daemon, "listening", lambda port: True)
+    assert not _check("act").screen
+
+
+def test_only_a_screen_whose_daemon_died_is_ended(tmp_path, monkeypatch):
+    """The daemon ends its screen only when it exits on its own; one killed
+    outright leaves it holding memory with no browser to draw."""
+    monkeypatch.setattr(care, "_GONE_S", 0)
+    processes = tmp_path / "processes"
+    _read_proc(monkeypatch, processes)
+    left = tmp_path / f"{protocol.ENGINE_SCREEN_AUTH_PREFIX}left"
+    left.write_text("cookie")
+    kept = tmp_path / f"{protocol.ENGINE_SCREEN_AUTH_PREFIX}kept"
+    kept.write_text("cookie")
+    _fake_proc(processes, 1, 0, ["/sbin/init"], exe="/sbin/init")
+    _fake_proc(processes, 2, 1, [protocol.ENGINE_BIN], exe=protocol.ENGINE_BIN)
+    _fake_proc(processes, 30, 1, ["Xvfb", "-displayfd", "13", "-auth", str(left)])
+    _fake_proc(processes, 31, 2, ["Xvfb", "-displayfd", "13", "-auth", str(kept)])
+    # Someone else's screen, not the engine's.
+    _fake_proc(processes, 32, 1, ["Xvfb", ":99", "-auth", str(tmp_path / "Xauthority")])
+    killed = []
+    monkeypatch.setattr(care.os, "kill", lambda pid, sig: killed.append(pid))
+    care.tend(False)
+    assert killed == [30]
+    assert not left.exists()
+    assert kept.exists()
+
+
+def test_a_tab_opening_or_closing_moves_the_stream():
+    pages = {"T1"}
+    opened = {"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "T2", "type": "page"}}}
+    worker = {"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "W1", "type": "service_worker"}}}
+    assert tabs.changes_tabs(opened, pages)
+    assert not tabs.changes_tabs(worker, pages)
+    prerender = {"targetId": "P1", "type": "page", "subtype": "prerender"}
+    assert not tabs.changes_tabs({"method": "Target.targetCreated", "params": {"targetInfo": prerender}}, pages)
+    assert pages == {"T1", "T2"}
+    assert tabs.changes_tabs({"method": "Target.targetDestroyed", "params": {"targetId": "T2"}}, pages)
+    assert not tabs.changes_tabs({"method": "Target.targetDestroyed", "params": {"targetId": "W1"}}, pages)
+    assert not tabs.changes_tabs({"method": "Page.frameNavigated", "params": {}}, pages)
+    assert pages == {"T1"}
+
+
+def test_the_tabs_are_read_only_once_no_command_runs_and_on_a_browser_that_is_up(state, monkeypatch):
+    """A command running moves the stream at its end, but may end before the
+    engine has seen the tab; and a command on a browser that is not up would
+    start one."""
+    ran = []
+    launch.write(_STANDARD)
+    monkeypatch.setattr(Launch, "run", lambda self, h, *args, timeout: ran.append(args) or "")
+    monkeypatch.setattr(care.Look, "busy", lambda self: True)
+    monkeypatch.setattr(care.Look, "live", lambda self: True)
+    # False, not None: a busy computer waits for its command, without a limit.
+    assert tabs._read_tabs() is False
+    monkeypatch.setattr(care.Look, "busy", lambda self: False)
+    monkeypatch.setattr(care.Look, "live", lambda self: False)
+    assert tabs._read_tabs()
+    assert ran == []
+    monkeypatch.setattr(care.Look, "live", lambda self: True)
+    assert tabs._read_tabs()
+    assert ran == [("tab", "list")]
+
+    def fails(self, h, *args, timeout):
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(Launch, "run", fails)
+    assert tabs._read_tabs() is None
+    # The engine answering with a failure, which run() reads as None.
+    monkeypatch.setattr(Launch, "run", lambda self, h, *args, timeout: None)
+    assert tabs._read_tabs() is None
+
+
+def test_a_tab_read_that_fails_is_tried_again_a_few_times_and_one_that_waits_until_it_can(monkeypatch):
+    """A failed read leaves the stream on the old tab, so it is tried again;
+    but each try holds the agent's next command, so not for ever."""
+
+    class Once(threading.Event):
+        """One change, then the tabs keep still: a settle wait times out."""
+
+        waited = False
+
+        def wait(self, timeout=None):
+            if timeout is not None:
+                return False
+            if self.waited:
+                raise StopIteration
+            self.waited = True
+            return True
+
+    def follow(results):
+        reads = iter(results)
+        calls = []
+        monkeypatch.setattr(tabs, "_read_tabs", lambda: calls.append(1) or next(reads))
+        with pytest.raises(StopIteration):
+            tabs._follow(Once())
+        return len(calls)
+
+    monkeypatch.setattr(tabs.time, "sleep", lambda s: None)
+    assert follow([None] * 10) == tabs._READ_TRIES
+    assert follow([None, True]) == 2
+    assert follow([False] * 5 + [True]) == 6
+
+
+def test_the_tabs_are_read_once_they_have_kept_still_for_the_settle_window(monkeypatch):
+    """A tab opening just before the read would be read before the engine had
+    it, so each change starts the window again."""
+    waits = []
+
+    class Burst(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            if timeout is None:
+                if len(waits) > 1:
+                    raise StopIteration
+                return True
+            # Two more changes inside the window, then still.
+            return len(waits) <= 3
+
+    reads = []
+    monkeypatch.setattr(tabs, "_read_tabs", lambda: reads.append(len(waits)) or True)
+    with pytest.raises(StopIteration):
+        tabs._follow(Burst())
+    assert waits[:4] == [None, tabs._SETTLE_S, tabs._SETTLE_S, tabs._SETTLE_S]
+    assert reads == [4]
+
+
+def test_the_watch_finds_the_browser_s_devtools_in_its_profile(state, tmp_path, monkeypatch):
+    profile = tmp_path / f"{protocol.ENGINE_PROFILE_PREFIX}1"
+    profile.mkdir()
+    browser = system.Process(10, 2, os.getuid(), [protocol.CHROME_BIN, f"--user-data-dir={profile}"])
+    monkeypatch.setattr(care.Look, "live", lambda self: True)
+    monkeypatch.setattr(care.Look, "browsers", lambda self, kept_only=False: [browser])
+    seen = care.look()
+    assert tabs.devtools_address(seen) is None
+    (profile / "DevToolsActivePort").write_text("41234\n/devtools/browser/abc\n")
+    assert tabs.devtools_address(seen) == "ws://127.0.0.1:41234/devtools/browser/abc"
+    monkeypatch.setattr(care.Look, "live", lambda self: False)
+    assert tabs.devtools_address(seen) is None

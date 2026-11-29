@@ -12,6 +12,7 @@ published Docker port answers anything on its host.
 
 The bridge ends once the stream has been gone long enough that a restart is not
 what it is watching, so it stops with the browser however the browser ended.
+While it runs it also keeps the stream on the tab the browser shows (``tabs``).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import asyncio
 import hmac
 import secrets
 
-from . import care, daemon, host
+from . import care, daemon, host, tabs
 from .protocol import PATH_PREFIX, TOKEN_FILE, write_state
 
 _LOG = "bridge.log"
@@ -101,6 +102,8 @@ def serve() -> int:
     # Written by the one that listens, never by a start that lost the race.
     token = secrets.token_urlsafe(32)
     write_state(TOKEN_FILE, token)
+    # The stream it relays shows the tab a page opens only once a command runs.
+    tabs.start()
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

@@ -68,6 +68,16 @@ class DevTools:
             result = message.get("result")
             return result if isinstance(result, dict) else {}
 
+    def event(self) -> dict[str, object]:
+        """Chrome's next event, waiting for as long as the connection lasts. With
+        no time limit: one that ran out partway through a message would leave
+        the rest of it to be read as the next."""
+        self._sock.settimeout(None)
+        while True:
+            message = json.loads(self._message())
+            if isinstance(message, dict) and "method" in message and "id" not in message:
+                return message
+
     def _handshake(self, host: str, port: int, path: str) -> None:
         key = base64.b64encode(os.urandom(16))
         # No Origin: Chrome refuses a DevTools connection that names one it was
