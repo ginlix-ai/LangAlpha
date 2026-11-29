@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Building2, Check, Copy, FileSearch, GitBranch, Info, Pencil, RefreshCw, RotateCcw, StopCircle, ThumbsDown, ThumbsUp, WifiOff } from 'lucide-react';
 import { useAccount } from '@/hooks/useAccount';
 import { ThumbDownDialog } from '../ThumbDownSentDialog';
-import FigureEightLoading, { FADE_MS } from '@/components/ui/figure-eight-loading';
+import BreathingDot from '@/components/ui/breathing-dot';
 import { copyText } from '@/lib/clipboard';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { focusIsLost, lastInputWasPointer } from '@/lib/inputModality';
@@ -47,7 +47,7 @@ import { InPlaceSwap } from '@/components/ui/crossfade';
 import { CollapseClockContext, isFreshSend, playEntrance, turnEndDelays } from './transcriptMotion';
 import { useMessageTyping, useProseReport } from './proseTyping';
 import type { TurnFile } from '../../utils/turnFiles';
-import { holdsAnswerText, projectMessageContent, type ContentProjection } from './contentProjection';
+import { holdsAnswerText, projectMessageContent, showsRunningStep, type ContentProjection } from './contentProjection';
 import { isImeComposing } from '@/lib/ime';
 import { onScreenKeyboardUp } from '@/lib/visualViewport';
 import { EMPTY_OBJ } from './types';
@@ -57,10 +57,13 @@ import type { HtmlWidgetData } from '../../hooks/utils/types';
 
 // --- MessageBubble ---
 
-/** How long answer text must sit still before the streaming indicator fades
- *  back in. Longer than a token-cadence gap, shorter than a tool call or a
- *  thinking pause. */
-const TEXT_STILL_MS = 700;
+/** How long a turn must show no other sign of life, answer text typing or a
+ *  step running, before the streaming indicator fades back in. Longer than a
+ *  token-cadence gap or the hand-over from one step to the next, shorter than
+ *  a thinking pause. */
+const QUIET_MS = 700;
+/** The indicator's row, which holds its height while the dot is faded out. */
+const INDICATOR_ROW = 16;
 
 /** Whether `busy` has stayed false for `ms`. Turns false the moment it holds. */
 function useStillFor(busy: boolean, ms: number): boolean {
@@ -296,18 +299,19 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // content-free finish but a tool call's, so an indicator on it left the turn
   // looking finished between two calls.
   const showIndicator = isAssistant && isTurnTail && turnLive && !held;
-  // Answer text typing out is its own sign the turn is alive, so the indicator
-  // fades out for it, and back in once the text has sat still for
-  // TEXT_STILL_MS: a reply that pauses mid-paragraph still reads as working,
-  // and the gaps between bursts don't blink it. Thoughts and tool calls never
-  // hide it. Paragraph delivery shows text whole, so a paragraph held back is a
-  // pause, not typing.
+  // One live mark at a time. Answer text typing out is its own sign the turn
+  // is alive, and so is a step in flight, whose row or status line carries the
+  // glyph and the shimmer. The indicator fades out for either and back in once
+  // neither has shown for QUIET_MS: a reply that pauses mid-paragraph or a
+  // turn between two steps still reads as working, and the gaps between
+  // bursts, or between a result and the next call, don't blink it. Paragraph
+  // delivery shows text whole, so a paragraph held back is a pause, not typing.
   const typing = useMessageTyping(message.id as string, showIndicator);
   // Only a reply's prose holds its turn running while it types, so only a
   // reply reports its typing.
   const replyId = isAssistant ? message.id as string : undefined;
   const { streamingMode } = useTranscriptDisplay();
-  const textStill = useStillFor(typing && streamingMode !== 'paragraph', TEXT_STILL_MS);
+  const quiet = useStillFor((typing && streamingMode !== 'paragraph') || (showIndicator && showsRunningStep(projection)), QUIET_MS);
   // Whether this bubble has drawn its turn running, so what the end brings
   // (the deck, the Sources pill) arrives in order rather than being there.
   const [sawLive, setSawLive] = useState(!!turnLive);
@@ -710,12 +714,12 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
       )}
 
       {/* Streaming indicator, for the whole turn (see `showIndicator`). While
-          answer text types it fades rather than unmounts, so its row stays
-          and the transcript bottom does not hop by a line on every pause. */}
+          answer text types or a step runs it fades rather than unmounts, so
+          its row stays and the transcript bottom does not hop by a line on
+          every pause. */}
       <AnimatePresence initial={false}>
       {showIndicator && (() => {
         const hasContent = projection.blocks.length > 0 || (message.content as string)?.trim();
-        const size = isMobile ? 20 : 24;
         // The gap above the glyph is padding inside the row, not a margin:
         // content that renders zero-height (text still held back, a block
         // with nothing to show yet) lets a margin collapse out through the
@@ -725,17 +729,22 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         return (
           <motion.div
             key="streaming-indicator"
-            className="transition-opacity"
-            // eslint-disable-next-line no-restricted-syntax -- the dots' own fade, shared with their settle timer, which no token names
-            style={{ opacity: textStill ? 1 : 0, transitionDuration: `${FADE_MS}ms`, height: size + gap, paddingTop: gap, overflow: 'hidden' }}
+            className="flex items-center"
+            style={{
+              opacity: quiet ? 1 : 0,
+              transition: `opacity var(${quiet ? '--motion-enter' : '--motion-exit'}) var(--ease-out)`,
+              height: INDICATOR_ROW + gap, paddingTop: gap, overflow: 'hidden',
+            }}
             exit={{ height: 0, paddingTop: 0, opacity: 0, transition: INDICATOR_EXIT }}
-            aria-hidden={!textStill}
+            aria-hidden={!quiet}
             data-testid="streaming-indicator"
             // What the welcome flow's pending mark becomes in its hand-off
             // (welcome/handoff.css), named only while that runs.
             data-handoff="agent"
           >
-            <FigureEightLoading active={textStill} className={`${isMobile ? 'h-[20px]' : 'h-[24px]'} text-(--color-accent-primary)`} />
+            {/* Centred on the steps' icon column, where the status line's
+                glyph turns while a step runs. */}
+            <BreathingDot className="ml-[9px] text-(--color-accent-primary)" />
           </motion.div>
         );
       })()}

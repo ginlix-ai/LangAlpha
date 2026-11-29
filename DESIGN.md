@@ -107,10 +107,15 @@ page's own borders in either.
 
 - **Live work** renders an amber liveness glyph beside text that says what is
   running, never a spinning lucide icon. The ascii `Loader`
-  (`web/src/components/ui/loader.tsx`) marks running rows, chips and cards; the
-  `FigureEightLoading` orbit sits under a reply while its text is still, the
-  agent at work with nothing yet to type. Reduced motion slows both rather than
-  stopping them: a glyph that changes is not movement across the screen.
+  (`web/src/components/ui/loader.tsx`) marks running rows, chips and cards.
+- **A turn shows one live mark at a time.** While a step runs, its row or the
+  status line carries the glyph; while the answer types, the text is the sign.
+  When neither has shown for a moment, a breathing dot
+  (`web/src/components/ui/breathing-dot.tsx`) fades in under the reply, on the
+  steps' icon column: the agent at work with nothing yet to show for it. It
+  fades in place and never travels. Reduced motion slows the glyph and the dot
+  rather than stopping them: a mark that changes in place is not movement
+  across the screen.
 - **A running label shimmers**, and it is the one looping text treatment:
   `TextShimmer` sweeps the title of a running tool call, the reasoning row's
   label while it streams, the reader's own message while it is still being
