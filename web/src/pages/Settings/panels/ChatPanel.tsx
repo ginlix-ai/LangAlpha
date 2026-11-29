@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { usePreferences } from '@/hooks/usePreferences';
 import { turnEndScrollPatch, readTurnEndScroll } from '@/lib/turnEndScroll';
+import { replyScrollPatch, readReplyScroll } from '@/lib/replyScroll';
 import { composerTrayPatch, readComposerTray } from '@/lib/composerTray';
 import {
   readStreamingMode,
@@ -28,6 +29,7 @@ export function ChatPanel() {
   const streamingMode = readStreamingMode(prefsData);
   const toolCallLayout = readToolCallLayout(prefsData);
   const turnEndScroll = readTurnEndScroll(prefsData);
+  const replyScroll = readReplyScroll(prefsData);
   const composerTray = readComposerTray(prefsData);
   const voiceInput = (prefsData as Preferences | null)?.other_preference?.voice_input_enabled === true;
 
@@ -59,6 +61,15 @@ export function ChatPanel() {
           options={[
             { value: 'status', label: t('settings:toolCallLayoutStatus') },
             { value: 'rows', label: t('settings:toolCallLayoutRows') },
+          ]}
+        />
+        <SegmentedRow
+          {...copy(SETTINGS.replyScroll)}
+          value={replyScroll}
+          onChange={(v) => { if (v !== replyScroll) void write(replyScrollPatch(v)); }}
+          options={[
+            { value: 'follow', label: t('settings:replyScrollFollow') },
+            { value: 'stay', label: t('settings:replyScrollStay') },
           ]}
         />
         <SegmentedRow

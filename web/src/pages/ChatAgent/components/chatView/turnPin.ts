@@ -91,6 +91,9 @@ function pinnedMessage(c: HTMLElement, turn: Turn): HTMLElement | null {
 export interface TurnPin {
   /** A turn's message is pinned, or about to be once it renders. */
   readonly active: boolean;
+  /** A send whose message has not rendered yet: the view is still to be
+   *  placed on it, so where the end is says nothing about the reply. */
+  readonly waiting: boolean;
   setFloor(el: HTMLElement | null): void;
   /** A send, an edit, a regenerate or a retry, before its commit. */
   start(c: HTMLElement, restart: boolean): void;
@@ -110,7 +113,10 @@ export interface TurnPin {
   reset(): void;
 }
 
-export function createTurnPin(): TurnPin {
+/** `landed` is told when a turn's landing ends with the turn still pinned: the
+ *  view is the owner's again, and what grew under the landing has yet to be
+ *  judged. */
+export function createTurnPin(landed?: () => void): TurnPin {
   let floorEl: HTMLElement | null = null;
   // `pin` is the pinned turn's room; `hold` keeps the view's bottom from
   // receding under a reader while a send lands (a regenerate takes the old
@@ -135,6 +141,9 @@ export function createTurnPin(): TurnPin {
   return {
     get active() {
       return turn !== null;
+    },
+    get waiting() {
+      return turn !== null && !turn.launched;
     },
     setFloor(el) {
       floorEl = el;
@@ -185,7 +194,10 @@ export function createTurnPin(): TurnPin {
           const target = turn === pin ? pinnedMessage(c, pin) : null;
           return target ? pinnedTop(c, target) : null;
         },
-        () => releaseHold(c),
+        () => {
+          releaseHold(c);
+          if (turn === pin) landed?.();
+        },
       );
     },
     yieldFloor(c) {

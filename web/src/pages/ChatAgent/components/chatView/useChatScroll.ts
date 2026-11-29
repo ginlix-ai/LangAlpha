@@ -116,6 +116,7 @@ export function useChatScroll({
   isStreaming,
   currentThreadId,
   threadId,
+  stayPut = false,
 }: {
   activeAgentId: string;
   messages: unknown[];
@@ -129,6 +130,9 @@ export function useChatScroll({
   isStreaming: boolean;
   currentThreadId: string;
   threadId: string;
+  /** The reader's 'stay' reply scroll: a reply that outgrows the view leaves
+   *  them where they are, with the jump offered. */
+  stayPut?: boolean;
 }) {
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   // These latest-value refs are read by the observer, listeners, callbacks and
@@ -142,6 +146,7 @@ export function useChatScroll({
   const resolvedTid = currentThreadId || threadId;
   const memoryTidRef = useLatestRef(resolvedTid && resolvedTid !== '__default__' ? resolvedTid : null);
   const messagesLenRef = useLatestRef(messages.length);
+  const stayPutRef = useLatestRef(stayPut);
 
   const getScrollContainer = useCallback(
     (ref: React.RefObject<HTMLDivElement | null>): HTMLElement | null => resolveScrollViewport(ref?.current ?? null),
@@ -155,6 +160,10 @@ export function useChatScroll({
     hasNew: false,
     newCount: 0,
   });
+  // The pill is up because the follow let go of a reader who stays put, not
+  // because they went up into the history: they are still where the turn put
+  // them, so nothing else on the page reads them as away.
+  const [parked, setParked] = useState(false);
   const setPillState = useCallback((next: { visible: boolean; hasNew: boolean; newCount: number }) => {
     setJumpPill((prev) =>
       prev.visible === next.visible && prev.hasNew === next.hasNew && prev.newCount === next.newCount
@@ -173,6 +182,31 @@ export function useChatScroll({
   // A disclosure toggle holds the toggled row at the viewport position it had
   // when clicked, for as long as its animation resizes the transcript.
   const toggleHoldRef = useRef<{ el: HTMLElement; top: number; until: number; toggled: boolean } | null>(null);
+  // Where a mid-thread reader was, by bubble, for a reload of the thread on
+  // screen: the replay drops the bubbles in the render that starts it, so the
+  // place is read while scrolling.
+  const readerPlaceRef = useRef<{ tid: string; id: string; delta: number } | null>(null);
+  // Where the reader last was in the main transcript, by bubble or at its end.
+  // An older page that lands while the transcript is not shown moves what sits
+  // at its offset and cannot be measured, so that place is owed to the next
+  // time the transcript is shown.
+  const shownPlaceRef = useRef<ShownPlace | null>(null);
+  // Records where the reader is, for the thread's memory across an unmount
+  // (scrollMemory) and for the two refs above. 'bottom' is sticky: re-entry
+  // pins to the new bottom, however much taller. Judged by the band, not the
+  // upward rule: a nudge that pauses the follow is not a place worth coming
+  // back to, and a numeric save re-opens with the pill. `away` is a reader
+  // the follow has let go of, who is off the end however near it still is:
+  // the reply runs on below them with no scroll of theirs to say so.
+  const recordPlace = useCallback((c: HTMLElement, away = false) => {
+    const tid = memoryTidRef.current;
+    if (!tid) return;
+    const atBottom = !away && isNearBottom({ scrollTop: c.scrollTop, scrollHeight: c.scrollHeight, clientHeight: c.clientHeight }, NEAR_BOTTOM_PX);
+    scrollMemory.set(`thread:${tid}`, atBottom ? 'bottom' : c.scrollTop);
+    const place = atBottom ? null : readPlace(c, true);
+    readerPlaceRef.current = place && place.delta >= 0 ? { tid, ...place } : null;
+    shownPlaceRef.current = { tid, place: place ?? 'bottom' };
+  }, [memoryTidRef]);
   // Made on first use, not in render. A placement decides the pill: shown
   // unless it left the reader at the end. It ends a toggle's hold as well, or
   // the hold would end later and decide both again from wherever a glide to
@@ -180,13 +214,24 @@ export function useChatScroll({
   const getFollow = useCallback(() => (followRef.current ??= createTranscriptFollow({
     following: isNearBottomRef,
     pin: pinTargetRef,
-    placed: (atEnd) => {
+    placed: (atEnd, parked = false) => {
       toggleHoldRef.current = null;
       pillBaselineLenRef.current = messagesLenRef.current;
       setPillState({ visible: !atEnd, hasNew: false, newCount: 0 });
+      setParked(parked);
+      // Let go, the view has not moved, so no scroll records that the reader
+      // is no longer at the end.
+      const c = parked ? getScrollContainer(scrollAreaRef) : null;
+      if (c) recordPlace(c, true);
     },
-  })), [messagesLenRef, setPillState]);
-  const getTurnPin = useCallback(() => (turnPinRef.current ??= createTurnPin()), []);
+    stayPut: () => stayPutRef.current && !turnPinRef.current?.waiting,
+  })), [messagesLenRef, setPillState, stayPutRef, getScrollContainer, recordPlace]);
+  // A reply can outgrow the view while the send's landing still owns it, and
+  // nothing may grow again to say so: a reader who stays put is let go as the
+  // landing ends.
+  const getTurnPin = useCallback(() => (turnPinRef.current ??= createTurnPin(() => {
+    followRef.current?.letGo();
+  })), []);
   /** The wrapper ChatView puts between the scroller and the padded transcript,
    *  which carries the pinned turn's floor. */
   const transcriptFloorRef = useCallback((el: HTMLDivElement | null) => getTurnPin().setFloor(el), [getTurnPin]);
@@ -229,17 +274,9 @@ export function useChatScroll({
 
   // --- Thread entry ---
   const restoredForThreadRef = useRef<string | null>(null);
-  // Where a mid-thread reader was, by bubble, for a reload of the thread on
-  // screen: the replay drops the bubbles in the render that starts it, so the
-  // place is read while scrolling. reloadingRef marks the next restore as that
-  // reload's.
-  const readerPlaceRef = useRef<{ tid: string; id: string; delta: number } | null>(null);
+  // reloadingRef marks the next restore as a reload's, which looks for the
+  // bubble the reader was on (readerPlaceRef).
   const reloadingRef = useRef(false);
-  // Where the reader last was in the main transcript, by bubble or at its end.
-  // An older page that lands while the transcript is not shown moves what sits
-  // at its offset and cannot be measured, so that place is owed to the next
-  // time the transcript is shown.
-  const shownPlaceRef = useRef<ShownPlace | null>(null);
   const owedPlaceRef = useRef<ShownPlace | null>(null);
   // The entry-restore frame, tracked so a thread switch / unmount cancels a
   // pending scroll instead of yanking a now-stale view.
@@ -290,8 +327,10 @@ export function useChatScroll({
     // Placed anew, the reader is no longer held on a row they toggled.
     toggleHoldRef.current = null;
     if (start === 'steer') return follow.rejoin();
-    follow.claim();
+    // Ended first: the landing of the turn before reports its end, which is
+    // not this turn's to be let go on.
     engine.stop();
+    follow.claim();
     const turnPin = getTurnPin();
     turnPin.start(c, start === 'restart');
     requestAnimationFrame(() => {
@@ -438,12 +477,9 @@ export function useChatScroll({
       const byReader = follow.scrolled();
       // Record every settle (user scrolls AND pins/follows) so the cross-unmount
       // store always reflects where the transcript actually is: a bottom pin
-      // after send must overwrite a stale mid-thread offset. 'bottom' is sticky:
-      // re-entry pins to the (possibly taller) new bottom. Offset sessions are
-      // the exception: their intermediate scrolls clamp against still-short
+      // after send must overwrite a stale mid-thread offset. Offset sessions
+      // are the exception: their intermediate scrolls clamp against still-short
       // content and would overwrite the very offset being restored.
-      // The band, not the upward rule: a nudge that pauses the follow is not a
-      // place worth coming back to, and a numeric save re-opens with the pill.
       // A history load is the same exception, save for the reader's own
       // scrolls: the list holds what it drew through the load (MessageList),
       // so a place they scroll to there is theirs, and the reload's restore
@@ -452,17 +488,12 @@ export function useChatScroll({
       // place across the whole transcript on a frame the glide needs, and the
       // scroll its last write makes arrives once it has ended, so where it
       // stopped is still recorded.
-      if (memoryTidRef.current && pinTargetRef.current?.mode !== 'offset' && (byReader || !isLoadingHistoryRef.current) && !engine.landing) {
-        const atBottom = isNearBottom({ scrollTop: c.scrollTop, scrollHeight: c.scrollHeight, clientHeight: c.clientHeight }, NEAR_BOTTOM_PX);
-        scrollMemory.set(`thread:${memoryTidRef.current}`, atBottom ? 'bottom' : c.scrollTop);
-        const place = atBottom ? null : readPlace(c, true);
-        readerPlaceRef.current = place && place.delta >= 0 ? { tid: memoryTidRef.current, ...place } : null;
-        shownPlaceRef.current = { tid: memoryTidRef.current, place: place ?? 'bottom' };
-      }
+      if (pinTargetRef.current?.mode !== 'offset' && (byReader || !isLoadingHistoryRef.current) && !engine.landing) recordPlace(c);
       if (!byReader) return;
       // The reader's own scroll has taken the view from any held place, and
       // takes it from the pinned turn's floor.
       turnPin.yieldFloor(c);
+      setParked(false);
       offerJump(!isNearBottomRef.current);
     };
     c.addEventListener('scroll', handleScroll, { passive: true });
@@ -613,10 +644,12 @@ export function useChatScroll({
       // one the follow is carrying, stays at the end through every frame of
       // it, by a jump: a glide would trail the rewrap and leave the last lines
       // under the composer. A reader mid-thread is held on the row at the top
-      // of the view, as a toggle holds its row. A landing re-reads its target
-      // every frame, so it carries on to where the rewrap moved it.
+      // of the view, as a toggle holds its row, and so is one who stays put
+      // when the rewrap is what takes the reply's end out of view. A landing
+      // re-reads its target every frame, so it carries on to where the rewrap
+      // moved it.
       if (relaid && !engine.landing && entryRestoreSettled()) {
-        if (atEnd || follow.carrying) {
+        if ((atEnd || follow.carrying) && !follow.letGo()) {
           engine.jump(c.scrollHeight - c.clientHeight);
           return;
         }
@@ -650,14 +683,15 @@ export function useChatScroll({
     // fire and the view sits still while the transcript grows; the animations
     // the tab queued apply their final layout only on return. Close whatever
     // gap that leaves in one instant jump, only for a reader who was following:
-    // a user who scrolled up keeps their place. The jump is made twice: at the
-    // event, and again inside the first frame, after those animations have
-    // applied (see lib/framer) but before that frame paints.
+    // a user who scrolled up keeps their place, and one who stays put is let
+    // go where the tab left them. The jump is made twice: at the event, and
+    // again inside the first frame, after those animations have applied (see
+    // lib/framer) but before that frame paints.
     const handleVisibility = () => {
       if (document.visibilityState !== 'visible') return;
       const jump = () => {
         if (!isFollowing() || c.scrollHeight - c.scrollTop - c.clientHeight <= 1) return;
-        engine.jump(c.scrollHeight - c.clientHeight);
+        if (!follow.letGo()) engine.jump(c.scrollHeight - c.clientHeight);
       };
       jump();
       if (visibilityRafRef.current != null) cancelAnimationFrame(visibilityRafRef.current);
@@ -680,7 +714,7 @@ export function useChatScroll({
       }
       ro.disconnect();
     };
-  }, [activeAgentId, getScrollContainer, getFollow, getTurnPin, takeTabPlace, isFollowing, entryRestoreSettled, isLoadingHistoryRef, memoryTidRef, messagesLenRef]);
+  }, [activeAgentId, getScrollContainer, getFollow, getTurnPin, takeTabPlace, isFollowing, entryRestoreSettled, isLoadingHistoryRef, memoryTidRef, messagesLenRef, recordPlace]);
 
   // A page that landed while the transcript was not shown, now that it can be
   // measured again.
@@ -829,6 +863,7 @@ export function useChatScroll({
     pinTargetRef,
     saveScrollPosition,
     jumpPill,
+    parked,
     jumping,
     activeAgentIdRef,
     isNearBottomRef,

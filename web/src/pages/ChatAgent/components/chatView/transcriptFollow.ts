@@ -118,6 +118,10 @@ export interface TranscriptFollow {
   /** The follow is carrying the reader: they ride the end, nothing holds a
    *  place, and a turn is running or has just ended. */
   readonly carrying: boolean;
+  /** For an end that left the view with no growth seen (a tab that was
+   *  hidden, a rewrap): lets go of a reader who asked the page to stay put,
+   *  where they are. False for anyone else, whom the caller takes to the end. */
+  letGo(): boolean;
   /** Takes the view to `pin` and holds it there, gliding when `smooth` (the
    *  engine lands at once for a reader who asked for less motion). The reader
    *  rides the end from there only if it is the end: the bottom, or a place
@@ -130,7 +134,9 @@ export interface TranscriptFollow {
   /** A turn the reader starts claims the view: nothing held, and the follow
    *  carries them from here. */
   claim(): void;
-  /** `claim`, and glides to the end. */
+  /** `claim`, and glides to the end, where the reader is carried from: they
+   *  are placed at an end already out of view, as the jump places them, not
+   *  above a reply still to come. */
   rejoin(): void;
   /** The first line of reply `id` under the viewport top, for a turn that
    *  finished under 'reply_start'. */
@@ -146,11 +152,16 @@ export function createTranscriptFollow({
   following = { current: true },
   pin = { current: null },
   placed,
+  stayPut,
 }: {
   following?: { current: boolean };
   pin?: { current: PinTarget | null };
-  /** Told whether each placement left the reader at the end. */
-  placed?: (atEnd: boolean) => void;
+  /** Told whether each placement left the reader at the end, and whether it
+   *  was the follow letting go of a reader who asked the page to stay put. */
+  placed?: (atEnd: boolean, parked?: boolean) => void;
+  /** The reader asked the page to stay put, and nothing is still on its way
+   *  to placing them (`park`). */
+  stayPut?: () => boolean;
 } = {}): TranscriptFollow {
   let c: HTMLElement | null = null;
   let engine: StreamFollow | null = null;
@@ -173,6 +184,24 @@ export function createTranscriptFollow({
     }
   });
   const maxTop = (el: HTMLElement) => Math.max(0, el.scrollHeight - el.clientHeight);
+  // A reader who asked the page to stay put is carried no further than the
+  // turn they started was placed: when its reply's end leaves the view, the
+  // follow lets go and the jump is offered, with nothing having moved. Once
+  // per claim: a reader who then goes to the end, by the jump or a scroll of
+  // their own, or is put back at it (a tab's return, a thread's), is carried
+  // from there, as one who opens a thread at its end is.
+  let parkable = false;
+  const park = () => {
+    // Only a reader the follow would carry: one who went up into the history
+    // has left on their own, and is not to be read as held where the turn
+    // put them.
+    if (!parkable || !following.current || !c || !engine || engine.landing || pin.current || !stayPut?.()) return false;
+    if (maxTop(c) - c.scrollTop <= 1) return false;
+    parkable = false;
+    following.current = false;
+    placed?.(false, true);
+    return true;
+  };
 
   const follow: TranscriptFollow = {
     following,
@@ -208,10 +237,14 @@ export function createTranscriptFollow({
       tail.arm();
       // The commit that ends the turn carries its last growth, which the
       // observer reports only after this: carried from here as well.
-      if (!pin.current || pin.current.mode === 'bottom') engine?.follow();
+      if ((!pin.current || pin.current.mode === 'bottom') && !park()) engine?.follow();
     },
     scrolled() {
+      const away = !following.current;
       if (!engine?.scrolled()) return false;
+      // Back at the end by a scroll of their own: carried from it, as by the
+      // jump.
+      if (away && following.current) parkable = false;
       follow.unpin();
       return true;
     },
@@ -263,12 +296,15 @@ export function createTranscriptFollow({
     },
     grew(chrome = false) {
       if (!engine || pin.current || !following.current || !(chrome || live || tailing)) return;
+      // The composer growing is not the reply: it carries a reader at the end.
+      if (!chrome && park()) return;
       engine.follow();
       if (tailing) tail.arm();
     },
     get carrying() {
       return following.current && !pin.current && (live || tailing);
     },
+    letGo: park,
     place(target, { smooth = false, newest = false, onEnd } = {}) {
       const top = c && engine ? pinTop(c, target) : null;
       if (!c || !engine || top == null) return false;
@@ -280,6 +316,7 @@ export function createTranscriptFollow({
       // calling that the bottom re-arms the follow that carries the reader off
       // the turn they picked.
       const atEnd = target.mode === 'bottom' || (newest && top >= maxTop(el) - 1);
+      parkable = false;
       following.current = atEnd;
       placed?.(atEnd);
       if (Math.abs(Math.min(top, maxTop(el)) - el.scrollTop) < 1) {
@@ -307,11 +344,13 @@ export function createTranscriptFollow({
     },
     claim() {
       follow.unpin();
+      parkable = true;
       following.current = true;
       placed?.(true);
     },
     rejoin() {
       follow.claim();
+      parkable = false;
       const el = c;
       if (el && engine && maxTop(el) - el.scrollTop > 1) engine.land(() => maxTop(el));
     },

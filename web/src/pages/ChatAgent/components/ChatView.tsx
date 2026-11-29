@@ -17,6 +17,7 @@ import { usePreferences } from '@/hooks/usePreferences';
 import { usePlanReader } from '@/hooks/useClaudeCodePlan';
 import { planActionText } from '@/lib/claudeCodePlan';
 import { readTurnEndScroll } from '@/lib/turnEndScroll';
+import { readReplyScroll } from '@/lib/replyScroll';
 import {
   readStreamingMode,
   readToolCallLayout,
@@ -534,6 +535,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     isStreaming,
     currentThreadId,
     threadId,
+    stayPut: readReplyScroll(preferences) === 'stay',
   });
   const {
     scrollAreaRef,
@@ -1149,7 +1151,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const trayInside = readComposerTray(preferences) === 'inside';
   const floatingTray = trayInside ? null : trayContents;
   const { phase: trayPhase, trayRef, dockRef: trayDockRef, peek: peekTray, settle: settleTray } = useTrayFold({
-    scrolledUp: jumpPill.visible,
+    scrolledUp: jumpPill.visible && !scroll.parked,
     jumping: scroll.jumping,
     contents: floatingTray,
     getScroller: getMainScrollRoot,
