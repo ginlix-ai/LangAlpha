@@ -279,6 +279,9 @@ BRING_REFUSALS: tuple[BringRefusal, ...] = get_args(BringRefusal)
 #: Chrome-family browser to drive.
 InstallRefusal = Literal["unsupported", "engine", "ports", "no_chrome"]
 INSTALL_REFUSALS: tuple[InstallRefusal, ...] = get_args(InstallRefusal)
+#: What hosts the open browser: the desktop app on the person's own Mac, which
+#: draws its tabs in its own window, or a Chrome the engine started.
+BrowserHost = Literal["desktop", "engine"]
 #: The most a person may type into the address field.
 MAX_ADDRESS_LENGTH = 2048
 #: The longest page address opened: what a search for the longest text typed
@@ -532,6 +535,9 @@ NO_CHROME_MESSAGE = (
     "agent-browser: this computer has no Chrome, Edge, Brave, Arc or Chromium for the browser. "
     "The person can get Chrome from the Browser tab; use `web-scraping` meanwhile."
 )
+DESKTOP_APP_MESSAGE = (
+    "agent-browser: The desktop app isn't answering, and this Mac has no Chrome to open the browser in."
+)
 HELD_MESSAGE = (
     "browser: the person has taken control of this browser. Nothing was done. "
     "Reading the page still works; anything else is refused until they hand it back."
@@ -555,6 +561,14 @@ PERSON_CLOSED_MESSAGE = (
 TABS_CLOSED_MESSAGE = (
     "browser: the browser restarted for a tool update and kept only the tab that was "
     "showing. It closed these tabs: {}. Open any you still need with `agent-browser tab new <url>`."
+)
+SIGNINS_RESTARTED_MESSAGE = (
+    "browser: the browser restarted to apply the person's sign-in choice, so the tabs it "
+    "had open are gone. Open again any page you still need."
+)
+TABS_CLOSING_MESSAGE = (
+    "browser: the desktop app has not closed the last browser's tabs yet. Nothing was done. "
+    "Try again in a moment."
 )
 MEMORY_MESSAGE = (
     "browser: this computer is short of memory. Nothing was done. Close a tab with "
@@ -586,7 +600,8 @@ class Status:
     ``port``, where the bridge listens; ``installing``, a machine with no
     browser yet that is setting one up (``install``); ``toolset``, on a cloud
     computer with no browser, which its toolset may be bringing, what that
-    toolset holds, and None from a runtime that does not report it."""
+    toolset holds, and None from a runtime that does not report it; ``host``,
+    what hosts a running browser, ``engine`` from a runtime that does not say."""
 
     installed: bool
     running: bool = False
@@ -596,6 +611,7 @@ class Status:
     port: int = BRIDGE_PORT
     installing: bool = False
     toolset: Optional[Toolset] = None
+    host: BrowserHost = "engine"
 
     def to_wire(self) -> dict[str, object]:
         return asdict(self)
@@ -621,6 +637,7 @@ class Status:
             port=port if type(port) is int and 0 < port < 65536 else BRIDGE_PORT,
             installing=answer.get("installing") is True,
             toolset=_read_toolset(answer.get("toolset")),
+            host="desktop" if running and answer.get("host") == "desktop" else "engine",
         )
 
 

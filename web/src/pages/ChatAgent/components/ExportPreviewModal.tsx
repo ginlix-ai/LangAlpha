@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useEffectEvent, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Previewer } from 'pagedjs';
 import { useReactToPrint } from 'react-to-print';
 import { useTranslation } from 'react-i18next';
@@ -603,6 +604,8 @@ export default function ExportPreviewModal({
               drops every other body child out of the flow, and an invisible app
               still lays out — the first attempt at this produced a 57-page PDF
               with the report buried in blank pages of chat. */}
+          {/* Parked off-screen, so it covers nothing. */}
+          {/* eslint-disable-next-line no-restricted-syntax */}
           {createPortal(
             <div className="export-pdf-host">
               <div
@@ -627,21 +630,22 @@ export default function ExportPreviewModal({
   // (FilePanel's mobile overlay has zIndex:30, trapping children below the
   // BottomTabBar at z-1000). Portaling lets z-1020 work as intended.
   if (isMobile) {
-    return createPortal(
-      <MobileBottomSheet
-        open={open}
-        onClose={() => onOpenChange(false)}
-        sizing="fixed"
-        height="92vh"
-        style={{ paddingBottom: 'calc(var(--bottom-tab-height, 0px) + 16px)' }}
-      >
-        <div className="export-preview-mobile-header">
-          <h2 className="export-preview-mobile-title">{t('filePanel:exportPreview')}</h2>
-        </div>
-        {mobileSettings}
-        {previewArea}
-      </MobileBottomSheet>,
-      document.body,
+    return (
+      <OverlayPortal>
+        <MobileBottomSheet
+          open={open}
+          onClose={() => onOpenChange(false)}
+          sizing="fixed"
+          height="92vh"
+          style={{ paddingBottom: 'calc(var(--bottom-tab-height, 0px) + 16px)' }}
+        >
+          <div className="export-preview-mobile-header">
+            <h2 className="export-preview-mobile-title">{t('filePanel:exportPreview')}</h2>
+          </div>
+          {mobileSettings}
+          {previewArea}
+        </MobileBottomSheet>
+      </OverlayPortal>
     );
   }
 

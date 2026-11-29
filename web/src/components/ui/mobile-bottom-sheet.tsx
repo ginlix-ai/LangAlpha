@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from '@/lib/framer';
+import { holdModal } from '@/lib/overlayLayer';
 import { SPRING_DRAG, TWEEN } from '@/lib/motion';
 import { useSwipeToDismiss } from '@/hooks/useSwipeToDismiss';
 
@@ -28,11 +29,19 @@ function SheetPanel({
   children,
 }: Omit<MobileBottomSheetProps, 'open'>) {
   const { contentRef, handleRef, dragY } = useSwipeToDismiss({ onDismiss: onClose });
+  // A modal while drawn, as a dialog is (useDialogA11y): a native view under
+  // it, the desktop app's browser, would otherwise stay above it and take its taps.
+  const backdropRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = backdropRef.current;
+    return node ? holdModal(node) : undefined;
+  }, []);
 
   return (
     <>
       {/* Backdrop */}
       <motion.div
+        ref={backdropRef}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0, transition: TWEEN.exit }}

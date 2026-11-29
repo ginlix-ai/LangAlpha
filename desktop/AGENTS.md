@@ -193,6 +193,8 @@ edition's output directory and refuses a parent holding several.
 | `src/oauth.js` | system-browser OAuth, intercepted (below) |
 | `src/deeplink.js` | `langalpha://` scheme, for magic links clicked with the app closed, and integration logins, installs and console pages the browser hands back |
 | `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below) |
+| `src/browserHost/` | the agent's browser on this Mac: `profile.js` the tabs' session, `host.js` the tabs, `view.js` the tab drawn in the main window, `gate.js` the DevTools gate the engine attaches to, `record.js` where it is, `googleSignin.js` Google's sign-in in the person's Chrome, `index.js` the wiring and the bridge's channels (below) |
+| `src/ports.js`, `src/poll.js` | loopback ports and waits on a monotonic clock, shared by the bundled stack and the browser host (outside `src/stack/`, which the hosted edition does not ship) |
 | `src/remoteControl.js` | remote control of this Mac: the helper's login item, its folder, and the confirmation before a pairing (below) |
 | `src/remoteControlState.js` | what remote control reads off the Mac: whether it can run here, the status the app is shown, the menu line. **Pure**, like `policy` |
 | `src/sender.js` | the window an IPC call came from, for the channels that answer only some pages; `appSenderWindow` for the ones that answer only the app's own main frame, `gatedIpc` to register a channel behind such a check |
@@ -485,6 +487,88 @@ its login item.
   most), and `KeepAlive` starts the new build. Nothing on the app's side.
 - **IPC** answers only a window showing the app's own origin, like the connector
   OAuth channels.
+
+## The agent's browser on this Mac
+
+On a Mac that is one of the person's computers (remote control, above), the app hosts
+the agent's browser itself, so the Browser tab draws the page as a native view at the
+screen's density and refresh rate instead of a stream of frames. The computer's
+runtime finds it through the helper, which names the app and the shared folder to
+every command (`LANGALPHA_DESKTOP_APP`, `LANGALPHA_HELPER_DIR`); an app without this
+writes nothing there and the agent's browser stays Chrome.
+
+- **Tabs** (`host.js`) are `WebContentsView`s on their own session (`profile.js`), never
+  the app's (`persist:langalpha-browser` while sign-ins are kept, else one in memory
+  per browser, cleared and dropped with its last tab), with no preload and their own
+  permission handlers (fullscreen refused, since a page in it would cover the app's
+  window or the screen), left out of the app's own policy (`ownsSession`). A switch of
+  the sign-ins choice, or an erase of the kept ones, closes the open tabs first, so
+  none goes on in a profile the choice no longer allows; another setting saved leaves
+  the open browser's session alone. A tab not on show sits on a park window: shown, but 1x1, transparent,
+  unfocusable and ignoring the mouse, because a window that was never shown does not
+  paint, and a page that does not paint gives the agent no frames and blank
+  screenshots. A tab there is muted. Popups become tabs. A download goes only where
+  `Browser.setDownloadBehavior` says (`allowAndName` under its guid in the agent's
+  folder, `allow` under its name there, `default` in the app's own `browser-downloads`),
+  is refused until something sets one, never lands in `~/Downloads`, ends with the
+  browser's last tab, an erase or a switch of the sign-ins (Chromium keeps one going
+  past its tab), and is reported
+  as `Browser.downloadWillBegin` and `Browser.downloadProgress` to the connection that
+  asked for events. The
+  user agent is Chrome's at the Chromium the app runs, without the app's name and
+  `Electron/<v>`, which some sites refuse. One coalescer turns a navigation's burst of
+  events into one `tab-changed` per tab for the gate and one page push for the toolbar.
+- **The gate** (`gate.js`) is a DevTools server on loopback at
+  `/devtools/browser/<token>`, its WebSocket the `ws` package's, with long messages
+  sent in frames of 1 MiB since some clients refuse a larger frame. It refuses any
+  `Origin` header, lists and attaches only
+  the host's tabs, makes `Target.createTarget` itself (Electron has none), answers a
+  tab session's `Storage.*Cookies` and `*.setDownloadBehavior` over the tabs' own
+  session (sent to the tab's debugger they fall back to the default context, which in
+  Electron is the app's signed-in session), refuses `Tracing.*` and any method naming
+  a browser context, and adds
+  `LangAlpha.setChoices`, `LangAlpha.eraseSignins` and `LangAlpha.status`. Its port and
+  token go in `browser-host` in the helper's folder (mode 0600, rewritten if remote
+  control recreates the folder, at once when the runtime asks a running app for the
+  browser, removed on quit), which the runtime reads at every
+  command, since the token changes with each launch.
+- **Launch.** `--browser-host` starts the gate with no window and no Dock icon, which is
+  how the runtime starts a closed app (`open -n -g -a <app> --args --browser-host`,
+  never `-j`, which hides it and stops it painting). A launch with windows starts the
+  gate too, and a second launch with the flag only makes sure it runs. Which platforms
+  host the browser (a Mac only) and whether a launch is the runtime's are
+  `createBrowserHost`'s, not `main.js`'s, and a quit while the gate is still starting
+  tears down what the start built once it lands.
+- **The page** (`view.js`). `showBrowser(bounds)` moves the active tab into the main
+  window over the Browser tab's stage, `hideBrowser` parks it. Web UI cannot draw over a
+  native view, so an overlay opening over it calls `coverBrowser(true)`, which parks the
+  view and answers a still the page draws in its place (`lib/overlayLayer.ts` in the
+  web app, held by every overlay primitive while its rect crosses the stage). A tab
+  that comes to the front under a cover stays parked, and one that comes there while
+  the page is captured is captured instead; a cover lifted meanwhile, or a view parked
+  or moved to another window, hands out no still. Placed before there is a tab, the
+  first one to come to the front is drawn there. The person's first click or key in the
+  shown tab (never a scroll or a pointer passing) is `onBrowserTouched`, which takes
+  control, armed again by each `showBrowser`; once the page says whether they hold it
+  (`setBrowserHeld`), a transparent view over the tab (`shield.js`) keeps all their
+  input off a page they do not hold, so that touch only takes it; any input of theirs there is
+  `onBrowserActive` at most every ten seconds, which keeps their hold alive; Shift+Esc
+  is `onBrowserHandBack`. Every
+  member is feature-detected, so an older shell keeps the stream.
+- **Google's sign-in** refuses an embedded browser. On its sign-in page the Browser tab
+  offers the person's own Chrome-family browser (`openChromeSignin`): started on a
+  throwaway profile with its DevTools port on loopback and no automation switch, it is
+  polled at the browser level only, never a page, and closed once Google's account
+  cookie appears, when Google's cookies go into the tabs' session and the tab, if it is
+  still on Google's sign-in page, goes on to the sign-in's `continue`. Cookies of a
+  sign-in that the tabs were signed out of meanwhile (an erase, a switch of the choice,
+  the browser's own session gone with its last tab) are dropped. The cookies are read over DevTools rather than from the
+  profile's file, whose key depends on the browser's version and folder. Two launch
+  details decide whether Google lets the person in. The DevTools port is one the app
+  picks, never `--remote-debugging-port=0`, which Google refuses at the email step
+  every time (a browser on a named port writes no `DevToolsActivePort`, so the port is
+  asked at `/json/version`). And the browser runs under the account's own HOME, where
+  its login keychain is, whatever HOME the app was given.
 
 ## Menu bar and notifications
 

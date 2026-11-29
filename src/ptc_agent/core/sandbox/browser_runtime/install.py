@@ -121,7 +121,9 @@ def _install(chrome: bool) -> dict[str, object]:
         else:
             host.record(after)
         _drop_older_engines(engine)
-    return _answer(found, None if found else "no_chrome")
+    # A Mac whose app hosts the browser needs a Chrome only for Google's sign-in,
+    # which the app opens itself.
+    return _answer(found, None if found or after.app_hosts() else "no_chrome")
 
 
 def _answer(chrome: str | None, refused: InstallRefusal | None) -> dict[str, object]:

@@ -76,7 +76,7 @@ async def test_a_person_who_has_not_turned_the_browser_on_is_shown_none(start: b
         control = await _post(*CONTROL, *patches)
         navigate = await _post(*NAVIGATE, *patches)
 
-    assert view.json() == {"state": "unavailable", "url": None, "expires_in": None, "local_url": None}
+    assert view.json() == {"state": "unavailable", "url": None, "expires_in": None, "local_url": None, "native": False}
     assert control.json() == {"held": False}
     assert navigate.json() == {"done": False, "reason": "not_running"}
     acquire.assert_not_awaited()
@@ -94,7 +94,7 @@ async def test_a_stopped_computer_is_read_as_stopped_and_never_started():
 
     assert (view.status_code, view.json()) == (
         200,
-        {"state": "stopped", "url": None, "expires_in": None, "local_url": None},
+        {"state": "stopped", "url": None, "expires_in": None, "local_url": None, "native": False},
     )
     assert control.json() == {"held": False}
     assert navigate.json() == {"done": False, "reason": "not_running"}
@@ -109,13 +109,25 @@ async def test_only_a_start_acquires_and_access_is_checked_once():
     with patch.object(module, "browser_view", view):
         resp = await _post("/browser-view", {"start": True}, *patches)
 
-    assert resp.json() == {"state": "running", "url": "https://p.example.com/b/t", "expires_in": 3600, "local_url": None}
+    assert resp.json() == {"state": "running", "url": "https://p.example.com/b/t", "expires_in": 3600, "local_url": None, "native": False}
     reach.assert_awaited_once_with(WS, USER)
     acquire.assert_awaited_once_with(WS, USER, "browser_view")
     if_running.assert_not_awaited()
     # The computer as the acquisition left the workspace, which a move changes.
     assert view.await_args.args == (SANDBOX, WS, "c-acquired")
     assert view.await_args.kwargs == {"start": True, "get_chrome": False, "viewer_id": None}
+
+
+async def test_a_browser_the_desktop_app_hosts_is_said_to_be_native():
+    patches, _, _ = _setup()
+    local = "http://127.0.0.1:22097/b/t"
+    view = AsyncMock(return_value=BrowserView("running", "https://p.example.com/b/t", 3600, local, native=True))
+
+    with patch.object(module, "browser_view", view):
+        resp = await _post("/browser-view", {}, *patches)
+
+    assert resp.json()["native"] is True
+    assert resp.json()["local_url"] == local
 
 
 async def test_a_shared_workspaces_member_gets_a_stream_minted_for_them():

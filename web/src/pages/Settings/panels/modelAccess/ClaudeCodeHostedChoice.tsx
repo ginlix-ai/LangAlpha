@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -125,11 +125,8 @@ export function ClaudeCodeHostedChoice({ tooSmall, onAddToken, onAsking }: {
       {paused && <Note>{t('modelAccess.claudeCode.hosted.paused')}</Note>}
       {leaveFailed && <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{t(leaveFailed === 'turnsRunning' ? 'modelAccess.claudeCode.turnsRunning' : 'modelAccess.claudeCode.leaveStored.failed')}</p>}
 
-      {asking?.kind === 'consent' && createPortal(<ConsentDialog onConfirm={consent} onClose={() => setAsking(null)} />, document.body)}
-      {asking?.kind === 'leave' && createPortal(
-        <LeaveStoredDialog busy={choosing !== null} onConfirm={leave} onClose={() => setAsking(null)} />,
-        document.body,
-      )}
+      {asking?.kind === 'consent' && <OverlayPortal><ConsentDialog onConfirm={consent} onClose={() => setAsking(null)} /></OverlayPortal>}
+      {asking?.kind === 'leave' && <OverlayPortal><LeaveStoredDialog busy={choosing !== null} onConfirm={leave} onClose={() => setAsking(null)} /></OverlayPortal>}
     </section>
   );
 }

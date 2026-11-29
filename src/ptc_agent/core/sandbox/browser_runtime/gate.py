@@ -14,18 +14,21 @@ import time
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
-from . import care, daemon, engine, hold, launch, proxy, quality, relay, signin, window
+from . import care, daemon, desktop_host, engine, hold, launch, proxy, quality, relay, signin, window
 from .care import Look
 from .host import Host
 from .launch import Launch
 from .protocol import (
+    DESKTOP_APP_MESSAGE,
     FOR_PERSON_ENV,
     MEMORY_MESSAGE,
     RETINA_BY_DEFAULT,
     STREAM_QUALITIES,
     PERSON_CLOSED_MESSAGE,
     REOPEN_MESSAGE,
+    SIGNINS_RESTARTED_MESSAGE,
     TABS_CLOSED_MESSAGE,
+    TABS_CLOSING_MESSAGE,
     USER_AGENT_MESSAGE,
     fit_max,
     page_address,
@@ -178,6 +181,41 @@ def _settle(seen: Look, use: str, user_agent: str, sizes_page: bool = False) -> 
     joins = not up and record is not None and not record.closing and not seen.engine_gone()
     # A reopen's browser starts after its own close, on a launch of its own.
     starts = (not up and not joins) or use == "reopen"
+    if (
+        not starts
+        and use != "close"
+        and record is not None
+        and record.attach
+        and (
+            not desktop_host.deliver(record.attach)
+            or record.kept != signin.kept()
+            or (up and not seen.busy() and desktop_host.tab_count(record.attach) == 0)
+        )
+    ):
+        # The app has not taken the choices saved since, so its tabs may keep
+        # sign-ins the person turned off or erased; or it took a switch of
+        # sign-ins since this launch started, which closed its tabs and left
+        # the launch naming a profile it has left (``machine.choose``), even
+        # under a command still running on the open browser; or an erase
+        # closed them, unless a command running is opening the first tab of
+        # one starting. The browser ends, as an
+        # erase ends one on Chrome's kept profile (``machine.choose``), and this
+        # command opens another, which attaches only to an app that takes them
+        # (``desktop_host.attachable``). A plain close uses no tab. Not while
+        # the person holds the page, as a tool update never closes one under
+        # them (``_move_engine``): their hold would go with it and this command
+        # run past it on the next browser. Under the hold's locks in a close's
+        # order (``machine.close``): a take landing meanwhile would lose its
+        # lease, and a person's navigation runs the engine outside the gate,
+        # and would start a daemon on this launch past the one ended here.
+        with hold.moving(), hold.navigating():
+            if not hold.held():
+                seen = seen.shut(record, timeout=_ENGINE_STEP_S)
+                up, joins, starts = False, False, True
+                record = launch.current()
+                if not os.environ.get(FOR_PERSON_ENV):
+                    # Before the command's own output, so the agent reads it first.
+                    print(SIGNINS_RESTARTED_MESSAGE, file=sys.stderr)
     # A browser that closed as its last command meant took its user agent along.
     held_agent = record.user_agent if record and not (starts and record.closing) else ""
     if not starts and user_agent and user_agent != held_agent:
@@ -190,14 +228,25 @@ def _settle(seen: Look, use: str, user_agent: str, sizes_page: bool = False) -> 
         raise Refused(MEMORY_MESSAGE)
     # A close runs on the launch it found too, so one that never finishes leaves
     # the open browser what it runs with, and the next command no restart.
-    found = record if record and not starts else _chosen(seen.host)
+    opens = record is None or starts
+    # Before the old tabs close: a browser that cannot open is refused here,
+    # and a refused command leaves the browser as it was.
+    app_gate = _app_gate(seen.host, use) if opens else ""
+    if starts and record is not None and record.attach:
+        # The app's tabs of the browser this one replaces, which a close still
+        # running, or the engine's own reopen, would leave for it to attach to.
+        # A browser started while the app still holds them would attach to them
+        # too; a close opens none, and has nothing to wait for.
+        if not desktop_host.close_tabs(record.attach) and use != "close":
+            raise Refused(TABS_CLOSING_MESSAGE)
+    found = _chosen(seen.host, app_gate) if opens else record
     settled = dataclasses.replace(
         found,
         user_agent=user_agent if use == "reopen" else user_agent or held_agent,
         closing=use in ("close", "closes"),
         agent_sized=sizes_page or found.agent_sized,
     )
-    if settled.kept and not up and not joins:
+    if settled.on_kept_profile and not up and not joins:
         seen.ready_profile()
     if settled != record:
         launch.write(settled)
@@ -321,11 +370,36 @@ def _open_again(settled: Launch, h: Host, address: str) -> None:
         raise Refused(REOPEN_MESSAGE.format(address))
 
 
-def _chosen(h: Host) -> Launch:
+def _app_gate(h: Host, use: str) -> str:
+    """The desktop app's gate a browser this command opens attaches to, the
+    app woken if it must be, or empty for a Chrome. A command that only closes
+    opens nothing to wake the app for. Where the app does not answer and there
+    is no Chrome to fall back on, nothing opens."""
+    app = h.desktop_app
+    if app is None or use == "close":
+        return ""
+    gate = desktop_host.attachable(app)
+    if gate is None and not os.access(h.chrome, os.X_OK):
+        raise Refused(DESKTOP_APP_MESSAGE)
+    return gate or ""
+
+
+def _chosen(h: Host, gate: str = "") -> Launch:
     """The launch the computer's choices give a browser starting now, on the
-    engine's newest version, which it keeps until it closes."""
+    engine's newest version, which it keeps until it closes: in the desktop
+    app at *gate*, else Chrome."""
     chosen = quality.chosen()
     page_width, page_height = _page_max(h, STREAM_QUALITIES[chosen].scale)
+    if gate:
+        return Launch(
+            "",
+            chosen,
+            kept=signin.kept(),
+            engine=engine.pinned(h),
+            page_width=page_width,
+            page_height=page_height,
+            attach=gate,
+        )
     return Launch(
         "",
         chosen,

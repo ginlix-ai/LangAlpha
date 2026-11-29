@@ -82,6 +82,7 @@
     "lostControl": "你已不再控制这个浏览器。",
     "unreachable": "这台电脑无法访问该网页。",
     "qualityNote": "下次打开浏览器时生效。",
+    "qualityNoteNative": "这台 Mac 直接显示网页。此设置决定在你的其他设备上观看时的画质，下次打开浏览器时生效。",
     "noAnswer": "电脑没有响应，请稍后再试。",
     "reload": "刷新",
     "openOutside": "在你的浏览器中打开",
@@ -89,6 +90,10 @@
     "copyAddress": "复制网址",
     "heldNote": "浏览器由你控制，交还后 Agent 才会继续。",
     "heldKeys": "按 Shift+Esc 交还控制",
+    "needsChrome": "Google 只允许在 Chrome 中登录。",
+    "openChrome": "打开 Chrome",
+    "chromeSigningIn": "请在 Chrome 窗口中登录，登录后此页面会继续。",
+    "noChrome": "Google 只允许在 Chrome 中登录，但这台 Mac 上没有 Chrome。",
     "agent": "Agent",
     "doing": {
       "opening": "正在打开 {{detail}}",

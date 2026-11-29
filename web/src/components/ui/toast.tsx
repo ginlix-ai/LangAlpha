@@ -4,6 +4,7 @@ import { X } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { cn } from "@/lib/utils"
+import { useOverlayRef } from "@/lib/overlayLayer"
 import { aboveDialogs } from "@/hooks/useDialogA11y"
 import { buttonSlot } from "./button-class"
 
@@ -45,11 +46,14 @@ const toastClassName =
   "group pointer-events-auto relative flex w-full items-center gap-3 overflow-hidden rounded-[var(--cs-radius-choice,0.5rem)] border border-[var(--color-shell-edge,var(--color-border-elevated))] bg-[var(--color-shell-float,var(--color-bg-elevated))] py-3 pl-3.5 pr-2.5 text-(--color-text-primary) [box-shadow:var(--cs-float-shadow,var(--shadow-card))] transition-all data-[swipe=cancel]:[transform:translateX(0)] data-[swipe=end]:[transform:translateX(var(--radix-toast-swipe-end-x))] data-[swipe=move]:[transform:translateX(var(--radix-toast-swipe-move-x))] data-[swipe=move]:transition-none toast-slide"
 
 function Toast({
+  ref,
   className,
   ...props
 }: React.ComponentProps<typeof ToastPrimitives.Root>) {
+  const overlay = useOverlayRef(ref)
   return (
     <ToastPrimitives.Root
+      ref={overlay}
       data-slot="toast"
       className={cn(toastClassName, className)}
       {...props}

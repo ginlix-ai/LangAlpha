@@ -97,12 +97,15 @@ class BrowserView:
 
     ``local_url`` is where an app running on the machine itself opens the same
     stream without the round trip through the server: on a machine of the
-    person's own, whose bridge listens on its loopback, for its owner only."""
+    person's own, whose bridge listens on its loopback, for its owner only.
+    ``native`` is a browser the desktop app on that machine hosts, which the
+    app shows its owner in place of the stream, also for its owner only."""
 
     state: ViewState
     url: str | None = None
     expires_in: int | None = None
     local_url: str | None = None
+    native: bool = False
 
 
 async def browser_view(
@@ -173,12 +176,11 @@ async def browser_view(
         if not await _stopped(sandbox):
             raise
         return BrowserView("stopped")
-    local = (
-        _local_url(port, status.token)
-        if sandbox.installs_browser and viewer_id is None
-        else None
+    owner_on_own_machine = sandbox.installs_browser and viewer_id is None
+    local = _local_url(port, status.token) if owner_on_own_machine else None
+    return BrowserView(
+        "running", url, VIEW_LIFETIME_S, local, native=owner_on_own_machine and status.host == "desktop"
     )
-    return BrowserView("running", url, VIEW_LIFETIME_S, local)
 
 
 async def _updating(

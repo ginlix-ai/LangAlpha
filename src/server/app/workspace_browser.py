@@ -112,6 +112,8 @@ class BrowserViewResponse(BaseModel):
     expires_in: int | None = None
     # The same stream from an app on the machine itself, past the server.
     local_url: str | None = None
+    # The desktop app on the machine hosts the browser, and shows it natively.
+    native: bool = False
 
 
 class BrowserControlRequest(BaseModel):
@@ -319,5 +321,9 @@ async def get_browser_view(
         logger.exception("Failed to read the browser view of workspace %s", workspace_id)
         raise HTTPException(status_code=500, detail="Failed to read the browser") from None
     return BrowserViewResponse(
-        state=view.state, url=view.url, expires_in=view.expires_in, local_url=view.local_url
+        state=view.state,
+        url=view.url,
+        expires_in=view.expires_in,
+        local_url=view.local_url,
+        native=view.native,
     )

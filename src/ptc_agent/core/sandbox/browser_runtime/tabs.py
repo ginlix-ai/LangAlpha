@@ -16,19 +16,18 @@ from __future__ import annotations
 import subprocess
 import threading
 import time
-from pathlib import Path
-
 from . import care, launch
-from .devtools import DevTools, DevToolsError
+from .devtools import DevTools, DevToolsError, page_id
 
-# Chrome writes the port and path of its DevTools here, in its profile, once it listens.
-_ACTIVE_PORT = "DevToolsActivePort"
 _CONNECT_S = 3.0
 # How long to wait before looking again for a browser, or for a command to end.
 _LOOK_AGAIN_S = 1.0
 # A window opening and loading its page changes the tabs in a burst, which
 # moves the stream once.
 _SETTLE_S = 0.3
+# A page that keeps opening or closing tabs never goes still, so the read waits
+# no longer than this after the first change.
+_SETTLE_MAX_S = 2.0
 _STEP_S = 10.0
 # A read that fails is tried this many times in all: each try holds the
 # agent's next command for up to _STEP_S, so an engine that keeps failing is
@@ -50,7 +49,7 @@ def changes_tabs(event: dict[str, object], pages: set[str]) -> bool:
     if not isinstance(params, dict):
         return False
     if event.get("method") == "Target.targetCreated":
-        opened = _page_id(params.get("targetInfo"))
+        opened = page_id(params.get("targetInfo"))
         if opened is not None:
             pages.add(opened)
             return True
@@ -62,31 +61,9 @@ def changes_tabs(event: dict[str, object], pages: set[str]) -> bool:
     return False
 
 
-def _page_id(info: object) -> str | None:
-    """The id of the tab Chrome's target *info* describes, or None for a
-    target that is no tab (a worker, a frame, a page Chrome renders ahead of
-    a link no one has followed yet)."""
-    if not isinstance(info, dict) or info.get("type") != "page" or info.get("subtype") == "prerender":
-        return None
-    target = info.get("targetId")
-    return target if isinstance(target, str) else None
-
-
 def devtools_address(seen: care.Look) -> str | None:
     """Where the open browser's DevTools listens, or None while none is up."""
-    if not seen.live():
-        return None
-    for browser in seen.browsers():
-        profile = care.profile_of(browser)
-        if profile is None:
-            continue
-        try:
-            port, path = (Path(profile) / _ACTIVE_PORT).read_text().split()[:2]
-        except (OSError, ValueError):
-            continue
-        if port.isdigit() and path.startswith("/devtools/browser/"):
-            return f"ws://127.0.0.1:{port}{path}"
-    return None
+    return seen.browser.devtools(seen) if seen.live() else None
 
 
 def _watch(changed: threading.Event) -> None:
@@ -99,7 +76,7 @@ def _watch(changed: threading.Event) -> None:
             with DevTools(address, _CONNECT_S) as devtools:
                 devtools.call("Target.setDiscoverTargets", {"discover": True})
                 found = devtools.call("Target.getTargets").get("targetInfos")
-                ids = (_page_id(info) for info in (found if isinstance(found, list) else []))
+                ids = (page_id(info) for info in (found if isinstance(found, list) else []))
                 pages = {page for page in ids if page is not None}
                 # A tab may have opened before this watched.
                 changed.set()
@@ -115,8 +92,10 @@ def _follow(changed: threading.Event) -> None:
         changed.wait()
         changed.clear()
         # Read once the tabs have been still for _SETTLE_S: a change inside the
-        # window starts it again, and one during the read is kept for the next.
-        while changed.wait(_SETTLE_S):
+        # window starts it again, up to _SETTLE_MAX_S, and one during the read
+        # is kept for the next.
+        settle_by = time.monotonic() + _SETTLE_MAX_S
+        while time.monotonic() < settle_by and changed.wait(_SETTLE_S):
             changed.clear()
         failed = 0
         while (read := _read_tabs()) is not True:

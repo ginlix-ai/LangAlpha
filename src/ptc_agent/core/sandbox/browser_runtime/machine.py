@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import care, choices, daemon, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin
+from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin
 from .protocol import (
     FOR_PERSON_ENV,
     HOLD_ACTIONS,
@@ -34,6 +34,7 @@ from .protocol import (
     release_commands,
     state_file,
     toolset_seen,
+    write_state,
 )
 
 # A read: it starts the browser on its blank page and takes it nowhere, so one
@@ -55,6 +56,12 @@ _CLOSE_COMMAND_POLL_S = 0.25
 _RELEASES_WAIT_S = 8.0
 # What the bridge takes to come up after ``ensure`` starts it.
 _BRIDGE_UP_S = 2.0
+# A person's use of a page the desktop app shows natively never reaches the
+# engine, whose idle clock a read resets instead: at most this often, well
+# inside its idle close, and given this long to answer.
+_KEEP_ENGINE_EVERY_S = 60.0
+_KEEP_ENGINE_S = 5.0
+_ENGINE_KEPT = "engine-kept"
 _POLL_S = 0.05
 
 
@@ -83,6 +90,7 @@ def status(wait_s: float = 0.0) -> Status:
         token is not None,
         token,
         kept=bool(launched and launched.kept),
+        host=launched.host if launched else "engine",
         port=h.bridge_port,
         installing=not ready and installing(),
         # Only where the server would ask next: a cloud computer with no
@@ -243,14 +251,58 @@ def control(holder: str, action: str, releases: list[list[str]] | None = None) -
 
 
 def _control(holder: str, action: str, releases: list[list[str]] | None) -> bool:
-    if action != "release" and not care.look().browser_up():
+    seen = care.look()
+    if action != "release" and not seen.browser_up():
         action = "release"
     # The person's use of the page, held or handed back, keeps a tool update
     # from moving the browser under them or just after.
     care.note_use()
     if action == "release" and releases and not _let_go(holder, releases):
         return hold.holds(holder)
-    return hold.control(holder, action)
+    holds = hold.control(holder, action)
+    if holds:
+        _keep_engine_up(seen)
+    return holds
+
+
+def _keep_engine_up(seen: care.Look) -> None:
+    """Keep the engine of a browser the desktop app hosts from closing it as
+    unused while a person holds its page. They use it in the app's own view,
+    which the engine never sees, as it sees a stream viewer's input; their
+    hold's renewals stand in for that input, as a read the engine counts."""
+    launched = launch.current()
+    if launched is None or not launched.attach or _kept_lately():
+        return
+    try:
+        write_state(_ENGINE_KEPT, "")
+    except OSError:
+        return
+    kept = False
+    # As a hand-back's releases run (``_let_go``): only on a browser still up,
+    # which a read would otherwise start again for the engine, and on its
+    # launch read under the lock, which a browser started since has replaced.
+    with hold.navigating():
+        now = seen.reread()
+        launched = now.pin_engine(launch.current())
+        if launched is not None and launched.attach and now.live():
+            try:
+                kept = launched.run(now.host, "get", "url", timeout=_KEEP_ENGINE_S) is not None
+            except (subprocess.SubprocessError, OSError):
+                pass
+        if not kept:
+            # Marked before the read, so renewals meanwhile wait for it; one
+            # that failed or found no browser leaves the next renewal to try.
+            state_file(_ENGINE_KEPT).unlink(missing_ok=True)
+
+
+def _kept_lately() -> bool:
+    try:
+        age = time.time() - state_file(_ENGINE_KEPT).stat().st_mtime
+    except OSError:
+        return False
+    # A mark ahead of the clock, set back since, is no keepalive lately: it
+    # would hold the next off for as long as the clock went back.
+    return 0 <= age < _KEEP_ENGINE_EVERY_S
 
 
 def _let_go(holder: str, releases: list[list[str]]) -> bool:
@@ -286,7 +338,9 @@ def choose(chosen: Choices) -> bool:
     sign-ins revision is newer than the one held erases that profile, ending a
     browser open on it at once, whoever is using it: the person asked for their
     sign-ins gone, and a browser left open would write them back as it closed.
-    An erase that fails keeps nothing of the save, so the server hands it again.
+    An erase that fails keeps nothing of the save, so the server hands it again,
+    as it does while a browser the desktop app hosts is open on choices the app
+    has not taken.
     """
     with care.admitted() as seen:
         held = choices.held()
@@ -307,6 +361,29 @@ def choose(chosen: Choices) -> bool:
                 except OSError:
                     return False
         choices.keep(chosen)
+        # The desktop app keeps a browser it hosts on a profile of its own,
+        # erased through its gate. One not running, or that fails to take it,
+        # is handed the save when a browser next starts or runs there; one
+        # open there meanwhile keeps the sign-ins this save turned off. Under the
+        # navigation lock from the delivery on, as the erase above: a person's
+        # navigation would otherwise open a tab on the launch of the browser the
+        # app is closing, which would then not end here.
+        with hold.navigating():
+            launched = launch.current()
+            # To the gate the open browser attached to, which the record may no
+            # longer name: another run of the app can write its own meanwhile,
+            # and would take the save while these tabs keep what it turned off.
+            attached = launched.attach if launched is not None else ""
+            delivered = desktop_host.deliver(attached) if attached else desktop_host.redeliver()
+            if attached:
+                if not delivered:
+                    return False
+                # A switch or an erase the app took closed its tabs, and an app
+                # left with no tab holds no browser: it ends here with its launch,
+                # as one on Chrome's kept profile ends above, so the next command
+                # records this save's choice rather than run on the profile the
+                # app has left.
+                seen.reread().end_browserless()
     return True
 
 

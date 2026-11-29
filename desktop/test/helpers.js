@@ -44,6 +44,12 @@ let applicationMenu = null
 const display = { bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 33, width: 1512, height: 949 } }
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'la-test-'))
 
+// The home folder the shell sees. Remote control's helper folder is built from
+// it, and on a Mac the shell writes the browser host's record there at launch:
+// the suite must never touch the folder of an installed app of the same name.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'la-home-'))
+os.homedir = () => home
+
 // Mutable so a test can put the machine offline, which is the one input to the
 // outage page's copy that cannot be produced on demand any other way.
 let online = true
@@ -114,9 +120,154 @@ class FakeWebContents extends EventEmitter {
   getURL() { return this.window.loaded.at(-1) || '' }
   loadURL(url) { return this.window.loadURL(url) }
   setWindowOpenHandler() {}
-  send() {}
+  getZoomFactor() { return this.zoomFactor || 1 }
+  send(channel, ...args) { (this.sent ||= []).push([channel, ...args]) }
   async executeJavaScript() { return null }
 }
+
+// A window's `contentView`, holding child views in order, the last on top.
+class FakeContentView {
+  constructor() { this.children = [] }
+  addChildView(view) {
+    this.children = this.children.filter((v) => v !== view)
+    this.children.push(view)
+  }
+
+  removeChildView(view) { this.children = this.children.filter((v) => v !== view) }
+}
+
+// A tab's debugger: attached once, and answering what `answer` says.
+class FakeDebugger extends EventEmitter {
+  constructor() {
+    super()
+    this.attached = false
+    this.sent = []
+    this.answer = null
+  }
+
+  attach() {
+    if (this.attached) throw new Error('Another debugger is already attached')
+    this.attached = true
+  }
+
+  detach() { this.attached = false }
+  isAttached() { return this.attached }
+  async sendCommand(method, params, sessionId) {
+    this.sent.push({ method, params, sessionId })
+    return this.answer ? this.answer(method, params, sessionId) : {}
+  }
+}
+
+let devtoolsIds = 0
+
+// The WebContents of a WebContentsView: a page that goes where it is sent.
+class FakeViewContents extends EventEmitter {
+  constructor(webPreferences = {}) {
+    super()
+    this.webPreferences = webPreferences
+    this.session = webPreferences.session || null
+    this.url = ''
+    this.title = ''
+    this.destroyed = false
+    this.debugger = new FakeDebugger()
+    this.devtoolsId = `TARGET${(devtoolsIds += 1)}`
+    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false }
+  }
+
+  getOrCreateDevToolsTargetId() { return this.devtoolsId }
+  getURL() { return this.url }
+  getTitle() { return this.title }
+  loadURL(url) {
+    this.url = url
+    this.emit('did-navigate', {}, url)
+    return Promise.resolve()
+  }
+
+  setWindowOpenHandler(handler) { this.openHandler = handler }
+  setAudioMuted(muted) { this.muted = muted }
+  // One view has the keyboard at a time, as in a window.
+  focus() { FakeViewContents.focused = this }
+  isFocused() { return FakeViewContents.focused === this }
+  async executeJavaScript(code) { (this.ran ||= []).push(code) }
+  async capturePage() {
+    if (this.capturing) await this.capturing()
+    return { isEmpty: () => false, toJPEG: () => Buffer.from(`still-${this.devtoolsId}`) }
+  }
+  isDestroyed() { return this.destroyed }
+  close() {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.emit('destroyed')
+  }
+}
+
+class FakeWebContentsView {
+  constructor(options = {}) {
+    this.options = options
+    this.webContents = options.webContents || new FakeViewContents(options.webPreferences)
+    this.bounds = { x: 0, y: 0, width: 0, height: 0 }
+  }
+
+  setBounds(bounds) { this.bounds = { ...bounds } }
+  getBounds() { return { ...this.bounds } }
+  setBackgroundColor(color) { this.background = color }
+}
+
+// A window with no page of its own: the park window the browser's tabs live on.
+class FakeBaseWindow extends EventEmitter {
+  constructor(options = {}) {
+    super()
+    this.options = options
+    this.contentView = new FakeContentView()
+    this.destroyed = false
+    this.visible = false
+    baseWindows.push(this)
+  }
+
+  isDestroyed() { return this.destroyed }
+  setIgnoreMouseEvents(value) { this.ignoresMouse = value }
+  setHiddenInMissionControl(value) { this.hiddenInMissionControl = value }
+  setVisibleOnAllWorkspaces(value) { this.onAllWorkspaces = value }
+  showInactive() { this.visible = true }
+  close() {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.emit('closed')
+  }
+}
+const baseWindows = []
+
+// A session per partition, as `fromPartition` answers: the same one for a name.
+class FakeSession extends EventEmitter {
+  constructor(partition) {
+    super()
+    this.partition = partition
+    this.jar = []
+    this.cleared = []
+    const jar = this.jar
+    this.cookies = {
+      get: async () => jar.map((c) => ({ ...c })),
+      // As Electron's: a cookie of the same name, domain and path is replaced.
+      set: async (details) => {
+        const cookie = { ...details, domain: details.domain || new URL(details.url).hostname, path: details.path || '/' }
+        const same = jar.findIndex((c) => c.name === cookie.name && c.domain === cookie.domain && c.path === cookie.path)
+        if (same === -1) jar.push(cookie)
+        else jar[same] = cookie
+      },
+    }
+  }
+
+  setPermissionRequestHandler(handler) { this.requestHandler = handler }
+  setPermissionCheckHandler(handler) { this.checkHandler = handler }
+  setUserAgent(ua) { this.userAgent = ua }
+  async clearStorageData(options) {
+    this.cleared.push(options || 'all')
+    if (!options || options.storages?.includes('cookies')) this.jar.length = 0
+  }
+
+  async clearCache() { this.cleared.push('cache') }
+}
+const sessions = new Map()
 
 class FakeBrowserWindow extends EventEmitter {
   constructor(options = {}) {
@@ -125,6 +276,7 @@ class FakeBrowserWindow extends EventEmitter {
     this.loaded = []
     this.destroyed = false
     this.webContents = new FakeWebContents(this)
+    this.contentView = new FakeContentView()
     windows.push(this)
   }
 
@@ -247,6 +399,14 @@ const electronStub = {
     showSaveDialog: async () => saveDialog,
   },
   BrowserWindow: FakeBrowserWindow,
+  BaseWindow: FakeBaseWindow,
+  WebContentsView: FakeWebContentsView,
+  session: {
+    fromPartition: (partition) => {
+      if (!sessions.has(partition)) sessions.set(partition, new FakeSession(partition))
+      return sessions.get(partition)
+    },
+  },
   Tray: FakeTray,
   nativeImage: {
     createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
@@ -306,6 +466,8 @@ Module._load = function (request, ...rest) {
  */
 /** Every shell loaded here, so `cleanup` can close what each one opened. */
 const SHELLS = []
+// And every browser host, whose gate a ready shell on macOS starts at launch.
+const HOSTS = []
 
 /**
  * `platform` is what `process.platform` reads while the modules load, which is
@@ -377,13 +539,15 @@ function loadShellAs({
     main: require(path.join(SRC, 'main.js')),
     pageFacts: require(path.join(SRC, 'pageFacts.js')),
   }
-  // `oauth` is the one module here that can own an OS resource. A callback
+  // `oauth` and the browser host are the modules here that can own an OS
+  // resource, a listening port each. A callback
   // listener outlives the suite that opened it -- and a suite need not have
   // asked for one, since a sign-in refused for want of a port starts one so the
   // next attempt is not refused for a condition that already cleared. Left open,
   // it holds the runner's event loop past the last test and the file is reported
   // cancelled rather than passed.
   SHELLS.push(shell.oauth)
+  HOSTS.push(shell.main.browserHost)
   return shell
 }
 
@@ -579,9 +743,11 @@ function tempDir(prefix) {
 
 function cleanup() {
   for (const oauth of SHELLS.splice(0)) oauth.stopCallbackServer()
+  for (const host of HOSTS.splice(0)) host?.stop()
   if (STASHED_BUILD_CONFIG) fs.writeFileSync(BUILD_CONFIG, STASHED_BUILD_CONFIG)
   else fs.rmSync(BUILD_CONFIG, { force: true })
   fs.rmSync(userData, { recursive: true, force: true })
+  fs.rmSync(home, { recursive: true, force: true })
   for (const dir of TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true })
 }
 
@@ -591,4 +757,5 @@ module.exports = {
   loginItems, resetLoginItems, messageBoxes, setMessageBox, ipcHandlers, ipcListeners, quits, trays, display,
   logged, from, closeEvent, sweep, menubarWindow, readyShell, fakeTimers, appMenuItem, findMenuItem,
   notifications, FakeNotification, useNotifications, dropNotifications,
+  home, baseWindows, sessions, FakeWebContentsView, FakeViewContents,
 }

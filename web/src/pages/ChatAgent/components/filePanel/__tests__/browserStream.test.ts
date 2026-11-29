@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { describeBrowserCommand, encodeInput, readStreamMessage, STREAM_FPS, streamSocketUrl, type BrowserRelease } from '../browserProtocol';
 import type { BrowserPhase } from '../browserPhase';
+import type { BrowserPage } from '@/lib/desktop';
 import { BrowserViewSession, type BrowserControl } from '../browserStream';
+import { fakeNativeHost } from './fakeNativeHost';
 import { BrowserUseWatch } from '../../../session/stream/browserUse';
 import type {
   BrowserCloseRefusal,
@@ -429,7 +431,10 @@ describe('BrowserViewSession', () => {
     sockets[0].onmessage?.(frame());
     stop();
     watch();
-    expect(session.getSnapshot()).toEqual({ phase: 'checking', pageUrl: 'https://a.example', control: 'none', frame: null, agent: null, visiting: null });
+    expect(session.getSnapshot()).toEqual({
+      phase: 'checking', pageUrl: 'https://a.example', control: 'none', frame: null, agent: null, visiting: null,
+      native: null,
+    });
   });
 
   it('closes its socket and answers nothing further once disposed', async () => {
@@ -1027,7 +1032,7 @@ describe('control of the page', () => {
     session.input({ ...shift, event: 'down' });
     session.input(click);
     sockets[0].sent.length = 0;
-    session.releaseKeys();
+    session.stream.releaseKeys();
     expect(sockets[0].sent.map((wire) => JSON.parse(wire))).toEqual([
       expect.objectContaining({ type: 'input_keyboard', eventType: 'keyUp', key: 'Shift' }),
     ]);
@@ -1279,7 +1284,10 @@ describe('one notice per change', () => {
     ask.mockResolvedValueOnce({ state: 'stopped' });
     sockets[0].onclose?.({ code: 1008 });
     await settle();
-    expect(seen.at(-1)).toEqual({ phase: 'stopped', pageUrl: null, control: 'none', frame: null, agent: null, visiting: null });
+    expect(seen.at(-1)).toEqual({
+      phase: 'stopped', pageUrl: null, control: 'none', frame: null, agent: null, visiting: null,
+      native: null,
+    });
     expect(seen).toHaveLength(2);
     expect(seen[0]).toMatchObject({ phase: 'reconnecting', control: 'held' });
   });
@@ -1648,7 +1656,7 @@ describe('a page sized to the view', () => {
 
   async function live() {
     const h = harness([running()]);
-    h.session.setViewSize(VIEW);
+    h.session.stream.setViewSize(VIEW);
     // Settled before there is a stream to fit: nothing is asked.
     nextTimer();
     h.watch();
@@ -1669,15 +1677,15 @@ describe('a page sized to the view', () => {
     await h.settle();
     h.sockets[0].onmessage?.(frame());
     expect(h.fit).not.toHaveBeenCalled();
-    h.session.setViewSize(VIEW);
+    h.session.stream.setViewSize(VIEW);
     nextTimer();
     expect(h.fit).toHaveBeenLastCalledWith(h.session.holder, VIEW);
   });
 
   it('follows a resize once it settles, held or not', async () => {
     const h = await live();
-    h.session.setViewSize({ width: 640.4, height: 880 });
-    h.session.setViewSize({ width: 620, height: 880 });
+    h.session.stream.setViewSize({ width: 640.4, height: 880 });
+    h.session.stream.setViewSize({ width: 620, height: 880 });
     expect(h.fit).toHaveBeenCalledTimes(1);
     nextTimer();
     expect(h.fit).toHaveBeenCalledTimes(2);
@@ -1695,9 +1703,9 @@ describe('a page sized to the view', () => {
     h.fit.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
     const older = { width: 640, height: 880 };
     const newer = { width: 600, height: 880 };
-    h.session.setViewSize(older);
+    h.session.stream.setViewSize(older);
     nextTimer();
-    h.session.setViewSize(newer);
+    h.session.stream.setViewSize(newer);
     nextTimer();
     expect(h.fit).toHaveBeenCalledTimes(3);
     // The machine took the newer first, then the older over it.
@@ -1743,15 +1751,15 @@ describe('a page sized to the view', () => {
     await h.settle();
     const other = { width: 600, height: 900 };
     h.fit.mockResolvedValueOnce({ size: null, kept: false });
-    h.session.setViewSize(other);
+    h.session.stream.setViewSize(other);
     nextTimer();
     await h.settle();
     expect(h.fit).toHaveBeenCalledTimes(2);
-    h.session.setViewSize(null);
+    h.session.stream.setViewSize(null);
     vi.advanceTimersByTime(300);
     vi.advanceTimersByTime(10_000);
     expect(h.fit).toHaveBeenCalledTimes(2);
-    h.session.setViewSize(other);
+    h.session.stream.setViewSize(other);
     nextTimer();
     expect(h.fit).toHaveBeenCalledTimes(3);
     expect(h.fit).toHaveBeenLastCalledWith(h.session.holder, other);
@@ -1762,7 +1770,7 @@ describe('a page sized to the view', () => {
     await h.settle();
     const other = { width: 600, height: 900 };
     h.fit.mockResolvedValue({ size: null, kept: false });
-    h.session.setViewSize(other);
+    h.session.stream.setViewSize(other);
     vi.advanceTimersByTime(300);
     await h.settle();
     // The page left it as it was every time, until the retries ran out.
@@ -1774,11 +1782,11 @@ describe('a page sized to the view', () => {
     vi.advanceTimersByTime(10_000);
     expect(h.fit).toHaveBeenCalledTimes(8);
 
-    h.session.setViewSize(VIEW);
+    h.session.stream.setViewSize(VIEW);
     h.session.takeControl();
     await h.settle();
     expect(h.session.getSnapshot().control).toBe('held');
-    h.session.setViewSize(other);
+    h.session.stream.setViewSize(other);
     vi.advanceTimersByTime(300);
     await h.settle();
     expect(h.fit).toHaveBeenCalledTimes(9);
@@ -1803,14 +1811,14 @@ describe('a page sized to the view', () => {
   it('leaves a page that keeps its own size alone, until the view changes', async () => {
     const h = await live();
     h.fit.mockResolvedValue({ size: null, kept: true });
-    h.session.setViewSize({ width: 600, height: 900 });
+    h.session.stream.setViewSize({ width: 600, height: 900 });
     nextTimer();
     await h.settle();
     expect(h.fit).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(10_000);
     h.sockets[0].onmessage?.(frame(2));
     expect(h.fit).toHaveBeenCalledTimes(2);
-    h.session.setViewSize(VIEW);
+    h.session.stream.setViewSize(VIEW);
     nextTimer();
     expect(h.fit).toHaveBeenCalledTimes(3);
   });
@@ -1818,7 +1826,7 @@ describe('a page sized to the view', () => {
   it('asks again a while after the page was left as it was, a few times, with no frames to go by', async () => {
     const h = harness([running()]);
     h.fit.mockResolvedValue({ size: null, kept: false });
-    h.session.setViewSize(VIEW);
+    h.session.stream.setViewSize(VIEW);
     nextTimer();
     h.watch();
     await h.settle();
@@ -1836,7 +1844,7 @@ describe('a page sized to the view', () => {
   it('asks again a while after an ask that went unanswered', async () => {
     const h = harness([running()]);
     h.fit.mockRejectedValueOnce(new Error('down'));
-    h.session.setViewSize(VIEW);
+    h.session.stream.setViewSize(VIEW);
     nextTimer();
     h.watch();
     await h.settle();
@@ -1851,7 +1859,7 @@ describe('a page sized to the view', () => {
     const h = harness([running()]);
     h.watch();
     await h.settle();
-    h.session.setViewSize(VIEW);
+    h.session.stream.setViewSize(VIEW);
     nextTimer();
     expect(h.fit).not.toHaveBeenCalled();
     h.sockets[0].onmessage?.(frame());
@@ -1861,7 +1869,7 @@ describe('a page sized to the view', () => {
   it('asks again once a resize settles back to the size whose retry came due while it settled', async () => {
     const h = harness([running()]);
     h.fit.mockResolvedValue({ size: null, kept: false });
-    h.session.setViewSize(VIEW);
+    h.session.stream.setViewSize(VIEW);
     nextTimer();
     h.watch();
     await h.settle();
@@ -1870,8 +1878,8 @@ describe('a page sized to the view', () => {
     expect(h.fit).toHaveBeenCalledTimes(1);
     // A size that comes and goes just before the retry is due.
     vi.advanceTimersByTime(9_900);
-    h.session.setViewSize({ width: 600, height: 900 });
-    h.session.setViewSize(VIEW);
+    h.session.stream.setViewSize({ width: 600, height: 900 });
+    h.session.stream.setViewSize(VIEW);
     vi.advanceTimersByTime(200);
     expect(h.fit).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(100);
@@ -1888,4 +1896,291 @@ describe('a page sized to the view', () => {
     expect(h.fit).toHaveBeenCalledTimes(2);
   });
 
+});
+
+describe('a browser the desktop app draws natively', () => {
+  const PAGE: BrowserPage = {
+    url: 'https://example.com/a',
+    tabs: [
+      { id: 't-1', url: 'https://example.com/other', active: false },
+      { id: 't-2', url: 'https://example.com/a', active: true },
+    ],
+    needsChrome: false,
+  };
+
+  function nativeHarness(answers: BrowserViewAnswer[]) {
+    const h = harness(answers);
+    const app = fakeNativeHost();
+    const watchNative = () => h.session.watch({
+      ask: h.ask, control: h.control, fit: h.fit, close: h.close, navigate: h.navigate,
+      local: true, computer: 'computer-1', native: app.host,
+    });
+    return { ...h, ...app, watchNative };
+  }
+
+  const native = (): BrowserViewAnswer => ({ state: 'running', url: 'https://view.example.com/b/tok', native: true });
+
+  it('opens no stream and sizes no page, and is live on the app\'s word', async () => {
+    const h = nativeHarness([native()]);
+    h.watchNative();
+    await h.settle();
+    expect(h.sockets).toHaveLength(0);
+    expect(h.session.getSnapshot()).toMatchObject({ phase: 'live', native: { signin: 'none' }, frame: null });
+    h.session.stream.setViewSize({ width: 700, height: 900 });
+    nextTimer();
+    h.push(PAGE);
+    await h.settle();
+    expect(h.fit).not.toHaveBeenCalled();
+  });
+
+  it('takes the page and a Google sign-in from the app', async () => {
+    const h = nativeHarness([native()]);
+    h.watchNative();
+    await h.settle();
+    h.push(PAGE);
+    expect(h.session.getSnapshot()).toMatchObject({ pageUrl: 'https://example.com/a', native: { signin: 'none' } });
+    h.push({ ...PAGE, url: 'https://accounts.google.com/signin', needsChrome: true });
+    expect(h.session.getSnapshot()).toMatchObject({ pageUrl: 'https://accounts.google.com/signin', native: { signin: 'needed' } });
+    h.push({ ...PAGE, url: 'https://accounts.google.com/signin', needsChrome: true, chromeSignin: 'open' });
+    expect(h.session.getSnapshot().native).toEqual({ signin: 'open' });
+  });
+
+  it('says so when this Mac has no Chrome to sign in with, until the sign-in page goes', async () => {
+    const h = nativeHarness([native()]);
+    h.host.openChromeSignin.mockResolvedValueOnce({ ok: false, reason: 'no_chrome' });
+    h.watchNative();
+    await h.settle();
+    h.push({ ...PAGE, needsChrome: true });
+    await h.session.native.openChromeSignin();
+    expect(h.session.getSnapshot().native).toEqual({ signin: 'needed', reason: 'no_chrome' });
+    h.push(PAGE);
+    expect(h.session.getSnapshot().native).toEqual({ signin: 'none' });
+  });
+
+  it('offers no sign-in on a shell that cannot open Chrome', async () => {
+    const h = nativeHarness([native()]);
+    const stop = h.session.watch({
+      ask: h.ask, control: h.control, fit: h.fit, close: h.close, navigate: h.navigate,
+      local: true, computer: 'computer-1', native: { ...h.host, openChromeSignin: null },
+    });
+    await h.settle();
+    h.push({ ...PAGE, needsChrome: true });
+    expect(h.session.getSnapshot().native).toEqual({ signin: 'none' });
+    stop();
+  });
+
+  it('takes the page for a Chrome sign-in, opens none while another holds it, and keeps it while signing in', async () => {
+    const h = nativeHarness([native()]);
+    h.watchNative();
+    await h.settle();
+    h.push({ ...PAGE, needsChrome: true });
+    h.control.mockResolvedValueOnce(false);
+    await h.session.native.openChromeSignin();
+    expect(h.host.openChromeSignin).not.toHaveBeenCalled();
+    expect(h.session.getSnapshot().control).toBe('none');
+    await h.session.native.openChromeSignin();
+    expect(h.host.openChromeSignin).toHaveBeenCalledTimes(1);
+    expect(h.session.getSnapshot().control).toBe('held');
+    // Signing in in Chrome is the person using the page: the hold is renewed, never left to idle.
+    h.push({ ...PAGE, needsChrome: true, chromeSignin: 'open' });
+    for (let i = 0; i < 20; i += 1) {
+      nextTimer();
+      await h.settle();
+    }
+    expect(h.session.getSnapshot().control).toBe('held');
+    expect(h.actions()).not.toContain('release');
+  });
+
+  it('streams the page from a run of the app that does not host the browser', async () => {
+    const h = nativeHarness([native(), native()]);
+    h.pageIs(null);
+    h.watchNative();
+    await h.settle();
+    expect(h.ask).toHaveBeenCalledTimes(2);
+    expect(h.sockets).toHaveLength(1);
+    expect(h.sockets[0].url).toMatch(/^wss:\/\/view\.example\.com\/b\/tok\?/);
+    expect(h.session.getSnapshot().native).toBeNull();
+    expect(h.pages.size).toBe(0);
+  });
+
+  it('draws natively again once the browser another run hosted ends and this one hosts the next', async () => {
+    const h = nativeHarness([native(), native(), { state: 'idle' }, native()]);
+    h.pageIs(null);
+    h.watchNative();
+    await h.settle();
+    expect(h.session.getSnapshot().native).toBeNull();
+    h.pageIs(PAGE);
+    h.sockets[0].onclose?.({ code: 1008 });
+    await h.settle();
+    expect(h.session.getSnapshot().phase).toBe('idle');
+    h.session.poke();
+    await h.settle();
+    expect(h.ask).toHaveBeenCalledTimes(4);
+    expect(h.session.getSnapshot()).toMatchObject({ phase: 'live', native: { signin: 'none' } });
+  });
+
+  it('draws natively again once the person closes the browser another run hosted and this one hosts the next', async () => {
+    const h = nativeHarness([native(), native(), native()]);
+    h.pageIs(null);
+    h.watchNative();
+    await h.settle();
+    expect(h.session.getSnapshot().native).toBeNull();
+    await expect(h.session.closeBrowser()).resolves.toBeNull();
+    h.pageIs(PAGE);
+    h.session.poke();
+    await h.settle();
+    expect(h.ask).toHaveBeenCalledTimes(3);
+    expect(h.session.getSnapshot()).toMatchObject({ phase: 'live', native: { signin: 'none' } });
+  });
+
+  it('knows the page the app already shows, before any change is pushed', async () => {
+    const h = nativeHarness([native()]);
+    h.pageIs(PAGE);
+    h.watchNative();
+    await h.settle();
+    expect(h.session.getSnapshot()).toMatchObject({ native: { signin: 'none' }, pageUrl: 'https://example.com/a' });
+  });
+
+  it('looks again once the app\'s tabs all close, and shows the browser closed', async () => {
+    const h = nativeHarness([native(), { state: 'idle' }]);
+    h.watchNative();
+    await h.settle();
+    h.push(PAGE);
+    expect(h.ask).toHaveBeenCalledTimes(1);
+    h.push({ ...PAGE, url: null, tabs: [] });
+    await h.settle();
+    expect(h.ask).toHaveBeenCalledTimes(2);
+    expect(h.session.getSnapshot()).toMatchObject({ phase: 'idle', native: null, pageUrl: null });
+    expect(h.pages.size).toBe(0);
+  });
+
+  it('does not look again on an app that has shown no tab yet', async () => {
+    const h = nativeHarness([native()]);
+    h.watchNative();
+    await h.settle();
+    h.push({ ...PAGE, url: null, tabs: [] });
+    await h.settle();
+    expect(h.ask).toHaveBeenCalledTimes(1);
+    expect(h.session.getSnapshot()).toMatchObject({ phase: 'live', native: { signin: 'none' } });
+  });
+
+  it('hands back on Shift+Esc in the native page, only while held', async () => {
+    const h = nativeHarness([native()]);
+    h.watchNative();
+    await h.settle();
+    h.handBack();
+    await h.settle();
+    expect(h.actions()).toEqual([]);
+    h.touch();
+    await h.settle();
+    h.handBack();
+    await h.settle();
+    expect(h.actions()).toEqual(['take', 'release']);
+    expect(h.session.getSnapshot().control).toBe('none');
+  });
+
+  it('takes control at the person\'s first touch, once, and hands back with no releases', async () => {
+    const h = nativeHarness([native()]);
+    h.watchNative();
+    await h.settle();
+    h.touch();
+    await h.settle();
+    expect(h.session.getSnapshot().control).toBe('held');
+    h.touch();
+    await h.settle();
+    expect(h.actions()).toEqual(['take']);
+    h.session.releaseControl();
+    await h.settle();
+    expect(h.control.mock.calls.at(-1)).toEqual([h.session.holder, 'release', []]);
+  });
+
+  it('keeps a hold while the person uses the page, and lets go of one left unused', async () => {
+    const h = nativeHarness([native()]);
+    h.watchNative();
+    await h.settle();
+    h.session.takeControl();
+    await h.settle();
+    for (let i = 0; i < 8; i += 1) {
+      h.active();
+      nextTimer();
+      await h.settle();
+    }
+    expect(h.session.getSnapshot().control).toBe('held');
+    for (let i = 0; i < 8 && h.session.getSnapshot().control === 'held'; i += 1) {
+      nextTimer();
+      await h.settle();
+    }
+    expect(h.session.getSnapshot().control).toBe('none');
+    expect(h.actions()).toContain('release');
+  });
+
+  it('keeps a hold while watched on a shell that never says the page is used', async () => {
+    const h = nativeHarness([native()]);
+    h.session.watch({
+      ask: h.ask, control: h.control, fit: h.fit, close: h.close, navigate: h.navigate,
+      local: true, computer: 'computer-1', native: { ...h.host, onActive: null },
+    });
+    await h.settle();
+    h.session.takeControl();
+    await h.settle();
+    for (let i = 0; i < 8; i += 1) {
+      nextTimer();
+      await h.settle();
+    }
+    expect(h.session.getSnapshot().control).toBe('held');
+    expect(h.actions().filter((action) => action === 'release')).toEqual([]);
+  });
+
+  it('shows no address once the app\'s last tab closes, even while the browser stays open', async () => {
+    const h = nativeHarness([native(), native()]);
+    h.watchNative();
+    await h.settle();
+    h.push(PAGE);
+    expect(h.session.getSnapshot().pageUrl).toBe('https://example.com/a');
+    h.push({ ...PAGE, url: null, tabs: [] });
+    await h.settle();
+    expect(h.ask).toHaveBeenCalledTimes(2);
+    expect(h.session.getSnapshot()).toMatchObject({ phase: 'live', pageUrl: null });
+  });
+
+  it('stops listening to the app, and is no longer native, once nobody watches', async () => {
+    const h = nativeHarness([native()]);
+    const stop = h.watchNative();
+    await h.settle();
+    expect(h.pages.size).toBe(1);
+    expect(h.touches.size).toBe(1);
+    stop();
+    expect(h.pages.size).toBe(0);
+    expect(h.touches.size).toBe(0);
+    expect(h.session.getSnapshot().native).toBeNull();
+  });
+
+  it('listens once across looks on the same watch', async () => {
+    const h = nativeHarness([native(), native()]);
+    h.watchNative();
+    await h.settle();
+    h.session.retry();
+    await h.settle();
+    expect(h.pages.size).toBe(1);
+    expect(h.session.getSnapshot()).toMatchObject({ phase: 'live', native: { signin: 'none' } });
+  });
+
+  it('streams as before from a server that does not say native', async () => {
+    const h = nativeHarness([running()]);
+    h.watchNative();
+    await h.settle();
+    expect(h.sockets).toHaveLength(1);
+    expect(h.pages.size).toBe(0);
+    expect(h.session.getSnapshot().native).toBeNull();
+  });
+
+  it('leaves native mode when the browser is found closed', async () => {
+    const h = nativeHarness([native(), { state: 'idle' }]);
+    h.watchNative();
+    await h.settle();
+    h.session.retry();
+    await h.settle();
+    expect(h.session.getSnapshot()).toMatchObject({ phase: 'idle', native: null });
+    expect(h.pages.size).toBe(0);
+  });
 });

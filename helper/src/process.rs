@@ -89,6 +89,14 @@ fn spawn(
         .env("SSH_CONNECTION", format!("127.0.0.1 {port} 127.0.0.1 22"))
         // What the shell files set, which names none of the above.
         .envs(vars.iter().map(|(name, value)| (name, value)))
+        // After the shell files, so none of them can point the agent's
+        // browser at another app.
+        .envs(
+            machine
+                .desktop_vars
+                .iter()
+                .map(|(name, value)| (name, value)),
+        )
         .env("PATH", login_env::path(vars, &login_path()))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

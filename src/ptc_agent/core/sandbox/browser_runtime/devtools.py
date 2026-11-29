@@ -161,3 +161,13 @@ def _masked(payload: bytes, mask: bytes) -> bytes:
         return payload
     repeated = (mask * (len(payload) // 4 + 1))[: len(payload)]
     return (int.from_bytes(payload, "big") ^ int.from_bytes(repeated, "big")).to_bytes(len(payload), "big")
+
+
+def page_id(info: object) -> str | None:
+    """The id of the tab a DevTools target *info* describes, or None for a
+    target that is no tab (a worker, a frame, a page Chrome renders ahead of
+    a link no one has followed yet)."""
+    if not isinstance(info, dict) or info.get("type") != "page" or info.get("subtype") == "prerender":
+        return None
+    target = info.get("targetId")
+    return target if isinstance(target, str) else None

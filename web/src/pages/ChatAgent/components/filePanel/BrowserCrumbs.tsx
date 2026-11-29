@@ -36,7 +36,7 @@ export function BrowserCrumbs({
   computer: Computer | null;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { phase, pageUrl, control } = useBrowserViewState(view);
+  const { phase, pageUrl, control, native } = useBrowserViewState(view);
   const working = isTransient(phase);
   const holding = control === 'held';
   const [stepping, setStepping] = useState(false);
@@ -114,6 +114,7 @@ export function BrowserCrumbs({
       )}
       <BrowserMoreMenu
         computer={computer}
+        native={native !== null}
         pageUrl={shown || null}
         onReconnect={() => view.retry()}
         reconnecting={working}

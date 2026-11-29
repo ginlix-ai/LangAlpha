@@ -5,12 +5,15 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Computer } from '@/types/api';
 import { BrowserViewSession } from '../browserStream';
 import { useBrowserView } from '../useBrowserView';
+import { fakeNativeHost } from './fakeNativeHost';
 
 const MAC_KEY = 'SHA256:helperHostKey';
+const shell = vi.hoisted(() => ({ native: false }));
 
 vi.mock('@/lib/desktop', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/desktop')>()),
   canRemoteControl: () => true,
+  nativeBrowserHost: () => (shell.native ? fakeNativeHost().host : null),
   getRemoteControl: vi.fn(async () => ({ supported: true, service: 'on', fingerprint: MAC_KEY })),
 }));
 
@@ -68,5 +71,25 @@ describe('useBrowserView', () => {
     await waitFor(() => expect(watch.mock.lastCall?.[0].local).toBe(true));
     rerender({ on: computer('other', 'ssh', 'SHA256:other') });
     expect(watch.mock.lastCall?.[0].local).toBe(false);
+  });
+
+  it('offers the app\'s native browser only on this Mac, and only where the app can show it', async () => {
+    const { view, watch } = spiedView();
+    shell.native = true;
+    try {
+      const { rerender } = renderHook(
+        ({ on }: { on: Computer }) => useBrowserView(view, 'ws-1', on.computer_id, on, true),
+        { initialProps: { on: computer('mac', 'ssh', MAC_KEY) }, wrapper },
+      );
+      await waitFor(() => expect(watch.mock.lastCall?.[0].native).toBeTruthy());
+      rerender({ on: computer('other', 'ssh', 'SHA256:other') });
+      expect(watch.mock.lastCall?.[0].native).toBeNull();
+    } finally {
+      shell.native = false;
+    }
+    const { view: older, watch: olderWatch } = spiedView();
+    renderHook(() => useBrowserView(older, 'ws-1', 'mac', computer('mac', 'ssh', MAC_KEY), true), { wrapper });
+    await waitFor(() => expect(olderWatch.mock.lastCall?.[0].local).toBe(true));
+    expect(olderWatch.mock.lastCall?.[0].native).toBeNull();
   });
 });

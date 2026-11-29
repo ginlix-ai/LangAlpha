@@ -160,7 +160,7 @@ describe('the browser view on a blank page', () => {
   it('lets go of the keys still down on the page when typing moves elsewhere, and keeps the hold', async () => {
     await onPage('https://example.com/', true);
     await act(async () => { view.takeControl(); });
-    const releaseKeys = vi.spyOn(view, 'releaseKeys');
+    const releaseKeys = vi.spyOn(view.stream, 'releaseKeys');
     fireEvent.blur(screen.getByRole('textbox', { hidden: true }));
     expect(releaseKeys).toHaveBeenCalled();
     expect(view.getSnapshot().control).toBe('held');

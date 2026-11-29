@@ -35,6 +35,7 @@ from . import host, launch, signin
 from .engine import for_launch
 from .launch import Launch
 from .protocol import (
+    DESKTOP_APP_MESSAGE,
     GATE_REFUSED,
     LOGGED_OUT_MESSAGE,
     NOT_INSTALLED,
@@ -459,12 +460,13 @@ def _unsettled() -> Launch:
 
 def _not_ready(here: host.Host) -> str:
     """Why there is no browser to run, as the agent tells the person: one being
-    set up, a machine of the person's own with no Chrome-family browser, or
-    neither, which the Browser tab sets up or explains."""
+    set up, a machine of the person's own with no Chrome-family browser, the
+    desktop app that hosts it there not answering, or neither, which the
+    Browser tab sets up or explains."""
     if installing():
         return SETTING_UP_MESSAGE
     if here.own and os.access(here.engine, os.X_OK):
-        return NO_CHROME_MESSAGE
+        return DESKTOP_APP_MESSAGE if here.desktop_app else NO_CHROME_MESSAGE
     return NOT_INSTALLED_MESSAGE
 
 

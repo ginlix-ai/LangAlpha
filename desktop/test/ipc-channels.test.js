@@ -50,7 +50,9 @@ const handled = new Set()
 const heard = new Set()
 const pushed = new Set()
 const CHANNEL = "'([a-z]+:[a-z-]+)'"
-for (const entry of fs.readdirSync(SRC)) {
+// The whole tree, since a feature with a folder of its own (browserHost/)
+// registers its channels there.
+for (const entry of fs.readdirSync(SRC, { recursive: true })) {
   if (!entry.endsWith('.js') || entry === 'preload.js') continue
   const source = fs.readFileSync(path.join(SRC, entry), 'utf8')
   for (const c of channels(source, new RegExp(`\\.handle\\(\\s*${CHANNEL}`, 'g'))) handled.add(c)
@@ -116,6 +118,20 @@ describe('ipc channels', () => {
     for (const c of ['shell:mcp-oauth-begin', 'shell:mcp-oauth-bind', 'shell:mcp-oauth-cancel']) {
       assert.ok(remote.has(c), `${c} is not invoked by the remote preload`)
       assert.ok(handled.has(c), `${c} has no handler`)
+    }
+  })
+
+  test('and the agent browser bridge, both directions', () => {
+    // The web draws the tab natively only when `showBrowser` is there, and keeps
+    // its address bar from the page pushes, so either half missing is a feature
+    // that silently falls back to the stream.
+    for (const c of ['shell:browser-show', 'shell:browser-hide', 'shell:browser-cover']) {
+      assert.ok(remote.has(c), `${c} is not invoked by the remote preload`)
+      assert.ok(handled.has(c), `${c} has no handler`)
+    }
+    for (const c of ['shell:browser-page', 'shell:browser-touched', 'shell:browser-active', 'shell:browser-hand-back']) {
+      assert.ok(pushed.has(c), `${c} is never sent by main`)
+      assert.ok(subscribed.has(c), `${c} has no subscriber in the preload`)
     }
   })
 
