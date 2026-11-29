@@ -1,6 +1,7 @@
 /**
  * The streaming indicator stays under a turn for as long as it runs, and steps
- * aside while answer text types out.
+ * aside while answer text types out or a step runs, each a sign of life of
+ * its own.
  *
  * It used to follow `message.isStreaming`, which is per model call: the flag
  * drops on a content-free finish, so the indicator left between model calls
@@ -27,6 +28,8 @@ interface Shape {
   isTurnLive: boolean;
   isTurnTail?: boolean;
   text?: string;
+  /** The turn's one call is still in flight. */
+  running?: boolean;
 }
 
 const TOOL = {
@@ -35,16 +38,23 @@ const TOOL = {
     isInProgress: false, isComplete: true, isFailed: false, order: 0,
   },
 };
+// A fetch stays live for as long as it is in progress, whatever its age.
+const RUNNING_TOOL = {
+  tc1: {
+    toolName: 'WebFetch', toolCall: { args: { url: 'https://example.com' } },
+    isInProgress: true, isComplete: false, isFailed: false, order: 0,
+  },
+};
 
 // The list's store, which the bubble learns of its prose typing from.
 const typing = new ProseTyping();
 
-function bubble({ isStreaming, isTurnLive, isTurnTail = true, text = '' }: Shape) {
+function bubble({ isStreaming, isTurnLive, isTurnTail = true, text = '', running = false }: Shape) {
   const segments: Record<string, unknown>[] = [{ type: 'tool_call', order: 0, toolCallId: 'tc1' }];
   if (text) segments.push({ type: 'text', content: text, order: 1 });
   const message = {
     id: 'a1', role: 'assistant', contentType: 'text', timestamp: new Date(), isStreaming,
-    content: text, contentSegments: segments, reasoningProcesses: {}, toolCallProcesses: TOOL,
+    content: text, contentSegments: segments, reasoningProcesses: {}, toolCallProcesses: running ? RUNNING_TOOL : TOOL,
   } as MessageRecord;
   return (
     <TranscriptDisplayContext.Provider value={{ turnDisplay: 'lean', streamingMode: 'token' }}>
@@ -74,6 +84,17 @@ describe('streaming indicator', () => {
     view.rerender(bubble({ isStreaming: true, isTurnLive: true, text: 'Apple closed at $229.87, up 1.2% on the day. ' }));
     await waitFor(() => expect(indicator(view.container)?.style.opacity).toBe('0'));
     // Mounted throughout, so its row never leaves the layout.
+    await waitFor(() => expect(indicator(view.container)?.style.opacity).toBe('1'), { timeout: 3000 });
+  });
+
+  it('rests while a step runs, and comes back once the step has landed', async () => {
+    // The running step's own glyph is the turn's live mark, so a second one
+    // under it would be two at once.
+    const view = render(bubble({ isStreaming: true, isTurnLive: true, running: true }));
+    expect(indicator(view.container)?.style.opacity).toBe('0');
+    view.rerender(bubble({ isStreaming: true, isTurnLive: true }));
+    // Not at once: a next step that starts right away never blinks it.
+    expect(indicator(view.container)?.style.opacity).toBe('0');
     await waitFor(() => expect(indicator(view.container)?.style.opacity).toBe('1'), { timeout: 3000 });
   });
 
