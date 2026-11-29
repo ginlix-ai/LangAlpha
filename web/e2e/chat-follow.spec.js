@@ -8,8 +8,8 @@
  * which arrives a frame later.
  */
 import { configureSSE, releaseSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
-import { sseEvents } from './helpers/mockResponses.js';
-import { TH, WS, chatViewOverrides, openThread, send } from './helpers/chatScenario.js';
+import { sseEvents, defaultResponses } from './helpers/mockResponses.js';
+import { TH, WS, chatViewOverrides, openThread, replayNothing, send } from './helpers/chatScenario.js';
 import { sampleFrames, stopSampling } from './helpers/frameProbe.js';
 import { buildEvents } from './perf/streamFixture.js';
 
@@ -579,5 +579,73 @@ test.describe('subagent follow', () => {
     await sidebar.getByTitle('Review the filings').click();
     await expect(page.getByText('Finding 1:', { exact: false })).toBeAttached();
     await expect.poll(() => page.evaluate((find) => new Function(`return ${find}`)().scrollTop, scrollerOf('Finding 1:'))).toBeCloseTo(left.top, -1);
+  });
+});
+
+test.describe('a reply that outgrows the view, for a reader who stays put', () => {
+  // Under `reply_scroll: 'stay'` the follow lets go where it would have begun
+  // to carry the reader: the page they are reading does not move, and the
+  // jump is offered in its place.
+  const longReply = (...gates) => {
+    const events = [];
+    for (const gate of gates) {
+      // Well past what the view holds, whichever font the text is set in.
+      for (let i = 0; i < 9; i++) events.push({ ...sseEvents.messageChunk(`${PARA.repeat(3)}\n\n`), delayAfter: 60 });
+      events.push({ ...sseEvents.messageChunk(`${PARA}\n\n`), holdUntil: gate });
+    }
+    events.push(sseEvents.finishStop(), sseEvents.creditUsage());
+    return events;
+  };
+  const pill = (page) => page.locator('.jump-to-latest-pill');
+
+  test.beforeEach(async ({ page }) => {
+    await resetMockServer();
+    const prefs = defaultResponses['GET /users/me/preferences'];
+    await mockAPI(page, {
+      ...chatViewOverrides(),
+      'GET /users/me/preferences': { ...prefs, other_preference: { ...prefs.other_preference, reply_scroll: 'stay' } },
+    });
+    await replayNothing();
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  test('leaves the view on the pinned message, offers the jump, and follows again from it', async ({ page }) => {
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: longReply('outgrown', 'rejoined', 'done'), delay: 20 });
+    await send(page, QUESTION);
+    // Nine paragraphs are more than the view holds.
+    await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+    const parked = await view(page);
+    expect(Math.abs(parked.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+    // More of the reply moves nothing.
+    await releaseSSE('outgrown');
+    await expect.poll(async () => (await view(page)).fromBottom).toBeGreaterThan(parked.fromBottom + 200);
+    expect((await view(page)).top).toBe(parked.top);
+    // The jump is a request to be carried, which lasts for the rest of the reply.
+    await pill(page).click();
+    await expect.poll(async () => (await view(page)).fromBottom).toBeLessThanOrEqual(AT_END);
+    await expect(pill(page)).toHaveAttribute('data-state', 'closed');
+    const height = () => page.evaluate(() => document.querySelector('main [data-transcript-content]').closest('.overflow-auto').scrollHeight);
+    const before = await height();
+    await releaseSSE('rejoined');
+    await expect.poll(height).toBeGreaterThan(before + 200);
+    await expect.poll(async () => (await view(page)).fromBottom).toBeLessThanOrEqual(NEAR_END);
+    await expect(pill(page)).toHaveAttribute('data-state', 'closed');
+    await releaseSSE('done');
+  });
+
+  test('stays where it is through the end of the turn', async ({ page }) => {
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: longReply('outgrown'), delay: 20 });
+    await send(page, QUESTION);
+    await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
+    const parked = await view(page);
+    await releaseSSE('outgrown');
+    await expect(streaming(page)).toHaveCount(0, { timeout: 15000 });
+    // Past the fold the settled turn makes of its work.
+    await page.waitForTimeout(1200);
+    const settled = await view(page);
+    expect(settled.top).toBe(parked.top);
+    expect(Math.abs(settled.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
   });
 });
