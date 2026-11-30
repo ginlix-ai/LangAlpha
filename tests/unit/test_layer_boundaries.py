@@ -182,7 +182,6 @@ FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/app/artifacts/records.py": 1,
     "src/server/app/mcp_catalog.py": 3,
     "src/server/app/mcp_servers.py": 1,
-    "src/server/app/setup.py": 14,
     "src/server/app/threads/crud.py": 6,
     "src/server/database/egress_grants.py": 5,
     "src/server/database/runs/command_runs.py": 3,

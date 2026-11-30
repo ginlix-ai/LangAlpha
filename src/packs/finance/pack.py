@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 from src.packs import Pack, ServerPart
@@ -37,6 +40,173 @@ def _market_data_ws_router() -> APIRouter:
 
     logger.info("LangAlpha Data WS proxy disabled (LANGALPHA_DATA_URL not set)")
     return router
+
+
+def _check_routing_ruleset() -> None:
+    """A routing ruleset under a renamed provider stops the boot, rather than
+    failing the first uncached market-data read."""
+    from src.data_client.registry import read_routing_ruleset
+
+    read_routing_ruleset()
+
+
+def _register_outbox_executors() -> None:
+    from src.server.services.market_targets import delivery
+
+    delivery.register_outbox_executors()
+
+
+@asynccontextmanager
+async def _logo_client() -> AsyncIterator[None]:
+    """Nothing to start: the client opens at the first logo. First in the
+    list, so it closes once everything that could draw one has stopped."""
+    try:
+        yield
+    finally:
+        try:
+            from src.data_client.ginlix_data.logos import close_logo_client
+
+            await close_logo_client()
+        except Exception as e:
+            logger.warning(f"Error closing logo HTTP client: {e}")
+
+
+@asynccontextmanager
+async def _market_data_feeds() -> AsyncIterator[None]:
+    """The shared upstream sockets to LangAlpha Data."""
+    try:
+        from src.server.services.market_data_feed import (
+            DEFAULT_WS_FEEDS,
+            MarketDataFeed,
+        )
+
+        for market, interval, tier in DEFAULT_WS_FEEDS:
+            await MarketDataFeed.get_instance(market, interval, tier).start()
+        logger.info("MarketDataFeed instances started")
+    except Exception as e:
+        logger.warning(f"Failed to start MarketDataFeed: {e}")
+    try:
+        yield
+    finally:
+        try:
+            from src.server.services.market_data_feed import MarketDataFeed
+
+            for feed in MarketDataFeed.all_instances():
+                await feed.stop()
+        except Exception as e:
+            logger.warning(f"Error shutting down MarketDataFeed: {e}")
+
+
+@asynccontextmanager
+async def _price_monitor() -> AsyncIterator[None]:
+    """Price conditions: the triggers of price automations and price wakeups."""
+    try:
+        from src.server.services.price_monitor import PriceMonitorService
+
+        await PriceMonitorService.get_instance().start()
+        logger.info("PriceMonitorService started")
+    except Exception as e:
+        logger.warning(f"Failed to start PriceMonitorService: {e}")
+        logger.warning("Price-triggered automations will not run")
+    try:
+        yield
+    finally:
+        try:
+            from src.server.services.price_monitor import PriceMonitorService
+
+            await PriceMonitorService.get_instance().stop()
+        except Exception as e:
+            logger.warning(f"Error shutting down PriceMonitorService: {e}")
+
+
+@asynccontextmanager
+async def _market_insights() -> AsyncIterator[None]:
+    """Market news gathered on a schedule."""
+    try:
+        from src.server.services.insight_service import InsightService
+
+        await InsightService.get_instance().start()
+    except Exception as e:
+        logger.warning(f"Failed to start MarketInsightService: {e}")
+    try:
+        yield
+    finally:
+        try:
+            from src.server.services.insight_service import InsightService
+
+            await InsightService.get_instance().shutdown()
+        except Exception as e:
+            logger.warning(f"Error shutting down MarketInsightService: {e}")
+
+
+@asynccontextmanager
+async def _news_refresh() -> AsyncIterator[None]:
+    """The global news feeds, polled so a reader finds them warm."""
+    try:
+        from src.server.services.news_refresh_service import NewsRefreshService
+
+        await NewsRefreshService.get_instance().start()
+    except Exception as e:
+        logger.warning(f"Failed to start NewsRefreshService: {e}")
+    try:
+        yield
+    finally:
+        try:
+            from src.server.services.news_refresh_service import NewsRefreshService
+
+            await NewsRefreshService.get_instance().stop()
+        except Exception as e:
+            logger.warning(f"Error shutting down NewsRefreshService: {e}")
+
+
+@asynccontextmanager
+async def _order_reconciler() -> AsyncIterator[None]:
+    """Asks each brokerage what became of an open order."""
+    try:
+        from src.server.services.orders import OrderReconciler
+
+        OrderReconciler.get_instance().start()
+    except Exception as e:
+        logger.warning(f"Failed to start OrderReconciler: {e}")
+    try:
+        yield
+    finally:
+        try:
+            from src.server.services.orders import OrderReconciler
+
+            await OrderReconciler.get_instance().stop()
+        except Exception as e:
+            logger.warning(f"Error shutting down OrderReconciler: {e}")
+
+
+@asynccontextmanager
+async def _brokerage_marks() -> AsyncIterator[None]:
+    """The shipped brokers' logos, fetched at startup rather than in front of
+    the first person to open a page that draws one.
+
+    In the background, since a vendor's site can take seconds and nothing at
+    startup waits on a logo. Last in the list, so it is cancelled first, and
+    awaited: a warm-up stopped midway releases its lock while Redis is still
+    open, where a lock left to expire skips the warm-up of a quick restart.
+    """
+    from src.config.settings import is_brokerage_marks_warm_on_startup_enabled
+
+    if not is_brokerage_marks_warm_on_startup_enabled():
+        yield
+        return
+
+    from src.server.services.brand_icons import warm_marks
+    from src.server.services.brokerages import BROKERAGES
+
+    warmup = asyncio.create_task(
+        warm_marks(b.mark_sources for b in BROKERAGES),
+        name="warm-brokerage-marks",
+    )
+    try:
+        yield
+    finally:
+        warmup.cancel()
+        await asyncio.gather(warmup, return_exceptions=True)
 
 
 def _server() -> ServerPart:
@@ -75,6 +245,17 @@ def _server() -> ServerPart:
         # sends back to revalidate it, and a CDN that compresses it for the
         # browser weakens or drops that tag.
         gzip_exempt_prefixes=(f"{LOGOS_PREFIX}/",),
+        boot_checks=(_check_routing_ruleset,),
+        outbox_executors=(_register_outbox_executors,),
+        services=(
+            _logo_client,
+            _market_data_feeds,
+            _price_monitor,
+            _market_insights,
+            _news_refresh,
+            _order_reconciler,
+            _brokerage_marks,
+        ),
     )
 
 

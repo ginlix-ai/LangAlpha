@@ -34,7 +34,7 @@ import certifi
 os.environ["SSL_CERT_FILE"] = certifi.where()
 os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -52,13 +52,10 @@ from ptc_agent.core.sandbox.platform_secrets import PlatformSecretError
 from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.services.computer_errors import NeedsComputer
 from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
-from src.packs import load_packs
+from src.packs import ServerPart, load_packs
 from src.server.preview_proxy import install_preview_proxy
 from src.config.logging_config import configure_logging
-from src.config.settings import (
-    get_allowed_origins,
-    is_brokerage_marks_warm_on_startup_enabled,
-)
+from src.config.settings import get_allowed_origins
 from src.observability import init_otel, init_otel_runtime, shutdown_otel_runtime
 from src.observability.private_query import drop_span_query
 from src.server.services.runs.executor import LocalRunExecutor
@@ -370,11 +367,11 @@ async def _lifespan(app: FastAPI):
             "Set a unique BYOK_ENCRYPTION_KEY (openssl rand -hex 32)."
         )
 
-    # A routing ruleset under a renamed provider fails the boot here, before
-    # the pools open, rather than at the first uncached market-data read.
-    from src.data_client.registry import read_routing_ruleset
-
-    read_routing_ruleset()
+    # What a pack will not start with fails the boot here, before the pools
+    # open.
+    for part in _pack_parts:
+        for check in part.boot_checks:
+            check()
 
     # Initialize and open conversation database pool
     from src.server.database.pool import get_or_create_pool
@@ -760,7 +757,6 @@ async def _lifespan(app: FastAPI):
     from src.server.services import automation_settlement, idle_compaction, notices, thread_lifecycle_feed
     from src.server.services.features import register_feature_off_hook
     from src.server.services.hook_outbox import HookOutboxDrainer
-    from src.server.services.market_targets import delivery as market_target_delivery
     from src.server.services.push import notify as push_notify
     from src.server.services.wakeups import cancel as wakeups_cancel
     from src.server.services.wakeups import delivery as wakeup_delivery
@@ -773,7 +769,9 @@ async def _lifespan(app: FastAPI):
     steer_executor.register_outbox_executors()
     thread_lifecycle_feed.register_outbox_executors()
     automation_settlement.register_outbox_executors()
-    market_target_delivery.register_outbox_executors()
+    for part in _pack_parts:
+        for register in part.outbox_executors:
+            register()
     notices.register_outbox_executors()
     # Registered with push off too: its rows then ack as no-ops.
     push_notify.register_outbox_executors()
@@ -830,20 +828,6 @@ async def _lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"Failed to start {name}: {e}")
 
-    # Start MarketDataFeed (shared upstream WS to LangAlpha Data)
-    try:
-        from src.server.services.market_data_feed import (
-            DEFAULT_WS_FEEDS,
-            MarketDataFeed,
-        )
-
-        for market, interval, tier in DEFAULT_WS_FEEDS:
-            ws = MarketDataFeed.get_instance(market, interval, tier)
-            await ws.start()
-        logger.info("MarketDataFeed instances started")
-    except Exception as e:
-        logger.warning(f"Failed to start MarketDataFeed: {e}")
-
     # Start AutomationScheduler (polling loop for time-based triggers)
     try:
         from src.server.services.automation_scheduler import AutomationScheduler
@@ -854,17 +838,6 @@ async def _lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Failed to start AutomationScheduler: {e}")
         logger.warning("Scheduled automations will not run")
-
-    # Start PriceMonitorService (real-time price condition triggers)
-    try:
-        from src.server.services.price_monitor import PriceMonitorService
-
-        price_monitor = PriceMonitorService.get_instance()
-        await price_monitor.start()
-        logger.info("PriceMonitorService started")
-    except Exception as e:
-        logger.warning(f"Failed to start PriceMonitorService: {e}")
-        logger.warning("Price-triggered automations will not run")
 
     # Start WakeupSweeper (fires agents' timed wakeups). Every worker runs
     # one: its fires are guarded claims, so none doubles another's.
@@ -888,32 +861,6 @@ async def _lifespan(app: FastAPI):
             logger.info("IdleCompactionSweeper not started: the idle_compaction feature is off")
     except Exception as e:
         logger.warning(f"Failed to start IdleCompactionSweeper: {e}")
-
-    # Start MarketInsightService (schedule-based market news gathering)
-    try:
-        from src.server.services.insight_service import InsightService
-
-        insight_service_inst = InsightService.get_instance()
-        await insight_service_inst.start()
-    except Exception as e:
-        logger.warning(f"Failed to start MarketInsightService: {e}")
-
-    # Start NewsRefreshService (delta-poll global news feeds keep-warm)
-    try:
-        from src.server.services.news_refresh_service import NewsRefreshService
-
-        news_refresh = NewsRefreshService.get_instance()
-        await news_refresh.start()
-    except Exception as e:
-        logger.warning(f"Failed to start NewsRefreshService: {e}")
-
-    # Start OrderReconciler (asks each brokerage what became of an open order)
-    try:
-        from src.server.services.orders import OrderReconciler
-
-        OrderReconciler.get_instance().start()
-    except Exception as e:
-        logger.warning(f"Failed to start OrderReconciler: {e}")
 
     # Start ProvenanceGCService (daily mark-sweep of orphaned result bodies)
     try:
@@ -986,18 +933,13 @@ async def _lifespan(app: FastAPI):
     await warm_jwks()
     await warm_oauth_resource_keys()
 
-    # The shipped brokers' logos, fetched here rather than in front of the first
-    # person to open a page that draws one. In the background: a vendor's site
-    # can take seconds, and nothing at startup waits on a logo.
-    mark_warmup: asyncio.Task[None] | None = None
-    if is_brokerage_marks_warm_on_startup_enabled():
-        from src.server.services.brand_icons import warm_marks
-        from src.server.services.brokerages import BROKERAGES
-
-        mark_warmup = asyncio.create_task(
-            warm_marks(b.mark_sources for b in BROKERAGES),
-            name="warm-brokerage-marks",
-        )
+    # The packs' background work, now that the server's own runs. A service
+    # that cannot start says so itself and the rest go on; what raises here
+    # is a fault in the pack, and stops the boot.
+    pack_services = AsyncExitStack()
+    for part in _pack_parts:
+        for service in part.services:
+            await pack_services.enter_async_context(service())
 
     # A built-in remote server still down after boot's retry budget is retried
     # in the background, so this worker heals when it answers instead of
@@ -1040,12 +982,12 @@ async def _lifespan(app: FastAPI):
         await restart_drain.stop()
     except Exception as e:
         logger.warning(f"Error draining for restart: {e}")
-    # Awaited, so a warm-up stopped midway releases its lock while Redis is
-    # still open; a lock left to expire skips the warm-up of a quick restart.
-    # The refreshes go after it, since the warm-up can start them.
-    if mark_warmup is not None:
-        mark_warmup.cancel()
-        await asyncio.gather(mark_warmup, return_exceptions=True)
+    # The packs' services go first, in the reverse of the order they started,
+    # while everything of the server's they may rely on still runs.
+    try:
+        await pack_services.aclose()
+    except Exception as e:
+        logger.warning(f"Error stopping the packs' services: {e}")
     # Before the registry is cleared below, which would end it anyway, so an
     # attempt in flight closes its connection while the loop still runs.
     if mcp_reconnect is not None:
@@ -1053,6 +995,7 @@ async def _lifespan(app: FastAPI):
         await asyncio.gather(mcp_reconnect, return_exceptions=True)
     settle.cancel()
     await asyncio.gather(settle, return_exceptions=True)
+    # After the packs' services, one of which may have started a refresh.
     from src.server.services.brand_icons import stop_refreshes
 
     await stop_refreshes()
@@ -1143,40 +1086,6 @@ async def _lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Error stopping the setup settings follower: {e}")
 
-    # 0.2. Shutdown NewsRefreshService
-    try:
-        from src.server.services.news_refresh_service import NewsRefreshService
-
-        await NewsRefreshService.get_instance().stop()
-    except Exception as e:
-        logger.warning(f"Error shutting down NewsRefreshService: {e}")
-
-    # 0.2b. Shutdown OrderReconciler
-    try:
-        from src.server.services.orders import OrderReconciler
-
-        await OrderReconciler.get_instance().stop()
-    except Exception as e:
-        logger.warning(f"Error shutting down OrderReconciler: {e}")
-
-    # 0.3. Shutdown MarketInsightService
-    try:
-        from src.server.services.insight_service import InsightService
-
-        insight_svc = InsightService.get_instance()
-        await insight_svc.shutdown()
-    except Exception as e:
-        logger.warning(f"Error shutting down MarketInsightService: {e}")
-
-    # 0.5. Shutdown PriceMonitorService (before scheduler so executions can drain)
-    try:
-        from src.server.services.price_monitor import PriceMonitorService
-
-        price_mon = PriceMonitorService.get_instance()
-        await price_mon.stop()
-    except Exception as e:
-        logger.warning(f"Error shutting down PriceMonitorService: {e}")
-
     try:
         from src.server.services.wakeups.sweep import WakeupSweeper
 
@@ -1199,15 +1108,6 @@ async def _lifespan(app: FastAPI):
         await scheduler.shutdown()
     except Exception as e:
         logger.warning(f"Error shutting down AutomationScheduler: {e}")
-
-    # 1.5. Shutdown MarketDataFeed
-    try:
-        from src.server.services.market_data_feed import MarketDataFeed
-
-        for ws in MarketDataFeed.all_instances():
-            await ws.stop()
-    except Exception as e:
-        logger.warning(f"Error shutting down MarketDataFeed: {e}")
 
     # 2. Cancel background subagent tasks
     try:
@@ -1355,13 +1255,6 @@ async def _lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Error closing APNs client: {e}")
 
-    try:
-        from src.data_client.ginlix_data.logos import close_logo_client
-
-        await close_logo_client()
-    except Exception as e:
-        logger.warning(f"Error closing logo HTTP client: {e}")
-
     # 9.1. Close the messaging gateway HTTP client
     try:
         from src.tools.messaging.tools import close_client
@@ -1491,8 +1384,9 @@ class MalformedIdDiagnosticMiddleware:
         await self.app(scope, receive, send)
 
 
-#: The prefixes the loaded packs keep from GZip, set once where their routers
-#: are included.
+#: What each loaded pack adds to the server, and the prefixes they keep from
+#: GZip. Both are set once, where the packs' routers are included.
+_pack_parts: tuple[ServerPart, ...] = ()
 _pack_gzip_exempt: tuple[str, ...] = ()
 
 
@@ -1949,24 +1843,23 @@ app.include_router(
 )  # /api/v1/artifacts/g/{grant}/v/{seq}/{path} - A version's files, without a preview base
 
 
-def _include_packs() -> tuple[str, ...]:
-    """Include each pack's routers and return its GZip exemptions.
+def _include_packs() -> tuple[ServerPart, ...]:
+    """Include each pack's routers and return what the packs add.
 
     After the server's own routes, so no pack's route answers a request one
     of those matches.
     """
-    prefixes: list[str] = []
-    for pack in load_packs():
-        if pack.server is None:
-            continue
-        part = pack.server()
+    parts = tuple(pack.server() for pack in load_packs() if pack.server is not None)
+    for part in parts:
         for router in part.routers:
             app.include_router(router)
-        prefixes.extend(part.gzip_exempt_prefixes)
-    return tuple(prefixes)
+    return parts
 
 
-_pack_gzip_exempt = _include_packs()
+_pack_parts = _include_packs()
+_pack_gzip_exempt = tuple(
+    prefix for part in _pack_parts for prefix in part.gzip_exempt_prefixes
+)
 
 # Last, and only ever reached by a request no route above matched.
 serve_web_dist(app)

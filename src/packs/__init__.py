@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING
@@ -36,10 +37,24 @@ class ServerPart:
     pack's route never answers a request one of those matches.
     ``gzip_exempt_prefixes`` are path prefixes whose responses GZip leaves as
     they are.
+
+    ``boot_checks`` run before the server opens anything, and one that raises
+    stops the boot. ``outbox_executors`` are the pack's
+    ``register_outbox_executors`` functions, called before the outbox drainer
+    starts; a job whose kind has no executor is never delivered.
+
+    ``services`` is the pack's background work, each a context manager that
+    starts it on entry and stops it on exit. They are entered in the order
+    given once the server's own services run, and exited in reverse before
+    any of those stops, so a pack's service may rely on the server's and
+    never the other way round.
     """
 
     routers: tuple[APIRouter, ...] = ()
     gzip_exempt_prefixes: tuple[str, ...] = ()
+    boot_checks: tuple[Callable[[], None], ...] = ()
+    outbox_executors: tuple[Callable[[], None], ...] = ()
+    services: tuple[Callable[[], AbstractAsyncContextManager[None]], ...] = ()
 
 
 @dataclass(frozen=True)
