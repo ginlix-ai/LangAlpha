@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING, Any
 from ptc_agent.agent.parts import AgentPart, ToolSet
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.parts import RowBuild, ToolBuild
+    from collections.abc import Mapping
+
+    from ptc_agent.agent.parts import ProvenanceExtractor, RowBuild, ToolBuild
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
@@ -31,7 +33,8 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
         screen_stocks,  # Stock screener with filters
     )
     tools = [
-        create_sec_filing_tool(build.filesystem_backend),  # SEC filings; full text to data/sec/
+        # SEC filings; full text to data/sec/
+        create_sec_filing_tool(build.filesystem_backend),
         *market_data,
     ]
     if build.config.feature_enabled("market_watch"):
@@ -56,4 +59,15 @@ def _row_writers(build: RowBuild) -> tuple[Any, ...]:
     return (MarketWatchMiddleware(guidance=build.guidance),)
 
 
-AGENT = AgentPart(name="finance", tool_sets=_tool_sets, row_writers=_row_writers)
+def _provenance_extractors() -> Mapping[str, ProvenanceExtractor]:
+    from src.packs.finance.provenance import EXTRACTORS
+
+    return EXTRACTORS
+
+
+AGENT = AgentPart(
+    name="finance",
+    tool_sets=_tool_sets,
+    row_writers=_row_writers,
+    provenance_extractors=_provenance_extractors,
+)

@@ -11,6 +11,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from ptc_agent.agent import parts
 from langchain.agents.middleware import AgentMiddleware
 
+from ptc_agent.agent.middleware.provenance import ProvenanceMiddleware
 from ptc_agent.agent.parts import AgentPart, RowBuild, ToolBuild, ToolSet
 from ptc_agent.agent.subagents.assembly import subagent_compiler
 from src.packs.finance.agent import AGENT as FINANCE
@@ -157,3 +158,31 @@ def test_market_watch_writes_rows_only_where_the_feature_is_on():
 
     assert writers(on=False) == []
     assert writers(on=True) == ["MarketWatchMiddleware"]
+
+
+def test_with_no_part_installed_provenance_reads_only_its_own_tools(installing):
+    installing(())
+
+    extractors = ProvenanceMiddleware()._extractors
+
+    assert not {"get_sec_filing", "get_quote"} & set(extractors)
+    assert {"WebSearch", "WebFetch", "Read", "Grep", "ExecuteCode", "Bash"} <= set(
+        extractors
+    )
+
+
+def test_finance_reads_the_sources_of_exactly_its_data_tools():
+    assert set(FINANCE.provenance_extractors()) == {
+        "get_sec_filing",
+        *MARKET_DATA,
+        "get_market_movers",
+    }
+
+
+def test_a_part_cannot_replace_one_of_provenances_own_extractors(installing):
+    installing(
+        (AgentPart(name="probe", provenance_extractors=lambda: {"Read": print}),)
+    )
+
+    with pytest.raises(ValueError, match="'Read'"):
+        ProvenanceMiddleware()

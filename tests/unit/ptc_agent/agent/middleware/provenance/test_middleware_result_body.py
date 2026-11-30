@@ -246,7 +246,7 @@ def test_sec_filing_body_is_per_filing_hash_consistent(middleware):
     request = _make_request("get_sec_filing", {"symbol": "TESTCO"})
 
     sources = list(
-        middleware._extract_sec_filing(
+        middleware._extractors["get_sec_filing"](
             request, _result(content="x", artifact=artifact)
         )
     )
@@ -273,7 +273,7 @@ def test_sec_single_filing_body_is_artifact_hash_consistent(middleware):
     }
     request = _make_request("get_sec_filing", {"symbol": "TESTCO"})
     sources = list(
-        middleware._extract_sec_filing(
+        middleware._extractors["get_sec_filing"](
             request, _result(content="x", artifact=artifact)
         )
     )
@@ -305,7 +305,7 @@ def test_market_data_body_shared_across_symbols(middleware):
     artifact = {"indices": ["^AAA", "^BBB"], "data": [1, 2, 3]}
     request = _make_request("get_market_overview", {"indices": ["^AAA", "^BBB"]})
     sources = list(
-        middleware._extract_market_data(request, _result(artifact=artifact))
+        middleware._extractors["get_market_overview"](request, _result(artifact=artifact))
     )
     assert len(sources) == 2
     assert sources[0].result_body == _canonical(artifact)

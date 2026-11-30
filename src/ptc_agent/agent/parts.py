@@ -12,12 +12,16 @@ while requests run. An agent built with none installed is the agent alone.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from ptc_agent.agent.provenance import ProvenanceSource
     from ptc_agent.config.agent import AgentConfig
+
+# (request, result) of one finished tool call -> the sources it accessed.
+ProvenanceExtractor = Callable[[Any, Any], Iterable["ProvenanceSource"]]
 
 
 @dataclass(frozen=True)
@@ -62,11 +66,19 @@ class AgentPart:
     agent's history before a model call. They sit after every row writer of
     the agent's own, so a row of theirs follows the turn's anchor, and
     before the carrier that composes the rows into the request.
+
+    ``provenance_extractors`` returns, by the name of a tool the part binds,
+    the extractor that reads a call of it into the sources it accessed. The
+    provenance middleware adds them to its own and looks a finished call up
+    by its tool name. A name it or another part already covers is refused
+    when the middleware is built, so a part attests calls of its own tools
+    and cannot change how any other tool's call is attested.
     """
 
     name: str
     tool_sets: Callable[[ToolBuild], tuple[ToolSet, ...]] | None = None
     row_writers: Callable[[RowBuild], tuple[Any, ...]] | None = None
+    provenance_extractors: Callable[[], Mapping[str, ProvenanceExtractor]] | None = None
 
 
 _installed: tuple[AgentPart, ...] = ()

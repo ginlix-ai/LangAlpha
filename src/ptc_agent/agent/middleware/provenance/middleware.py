@@ -23,8 +23,7 @@ import asyncio
 import functools
 import hashlib
 import logging
-import uuid
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
@@ -47,6 +46,8 @@ from ptc_agent.agent.middleware.provenance.command_trace import (
     shown_commands,
 )
 from ptc_agent.agent.middleware.direct_mcp import direct_tool_meta
+from ptc_agent.agent.parts import ProvenanceExtractor
+from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.computer_reach import ran_elsewhere
 from ptc_agent.core.project_context import current_project
 from ptc_agent.agent.provenance import (
@@ -59,6 +60,7 @@ from ptc_agent.agent.provenance import (
 )
 from ptc_agent.agent.provenance.trace import (
     RELAY_CALL_KEY,
+    new_record_id,
     now_iso,
     sources_from_relay,
     sources_from_trace,
@@ -111,37 +113,6 @@ _INFRA_PREFIXES = (
 # turn, so the agent reading it back is not a tracked data access.
 _INFRA_FILES = ("agent.md",)
 
-# Market tools whose identifier is a single symbol-bearing arg.
-_MARKET_SYMBOL_ARGS = ("symbol", "underlying")
-
-# Market tool -> data-kind slug. Set as ProvenanceSource.detail on symbol-bearing
-# rows so the Sources panel can group by ticker yet still distinguish, in a
-# hover, which data products that ticker was accessed through (a single AAPL row
-# may cover both company_overview and daily_prices). The slug is i18n-mapped by
-# the frontend; symbol-less tools (screen_stocks, get_market_movers) already
-# surface their tool name as the identifier.
-_MARKET_DATA_KINDS = {
-    "get_company_overview": "company_overview",
-    "get_daily_prices": "daily_prices",
-    "get_options_chain": "options_chain",
-    "get_quote": "quote",
-    # Symbol-bearing only when the caller passes an explicit `indices` list;
-    # the no-arg form stays keyed by tool name (detail guard below).
-    "get_market_overview": "market_overview",
-}
-
-# Market-data tools that all share _extract_market_data. Superset of
-# _MARKET_DATA_KINDS — also covers the symbol-less ones (screen/movers/overview).
-_MARKET_DATA_TOOLS = (
-    "get_daily_prices",
-    "get_company_overview",
-    "get_market_overview",
-    "screen_stocks",
-    "get_options_chain",
-    "get_market_movers",
-    "get_quote",
-)
-
 # A tool result whose content begins with one of these is treated as failed, so
 # we don't record a "source accessed" for data the tool never actually returned.
 # Each prefix is qualified (not a bare verb) so legit content isn't misread as an
@@ -149,10 +120,6 @@ _MARKET_DATA_TOOLS = (
 # and "failed to " not "failed" ("Failed Q4 earnings beat ..."). The real string
 # errors that reach here are web_fetch's "Failed to fetch/process ...".
 _ERROR_CONTENT_PREFIXES = ("[error]", "error:", "failed to ", "exception:", "exception ")
-
-
-def _new_id() -> str:
-    return str(uuid.uuid4())
 
 
 def _normalize_sandbox_path(path: str, root: str | None = None) -> str:
@@ -331,12 +298,9 @@ class ProvenanceMiddleware(AgentMiddleware):
         # Bounded concurrency + exception consumption live in body_store.
         self._body_flush_tasks: set[asyncio.Task[None]] = set()
         # tool name -> extractor(request, result) -> Iterable[ProvenanceSource]
-        self._extractors: dict[
-            str, Callable[[Any, Any], Iterable[ProvenanceSource]]
-        ] = {
+        self._extractors: dict[str, ProvenanceExtractor] = {
             "WebSearch": self._extract_web_search,
             "WebFetch": self._extract_web_fetch,
-            "get_sec_filing": self._extract_sec_filing,
             "Read": self._extract_file_read,
             # Glob is pure path enumeration (a directory listing), not data the
             # analysis rests on, so it is intentionally NOT tracked. Read (content
@@ -346,8 +310,17 @@ class ProvenanceMiddleware(AgentMiddleware):
             # Bash shares the trace extractor: a script it runs (e.g. `python
             # analysis.py`) writes the same mcp_trace, surfaced on the artifact.
             "Bash": self._extract_execute_code,
-            **dict.fromkeys(_MARKET_DATA_TOOLS, self._extract_market_data),
         }
+        for part in installed_parts():
+            if part.provenance_extractors is None:
+                continue
+            for tool_name, extractor in part.provenance_extractors().items():
+                if tool_name in self._extractors:
+                    raise ValueError(
+                        f"the {part.name!r} agent part names a provenance "
+                        f"extractor for {tool_name!r}, which already has one"
+                    )
+                self._extractors[tool_name] = extractor
 
     async def awrap_tool_call(
         self,
@@ -626,7 +599,7 @@ class ProvenanceMiddleware(AgentMiddleware):
                 continue
             sha256, size, snippet, body = fingerprint_result_with_body(item)
             yield ProvenanceSource(
-                record_id=_new_id(),
+                record_id=new_record_id(),
                 source_type="web_search",
                 identifier=url,
                 timestamp=timestamp,
@@ -658,7 +631,7 @@ class ProvenanceMiddleware(AgentMiddleware):
         content = getattr(result, "content", result)
         sha256, size, snippet, body = fingerprint_result_with_body(content)
         yield ProvenanceSource(
-            record_id=_new_id(),
+            record_id=new_record_id(),
             source_type="web_fetch",
             identifier=url,
             timestamp=now_iso(),
@@ -671,121 +644,6 @@ class ProvenanceMiddleware(AgentMiddleware):
             result_snippet=snippet,
             result_body=body,
         )
-
-    def _extract_sec_filing(
-        self, request: Any, result: Any
-    ) -> Iterator[ProvenanceSource]:
-        """One source per 8-K filing, else the top-level 10-K/10-Q source_url."""
-        artifact = getattr(result, "artifact", None)
-        if not isinstance(artifact, dict):
-            return
-        tool_call_id = request.tool_call.get("id")
-        timestamp = now_iso()
-        symbol = artifact.get("symbol")
-        filings = artifact.get("filings")
-
-        if isinstance(filings, list) and filings:
-            for filing in filings:
-                if not isinstance(filing, dict):
-                    continue
-                url = filing.get("source_url")
-                if not url:
-                    continue
-                sha256, size, snippet, body = fingerprint_result_with_body(filing)
-                yield ProvenanceSource(
-                    record_id=_new_id(),
-                    source_type="sec_filing",
-                    identifier=url,
-                    timestamp=timestamp,
-                    title=symbol,
-                    provider="edgar",
-                    tool_call_id=tool_call_id,
-                    args=redact_args(request.tool_call.get("args")),
-                    result_sha256=sha256,
-                    result_size=size,
-                    result_snippet=snippet,
-                    result_body=body,
-                )
-            return
-
-        source_url = artifact.get("source_url")
-        if not source_url:
-            return
-        sha256, size, snippet, body = fingerprint_result_with_body(artifact)
-        yield ProvenanceSource(
-            record_id=_new_id(),
-            source_type="sec_filing",
-            identifier=source_url,
-            timestamp=timestamp,
-            title=symbol,
-            provider="edgar",
-            tool_call_id=tool_call_id,
-            args=redact_args(request.tool_call.get("args")),
-            result_sha256=sha256,
-            result_size=size,
-            result_snippet=snippet,
-            result_body=body,
-        )
-
-    def _extract_market_data(
-        self, request: Any, result: Any
-    ) -> Iterator[ProvenanceSource]:
-        """One source per symbol; identifier from symbol/underlying/indices arg."""
-        args = request.tool_call.get("args") or {}
-        tool_name = request.tool_call.get("name")
-        tool_call_id = request.tool_call.get("id")
-        timestamp = now_iso()
-
-        identifiers: list[str] = []
-        for key in _MARKET_SYMBOL_ARGS:
-            value = args.get(key)
-            if isinstance(value, str) and value:
-                identifiers.append(value)
-        indices = args.get("indices")
-        if isinstance(indices, list):
-            identifiers.extend(str(i) for i in indices if i)
-        elif isinstance(indices, str) and indices:
-            identifiers.append(indices)
-        symbols = args.get("symbols")
-        if isinstance(symbols, list):
-            identifiers.extend(str(s).upper() for s in symbols if s)
-
-        # No symbol arg (e.g. get_market_overview with no explicit indices,
-        # screen_stocks, get_market_movers) — record one source keyed by the
-        # tool name.
-        if not identifiers:
-            identifiers = [tool_name]
-
-        # Only tag a data-kind when we have real ticker(s); for symbol-less tools
-        # identifiers is just [tool_name], so a kind label would duplicate it.
-        # Guarding on identifiers (not args truthiness) stays correct even if a
-        # symbol-less tool is later added to _MARKET_DATA_KINDS.
-        detail = (
-            _MARKET_DATA_KINDS.get(tool_name)
-            if identifiers != [tool_name]
-            else None
-        )
-
-        artifact = getattr(result, "artifact", None)
-        fingerprint_target = (
-            artifact if artifact is not None else getattr(result, "content", result)
-        )
-        sha256, size, snippet, body = fingerprint_result_with_body(fingerprint_target)
-        for identifier in identifiers:
-            yield ProvenanceSource(
-                record_id=_new_id(),
-                source_type="market_data",
-                identifier=identifier,
-                timestamp=timestamp,
-                detail=detail,
-                provider="market_data_proxy",
-                tool_call_id=tool_call_id,
-                args=redact_args(args),
-                result_sha256=sha256,
-                result_size=size,
-                result_snippet=snippet,
-                result_body=body,
-            )
 
     def _extract_file_read(
         self, request: Any, result: Any
@@ -809,7 +667,7 @@ class ProvenanceMiddleware(AgentMiddleware):
         content = getattr(result, "content", result)
         sha256, size, snippet = fingerprint_result(content)
         yield ProvenanceSource(
-            record_id=_new_id(),
+            record_id=new_record_id(),
             source_type=_classify_file_source_type(path, self._sandbox_root),
             identifier=path,
             timestamp=now_iso(),
@@ -839,7 +697,7 @@ class ProvenanceMiddleware(AgentMiddleware):
         sha256, size, snippet, body = fingerprint_result_with_body(content)
         args = request.tool_call.get("args")
         yield ProvenanceSource(
-            record_id=_new_id(),
+            record_id=new_record_id(),
             source_type="mcp_tool",
             identifier=f"{server}:{tool}",
             timestamp=now_iso(),

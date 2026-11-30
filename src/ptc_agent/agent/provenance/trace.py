@@ -51,6 +51,10 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def new_record_id() -> str:
+    return str(uuid.uuid4())
+
+
 def truncate(value: Any, limit: int) -> str | None:
     """Clamp a string field to ``limit`` chars; None for a non-string, which
     would otherwise reach the event unbounded."""
