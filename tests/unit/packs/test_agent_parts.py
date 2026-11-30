@@ -477,3 +477,183 @@ async def test_two_parts_cannot_both_take_a_jobs_outbox(installing):
 
     with pytest.raises(ValueError, match="'finance'.*'probe'"):
         await _published(("ok", {}), _OUTBOX, _CALL)
+
+
+def _direct_tool(name: str, *, order: bool) -> Any:
+    from langchain_core.tools import StructuredTool
+
+    from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
+
+    tool = StructuredTool.from_function(
+        func=lambda symbol: "ok", name=f"mcp__broker__{name}", description="t"
+    )
+    stamp = {"server": "broker", "tool": name, "approval": order}
+    if order:
+        stamp["order"] = {"action": "place", "mode": "paper"}
+    tool.metadata = {METADATA_KEY: stamp}
+    return tool
+
+
+_ORDER = _direct_tool("place_order", order=True)
+_QUOTE = _direct_tool("get_quote", order=False)
+
+
+def _direct_build(tools: list[Any], **create: Any) -> SimpleNamespace:
+    """The main agent's middleware, and the skills its registry ends with,
+    in a build that binds ``tools`` directly."""
+    from ptc_agent.agent.agent import PTCAgent
+    from ptc_agent.agent.middleware.skills.middleware import SkillsMiddleware
+    from ptc_agent.config.agent import AgentConfig, LLMConfig
+    from ptc_agent.config.core import (
+        DaytonaConfig,
+        FilesystemConfig,
+        LoggingConfig,
+        MCPConfig,
+        SandboxConfig,
+        SecurityConfig,
+    )
+
+    built = []
+
+    def capture(model, **kw):
+        built.append(kw)
+        return MagicMock()
+
+    client = GenericFakeChatModel(messages=iter([]))
+    config = AgentConfig(
+        llm=LLMConfig(name="deepseek-flash"),
+        security=SecurityConfig(),
+        logging=LoggingConfig(),
+        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="lock")),
+        mcp=MCPConfig(),
+        filesystem=FilesystemConfig(),
+    )
+    with (
+        patch.object(AgentConfig, "get_llm_client", return_value=client),
+        patch(
+            "ptc_agent.agent.middleware.compaction.compact.create_llm",
+            return_value=GenericFakeChatModel(messages=iter([])),
+        ),
+        patch("ptc_agent.agent.agent.create_agent", side_effect=capture),
+    ):
+        PTCAgent(config).create_agent(
+            llm=client,
+            thread_id="parts-thread",
+            sandbox=MagicMock(),
+            mcp_registry=MagicMock(),
+            user_id="parts-user",
+            tool_summary="",
+            claude_code_launcher=MagicMock(),
+            direct_mcp=MagicMock(tools=tools) if tools else None,
+            **create,
+        )
+    middleware = list(built[0]["middleware"])
+    skills = next(m for m in middleware if isinstance(m, SkillsMiddleware))
+    return SimpleNamespace(
+        middleware=middleware,
+        names=[type(m).__name__ for m in middleware],
+        skills=set(skills.skill_registry),
+    )
+
+
+def test_with_no_part_installed_a_direct_tool_has_only_its_consent_gate(installing):
+    installing(())
+
+    build = _direct_build([_ORDER], part_inputs={"finance": MagicMock()})
+
+    assert "DirectMcpPolicyMiddleware" in build.names
+    assert "OrderGovernanceMiddleware" not in build.names
+    assert "order-execution" in build.skills
+
+
+def test_finances_order_gate_sits_just_outside_the_consent_gate():
+    """So a consent refusal is an answer the gate records."""
+    build = _direct_build([_ORDER, _QUOTE], part_inputs={"finance": MagicMock()})
+
+    at = build.names.index("DirectMcpPolicyMiddleware")
+    assert build.names[at - 1] == "OrderGovernanceMiddleware"
+    assert build.middleware[at - 1].held_tools == {"mcp__broker__place_order"}
+
+
+def test_without_a_ledger_finance_puts_no_gate_around_direct_tools():
+    build = _direct_build([_ORDER])
+
+    assert "DirectMcpPolicyMiddleware" in build.names
+    assert "OrderGovernanceMiddleware" not in build.names
+
+
+@pytest.mark.parametrize(
+    ("tools", "kept"), [([_ORDER, _QUOTE], True), ([_QUOTE], False), ([], False)]
+)
+def test_the_order_guide_is_kept_exactly_where_a_direct_tool_places_an_order(
+    tools, kept
+):
+    build = _direct_build(tools, part_inputs={"finance": MagicMock()})
+
+    assert ("order-execution" in build.skills) is kept
+
+
+def test_a_claude_code_turn_holds_finances_order_calls_and_abandons_their_cards():
+    from tests.unit.ptc_agent.agent.claude_code.test_agent import _RUN, _built
+
+    seen: list[dict[str, Any]] = []
+    with patch(
+        "ptc_agent.agent.claude_code.agent.build_claude_code_graph",
+        side_effect=lambda node, **kw: seen.append(kw) or MagicMock(),
+    ):
+        graph = _built(
+            direct_mcp=MagicMock(tools=[_ORDER, _QUOTE]),
+            part_inputs={"finance": MagicMock()},
+        )
+
+    waits = graph.turn(_RUN).spec.waits
+    assert waits("mcp__broker__place_order", {})
+    assert not waits("mcp__broker__get_quote", {})
+    assert "OrderGovernanceMiddleware.after_model" in [n for n, _ in seen[0]["pause"]]
+    gate = seen[0]["abandon"].__self__
+    assert type(gate).__name__ == "OrderGovernanceMiddleware"
+
+
+class _ProbeGuard(AgentMiddleware):
+    """A direct-tool guard made up for the test."""
+
+    def __init__(self, name: str, held: str, log: list[str]) -> None:
+        self._name, self.held_tools, self._log = name, frozenset({held}), log
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    async def abandon(self, message: Any, calls: Any) -> None:
+        self._log.append(self._name)
+
+
+@pytest.mark.asyncio
+async def test_a_claude_code_turn_holds_every_guards_tools_and_abandons_in_part_order(
+    installing,
+):
+    from tests.unit.ptc_agent.agent.claude_code.test_agent import _RUN, _built
+
+    log: list[str] = []
+    installing(
+        tuple(
+            AgentPart(
+                name=name,
+                direct_tool_guards=lambda build, name=name, held=held: (
+                    _ProbeGuard(name, held, log),
+                ),
+            )
+            for name, held in (("one", "mcp__broker__get_quote"), ("two", "x"))
+        )
+    )
+    seen: list[dict[str, Any]] = []
+    with patch(
+        "ptc_agent.agent.claude_code.agent.build_claude_code_graph",
+        side_effect=lambda node, **kw: seen.append(kw) or MagicMock(),
+    ):
+        graph = _built(direct_mcp=MagicMock(tools=[_QUOTE]))
+
+    assert graph.turn(_RUN).spec.waits("mcp__broker__get_quote", {})
+    assert graph.turn(_RUN).spec.waits("x", {})
+    await seen[0]["abandon"](MagicMock(), [])
+    assert log == ["one", "two"]

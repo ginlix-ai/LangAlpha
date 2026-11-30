@@ -261,22 +261,21 @@ class TestPlacesOrder:
 class TestDirectToolMiddleware:
     """What a turn installs for its directly bound tools, and in what order."""
 
-    def test_the_order_gate_wraps_the_consent_gate(self):
+    def test_the_guards_wrap_the_consent_gate_in_the_order_given(self):
         # The first wrapper is the outermost, so a consent refusal comes back
-        # through the order gate and settles the attempt it consumed.
-        stack = direct_tool_middleware(_ToolSet([GATED]), object())
-        assert [type(m).__name__ for m in stack] == [
-            "OrderGovernanceMiddleware",
-            "DirectMcpPolicyMiddleware",
-        ]
+        # through each guard, which settles what it recorded for the call.
+        first, second = object(), object()
+        stack = direct_tool_middleware(_ToolSet([GATED]), (first, second))
+        assert stack[:2] == [first, second]
+        assert [type(m).__name__ for m in stack[2:]] == ["DirectMcpPolicyMiddleware"]
 
-    def test_without_a_ledger_nothing_governs_an_order(self):
-        stack = direct_tool_middleware(_ToolSet([GATED]), None)
+    def test_without_a_guard_only_consent_is_read(self):
+        stack = direct_tool_middleware(_ToolSet([GATED]), ())
         assert [type(m).__name__ for m in stack] == ["DirectMcpPolicyMiddleware"]
 
     def test_a_turn_with_no_direct_tools_installs_nothing(self):
-        assert direct_tool_middleware(_ToolSet([]), object()) == []
-        assert direct_tool_middleware(None, object()) == []
+        assert direct_tool_middleware(_ToolSet([]), (object(),)) == []
+        assert direct_tool_middleware(None, (object(),)) == []
 
 
 @pytest.mark.asyncio

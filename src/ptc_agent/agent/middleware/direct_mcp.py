@@ -3,8 +3,8 @@
 A directly bound tool is one JSON tool call, which is the shape a policy can
 see. Two things run here that the sandbox path cannot offer: the consent the
 connection carries is re-read on every call rather than trusted from the set
-bound at turn start, and an order tool is stopped against a durable attempt
-before the vendor sees it. ``direct_tool_middleware`` assembles both.
+bound at turn start, and a product area's guards see each call before the
+vendor does. ``direct_tool_middleware`` assembles both.
 
 The policy itself is a port. This module ships in the agent library and knows
 nothing about connection rows; the server hands it an object that does, the
@@ -15,7 +15,7 @@ alone.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from langchain.agents.middleware import AgentMiddleware
@@ -203,25 +203,16 @@ class DirectMcpPolicyMiddleware(AgentMiddleware):
 
 
 def direct_tool_middleware(
-    toolset: DirectToolSet | None, ledger: Any | None
+    toolset: DirectToolSet | None, guards: Sequence[AgentMiddleware]
 ) -> list[AgentMiddleware]:
     """The middleware a turn's directly bound tools need, outermost first.
 
-    The order gate wraps the consent gate, so a consent refusal is an answer
-    the gate records: the attempt it consumed settles as refused with a
-    receipt, instead of staying ``approved`` with a call nothing ran. Consent
-    still decides before any vendor is reached, because the inner wrapper runs
-    before the tool does. Without a ledger no order runs at all, since the
-    binder pins every order tool to this path.
+    ``guards`` wrap the consent gate, so a consent refusal is an answer a
+    guard records: what it wrote down for the call settles as refused,
+    instead of standing as though the call ran. Consent still decides before
+    any vendor is reached, because the inner wrapper runs before the tool
+    does.
     """
-    # Local: ``order_governance`` imports this module for the result stamp.
-    from ptc_agent.agent.middleware.order_governance import OrderGovernanceMiddleware
-
-    tools = list(toolset.tools) if toolset is not None else []
-    if not tools:
+    if toolset is None or not list(toolset.tools):
         return []
-    stack: list[AgentMiddleware] = []
-    if ledger is not None:
-        stack.append(OrderGovernanceMiddleware(ledger, tools))
-    stack.append(DirectMcpPolicyMiddleware(toolset))
-    return stack
+    return [*guards, DirectMcpPolicyMiddleware(toolset)]

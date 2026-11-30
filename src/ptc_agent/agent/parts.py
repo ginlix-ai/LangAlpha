@@ -12,10 +12,10 @@ while requests run. An agent built with none installed is the agent alone.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from ptc_agent.agent.provenance import ProvenanceSource
@@ -83,6 +83,42 @@ class RowBuild:
 
 
 @dataclass(frozen=True)
+class DirectToolBuild:
+    """What a part may read to decide the guards of a turn's direct tools.
+
+    ``inputs`` is the part's own entry of the build's ``part_inputs``, made
+    for this turn by the server, and None when the build was handed none.
+    """
+
+    tools: tuple[Any, ...]
+    inputs: Any = None
+
+
+class DirectToolGuard(Protocol):
+    """What a Claude Code turn reads off a direct-tool guard beside its hooks.
+
+    The CLI runs the calls, so a call the guard may put to the user has to be
+    held until the guard's model hooks have run, and a call a later run cut
+    off leaves the guard's record of it for the guard to drop.
+    """
+
+    #: The names of the tools whose call may wait for the user.
+    held_tools: frozenset[str]
+
+    async def abandon(self, message: Any, calls: Sequence[Mapping[str, Any]]) -> None:
+        """Drop what it recorded for ``message``'s ``calls``, which a later
+        run cut off with nothing to answer them."""
+        ...
+
+
+@dataclass(frozen=True)
+class SkillBuild:
+    """What a part may read to decide the skills a build has no use for."""
+
+    direct_tools: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
 class AgentPart:
     """One product area's additions, named after the area.
 
@@ -126,6 +162,18 @@ class AgentPart:
     and reported where the job ends: its text follows the call's result and
     its artifact entries join the result's artifact. The outbox's lines carry
     no type to route them by, so one installed part at most may take it.
+
+    ``direct_tool_guards`` returns middleware that guards the main agent's
+    directly bound tools, called only on a build that binds some. They sit
+    outside the consent gate, in part order and then in the order returned,
+    so a consent refusal is an answer a guard sees and records rather than
+    a call that vanished under it, while consent still decides before any
+    vendor is reached. Each one is a ``DirectToolGuard`` as well, which a
+    Claude Code turn reads to hold the calls it may put to the user.
+
+    ``withheld_skills`` returns the skills this build has no use for, which
+    are dropped from its registry, so neither the manifest nor the prompt
+    points the agent at a guide for tools it was not given.
     """
 
     name: str
@@ -136,6 +184,8 @@ class AgentPart:
     tool_words: Callable[[], Mapping[str, str]] | None = None
     forwarded_artifacts: Callable[[], Mapping[str, tuple[str, ...]]] | None = None
     job_outbox: JobOutbox | None = None
+    direct_tool_guards: Callable[[DirectToolBuild], tuple[Any, ...]] | None = None
+    withheld_skills: Callable[[SkillBuild], Iterable[str]] | None = None
 
 
 _installed: tuple[AgentPart, ...] = ()

@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from functools import cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from src.config.settings import get_packs
 
@@ -43,6 +43,17 @@ class HttpPart:
 
     routers: tuple[APIRouter, ...] = ()
     gzip_exempt_prefixes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TurnIds:
+    """The ids that name one turn, from which a pack makes its turn inputs."""
+
+    user_id: str | None
+    workspace_id: str
+    thread_id: str
+    run_id: str
+    turn_index: int
 
 
 @dataclass(frozen=True)
@@ -73,6 +84,11 @@ class ServerPart:
     them with its own, so no turn starts on a process about to exit; the
     drain can come before shutdown, so a service that starts turns is named
     here as well as stopped by its own exit.
+
+    ``turn_inputs`` makes what the pack's agent part needs for one turn that
+    only the server can make, from the turn's ids. The value is handed to the
+    agent part of the same name as it is, which alone knows what it is; None
+    means there is nothing to hand over for that turn.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -80,6 +96,7 @@ class ServerPart:
     outbox_executors: tuple[Callable[[], None], ...] = ()
     services: tuple[Callable[[], AbstractAsyncContextManager[None]], ...] = ()
     turn_starters: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = ()
+    turn_inputs: Callable[[TurnIds], Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -144,3 +161,16 @@ def agent_parts() -> tuple[AgentPart, ...]:
     with no product area in it.
     """
     return tuple(pack.agent for pack in load_packs() if pack.agent is not None)
+
+
+def turn_inputs(ids: TurnIds) -> dict[str, Any]:
+    """What the loaded packs make for the turn ``ids`` names, by pack name:
+    the agent build's ``part_inputs``."""
+    inputs: dict[str, Any] = {}
+    for pack in load_packs():
+        if pack.server is None or pack.server.turn_inputs is None:
+            continue
+        value = pack.server.turn_inputs(ids)
+        if value is not None:
+            inputs[pack.name] = value
+    return inputs

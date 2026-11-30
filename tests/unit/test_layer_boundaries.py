@@ -170,9 +170,6 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
 
 #: generic file -> imports of finance modules.
 FINANCE_CROSSINGS: Counter[str] = Counter({
-    "src/ptc_agent/agent/agent.py": 1,
-    "src/ptc_agent/agent/claude_code/agent.py": 1,
-    "src/ptc_agent/agent/middleware/direct_mcp.py": 1,
     "src/ptc_agent/agent/middleware/runtime_context/clock.py": 1,
     "src/ptc_agent/agent/subagents/compiler.py": 1,
     "src/server/app/artifacts/records.py": 1,

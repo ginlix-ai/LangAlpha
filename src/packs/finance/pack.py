@@ -6,9 +6,9 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from src.packs import HttpPart, Pack, ServerPart
+from src.packs import HttpPart, Pack, ServerPart, TurnIds
 from src.packs.finance.agent import AGENT
 
 if TYPE_CHECKING:
@@ -249,6 +249,19 @@ def _http() -> HttpPart:
     )
 
 
+def _turn_inputs(ids: TurnIds) -> Any:
+    """The ledger the turn's orders are written to, None without a user."""
+    from src.server.services.egress.direct_tools import order_ledger_for_turn
+
+    return order_ledger_for_turn(
+        user_id=ids.user_id,
+        workspace_id=ids.workspace_id,
+        thread_id=ids.thread_id,
+        run_id=ids.run_id,
+        turn_index=ids.turn_index,
+    )
+
+
 async def _stop_price_monitor() -> None:
     from src.server.services.price_monitor import PriceMonitorService
 
@@ -273,5 +286,6 @@ PACK = Pack(
         ),
         # Price conditions fire automations and wakeups.
         turn_starters=(("PriceMonitorService", _stop_price_monitor),),
+        turn_inputs=_turn_inputs,
     ),
 )

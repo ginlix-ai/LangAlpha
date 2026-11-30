@@ -290,7 +290,7 @@ def test_a_claude_code_turn_waits_for_the_user_on_a_call_that_places_an_order():
     quote = StructuredTool.from_function(func=get_quote, name="mcp__broker__get_quote")
     quote.metadata = {METADATA_KEY: {"server": "broker", "tool": "get_quote", "approval": False}}
     toolset = MagicMock(tools=[order, quote])
-    graph = _built(direct_mcp=toolset, order_ledger=MagicMock())
+    graph = _built(direct_mcp=toolset, part_inputs={"finance": MagicMock()})
     names = {t.name for t in graph.turn(_RUN).spec.tools}
     assert {"mcp__broker__get_quote", "mcp__broker__place_order"} <= names
     assert graph.turn(_RUN).spec.waits("mcp__broker__place_order", {"symbol": "AAPL"})
@@ -320,7 +320,7 @@ async def test_a_claude_code_turn_refuses_the_order_cards_a_later_run_cut_off():
     ledger = MagicMock(abandon=AsyncMock())
     built = []
     with patch("ptc_agent.agent.claude_code.agent.build_claude_code_graph", side_effect=lambda node, **kw: built.append(kw) or MagicMock()):
-        _built(direct_mcp=MagicMock(tools=[order]), order_ledger=ledger)
+        _built(direct_mcp=MagicMock(tools=[order]), part_inputs={"finance": ledger})
     calls = [{"id": "c1", "name": "mcp__broker__place_order", "args": {"symbol": "AAPL"}},
              {"id": "c2", "name": "Bash", "args": {"command": "ls"}}]
     await built[-1]["abandon"](AIMessage("", id="m1", tool_calls=calls), calls)

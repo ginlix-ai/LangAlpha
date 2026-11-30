@@ -48,7 +48,7 @@ def _main_stack() -> list:
     ):
         PTCAgent(config).create_agent(
             llm=llm, thread_id="t-1", user_id="u-1", sandbox=MagicMock(), mcp_registry=MagicMock(),
-            role="chief_of_staff", direct_mcp=MagicMock(tools=[order]), order_ledger=MagicMock(),
+            role="chief_of_staff", direct_mcp=MagicMock(tools=[order]), part_inputs={"finance": MagicMock()},
         )
     return built[0]
 

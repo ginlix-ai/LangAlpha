@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from typing import Any, Protocol, runtime_checkable
 
 from ptc_agent.agent.agent import AgentRole, PTCAgent
@@ -257,7 +258,7 @@ async def build_ptc_graph_with_session(
     namespace_owner: Any | None = None,
     disable_subagents: bool = False,
     direct_mcp: Any | None = None,
-    order_ledger: Any | None = None,
+    part_inputs: Mapping[str, Any] | None = None,
     turn_context: TurnContext | None = None,
     project: ProjectContext | None = None,
     tool_view: Any | None = None,
@@ -375,7 +376,7 @@ async def build_ptc_graph_with_session(
         # byte-stable. None → create_agent computes from the registry.
         tool_summary=tool_summary,
         direct_mcp=direct_mcp,
-        order_ledger=order_ledger,
+        part_inputs=part_inputs,
         turn_context=turn_context,
         project=project,
         role=role,

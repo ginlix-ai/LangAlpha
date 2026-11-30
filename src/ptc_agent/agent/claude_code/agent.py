@@ -12,9 +12,10 @@ token, is the launcher's, which the caller picks (the server's
 (``LocalLauncher``).
 
 A call that may wait for the user (``waits_for_user``) is held until the
-model-side hooks a langalpha turn runs before its calls (``_HOLDS``: the
-credit gate, an order or a hand-off put to the user) have run, and the rows a
-langalpha turn writes before a model call (``_OPENING_ROWS``) open the turn.
+model-side hooks a langalpha turn runs before its calls (``_HOLDS`` and the
+build's direct-tool guards: the credit gate, a hand-off or what a part's
+guard puts to the user) have run, and the rows a langalpha turn writes
+before a model call (``_OPENING_ROWS``) open the turn.
 The plan's model-call hooks (its check-in, nudge and close-out) the runtime
 asks itself where its next request starts (``agent_plan``).
 
@@ -25,7 +26,7 @@ is the one place the stack is composed; ``test_agent.py`` pins that shape.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from langchain_core.messages import ToolMessage
@@ -43,9 +44,9 @@ from ptc_agent.agent.middleware.background_subagent.event_capture import Subagen
 from ptc_agent.agent.middleware.comment_guidance import CommentGuidanceMiddleware
 from ptc_agent.agent.middleware.credit_gate import CreditGateMiddleware
 from ptc_agent.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
-from ptc_agent.agent.middleware.order_governance import OrderGovernanceMiddleware, places_order
 from ptc_agent.agent.middleware.steering import SteeringMiddleware
 from ptc_agent.agent.middleware.wakeups import WakeupCancelNoticeMiddleware
+from ptc_agent.agent.parts import DirectToolGuard
 from ptc_agent.core.claude_code_clis import CliQueue
 from src.llms.claude_code import ClaudeCodeTarget
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
@@ -53,21 +54,38 @@ from src.tools.secretary.approvals import StandingApprovalMiddleware
 from src.tools.wakeups import quiet
 
 #: The middleware whose model hooks a held call passes before it runs, as a
-#: langalpha turn's calls pass them after its model step. A call they stop
-#: for has to be one ``waits_for_user`` holds, or the credit gate's.
-_HOLDS = (CreditGateMiddleware, OrderGovernanceMiddleware, StandingApprovalMiddleware)
+#: langalpha turn's calls pass them after its model step, with the build's
+#: direct-tool guards. A call they stop for has to be one ``waits_for_user``
+#: holds, or the credit gate's.
+_HOLDS = (CreditGateMiddleware, StandingApprovalMiddleware)
 #: The middleware whose model-call hooks write rows the turn opens with.
 _OPENING_ROWS = (WakeupCancelNoticeMiddleware, FileMountNoticeMiddleware)
 
 
-def waits_for_user(orders: frozenset[str]):
-    """Which calls may wait for the user: a question, an order (``orders``
-    names the tools that place one) or a hand-off's card."""
+def waits_for_user(held: frozenset[str]):
+    """Which calls may wait for the user: a question, a hand-off's card, or a
+    call of a tool a guard may put to the user (``held``)."""
 
     def waits(name: str, args: Mapping[str, Any]) -> bool:
-        return name in (ask_user.TOOL_NAME, HANDOFF_TOOL_NAME) or name in orders
+        return name in (ask_user.TOOL_NAME, HANDOFF_TOOL_NAME) or name in held
 
     return waits
+
+
+def _abandon(
+    guards: Sequence[DirectToolGuard],
+) -> Callable[[Any, Sequence[Mapping[str, Any]]], Awaitable[None]] | None:
+    """Each guard's drop of the calls a later run cut off, in order."""
+    if not guards:
+        return None
+    if len(guards) == 1:
+        return guards[0].abandon
+
+    async def abandon(message: Any, calls: Sequence[Mapping[str, Any]]) -> None:
+        for guard in guards:
+            await guard.abandon(message, calls)
+
+    return abandon
 
 
 def _ends_turn(message: ToolMessage) -> bool:
@@ -147,6 +165,7 @@ def claude_code_graph(
     steering: SteeringMiddleware | TaskSteering | None = None, alert_senders: frozenset[str] = frozenset(),
     plan: AgentPlan | None = None, shared: bool = False,
     comment_guidance: CommentGuidanceMiddleware | None = None,
+    guards: Sequence[DirectToolGuard] = (),
 ) -> ClaudeCodeGraph:
     """The turn graph for ``agent``, the compiled agent ``create_agent`` built.
 
@@ -165,20 +184,23 @@ def claude_code_graph(
     CLI runs, one for each turn, since a launcher serves one run at a time,
     told of the turn's waits for one of its computer's CLIs where it shows them,
     and ``compaction`` says when Claude's session compacts and moves to this
-    build's prompt and tools.
+    build's prompt and tools. ``guards`` are the build's direct-tool guards,
+    also in ``middleware``: a call of a tool one of them holds waits for the
+    user, their hooks run with the holds', and each drops what it recorded
+    for the calls a later run cut off.
     """
     if not user_id:
         raise RuntimeError("a Claude Code turn runs for a user, on a thread")
     nodes = agent.builder.nodes
     tool_node = nodes["tools"].runnable
-    orders = frozenset(t.name for t in tool_node.tools_by_name.values() if places_order(t))
+    held = frozenset().union(*(guard.held_tools for guard in guards))
     spec = RuntimeSpec(
         system_prompt=system_prompt,
         model=target.model,
         tools=list(tool_node.tools_by_name.values()),
         billing=billing_of(target),
         effort=target.effort,
-        waits=waits_for_user(orders),
+        waits=waits_for_user(held),
         ends_turn=_ends_turn,
         shared=shared,
         comment_guidance=comment_guidance,
@@ -191,15 +213,14 @@ def claude_code_graph(
     def hooks(of: Sequence[Any], hook: str) -> list[tuple[str, Any]]:
         return [(name, nodes[name].runnable) for m in of if (name := f"{m.name}.{hook}") in nodes]
 
-    holds = [m for m in middleware if isinstance(m, _HOLDS)]
-    governance = next((m for m in holds if isinstance(m, OrderGovernanceMiddleware)), None)
+    holds = [m for m in middleware if isinstance(m, _HOLDS) or any(m is guard for guard in guards)]
     capture = next((m for m in middleware if isinstance(m, SubagentEventCaptureMiddleware)), None)
     graph = build_claude_code_graph(
         tool_node,
         entry=hooks(entry, "before_agent") + hooks([m for m in middleware if isinstance(m, _OPENING_ROWS)], "before_model"),
         pause=hooks(holds, "before_model") + hooks(holds[::-1], "after_model"),
         checkpointer=checkpointer,
-        abandon=governance.abandon if governance else None,
+        abandon=_abandon(guards),
         on_reply=capture.capture if capture else None,
         plan=plan,
     ).with_config({"recursion_limit": agent.config["recursion_limit"]})

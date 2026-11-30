@@ -120,3 +120,21 @@ async def test_a_drain_stops_each_packs_turn_starters_with_the_servers_own():
     scheduler.shutdown.assert_awaited_once()
     # One that fails to stop is logged, and the rest are still stopped.
     assert stopped == ["alerts", "digests"]
+
+
+def test_each_packs_turn_inputs_reach_its_agent_part_under_its_name():
+    from src.packs import TurnIds, turn_inputs
+
+    ids = TurnIds(
+        user_id="u-1", workspace_id="ws-1", thread_id="t-1", run_id="r-1", turn_index=3
+    )
+    listed = (
+        Pack(name="one", server=ServerPart(turn_inputs=lambda ids: ("one", ids))),
+        Pack(name="two"),
+        Pack(name="three", server=ServerPart()),
+        Pack(name="four", server=ServerPart(turn_inputs=lambda ids: None)),
+        Pack(name="five", server=ServerPart(turn_inputs=lambda ids: ids.turn_index)),
+    )
+
+    with patch("src.packs.load_packs", return_value=listed):
+        assert turn_inputs(ids) == {"one": ("one", ids), "five": 3}

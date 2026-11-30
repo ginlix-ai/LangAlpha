@@ -76,7 +76,6 @@ from ptc_agent.agent.middleware.direct_mcp import (
     direct_tool_summary,
 )
 from ptc_agent.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
-from ptc_agent.agent.middleware.order_governance import OrderLedger, places_order
 from ptc_agent.agent.middleware.comment_guidance import CommentGuidanceMiddleware
 from ptc_agent.agent.middleware.subagent_switch import (
     SubagentSwitchMiddleware,
@@ -156,7 +155,7 @@ from ptc_agent.agent.tools.computer_reach import (
     ComputerTarget,
     ComputerTools,
 )
-from ptc_agent.agent.parts import RowBuild, ToolBuild, ToolSet
+from ptc_agent.agent.parts import DirectToolBuild, RowBuild, SkillBuild, ToolBuild, ToolSet
 from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
 from src.llms.claude_code import ClaudeCodeTarget
@@ -314,7 +313,7 @@ class PTCAgent:
         tool_summary: str | None = None,
         disable_subagents: bool = False,
         direct_mcp: DirectToolSet | None = None,
-        order_ledger: OrderLedger | None = None,
+        part_inputs: Mapping[str, Any] | None = None,
         turn_context: TurnContext | None = None,
         project: ProjectContext | None = None,
         role: AgentRole = "analyst",
@@ -400,6 +399,10 @@ class PTCAgent:
                 the main agent alone is given their answer preferences and
                 memory index on their messages (``MemberContextMiddleware``).
                 None for every other build.
+            part_inputs: What the server made for this turn for each
+                installed part, by part name, handed to that part as it is.
+                Injected rather than made by the part from the turn's ids, so
+                a build with no server behind it can hand in its own.
 
         Returns:
             Configured BackgroundSubagentOrchestrator wrapping the deepagent.
@@ -804,19 +807,22 @@ class PTCAgent:
         # any build that registers no tool for it to gate.
         if not gates.workflow_tool:
             skill_registry.pop("run-workflow", None)
-        # The order guide is read before a brokerage tool is used, and only the
-        # direct path binds one, so a build without an order tool has no use
-        # for it.
         direct_tools = list(direct_mcp.tools) if direct_mcp is not None else []
         if user_profile and user_profile.get("trading_permission"):
             # The trading block names the skill once for every order tool, and
-            # moves with the user's switch, not with which tools this turn bound.
+            # moves with the user's switch, not with which tools this turn bound,
+            # so it is read before the parts withhold any skill below.
             user_profile = {
                 **user_profile,
                 "trading_order_skill": "order-execution" in skill_registry,
             }
-        if not any(places_order(t) for t in direct_tools):
-            skill_registry.pop("order-execution", None)
+        # The skills the installed parts have no use for in this build, such
+        # as a guide to tools this turn did not bind.
+        skill_build = SkillBuild(direct_tools=tuple(direct_tools))
+        for part in installed_parts():
+            if part.withheld_skills is not None:
+                for name in part.withheld_skills(skill_build):
+                    skill_registry.pop(name, None)
         order_skill = "order-execution" in skill_registry
         # The chart-annotation skill no longer gates its tools, but its switch
         # still does: a user who turned it off, or the plugin that ships it,
@@ -885,9 +891,23 @@ class PTCAgent:
         if subagent_switch is not None and not disable_subagents:
             main_only_middleware.append(SubagentSwitchMiddleware(subagent_switch))
 
-        # Consent is re-read per call and an order is put to the user against
-        # a durable attempt, which is what execution then reads.
-        main_only_middleware.extend(direct_tool_middleware(direct_mcp, order_ledger))
+        # Consent is re-read per call, inside the guards the installed parts
+        # put around the turn's direct tools, each handed what the server made
+        # for its part this turn.
+        direct_guards: tuple[Any, ...] = ()
+        if direct_tools:
+            direct_guards = tuple(
+                guard
+                for part in installed_parts()
+                if part.direct_tool_guards is not None
+                for guard in part.direct_tool_guards(
+                    DirectToolBuild(
+                        tools=tuple(direct_tools),
+                        inputs=(part_inputs or {}).get(part.name),
+                    )
+                )
+            )
+        main_only_middleware.extend(direct_tool_middleware(direct_mcp, direct_guards))
 
         # Recursion gate: no subagents compiled, a <subagents> block that says
         # "No sub-agents configured.", no Task tool below.
@@ -1602,6 +1622,7 @@ class PTCAgent:
                 shared=not own_data,
                 comment_guidance=comment_guidance,
                 middleware=deepagent_middleware,
+                guards=direct_guards,
                 baseline=context.baseline.frozen_block,
                 steering=steering,
                 alert_senders=alert_senders,

@@ -789,7 +789,7 @@ async def astream_ptc_workflow(
         # Build graph with the workspace's session
         # Note: agent.md is injected by the runtime-context baseline middleware
         # on every model call, ensuring it's always the latest content.
-        from src.server.services.egress.direct_tools import order_ledger_for_turn
+        from src.packs import TurnIds, turn_inputs
         from src.server.services.thread_agent import AgentInputs
         from src.server.services.wakeups.cancel_notice import ThreadCancelNotices
 
@@ -852,12 +852,14 @@ async def astream_ptc_workflow(
             # the run's pinned session before it may write.
             namespace_owner=run_handle.guard,
             **inputs.build_kwargs(),
-            order_ledger=order_ledger_for_turn(
-                user_id=user_id,
-                workspace_id=workspace_id,
-                thread_id=thread_id,
-                run_id=run_id,
-                turn_index=run_handle.turn_index,
+            part_inputs=turn_inputs(
+                TurnIds(
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    thread_id=thread_id,
+                    run_id=run_id,
+                    turn_index=run_handle.turn_index,
+                )
             ),
             turn_context=turn_context,
             # A port, not a value: the switch can flip mid-turn from any

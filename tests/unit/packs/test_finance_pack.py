@@ -141,3 +141,32 @@ async def test_a_drain_stops_the_price_monitor():
             await stop()
 
     monitor.stop.assert_awaited_once()
+
+
+@pytest.mark.parametrize("user_id", ["u-1", None])
+def test_a_turns_order_ledger_is_finances_turn_input_where_it_has_a_user(user_id):
+    from src.packs import TurnIds, turn_inputs
+    from src.server.services.egress.order_ledger import OrderAttemptLedger
+
+    ids = TurnIds(
+        user_id=user_id,
+        workspace_id="ws-1",
+        thread_id="t-1",
+        run_id="r-1",
+        turn_index=2,
+    )
+    with patch("src.packs.load_packs", return_value=(finance.PACK,)):
+        inputs = turn_inputs(ids)
+
+    if user_id is None:
+        assert inputs == {}
+        return
+    ledger = inputs["finance"]
+    assert isinstance(ledger, OrderAttemptLedger)
+    assert vars(ledger) == {
+        "_user_id": "u-1",
+        "_workspace_id": "ws-1",
+        "_thread_id": "t-1",
+        "_run_id": "r-1",
+        "_turn_index": 2,
+    }

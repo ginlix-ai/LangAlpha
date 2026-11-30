@@ -239,6 +239,11 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         # refused rather than run unattributed.
         self._attempts: dict[str, str] = {}
 
+    @property
+    def held_tools(self) -> frozenset[str]:
+        """The order tools, whose calls may be put to the user before they run."""
+        return frozenset(self._stamps)
+
     # -- proposal and verdict ------------------------------------------------
 
     def _order_calls(self, state: Any) -> tuple[AIMessage | None, list[dict[str, Any]]]:

@@ -7,9 +7,15 @@ from typing import TYPE_CHECKING, Any
 from ptc_agent.agent.parts import AgentPart, OutboxPublished, ToolSet
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
-    from ptc_agent.agent.parts import ProvenanceExtractor, RowBuild, ToolBuild
+    from ptc_agent.agent.parts import (
+        DirectToolBuild,
+        ProvenanceExtractor,
+        RowBuild,
+        SkillBuild,
+        ToolBuild,
+    )
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.core.sandbox.jobs.protocol import Outbox
 
@@ -107,6 +113,30 @@ async def _job_outbox(outbox: Outbox, workspace_id: str | None) -> OutboxPublish
     )
 
 
+def _direct_tool_guards(build: DirectToolBuild) -> tuple[Any, ...]:
+    """The order gate, which writes each order call down as a durable attempt
+    before anyone is asked and runs it only on that attempt's one grant. Its
+    input is the turn's ledger. Without a ledger there is no gate, and no
+    order runs at all, since the binder pins every order tool to the direct
+    path."""
+    if build.inputs is None:
+        return ()
+    from ptc_agent.agent.middleware.order_governance import OrderGovernanceMiddleware
+
+    return (OrderGovernanceMiddleware(build.inputs, build.tools),)
+
+
+def _withheld_skills(build: SkillBuild) -> Iterable[str]:
+    """The order guide is read before a brokerage tool is used, and only the
+    direct path binds one, so a build without an order tool has no use for
+    it."""
+    from ptc_agent.agent.middleware.order_governance import places_order
+
+    if any(places_order(tool) for tool in build.direct_tools):
+        return ()
+    return ("order-execution",)
+
+
 AGENT = AgentPart(
     name="finance",
     tool_sets=_tool_sets,
@@ -116,4 +146,6 @@ AGENT = AgentPart(
     tool_words=_tool_words,
     forwarded_artifacts=_forwarded_artifacts,
     job_outbox=_job_outbox,
+    direct_tool_guards=_direct_tool_guards,
+    withheld_skills=_withheld_skills,
 )
