@@ -2,14 +2,15 @@
  * The main transcript on a send: the reader's message is pinned near the
  * viewport top and the reply fills the room under it, which a floor under the
  * transcript (`data-transcript-floor`) holds open, so nothing scrolls while it
- * fits. A reply that outgrows the view is followed by a glide, one write per
- * frame, which these cases intercept at the moment a test can stage but a
- * reader only meets by chance: between a glide's write and its scroll event,
- * which arrives a frame later.
+ * fits. A reply that outgrows the view leaves it where it is and offers the
+ * jump. A reader who takes it, or who asked to be carried, is followed by a
+ * glide, one write per frame, which these cases intercept at the moment a
+ * test can stage but a reader only meets by chance: between a glide's write
+ * and its scroll event, which arrives a frame later.
  */
 import { configureSSE, releaseSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
-import { sseEvents, defaultResponses } from './helpers/mockResponses.js';
-import { TH, WS, chatViewOverrides, openThread, replayNothing, send } from './helpers/chatScenario.js';
+import { sseEvents } from './helpers/mockResponses.js';
+import { TH, WS, chatViewOverrides, openThread, send } from './helpers/chatScenario.js';
 import { sampleFrames, stopSampling } from './helpers/frameProbe.js';
 import { buildEvents } from './perf/streamFixture.js';
 
@@ -223,10 +224,11 @@ async function interceptFollow(page, minMove, onFollow) {
   await page.waitForFunction(() => window.__intercepted, null, { timeout: 8000 });
 }
 
+// A reader who asked to be carried ("Follow the reply" in Settings).
 test.describe('streaming follow', () => {
   test.beforeEach(async ({ page }) => {
     await resetMockServer();
-    await openThread(page);
+    await openThread(page, { replyScroll: 'follow' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: buildEvents(8, { sections: 12 }), delay: 20 });
     await page.setViewportSize({ width: 1280, height: 720 });
     await send(page, 'Give me an earnings deep dive on NVDA');
@@ -358,7 +360,7 @@ test.describe('a count opened at the end of a live turn', () => {
   // The reply then ran on under the composer with nothing to bring them back.
   test('offers the jump once the end is out of view, takes it away when the count shuts, and follows the reply from it', async ({ page }) => {
     await resetMockServer();
-    await openThread(page);
+    await openThread(page, { replyScroll: 'follow' });
     await page.setViewportSize({ width: 1280, height: 720 });
     const events = paragraphs(14);
     for (let i = 0; i < 6; i++) {
@@ -424,7 +426,7 @@ test.describe('a count opened at the end of a live turn', () => {
   // pill came back over a view at the end, and the reply was not followed.
   test('leaves a jump taken while the toggled row is still held to land', async ({ page }) => {
     await resetMockServer();
-    await openThread(page);
+    await openThread(page, { replyScroll: 'follow' });
     await page.setViewportSize({ width: 1280, height: 720 });
     const events = paragraphs(14);
     for (let i = 0; i < 6; i++) {
@@ -623,9 +625,9 @@ test.describe('subagent follow', () => {
 });
 
 test.describe('a reply that outgrows the view, for a reader who stays put', () => {
-  // Under `reply_scroll: 'stay'` the follow lets go where it would have begun
-  // to carry the reader: the page they are reading does not move, and the
-  // jump is offered in its place.
+  // The default: the follow lets go where it would have begun to carry the
+  // reader, so the page they are reading does not move, and the jump is
+  // offered in its place.
   const longReply = (...gates) => {
     const events = [];
     for (const gate of gates) {
@@ -641,12 +643,7 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
 
   test.beforeEach(async ({ page }) => {
     await resetMockServer();
-    const prefs = defaultResponses['GET /users/me/preferences'];
-    await mockAPI(page, {
-      ...chatViewOverrides(),
-      'GET /users/me/preferences': { ...prefs, other_preference: { ...prefs.other_preference, reply_scroll: 'stay' } },
-    });
-    await replayNothing();
+    await openThread(page);
     await page.setViewportSize({ width: 1280, height: 720 });
   });
 
@@ -693,5 +690,21 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     expect(settled.top).toBe(parked.top);
     expect(Math.abs(settled.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
     await expect(pill(page)).toHaveAttribute('data-state', 'open');
+  });
+
+  // "Show the start of the reply" moves only a reader the follow was
+  // carrying. One left on their message already has the start in view.
+  test('is not moved at the end of the turn by the turn-end preference either', async ({ page }) => {
+    await openThread(page, { turnEnd: 'reply_start' });
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: longReply('outgrown'), delay: 20 });
+    await send(page, QUESTION);
+    await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
+    const parked = await view(page);
+    await releaseSSE('outgrown');
+    await expect(streaming(page)).toHaveCount(0, { timeout: 15000 });
+    await page.waitForTimeout(1200);
+    const settled = await view(page);
+    expect(settled.top).toBe(parked.top);
+    expect(Math.abs(settled.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
   });
 });
