@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ptc_agent.agent.provenance import ProvenanceSource
+    from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.config.agent import AgentConfig
 
 # (request, result) of one finished tool call -> the sources it accessed.
@@ -73,12 +74,27 @@ class AgentPart:
     by its tool name. A name it or another part already covers is refused
     when the middleware is built, so a part attests calls of its own tools
     and cannot change how any other tool's call is attested.
+
+    ``subagents`` returns the part's built-in subagents. They follow
+    ``general-purpose`` and come before ``report-builder``, in part order and
+    then in the order returned, so the roster's order, which the main agent
+    reads, does not move when a part is added. A name the agent or another
+    part already gives a subagent is refused.
+
+    ``tool_words`` returns, by the word a user switches a tool set with, the
+    name of that set. A set a custom subagent or ``general-purpose`` can bind
+    is one that has a word. The words follow ``web`` and come before
+    ``code``, and their sets bind after ``bash`` and before ``web_search``,
+    which is the order those tools reach a subagent's model. A word or set
+    name the agent or another part already has is refused.
     """
 
     name: str
     tool_sets: Callable[[ToolBuild], tuple[ToolSet, ...]] | None = None
     row_writers: Callable[[RowBuild], tuple[Any, ...]] | None = None
     provenance_extractors: Callable[[], Mapping[str, ProvenanceExtractor]] | None = None
+    subagents: Callable[[], tuple[SubagentDefinition, ...]] | None = None
+    tool_words: Callable[[], Mapping[str, str]] | None = None
 
 
 _installed: tuple[AgentPart, ...] = ()

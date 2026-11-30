@@ -211,13 +211,21 @@ class TestLoadFromDictSubagents:
         config = load_from_dict(data)
         assert "general-purpose" in config.subagents.enabled
 
-    def test_unknown_subagent_raises(self):
-        """Enabling an undefined subagent should raise."""
+    def test_an_unknown_subagent_is_left_out_and_named(self, caplog):
+        """The installed parts decide the built-ins, so a name only an absent
+        pack defines cannot be told from a misspelt one: both are left out,
+        and the log says which."""
         data = _full_config_dict(subagents={
-            "enabled": ["nonexistent-agent"],
+            "enabled": ["general-purpose", "nonexistent-agent"],
         })
-        with pytest.raises(ValueError, match="not defined"):
-            load_from_dict(data)
+        with caplog.at_level("WARNING", logger="ptc_agent.config.loaders"):
+            config = load_from_dict(data)
+        assert config.subagents.enabled == ["general-purpose"]
+        assert [r.getMessage() for r in caplog.records if "nonexistent-agent" in r.getMessage()] == [
+            "Left out of subagents.enabled, since no subagent here has the "
+            "name: nonexistent-agent. Defined: [data-prep, equity-analyst, "
+            "general-purpose, report-builder, research]"
+        ]
 
     def test_user_defined_subagent(self):
         """User can define and enable custom subagents."""

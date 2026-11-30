@@ -19,7 +19,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from ptc_agent.agent.roles import ALL_ROLES
-from ptc_agent.agent.subagents.merge import BROKERAGE_ACCESS, TOOL_WORDS
+from ptc_agent.agent.subagents.merge import BROKERAGE_ACCESS
+from ptc_agent.agent.subagents.tool_sets import tool_word_sets
 from ptc_agent.core.paths import SUBAGENT_NAME
 
 from .frontmatter import UNSAVABLE
@@ -121,6 +122,10 @@ def _names(value: Any, what: str) -> list[str]:
     return list(dict.fromkeys(v.strip() for v in value if v.strip()))
 
 
+def _either(words: list[str]) -> str:
+    return " or ".join(filter(None, (", ".join(words[:-1]), words[-1])))
+
+
 def normalize_value(key: str, value: Any) -> Any:
     """``value`` in canonical form for ``key``, or raises with a user-facing message.
 
@@ -145,13 +150,14 @@ def normalize_value(key: str, value: Any) -> Any:
         return value
     if key == "tools":
         words = _names(value, "tool")
-        unknown = [w for w in words if w not in TOOL_WORDS]
+        known = list(tool_word_sets())
+        unknown = [w for w in words if w not in known]
         if unknown:
             raise _Bad(
-                f"Unknown tool: {', '.join(unknown)}. Use web, market_data, code or shell.",
-                list(TOOL_WORDS),
+                f"Unknown tool: {', '.join(unknown)}. Use {_either(known)}.",
+                known,
             )
-        return [w for w in TOOL_WORDS if w in words]
+        return [w for w in known if w in words]
     if key in ("preferred_connectors", "preferred_skills"):
         return _names(value, "connector" if key == "preferred_connectors" else "skill")
     if key == "description":

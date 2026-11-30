@@ -4,7 +4,7 @@ Public API:
     SubagentDefinition  — dataclass describing a subagent
     SubagentRegistry    — merges built-in + user-defined definitions
     SubagentCompiler    — compiles definitions into SubAgent TypedDicts
-    BUILTIN_SUBAGENTS   — shipped defaults
+    builtin_subagents   — shipped defaults, the installed parts' among them
     create_subagents    — main entry point
 """
 
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from ptc_agent.agent.roles import AgentRole
 
-from .builtins import BUILTIN_SUBAGENTS
+from .builtins import builtin_subagents
 from .compiler import SubagentCompiler
 from .definition import SubagentDefinition
 from .registry import SubagentRegistry
@@ -33,9 +33,9 @@ def create_subagents(
 
 
 __all__ = [
-    "BUILTIN_SUBAGENTS",
     "SubagentCompiler",
     "SubagentDefinition",
     "SubagentRegistry",
+    "builtin_subagents",
     "create_subagents",
 ]

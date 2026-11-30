@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 
 import structlog
 
 from ptc_agent.agent.roles import ALL_ROLES, AgentRole
-from ptc_agent.agent.subagents.builtins import BUILTIN_SUBAGENTS
+from ptc_agent.agent.subagents.builtins import builtin_subagents
 from ptc_agent.agent.subagents.definition import CODE_SECTIONS, SubagentDefinition
 from ptc_agent.config.agent import SubagentConfig
 
@@ -60,13 +61,13 @@ class SubagentRegistry:
 
     def __init__(
         self,
-        builtins: dict[str, SubagentDefinition] | None = None,
+        builtins: Mapping[str, SubagentDefinition] | None = None,
         user_definitions: dict[str, SubagentConfig] | None = None,
     ) -> None:
         self._definitions: dict[str, SubagentDefinition] = {}
 
         # 1. Load built-ins
-        for name, defn in (builtins or BUILTIN_SUBAGENTS).items():
+        for name, defn in (builtins or builtin_subagents()).items():
             self._definitions[name] = defn
 
         # 2. Load the deployment's definitions; one with a built-in's name

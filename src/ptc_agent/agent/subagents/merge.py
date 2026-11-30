@@ -17,24 +17,13 @@ from typing import Any
 from ptc_agent.agent.roles import ALL_ROLES, AgentRole
 from ptc_agent.agent.subagents.definition import CODE_SECTIONS, SubagentDefinition
 from ptc_agent.agent.subagents.registry import SubagentRegistry
+from ptc_agent.agent.subagents.tool_sets import (
+    default_custom_tools,
+    switchable_tool_sets,
+    tool_set_order,
+    tool_word_sets,
+)
 from ptc_agent.config.agent import SubagentsConfig
-
-#: The tool words a user switches, and the tool sets they bind. A user's
-#: ``tools`` replaces only these; every other set a base binds stays.
-TOOL_WORDS: dict[str, str] = {
-    "web": "web_search",
-    "market_data": "finance",
-    "code": "execute_code",
-    "shell": "bash",
-}
-SWITCHABLE_TOOL_SETS = frozenset(TOOL_WORDS.values())
-
-# A custom subagent binds its sets in general-purpose's order, so one with
-# every word on is handed general-purpose's tool list.
-_CUSTOM_TOOL_ORDER = ("execute_code", "filesystem", "bash", "finance", "web_search")
-
-#: What a custom subagent saved without ``tools`` binds: the Analyst preset.
-DEFAULT_CUSTOM_TOOLS = ("web", "market_data", "code", "shell")
 
 BROKERAGE_ACCESS = ("off", "on")
 
@@ -109,9 +98,9 @@ def base_subagents(subagents: SubagentsConfig) -> dict[str, BaseSubagent]:
 
 
 def tool_words(tool_sets: Iterable[str]) -> list[str]:
-    """The switchable words a tool-set list binds, in ``TOOL_WORDS`` order."""
+    """The switchable words a tool-set list binds, in ``tool_word_sets`` order."""
     bound = set(tool_sets)
-    return [word for word, tool_set in TOOL_WORDS.items() if tool_set in bound]
+    return [word for word, tool_set in tool_word_sets().items() if tool_set in bound]
 
 
 def tools_for_words(
@@ -125,11 +114,14 @@ def tools_for_words(
     ``filesystem``. Unknown words are skipped: the writers validate them, and
     a stale row must not take a turn down.
     """
-    wanted = {TOOL_WORDS[w] for w in words if w in TOOL_WORDS}
+    word_sets = tool_word_sets()
+    wanted = {word_sets[w] for w in words if w in word_sets}
+    order = tool_set_order()
     if base_tools is None:
-        return [t for t in _CUSTOM_TOOL_ORDER if t == "filesystem" or t in wanted]
-    kept = [t for t in base_tools if t not in SWITCHABLE_TOOL_SETS or t in wanted]
-    added = [t for t in _CUSTOM_TOOL_ORDER if t in wanted and t not in kept]
+        return [t for t in order if t == "filesystem" or t in wanted]
+    switchable = switchable_tool_sets()
+    kept = [t for t in base_tools if t not in switchable or t in wanted]
+    added = [t for t in order if t in wanted and t not in kept]
     return kept + added
 
 
@@ -214,7 +206,7 @@ def custom_definition(row: Mapping[str, Any]) -> SubagentDefinition:
     """
     fields = row.get("fields") or {}
     words = fields.get("tools")
-    tools = tools_for_words(words if isinstance(words, list) else DEFAULT_CUSTOM_TOOLS)
+    tools = tools_for_words(words if isinstance(words, list) else default_custom_tools())
     has_code = "execute_code" in tools
     roles = frozenset(r for r in (row.get("roles") or ()) if r in ALL_ROLES)
     base = SubagentDefinition(
@@ -223,7 +215,7 @@ def custom_definition(row: Mapping[str, Any]) -> SubagentDefinition:
         role_prompt=row.get("instructions") or "",
         tools=tools,
         # The shared tool guide is written for the default set.
-        tools_narrowed=bool(set(tools_for_words(DEFAULT_CUSTOM_TOOLS)) - set(tools)),
+        tools_narrowed=bool(set(tools_for_words(default_custom_tools())) - set(tools)),
         sections={section: has_code for section in CODE_SECTIONS},
         roles=roles or ALL_ROLES,
         # A subagent the user writes reads memory unless they switch it off.

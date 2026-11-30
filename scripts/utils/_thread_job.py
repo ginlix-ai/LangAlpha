@@ -64,14 +64,16 @@ async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
         await open_checkpointer_pool(checkpointer)
         runtime.checkpointer = checkpointer
         if agent_config:
-            from ptc_agent.config import ConfigContext, load_from_files
-
-            runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
             # A job that builds an agent builds the one the server would.
+            # Installed before the config loads, since the parts decide
+            # which subagents it may enable.
             from ptc_agent.agent.parts import install
             from src.packs import agent_parts
 
             install(agent_parts())
+            from ptc_agent.config import ConfigContext, load_from_files
+
+            runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
         yield
 
 

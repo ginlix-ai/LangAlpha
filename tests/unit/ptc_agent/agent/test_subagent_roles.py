@@ -5,10 +5,10 @@ analyst-only equity-analyst is in neither its compiled roster nor the summary
 its prompt advertises, which both come from the same lookup.
 """
 
-from ptc_agent.agent.subagents import BUILTIN_SUBAGENTS, SubagentRegistry
+from ptc_agent.agent.subagents import SubagentRegistry, builtin_subagents
 from ptc_agent.config.agent import SubagentConfig
 
-ALL = list(BUILTIN_SUBAGENTS)
+ALL = list(builtin_subagents())
 
 
 def _roster(registry: SubagentRegistry, role: str | None) -> list[str]:

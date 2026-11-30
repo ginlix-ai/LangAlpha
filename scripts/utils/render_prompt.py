@@ -49,7 +49,7 @@ from ptc_agent.agent.prompts import (
 )
 from ptc_agent.agent.prompts.formatter import workspace_path_vars
 from ptc_agent.agent.subagents import SubagentCompiler, SubagentRegistry
-from ptc_agent.agent.subagents.builtins import BUILTIN_SUBAGENTS
+from ptc_agent.agent.subagents.builtins import builtin_subagents
 from ptc_agent.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
 from src.server.database.workspace_names import HOME_FOLDER
 
@@ -73,7 +73,7 @@ def stub_subagents(role: str) -> list[dict]:
     """Every builtin subagent the role's build would compile, as the summary lists it."""
     return [
         {"name": defn.name, "description": defn.description, "tools": defn.tools}
-        for defn in SubagentRegistry().get_enabled(list(BUILTIN_SUBAGENTS), role=role)
+        for defn in SubagentRegistry().get_enabled(list(builtin_subagents()), role=role)
     ]
 
 STUB_USER_PROFILE = {
@@ -401,6 +401,12 @@ def render_diff(args: argparse.Namespace, *, use_color: bool) -> str:
 
 
 def main() -> None:
+    # The prompts are the product's, so they carry what its packs add,
+    # subagents among them.
+    from ptc_agent.agent.parts import install
+    from src.packs import agent_parts
+
+    install(agent_parts())
     parser = build_parser()
     args = parser.parse_args()
 

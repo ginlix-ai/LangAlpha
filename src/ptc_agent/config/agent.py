@@ -295,10 +295,11 @@ class SubagentsConfig(BaseModel):
         cls, value: dict[str, SubagentConfig]
     ) -> dict[str, SubagentConfig]:
         # The parent delegates by the description, and a built-in brings its own.
-        from ptc_agent.agent.subagents.builtins import BUILTIN_SUBAGENTS
+        from ptc_agent.agent.subagents.builtins import builtin_subagents
 
+        builtins = builtin_subagents()
         for name, defn in value.items():
-            if name not in BUILTIN_SUBAGENTS and not defn.description:
+            if name not in builtins and not defn.description:
                 raise ValueError(
                     f"Invalid subagent definition '{name}': a subagent that is "
                     "not built in needs a description"

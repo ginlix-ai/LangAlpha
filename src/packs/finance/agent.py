@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from ptc_agent.agent.parts import ProvenanceExtractor, RowBuild, ToolBuild
+    from ptc_agent.agent.subagents.definition import SubagentDefinition
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
@@ -65,9 +66,21 @@ def _provenance_extractors() -> Mapping[str, ProvenanceExtractor]:
     return EXTRACTORS
 
 
+def _subagents() -> tuple[SubagentDefinition, ...]:
+    from src.packs.finance.subagents import SUBAGENTS
+
+    return SUBAGENTS
+
+
+def _tool_words() -> Mapping[str, str]:
+    return {"market_data": "finance"}
+
+
 AGENT = AgentPart(
     name="finance",
     tool_sets=_tool_sets,
     row_writers=_row_writers,
     provenance_extractors=_provenance_extractors,
+    subagents=_subagents,
+    tool_words=_tool_words,
 )

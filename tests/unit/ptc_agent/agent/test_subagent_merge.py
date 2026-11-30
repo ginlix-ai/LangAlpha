@@ -9,13 +9,11 @@ import pytest
 
 from ptc_agent.agent.roles import ALL_ROLES
 from ptc_agent.agent.middleware.skills.registry import build_effective_skill_registry
-from ptc_agent.agent.subagents import BUILTIN_SUBAGENTS, create_subagents
+from ptc_agent.agent.subagents import builtin_subagents, create_subagents
 from ptc_agent.agent.subagents.compiler import SubagentCompiler
 from ptc_agent.agent.subagents.definition import SubagentDefinition
 from ptc_agent.agent.subagents.merge import (
     CODE_SECTIONS,
-    DEFAULT_CUSTOM_TOOLS,
-    TOOL_WORDS,
     BaseSubagent,
     ResolvedSubagents,
     add_plugin_bases,
@@ -28,9 +26,10 @@ from ptc_agent.agent.subagents.merge import (
     tool_words,
     turn_roster,
 )
+from ptc_agent.agent.subagents.tool_sets import default_custom_tools, tool_word_sets
 from ptc_agent.config.agent import SubagentConfig, SubagentsConfig
 
-OFFERED = tuple(BUILTIN_SUBAGENTS)
+OFFERED = tuple(builtin_subagents())
 
 
 def _bases(**yaml: SubagentConfig) -> dict[str, BaseSubagent]:
@@ -73,10 +72,10 @@ def test_a_yaml_definition_patches_a_builtin_and_keeps_its_key():
         macro=SubagentConfig(description="macro"),
     )
 
-    expected = {name: f"builtin:{name}" for name in BUILTIN_SUBAGENTS}
+    expected = {name: f"builtin:{name}" for name in builtin_subagents()}
     expected |= {"macro": "deployment:macro"}
     assert {name: base.key for name, base in bases.items()} == expected
-    stock = BUILTIN_SUBAGENTS["research"]
+    stock = builtin_subagents()["research"]
     assert bases["research"].definition == replace(
         stock, model="m-deploy", reasoning_effort="low",
         sections={**stock.sections, "tool_guide": True},
@@ -124,7 +123,7 @@ def test_a_patch_that_switches_code_switches_the_code_sections(name, patch, expe
 def test_a_patch_with_no_description_keeps_the_builtins(description):
     # The parent delegates by it, so a blank one would leave it guessing.
     patched = _bases(research=SubagentConfig(description=description, model="m"))["research"]
-    assert patched.definition.description == BUILTIN_SUBAGENTS["research"].description
+    assert patched.definition.description == builtin_subagents()["research"].description
 
 
 def test_a_users_change_to_a_builtin_applies_over_the_deployments_patch():
@@ -139,7 +138,7 @@ def test_a_users_change_to_a_builtin_applies_over_the_deployments_patch():
     defn = resolved.definitions["research"]
     assert resolved.orphaned == ()
     assert (defn.model, defn.reasoning_effort, defn.memory) == ("m-deploy", "medium", True)
-    assert defn.role_prompt_template == BUILTIN_SUBAGENTS["research"].role_prompt_template
+    assert defn.role_prompt_template == builtin_subagents()["research"].role_prompt_template
 
 
 def test_plugin_bases_join_after_the_deployments_without_taking_its_names():
@@ -236,18 +235,18 @@ def test_an_absent_key_keeps_the_base_and_null_or_inherit_unsets_it(fields, expe
     ("value", "expected"), [(True, True), ("on", True), (False, False), ("off", False)]
 )
 def test_connectors_switch(value, expected):
-    assert apply_override(BUILTIN_SUBAGENTS["research"], {"connectors": value}).connectors is expected
+    assert apply_override(builtin_subagents()["research"], {"connectors": value}).connectors is expected
 
 
 @pytest.mark.parametrize(("value", "expected"), [("off", "off"), ("bogus", "on")])
 def test_brokerages_take_only_a_known_level(value, expected):
-    assert apply_override(BUILTIN_SUBAGENTS["research"], {"brokerages": value}).brokerages == expected
+    assert apply_override(builtin_subagents()["research"], {"brokerages": value}).brokerages == expected
 
 
 def test_an_override_reaches_only_the_fields_a_user_may_edit():
     """``roles`` and the role template are the base's; a row naming them, or
     a description, must not reshape it."""
-    base = BUILTIN_SUBAGENTS["equity-analyst"]
+    base = builtin_subagents()["equity-analyst"]
 
     defn = apply_override(base, {
         "preferred_connectors": ["sec"],
@@ -269,7 +268,7 @@ def test_an_override_reaches_only_the_fields_a_user_may_edit():
 
 
 def test_the_four_tool_words_bind_these_tool_sets():
-    assert TOOL_WORDS == {
+    assert tool_word_sets() == {
         "web": "web_search",
         "market_data": "finance",
         "code": "execute_code",
@@ -300,7 +299,7 @@ def test_a_users_tools_replace_only_the_switchable_sets(base_tools, words, expec
 
 
 def test_a_non_list_tools_value_keeps_the_bases_tools():
-    base = BUILTIN_SUBAGENTS["data-prep"]
+    base = builtin_subagents()["data-prep"]
     assert apply_override(base, {"tools": None}).tools == base.tools
 
 
@@ -312,7 +311,7 @@ def test_a_non_list_tools_value_keeps_the_bases_tools():
     ],
 )
 def test_turning_code_on_or_off_moves_every_code_section_with_it(name, words, code_on):
-    base = BUILTIN_SUBAGENTS[name]
+    base = builtin_subagents()[name]
 
     sections = apply_override(base, {"tools": words}).sections
 
@@ -322,7 +321,7 @@ def test_turning_code_on_or_off_moves_every_code_section_with_it(name, words, co
 def test_tools_that_keep_code_leave_the_bases_own_sections():
     """data-prep runs code but keeps its visualizations section off; dropping
     a different tool must not switch it back on."""
-    base = BUILTIN_SUBAGENTS["data-prep"]
+    base = builtin_subagents()["data-prep"]
 
     assert apply_override(base, {"tools": ["code", "shell"]}).sections == base.sections
 
@@ -340,13 +339,13 @@ def _prompt(defn: SubagentDefinition) -> str:
 @pytest.mark.parametrize(
     ("defn", "narrowed"),
     [
-        (BUILTIN_SUBAGENTS["research"], False),
+        (builtin_subagents()["research"], False),
         # Web off: its role prompt still names WebSearch.
-        (apply_override(BUILTIN_SUBAGENTS["research"], {"tools": []}), True),
+        (apply_override(builtin_subagents()["research"], {"tools": []}), True),
         # Adding a tool takes nothing away.
-        (apply_override(BUILTIN_SUBAGENTS["research"], {"tools": ["web", "code"]}), False),
+        (apply_override(builtin_subagents()["research"], {"tools": ["web", "code"]}), False),
         # Shell off: its role prompt still runs scripts through Bash.
-        (apply_override(BUILTIN_SUBAGENTS["data-prep"], {"tools": ["code"]}), True),
+        (apply_override(builtin_subagents()["data-prep"], {"tools": ["code"]}), True),
         (custom_definition(_custom("macro-desk")), False),
         # The shared tool guide is written for the default set.
         (custom_definition(_custom("macro-desk", tools=["web", "market_data", "code"])), True),
@@ -381,9 +380,9 @@ def test_a_custom_rows_instructions_are_its_role_prompt_as_text():
 def test_a_custom_row_saved_without_tools_gets_the_default_preset():
     defn = custom_definition(_custom("macro-desk"))
 
-    assert set(defn.tools) == {TOOL_WORDS[w] for w in DEFAULT_CUSTOM_TOOLS} | {"filesystem"}
+    assert set(defn.tools) == {tool_word_sets()[w] for w in default_custom_tools()} | {"filesystem"}
     # Every word on is general-purpose's tool list, in its order.
-    assert defn.tools == BUILTIN_SUBAGENTS["general-purpose"].tools
+    assert defn.tools == builtin_subagents()["general-purpose"].tools
     assert defn.sections == dict.fromkeys(CODE_SECTIONS, True)
 
 
@@ -444,7 +443,7 @@ def test_a_role_the_subagent_is_not_available_to_leaves_it_out_of_that_roster():
 
 
 def test_memory_is_on_for_the_builtins_that_take_open_ended_work():
-    assert {name: defn.memory for name, defn in BUILTIN_SUBAGENTS.items()} == {
+    assert {name: defn.memory for name, defn in builtin_subagents().items()} == {
         "research": False,
         "general-purpose": True,
         "data-prep": False,
@@ -463,7 +462,7 @@ def test_a_subagent_of_the_users_own_or_a_plugins_reads_memory_until_switched_of
     ("value", "expected"), [(True, True), ("on", True), (False, False), ("off", False)]
 )
 def test_memory_switch(value, expected):
-    assert apply_override(BUILTIN_SUBAGENTS["general-purpose"], {"memory": value}).memory is expected
+    assert apply_override(builtin_subagents()["general-purpose"], {"memory": value}).memory is expected
 
 
 @pytest.mark.parametrize(

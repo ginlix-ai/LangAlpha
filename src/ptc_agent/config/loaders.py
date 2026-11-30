@@ -309,7 +309,7 @@ def load_from_dict(
     # Load Subagent configuration (optional section)
     subagents_data = config_data.get("subagents") or {}
     subagents_enabled = subagents_data.get("enabled", ["general-purpose"])
-    from ptc_agent.agent.subagents.builtins import BUILTIN_SUBAGENTS
+    from ptc_agent.agent.subagents.builtins import builtin_subagents
 
     subagent_definitions: dict[str, SubagentConfig] = {}
     for name, defn_data in (subagents_data.get("definitions") or {}).items():
@@ -335,15 +335,21 @@ def load_from_dict(
         except Exception as e:
             raise ValueError(f"Invalid subagent definition '{name}': {e}") from e
 
-    # Validate enabled subagent names exist in builtins or user definitions
-    known_names = set(BUILTIN_SUBAGENTS) | set(subagent_definitions)
-    for name in subagents_enabled:
-        if name not in known_names:
-            available = ", ".join(sorted(known_names))
-            raise ValueError(
-                f"Subagent '{name}' in 'enabled' list but not defined. "
-                f"Available: [{available}]"
-            )
+    # The installed parts decide which subagents are built in, so one
+    # agent_config.yaml serves a deployment with or without a pack: a name
+    # only an absent part defines is left out. The loader cannot tell that
+    # name from a misspelt one without knowing every pack, so it says which
+    # names it left out rather than refusing to start.
+    known_names = set(builtin_subagents()) | set(subagent_definitions)
+    missing = [name for name in subagents_enabled if name not in known_names]
+    if missing:
+        logger.warning(
+            "Left out of subagents.enabled, since no subagent here has the "
+            "name: %s. Defined: [%s]",
+            ", ".join(missing),
+            ", ".join(sorted(known_names)),
+        )
+        subagents_enabled = [n for n in subagents_enabled if n in known_names]
 
     subagents_config = SubagentsConfig(
         enabled=subagents_enabled,
