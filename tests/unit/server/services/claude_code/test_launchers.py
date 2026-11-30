@@ -662,3 +662,54 @@ async def test_a_cloud_computers_cli_in_its_sandbox_connects_only_once_the_works
         link = await _held_until_released(sandbox, launcher.machine.link, lambda: bool(built))
 
     assert isinstance(link, SandboxLink) and link.runtime is sandbox.runtime
+
+
+@pytest.mark.parametrize(
+    ("admitted", "runs_in", "off"),
+    [
+        (Admitted(saved="saved_token", cli_computer=CID), "sandbox", True),
+        (Admitted(hosted="saved_token"), "worker", True),
+        (Admitted(hosted="saved_token"), "sandbox", False),
+        (Admitted(saved="saved_token"), "worker", False),
+    ],
+    ids=["picked-own-computer", "cloud-in-worker", "cloud-in-its-sandbox", "own-computer"],
+)
+def test_a_cli_runs_off_the_workspaces_computer_on_a_picked_one_or_in_the_worker(monkeypatch, admitted, runs_in, off):
+    from src.server.services.claude_code import hosted
+
+    monkeypatch.setattr(hosted, "cloud_runs_in", lambda: runs_in)
+
+    assert hosted.runs_off_computer(admitted) is off
+
+
+@pytest.mark.parametrize(
+    ("admitted", "runs_in", "where"),
+    [
+        (Admitted(saved="saved_token", cli_computer=CID), "sandbox", "picked"),
+        (Admitted(hosted="saved_token"), "worker", "worker"),
+        (Admitted(hosted="saved_token"), "sandbox", None),
+    ],
+    ids=["picked-own-computer", "cloud-in-worker", "cloud-in-its-sandbox"],
+)
+def test_a_cli_off_the_workspaces_computer_is_placed_as_a_turns_is_without_its_sandbox(
+    monkeypatch, admitted, runs_in, where
+):
+    """For a compaction between turns, which needs no sandbox: on the picked
+    computer, waiting a background CLI's while for a slot, or in this worker;
+    none where the CLI runs on the workspace's computer."""
+    from src.server.services.claude_code import hosted, launchers
+
+    monkeypatch.setattr(hosted, "cloud_runs_in", lambda: runs_in)
+
+    launcher = launchers.off_computer_launcher(admitted, user_id="user-1", workspace_id="ws-1")
+
+    if where is None:
+        assert launcher is None
+    elif where == "picked":
+        assert isinstance(launcher, SSHLauncher) and launcher.token_file == token_name(CID)
+        assert launcher.slot_wait_s == launchers.BACKGROUND_CLI_SLOT_WAIT_S
+    else:
+        assert isinstance(launcher, LocalLauncher) and isinstance(launcher.saved, HostedCredential)
+        assert (launcher.saved.user_id, launcher.saved.admitted, launcher.saved.workspace_id) == (
+            "user-1", "saved_token", "ws-1",
+        )

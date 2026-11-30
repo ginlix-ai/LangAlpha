@@ -32,7 +32,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.runnables import RunnableConfig
 
 from ptc_agent.agent.claude_code.agent_plan import AgentPlan
-from ptc_agent.agent.claude_code.cli import RuntimeSpec
+from ptc_agent.agent.claude_code.cli import RuntimeSpec, billing_of
 from ptc_agent.agent.claude_code.cli_waits import CliWaits
 from ptc_agent.agent.claude_code.compaction import NO_RULES, CompactionRules
 from ptc_agent.agent.claude_code.launcher import Launcher
@@ -176,7 +176,7 @@ def claude_code_graph(
         system_prompt=system_prompt,
         model=target.model,
         tools=list(tool_node.tools_by_name.values()),
-        billing={k: v for k, v in (target.metadata or {}).items() if isinstance(v, str)},
+        billing=billing_of(target),
         effort=target.effort,
         waits=waits_for_user(orders),
         ends_turn=_ends_turn,

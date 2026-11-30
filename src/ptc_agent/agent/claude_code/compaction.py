@@ -82,7 +82,7 @@ from ptc_agent.agent.middleware.compaction.usage_event import stamp_usage
 from ptc_agent.agent.middleware.compaction.utils import attachment_tokens
 from ptc_agent.agent.prompts import release
 from ptc_agent.agent.transcript import Window
-from ptc_agent.agent.transcript.pointer import aexport_transcript, transcript_note, transcript_target
+from ptc_agent.agent.transcript.pointer import ReachOnly, aexport_transcript, transcript_note, transcript_target
 from src.config.settings import get_compaction_timeout
 from src.llms.cache_markers import ttl_seconds
 from src.llms.claude_code import ClaudeTurnFailed, PlanStopped
@@ -179,7 +179,9 @@ class CompactionRules:
             that was cancelled or failed still used the cache, and left no
             record saying when.
         backend: The sandbox whose file tools a summary sends the agent to
-            the thread's transcript with, in ``workspace_id``'s folder.
+            the thread's transcript with, in ``workspace_id``'s folder, or
+            only where its transcripts reach (``ReachOnly``) for a
+            compaction made without it.
         enabled: False when the main agent's compaction is off, which then
             makes no turn-start rebuild either, so no session moves, not
             even one due a move at its launch.
@@ -202,7 +204,7 @@ class CompactionRules:
     floor_tokens: int
     threshold: int = 0
     settled_at: datetime | None = None
-    backend: SandboxBackend | None = None
+    backend: SandboxBackend | ReachOnly | None = None
     workspace_id: str | None = None
     enabled: bool = True
     sent_at: float | None = None
@@ -212,7 +214,7 @@ class CompactionRules:
     shared: bool = False
 
     @classmethod
-    def of(cls, settings: CompactionConfig, turn: TurnContext | None, *, backend: SandboxBackend | None = None,
+    def of(cls, settings: CompactionConfig, turn: TurnContext | None, *, backend: SandboxBackend | ReachOnly | None = None,
            workspace_id: str | None = None, shared: bool = False) -> CompactionRules:
         """The main agent's rules for a turn: its compaction config, the user's
         settings included, when the thread's previous run settled and the turn

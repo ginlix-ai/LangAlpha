@@ -276,9 +276,15 @@ compaction:
   # instead, lead_seconds before the cache entry they read expires, so they
   # read the history at the cached rate and the next turn does not wait.
   # threshold_tokens: the least context the one keeping the tail runs at;
-  # unset takes cold_compact_tokens.
+  # unset takes cold_compact_tokens. start_computer: start a cloud computer
+  # the idle sweep stopped to run the summary, which the sweep stops again an
+  # idle timeout later unless it is used; false summarizes only on computers
+  # the sweep never stops (always-on, or a machine the user brings). A Claude
+  # Code thread whose CLI runs off its workspace's computer (on the user's
+  # own, or in the server) uses none of it, so it is summarized either way.
   idle_compact:
     lead_seconds: 900
+    start_computer: true
 
 # =============================================================================
 # TOOL CONFIGURATION

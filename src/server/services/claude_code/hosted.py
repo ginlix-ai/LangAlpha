@@ -25,6 +25,7 @@ from functools import partial
 from typing import Any, Literal
 
 from ptc_agent.core.claude_code_clis import CLIS_DEFAULT, CLIS_MAX, CliCount, agents, default_clis
+from ptc_agent.config.agent import Admitted
 from ptc_agent.core.sandbox.providers import MACHINE_KINDS
 from src.config.settings import get_claude_code_config
 from src.llms.claude_code import backend_available, rows_available
@@ -164,6 +165,15 @@ def cloud_runs_in() -> CloudRunsIn | None:
     if backend_available():
         return "sandbox" if in_sandbox else "worker"
     return "sandbox" if in_sandbox and _platform() and _offered() else None
+
+
+def runs_off_computer(admitted: Admitted) -> bool:
+    """Whether a CLI admission placed (``admitted``) runs off the computer of
+    the workspace it was admitted for: on another computer of the user's own
+    (``Admitted.cli_computer``), or, for a cloud computer (``Admitted.hosted``),
+    in this server's worker. Work for it that needs no sandbox then needs
+    none of that computer."""
+    return admitted.cli_computer is not None or (admitted.hosted is not None and cloud_runs_in() == "worker")
 
 
 def in_sandbox() -> bool:

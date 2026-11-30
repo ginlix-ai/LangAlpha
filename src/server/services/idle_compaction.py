@@ -14,6 +14,12 @@ and a model call for up to the compaction timeout, and a deploy makes many
 threads due together. A slot is claimed again as soon as its firing ends,
 and a firing whose deadline passed unclaimed is dropped without a call. The firing itself is the caller's (``start``), since
 it builds the thread's agent.
+
+A firing uses a computer only while it runs, unless it is one the idle sweep
+stops (``starts_computer``): that stops well before any firing, so the firing
+starts it and the sweep stops it again after. A Claude Code thread whose CLI runs off
+the workspace's computer (``cli_off_computer``) uses none of it: its firing
+needs only the computer the CLI runs on.
 """
 
 from __future__ import annotations
@@ -35,6 +41,7 @@ from ptc_agent.agent.middleware.compaction.types import IdleClock
 from ptc_agent.config.agent import CompactionConfig
 from src.server.database import idle_compactions as idle_db
 from src.server.database.runs.hook_jobs import IDLE_COMPACT_HOOK
+from src.server.services.idle_policy import spared_by_idle_sweep
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +110,9 @@ def plan_firing(
     ``cold_compact_tokens``) for one keeping the tail, none where the user
     turned the summary after a break off. A firing comes ``lead`` seconds before its entry
     expires and ``STOP_MARGIN_S`` before the computer's idle stop
-    (``stop_at``, None for one never stopped), and only while that leaves
+    (``stop_at``, None for one never stopped, one the firing would start,
+    ``starts_computer``, or one it would not use, ``cli_off_computer``), and
+    only while that leaves
     the thread idle for two thirds of the usual gap: a closer slot is a
     pause to read the answer, whose next message would find the cache warm,
     or a computer stopping soon after it. A summary keeping the tail is
@@ -207,11 +216,14 @@ async def _arm(thread_id: str, payload: Mapping[str, Any], settings: CompactionC
     workspace_id = payload.get("workspace_id")
     if not workspace_id:
         return "no_workspace", run_seq
-    computer = await get_computer_for_workspace(workspace_id)
-    if computer is None or computer.get("status") != "running":
-        return "computer_stopped", run_seq
-    window = WorkspaceManager.get_instance().idle_stop_window(computer)
-    stop_at = window.stop_at if window is not None else None
+    stop_at = None
+    if claude_code is None or not await cli_off_computer(str(payload["user_id"]), str(workspace_id)):
+        computer = await get_computer_for_workspace(workspace_id)
+        if not can_use_computer(computer, settings):
+            return "computer_stopped", run_seq
+        if not starts_computer(computer, settings):
+            window = WorkspaceManager.get_instance().idle_stop_window(computer)
+            stop_at = window.stop_at if window is not None else None
     lead = settings.idle_compact.lead_seconds
     if claude_code is not None:
         firing = await _claude_code_firing(thread_id, pointer, claude_code, stop_at=stop_at, lead=lead)
@@ -264,6 +276,43 @@ async def _claude_code_firing(
         stop_at=stop_at,
         lead=lead,
     )
+
+
+async def cli_off_computer(user_id: str, workspace_id: str) -> bool:
+    """Whether the CLI of a Claude Code turn in ``workspace_id`` runs off the
+    workspace's computer, as its firing's admission will place it
+    (``runs_off_computer``). Its compaction then uses none of that computer,
+    so it is timed as if that never stopped and never starts it. One
+    refused there, or a read that fails, says it does not."""
+    from src.server.services.claude_code.hosted import cli_placement, runs_off_computer
+    from src.server.services.llm.claude_code import admitted_there
+
+    try:
+        admitted = await admitted_there(user_id, await cli_placement(user_id, workspace_id))
+    except Exception:
+        logger.warning("[Compaction] where Claude Code runs unread workspace_id=%s", workspace_id, exc_info=True)
+        return False
+    return admitted is not None and runs_off_computer(admitted)
+
+
+def can_use_computer(computer: Mapping[str, Any] | None, settings: CompactionConfig) -> bool:
+    """Whether a firing can use ``computer``: there, and running or one it
+    starts (``starts_computer``)."""
+    return computer is not None and (computer.get("status") == "running" or starts_computer(computer, settings))
+
+
+def starts_computer(computer: Mapping[str, Any], settings: CompactionConfig) -> bool:
+    """Whether a firing starts ``computer`` if it finds it stopped, and so is
+    timed as if it never stopped: one the idle sweep stops, which would
+    otherwise stop before any firing, with ``idle_compact.start_computer``
+    on. Never a machine the user brings, nor an always-on computer, both of
+    which only their owner stops."""
+    if not settings.idle_compact.start_computer:
+        return False
+    try:
+        return not spared_by_idle_sweep(computer)
+    except ValueError:
+        return False
 
 
 def register_outbox_executors() -> None:

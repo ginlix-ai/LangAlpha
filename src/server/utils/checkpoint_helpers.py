@@ -780,10 +780,12 @@ async def update_at_commit(
     values: dict[str, Any],
     *,
     timeout: float | None = None,
+    as_node: str | None = None,
 ) -> bool:
     """Write ``values`` onto the thread's checkpoint ``built_on``, and move the
     thread's commit pointer onto the write when it still points there. True
-    when the pointer moved; ``timeout`` bounds the write alone.
+    when the pointer moved; ``timeout`` bounds the write alone, and
+    ``as_node`` names the step it lands as, which ``graph`` infers without.
 
     ``built_on`` is both the write's anchor and the CAS guard. Unanchored, a
     turn that starts on another worker between the caller's read and the
@@ -802,7 +804,7 @@ async def update_at_commit(
             "checkpoint_id": built_on,
         }
     }
-    new_config = await asyncio.wait_for(graph.aupdate_state(config, values), timeout)
+    new_config = await asyncio.wait_for(graph.aupdate_state(config, values, as_node=as_node), timeout)
     new_id = ((new_config or {}).get("configurable") or {}).get("checkpoint_id")
     if not new_id:
         return False
