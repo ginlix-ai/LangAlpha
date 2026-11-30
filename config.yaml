@@ -158,6 +158,9 @@ allowed_origins:
 
 # Packs: the product areas this deployment runs, each a folder under
 # src/packs/, loaded in this order.
+# Keep finance listed for now. Parts of it are still built into the agent and
+# the server, so without its pack a price alert or an order follow-up can be
+# set and then never fire.
 packs:
   - finance
 

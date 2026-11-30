@@ -3,6 +3,7 @@ pack's routes sit among the server's own."""
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -43,23 +44,28 @@ def test_an_empty_list_loads_nothing(listed):
     assert load_packs() == ()
 
 
-def test_loading_a_pack_imports_none_of_the_server():
+def test_reading_a_pack_imports_none_of_the_server():
     # In a clean interpreter: this process has usually imported the server
-    # already. Code with no server beside it reads the pack list too, and a
-    # pack that imported its routers on load would start the whole app there.
+    # already. Code with no server beside it reads the pack list too, and so
+    # does the drain, which must not build a pack's routes to stop its loops.
     probe = (
         "import sys, src.packs as p\n"
-        "assert [x.name for x in p.load_packs()] == ['finance'], p.load_packs()\n"
+        "packs = p.load_packs()\n"
+        "assert [x.name for x in packs] == ['finance'], packs\n"
+        "assert [name for name, _ in packs[0].server.turn_starters] == ['PriceMonitorService']\n"
         "loaded = sorted(m for m in sys.modules if m.startswith('src.server'))\n"
         "assert not loaded, loaded[:5]\n"
     )
-    subprocess.run(
+    # The committed config, not this machine's overlay of it.
+    env = {k: v for k, v in os.environ.items() if k != "APP_ENV"}
+    done = subprocess.run(
         [sys.executable, "-c", probe],
         capture_output=True,
         text=True,
         timeout=120,
-        check=True,
+        env=env,
     )
+    assert done.returncode == 0, done.stderr
 
 
 def _sample(path: str) -> str:
@@ -86,8 +92,8 @@ def test_no_base_route_and_pack_route_can_answer_the_same_request():
     pack_modules = {
         route.endpoint.__module__
         for pack in load_packs()
-        if pack.server is not None
-        for router in pack.server().routers
+        if pack.server is not None and pack.server.http is not None
+        for router in pack.server.http().routers
         for route in router.routes
     }
     routes = [r for r in app.routes if hasattr(r, "endpoint")]

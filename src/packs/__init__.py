@@ -13,7 +13,7 @@ what is running.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from functools import cache
@@ -30,45 +30,67 @@ class PackError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class ServerPart:
-    """What a pack adds to the HTTP server.
+class HttpPart:
+    """The routes a pack serves.
 
     ``routers`` are included in the order given, after the server's own, so a
     pack's route never answers a request one of those matches.
     ``gzip_exempt_prefixes`` are path prefixes whose responses GZip leaves as
     they are.
-
-    ``boot_checks`` run before the server opens anything, and one that raises
-    stops the boot. ``outbox_executors`` are the pack's
-    ``register_outbox_executors`` functions, called before the outbox drainer
-    starts; a job whose kind has no executor is never delivered.
-
-    ``services`` is the pack's background work, each a context manager that
-    starts it on entry and stops it on exit. They are entered in the order
-    given once the server's own services run, and exited in reverse before
-    any of those stops, so a pack's service may rely on the server's and
-    never the other way round.
     """
 
     routers: tuple[APIRouter, ...] = ()
     gzip_exempt_prefixes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ServerPart:
+    """What a pack adds to the server process.
+
+    Every field holds functions, so reading one imports nothing: the drain
+    can ask for ``turn_starters`` without the pack's routes being built.
+
+    ``http`` returns the pack's routes; the server calls it once, where it
+    includes its own.
+
+    ``boot_checks`` run before the server opens anything, and one that raises
+    stops the boot. ``outbox_executors`` are the pack's
+    ``register_outbox_executors`` functions, called before the outbox drainer
+    starts; a job whose kind no executor claims fails each attempt until it
+    is dead.
+
+    ``services`` is the pack's background work, each a context manager that
+    starts it on entry and stops it on exit. They are entered in the order
+    given once the server's own services run. At shutdown the server first
+    drains its turns, then exits them in reverse, then stops its own, so a
+    pack's service may rely on any of the server's but the loops that start
+    turns.
+
+    ``turn_starters`` names each loop of the pack's that can start a turn,
+    with the function that stops it. A server draining for a restart stops
+    them with its own, so no turn starts on a process about to exit; the
+    drain can come before shutdown, so a service that starts turns is named
+    here as well as stopped by its own exit.
+    """
+
+    http: Callable[[], HttpPart] | None = None
     boot_checks: tuple[Callable[[], None], ...] = ()
     outbox_executors: tuple[Callable[[], None], ...] = ()
     services: tuple[Callable[[], AbstractAsyncContextManager[None]], ...] = ()
+    turn_starters: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = ()
 
 
 @dataclass(frozen=True)
 class Pack:
     """One product area, named after its folder under ``src/packs``.
 
-    Each part is a function, not a value, so that loading a pack imports none
-    of the code it adds: the server calls ``server`` once, where it registers
-    its own routers, and code with no server beside it can still read the
-    pack list.
+    A pack's parts hold functions and no code of the area itself, so loading
+    one imports none of what it adds, and code with no server beside it can
+    still read the pack list.
     """
 
     name: str
-    server: Callable[[], ServerPart] | None = None
+    server: ServerPart | None = None
 
 
 @cache

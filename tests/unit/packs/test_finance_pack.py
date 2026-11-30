@@ -95,12 +95,49 @@ async def test_no_mark_warm_up_where_the_setting_is_off():
     warm.assert_not_called()
 
 
-def test_services_stop_in_the_reverse_of_their_start():
-    """The logo client closes last and the warm-up is cancelled first."""
-    services = finance.PACK.server().services
+def test_services_are_listed_so_the_logo_client_closes_last():
+    """The server stops them in reverse: the warm-up first, the client last."""
+    services = finance.PACK.server.services
 
     assert services[0] is finance._logo_client
     assert services[-1] is finance._brokerage_marks
     assert services.index(finance._market_data_feeds) < services.index(
         finance._price_monitor
     )
+
+
+def test_the_boot_check_reads_the_routing_ruleset():
+    with patch("src.data_client.registry.read_routing_ruleset") as read:
+        for check in finance.PACK.server.boot_checks:
+            check()
+
+    read.assert_called_once_with()
+
+
+def test_the_market_target_job_has_its_executor():
+    """Without it a price alert's delivery fails every attempt until dead."""
+    from src.server.database.market_targets import HOOK_TYPE
+    from src.server.services import hook_outbox
+    from src.server.services.market_targets.delivery import execute_market_target
+
+    with patch.dict(hook_outbox._EXECUTORS, clear=True):
+        for register in finance.PACK.server.outbox_executors:
+            register()
+
+        assert hook_outbox._EXECUTORS[HOOK_TYPE] is execute_market_target
+
+
+@pytest.mark.asyncio
+async def test_a_drain_stops_the_price_monitor():
+    """It starts turns, and a drain can come long before shutdown."""
+    monitor = MagicMock()
+    monitor.stop = AsyncMock()
+
+    with patch(
+        "src.server.services.price_monitor.PriceMonitorService.get_instance",
+        return_value=monitor,
+    ):
+        for _name, stop in finance.PACK.server.turn_starters:
+            await stop()
+
+    monitor.stop.assert_awaited_once()

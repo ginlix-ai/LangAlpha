@@ -149,14 +149,19 @@ async def _drain(reason: str) -> None:
 async def _stop_turn_starters() -> None:
     """Stop the loops that start turns here, so new ones start on a process
     that is not draining; one that slips through is cancelled as it starts."""
+    from src.packs import load_packs
     from src.server.services.automation_scheduler import AutomationScheduler
     from src.server.services.hook_outbox import HookOutboxDrainer
-    from src.server.services.price_monitor import PriceMonitorService
 
     for name, stop_loop in (
         ("HookOutboxDrainer", HookOutboxDrainer.get_instance().stop),
         ("AutomationScheduler", AutomationScheduler.get_instance().shutdown),
-        ("PriceMonitorService", PriceMonitorService.get_instance().stop),
+        *(
+            starter
+            for pack in load_packs()
+            if pack.server is not None
+            for starter in pack.server.turn_starters
+        ),
     ):
         try:
             await stop_loop()

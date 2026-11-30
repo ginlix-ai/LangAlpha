@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
-from src.packs import Pack, ServerPart
+from src.packs import HttpPart, Pack, ServerPart
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
@@ -209,7 +209,7 @@ async def _brokerage_marks() -> AsyncIterator[None]:
         await asyncio.gather(warmup, return_exceptions=True)
 
 
-def _server() -> ServerPart:
+def _http() -> HttpPart:
     from src.server.app.bars import router as bars_router
     from src.server.app.calendar import router as calendar_router
     from src.server.app.chart_annotations import router as chart_annotations_router
@@ -224,7 +224,7 @@ def _server() -> ServerPart:
     from src.server.app.trading_permission import router as trading_permission_router
     from src.server.app.watchlist import router as watchlist_router
 
-    return ServerPart(
+    return HttpPart(
         routers=(
             chart_annotations_router,  # /api/v1/workspaces/{id}/chart-annotations - Agent-drawn chart annotations
             market_data_router,  # /api/v1/market-data/* - Market data proxy
@@ -245,6 +245,19 @@ def _server() -> ServerPart:
         # sends back to revalidate it, and a CDN that compresses it for the
         # browser weakens or drops that tag.
         gzip_exempt_prefixes=(f"{LOGOS_PREFIX}/",),
+    )
+
+
+async def _stop_price_monitor() -> None:
+    from src.server.services.price_monitor import PriceMonitorService
+
+    await PriceMonitorService.get_instance().stop()
+
+
+PACK = Pack(
+    name="finance",
+    server=ServerPart(
+        http=_http,
         boot_checks=(_check_routing_ruleset,),
         outbox_executors=(_register_outbox_executors,),
         services=(
@@ -256,7 +269,7 @@ def _server() -> ServerPart:
             _order_reconciler,
             _brokerage_marks,
         ),
-    )
-
-
-PACK = Pack(name="finance", server=_server)
+        # Price conditions fire automations and wakeups.
+        turn_starters=(("PriceMonitorService", _stop_price_monitor),),
+    ),
+)

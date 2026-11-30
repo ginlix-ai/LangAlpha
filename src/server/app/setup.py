@@ -52,7 +52,7 @@ from ptc_agent.core.sandbox.platform_secrets import PlatformSecretError
 from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.services.computer_errors import NeedsComputer
 from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
-from src.packs import ServerPart, load_packs
+from src.packs import HttpPart, ServerPart, load_packs
 from src.server import runtime
 from src.server.preview_proxy import install_preview_proxy
 from src.config.logging_config import configure_logging
@@ -757,9 +757,7 @@ async def _lifespan(app: FastAPI):
     steer_executor.register_outbox_executors()
     thread_lifecycle_feed.register_outbox_executors()
     automation_settlement.register_outbox_executors()
-    for part in _pack_parts:
-        for register in part.outbox_executors:
-            register()
+    _register_pack_executors(_pack_parts)
     notices.register_outbox_executors()
     # Registered with push off too: its rows then ack as no-ops.
     push_notify.register_outbox_executors()
@@ -924,10 +922,7 @@ async def _lifespan(app: FastAPI):
     # The packs' background work, now that the server's own runs. A service
     # that cannot start says so itself and the rest go on; what raises here
     # is a fault in the pack, and stops the boot.
-    pack_services = AsyncExitStack()
-    for part in _pack_parts:
-        for service in part.services:
-            await pack_services.enter_async_context(service())
+    pack_services = await _enter_pack_services(_pack_parts)
 
     # A built-in remote server still down after boot's retry budget is retried
     # in the background, so this worker heals when it answers instead of
@@ -970,8 +965,8 @@ async def _lifespan(app: FastAPI):
         await restart_drain.stop()
     except Exception as e:
         logger.warning(f"Error draining for restart: {e}")
-    # The packs' services go first, in the reverse of the order they started,
-    # while everything of the server's they may rely on still runs.
+    # The packs' services next, in the reverse of the order they started,
+    # while everything of the server's but its turn starters still runs.
     try:
         await pack_services.aclose()
     except Exception as e:
@@ -1372,10 +1367,28 @@ class MalformedIdDiagnosticMiddleware:
         await self.app(scope, receive, send)
 
 
-#: What each loaded pack adds to the server, and the prefixes they keep from
-#: GZip. Both are set once, where the packs' routers are included.
-_pack_parts: tuple[ServerPart, ...] = ()
+#: What each loaded pack adds to the server.
+_pack_parts: tuple[ServerPart, ...] = tuple(
+    pack.server for pack in load_packs() if pack.server is not None
+)
+#: The prefixes the packs keep from GZip, set where their routers are included.
 _pack_gzip_exempt: tuple[str, ...] = ()
+
+
+def _register_pack_executors(parts: tuple[ServerPart, ...]) -> None:
+    for part in parts:
+        for register in part.outbox_executors:
+            register()
+
+
+async def _enter_pack_services(parts: tuple[ServerPart, ...]) -> AsyncExitStack:
+    """Start each pack's services in order, on a stack that stops them in
+    reverse and goes on past one whose stop raises."""
+    services = AsyncExitStack()
+    for part in parts:
+        for service in part.services:
+            await services.enter_async_context(service())
+    return services
 
 
 def _gzip_exempt(path: str) -> bool:
@@ -1831,22 +1844,21 @@ app.include_router(
 )  # /api/v1/artifacts/g/{grant}/v/{seq}/{path} - A version's files, without a preview base
 
 
-def _include_packs() -> tuple[ServerPart, ...]:
-    """Include each pack's routers and return what the packs add.
+def _include_packs(parts: tuple[ServerPart, ...]) -> tuple[HttpPart, ...]:
+    """Include each pack's routers and return the packs' routes.
 
     After the server's own routes, so no pack's route answers a request one
     of those matches.
     """
-    parts = tuple(pack.server() for pack in load_packs() if pack.server is not None)
-    for part in parts:
-        for router in part.routers:
+    https = tuple(part.http() for part in parts if part.http is not None)
+    for http in https:
+        for router in http.routers:
             app.include_router(router)
-    return parts
+    return https
 
 
-_pack_parts = _include_packs()
 _pack_gzip_exempt = tuple(
-    prefix for part in _pack_parts for prefix in part.gzip_exempt_prefixes
+    prefix for http in _include_packs(_pack_parts) for prefix in http.gzip_exempt_prefixes
 )
 
 # Last, and only ever reached by a request no route above matched.
