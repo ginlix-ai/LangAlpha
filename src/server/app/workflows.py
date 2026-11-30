@@ -29,7 +29,7 @@ from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
     get_prebuilt_workflows,
 )
 from src.config.settings import get_workflow_orchestration_config
-from src.server.app import setup
+from src.server import runtime
 from src.server.app._store_helpers import (
     adelete,
     aget,
@@ -112,7 +112,7 @@ def _validate_name(name: str) -> None:
 
 @router.get("/", response_model=list[WorkflowListEntry])
 async def list_workflows(user_id: CurrentUserId) -> list[WorkflowListEntry]:
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     rows, _truncated = await paginate_namespace(
         store,
         workflow_namespace(user_id),
@@ -162,7 +162,7 @@ async def list_workflows(user_id: CurrentUserId) -> list[WorkflowListEntry]:
 @router.get("/{name}", response_model=WorkflowReadResponse)
 async def get_workflow(name: str, user_id: CurrentUserId) -> WorkflowReadResponse:
     _validate_name(name)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     item = await aget(store, workflow_namespace(user_id), workflow_key(name))
     if item is not None:
         content = _script_or_none(item.value)
@@ -215,7 +215,7 @@ async def put_workflow(
             detail=f"meta.name '{meta.name}' must match workflow name '{name}'",
         )
 
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = workflow_namespace(user_id)
     key = workflow_key(name)
     async with _write_lock(store, namespace):
@@ -233,7 +233,7 @@ async def put_workflow(
 @router.delete("/{name}", status_code=204)
 async def delete_workflow(name: str, user_id: CurrentUserId) -> Response:
     _validate_name(name)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = workflow_namespace(user_id)
     key = workflow_key(name)
     async with _write_lock(store, namespace):

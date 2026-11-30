@@ -138,7 +138,7 @@ async def _run_to_sentinel(
     )
 
     with (
-        patch(f"{PTC}.setup") as mock_setup,
+        patch(f"{PTC}.runtime") as mock_setup,
         patch(f"{PTC}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
         patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
         patch(

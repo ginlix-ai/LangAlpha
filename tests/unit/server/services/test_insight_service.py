@@ -219,7 +219,7 @@ class TestLLMExtractFallback:
         mock_agent_config = MagicMock()
 
         with (
-            patch("src.server.app.setup") as mock_setup,
+            patch("src.server.runtime") as mock_setup,
             patch("src.server.services.llm.service.LLMService") as MockLLMService,
         ):
             mock_setup.agent_config = mock_agent_config
@@ -251,7 +251,7 @@ class TestLLMExtractFallback:
         mock_agent_config = MagicMock()
 
         with (
-            patch("src.server.app.setup") as mock_setup,
+            patch("src.server.runtime") as mock_setup,
             patch("src.server.services.llm.service.LLMService") as MockLLMService,
         ):
             mock_setup.agent_config = mock_agent_config
@@ -275,7 +275,7 @@ class TestLLMExtractFallback:
         mock_agent_config = MagicMock()
 
         with (
-            patch("src.server.app.setup") as mock_setup,
+            patch("src.server.runtime") as mock_setup,
             patch("src.server.services.llm.service.LLMService") as MockLLMService,
             patch("src.llms.llm.create_llm") as mock_create_llm,
         ):
@@ -510,7 +510,7 @@ class TestResearch:
         resolved.llm.fetch_name = "user-fetch-model"
         resolved.subsidiary_llm_clients = {"fetch": client}
 
-        with patch("src.server.app.setup.agent_config", MagicMock()), \
+        with patch("src.server.runtime.agent_config", MagicMock()), \
              patch("src.server.services.llm.config.resolve_llm_config", AsyncMock(return_value=resolved)), \
              patch("ptc_agent.agent.insight_graph.build_insight_graph", return_value=Graph()):
             assert await _research("prompt", user_id="user-1", insight_type="personalized") == "brief"
@@ -549,7 +549,7 @@ class TestResearch:
             async def ainvoke(self, state, config):
                 return {"messages": [AIMessage(content="brief")]}
 
-        with patch("src.server.app.setup.agent_config", MagicMock()), \
+        with patch("src.server.runtime.agent_config", MagicMock()), \
              patch(
                  "src.server.services.llm.config.resolve_llm_config",
                  AsyncMock(side_effect=RuntimeError("no client")),
@@ -573,7 +573,7 @@ class TestResearch:
         suspended = Account(org=Org("o", "Acme", suspended=True))
         refusal = Standing(suspended, suspended).refusal()
         fallback = AsyncMock()
-        with patch("src.server.app.setup.agent_config", MagicMock()), \
+        with patch("src.server.runtime.agent_config", MagicMock()), \
              patch(
                  "src.server.services.llm.config.resolve_llm_config",
                  AsyncMock(side_effect=refusal),

@@ -136,9 +136,9 @@ class RunHandle:
         saver when fenced, else the global pooled saver."""
         if self.guard is not None:
             return self.guard.saver
-        from src.server.app import setup
+        from src.server import runtime
 
-        return setup.checkpointer
+        return runtime.checkpointer
 
 
 def _stamp_untaken_input(
@@ -632,13 +632,13 @@ class RunCoordinator:
         settles one. Without them a retry replays the turn before this one,
         or finds no checkpoint at all on a new thread. A failed read stamps
         nothing and moves no pointer, as on the owner's path."""
-        from src.server.app import setup
+        from src.server import runtime
         from src.server.services.runs.pending_input import read_untaken_input
         from src.server.utils.checkpoint_helpers import newest_checkpoint
 
         try:
             run = await tl_db.get_run(run_id)
-            saver = setup.checkpointer
+            saver = runtime.checkpointer
             newest = await newest_checkpoint(saver, thread_id) if saver else None
         except Exception:
             logger.warning(
@@ -765,9 +765,9 @@ class RunCoordinator:
         if guard is not None and guard.usable:
             saver = guard.saver
         else:
-            from src.server.app import setup
+            from src.server import runtime
 
-            saver = setup.checkpointer
+            saver = runtime.checkpointer
         if not saver:
             return None
         return await newest_checkpoint(saver, handle.thread_id)

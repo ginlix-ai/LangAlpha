@@ -271,16 +271,16 @@ class McpDescriptionWorker:
 
     async def run_once(self) -> bool:
         """Claim and run one job. Returns whether there was one."""
-        from src.server.app import setup
+        from src.server import runtime
 
-        if setup.llm_service is None:
+        if runtime.llm_service is None:
             return False
         job = await db.claim_job(PROFILE_PROMPT_VERSION)
         if job is None:
             return False
         try:
             async with asyncio.timeout(JOB_RUN_S):
-                landed = await run_job(job, setup.llm_service)
+                landed = await run_job(job, runtime.llm_service)
         except asyncio.CancelledError:
             raise
         except Exception as e:

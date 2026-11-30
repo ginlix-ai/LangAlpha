@@ -54,7 +54,7 @@ def thread_resolver(
     for a turn no composer started: a report-back, a resume after a reload, a
     call between turns.
     """
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.llm.config import resolve_llm_config
 
     row = thread or {}
@@ -63,7 +63,7 @@ def thread_resolver(
 
     async def resolve(model: str | None) -> AgentConfig:
         return await resolve_llm_config(
-            setup.agent_config,
+            runtime.agent_config,
             user_id,
             model,
             is_byok,
@@ -191,7 +191,7 @@ class AgentInputs:
 
     def build_kwargs(self) -> dict[str, Any]:
         """The arguments ``build_ptc_graph_with_session`` takes from these."""
-        from src.server.app import setup
+        from src.server import runtime
         from src.server.services.preview_links import cache_tool_preview
 
         return {
@@ -200,7 +200,7 @@ class AgentInputs:
             "own_data": not self.identity.shared,
             "user_profile": self.user_profile,
             "thread_id": self.thread_id,
-            "store": setup.store,
+            "store": runtime.store,
             "on_signed_url": partial(cache_tool_preview, workspace_id=self.workspace_id),
             "direct_mcp": self.direct_mcp,
             "project": self.project,

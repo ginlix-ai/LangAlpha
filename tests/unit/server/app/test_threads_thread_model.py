@@ -60,7 +60,7 @@ def _send_stubs(
 
     ``turn_model`` is what ``thread_model.turn_model`` answers.
     """
-    from src.server.app import setup as setup_module
+    from src.server import runtime
 
     wm_singleton = MagicMock()
     wm_singleton.has_ready_session.return_value = True
@@ -97,7 +97,7 @@ def _send_stubs(
                 }
             ),
         ),
-        patch.object(setup_module, "agent_config", MagicMock()),
+        patch.object(runtime, "agent_config", MagicMock()),
         patch("src.server.services.llm.config.resolve_llm_config", new=mocks["resolve"]),
         patch("src.server.dependencies.usage_limits.enforce_credit_limit", new=AsyncMock()),
         patch(

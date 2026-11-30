@@ -280,9 +280,9 @@ def enforcement_owners() -> ComponentOwners:
     Falls back to a live read wherever no snapshot was taken (the CLI, tests),
     which is the map that process would have frozen anyway.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
-    return setup.bundle_owners or component_owners()
+    return runtime.bundle_owners or component_owners()
 
 
 def _bundle_mark(bundle: Bundle) -> str | None:

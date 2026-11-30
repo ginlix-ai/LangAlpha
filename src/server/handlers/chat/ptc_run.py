@@ -22,7 +22,7 @@ from fastapi import HTTPException
 from langgraph.types import Command
 
 from ptc_agent.core.project_context import ProjectContext, run_with_project
-from src.server.app import setup
+from src.server import runtime
 from src.server.database.conversation.threads_read import (
     read_thread_subagents_allowed,
 )
@@ -300,7 +300,7 @@ async def astream_ptc_workflow(
     scope = RunScope(user_id=user_id, burst_slot_id=request.burst_slot_id)
     comments: CommentSendScope | None = None
     try:
-        if not setup.agent_config:
+        if not runtime.agent_config:
             raise HTTPException(
                 status_code=503,
                 detail="PTC Agent not initialized. Check server startup logs.",
@@ -486,7 +486,7 @@ async def astream_ptc_workflow(
             # moves the standalone path onto the ordering production has.
             if config is None:
                 config = await resolve_llm_config(
-                    setup.agent_config,
+                    runtime.agent_config,
                     user_id,
                     request.llm_model,
                     is_byok,

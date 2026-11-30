@@ -94,11 +94,11 @@ async def _thread(saver, workspace_id: str, *, dead: int | None) -> str:
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def threads(seed_workspace, test_db_pool, patched_get_db_connection, monkeypatch):
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.history.reader import CheckpointHistoryReader
 
     saver = AsyncPostgresSaver(test_db_pool)
-    monkeypatch.setattr(setup, "checkpointer", saver)
+    monkeypatch.setattr(runtime, "checkpointer", saver)
     CheckpointHistoryReader.reset_instance()
     workspace_id = str(seed_workspace["workspace_id"])
     out = SimpleNamespace(

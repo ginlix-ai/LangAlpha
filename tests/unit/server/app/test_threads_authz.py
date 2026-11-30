@@ -67,7 +67,7 @@ def _stub_downstream(owner_id, ws_owner=CALLER):
     the auth user, a POST should sail through both the thread and workspace
     guards and reach a 200 SSE stream.
     """
-    from src.server.app import setup as setup_module
+    from src.server import runtime
 
     wm_singleton = MagicMock()
     wm_singleton.has_ready_session.return_value = True
@@ -94,7 +94,7 @@ def _stub_downstream(owner_id, ws_owner=CALLER):
                 }
             ),
         ),
-        patch.object(setup_module, "agent_config", MagicMock()),
+        patch.object(runtime, "agent_config", MagicMock()),
         patch(
             "src.server.services.llm.config.resolve_llm_config",
             new=AsyncMock(return_value=_make_config()),

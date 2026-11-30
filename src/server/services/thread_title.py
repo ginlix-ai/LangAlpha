@@ -222,9 +222,9 @@ def schedule_title_generation(
     still need to await it.
     """
     global _llm_service_missing_logged
-    from src.server.app import setup
+    from src.server import runtime
 
-    llm_service = getattr(setup, "llm_service", None)
+    llm_service = getattr(runtime, "llm_service", None)
     if llm_service is None:
         if not _llm_service_missing_logged:
             _llm_service_missing_logged = True

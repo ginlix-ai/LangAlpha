@@ -88,7 +88,7 @@ class TestContentLocationHeader:
 
         Format: ``/api/v1/threads/{tid}/messages/stream?run_id={uuid}``
         """
-        from src.server.app import setup as setup_module
+        from src.server import runtime
         from src.server.services.llm.config import resolve_llm_config
 
         tid = "tid-fixed-1"
@@ -100,7 +100,7 @@ class TestContentLocationHeader:
 
         # All of these are deferred imports inside the handler — patch at
         # the source module, not the threads namespace.
-        with patch.object(setup_module, "agent_config", MagicMock()), \
+        with patch.object(runtime, "agent_config", MagicMock()), \
              patch(f"{THREADS_MOD}._assert_stream_transport_ready", new=AsyncMock()), \
              patch("src.server.services.llm.config.resolve_llm_config", new=AsyncMock(return_value=_resolved_config())), \
              patch("src.server.dependencies.usage_limits.enforce_credit_limit", new=AsyncMock()), \

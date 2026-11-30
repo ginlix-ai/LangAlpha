@@ -40,7 +40,7 @@ async def health_check():
     routed to it.
     """
     from ptc_agent.core.mcp_registry import get_global_registry
-    from src.server.app.setup import checkpointer
+    from src.server import runtime
     from src.server.services.runs import restart_drain
     from src.server.utils.checkpointer import get_checkpointer_health
 
@@ -58,7 +58,7 @@ async def health_check():
 
     # Include checkpointer pool health if configured
     try:
-        checkpointer_health = await get_checkpointer_health(checkpointer)
+        checkpointer_health = await get_checkpointer_health(runtime.checkpointer)
         result["checkpointer"] = checkpointer_health
         if checkpointer_health.get("status") == "unhealthy":
             result["status"] = "degraded"

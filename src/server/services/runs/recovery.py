@@ -479,10 +479,10 @@ class RecoveryScanner:
         tip_matches = False
         pending_interrupts: List[Any] = []
         try:
-            from src.server.app import setup
+            from src.server import runtime
             from src.server.utils.checkpoint_helpers import newest_checkpoint
 
-            saver = setup.checkpointer
+            saver = runtime.checkpointer
             cp = (
                 await saver.aget_tuple(
                     {"configurable": {"thread_id": thread_id}}

@@ -12,7 +12,7 @@ from ptc_agent.agent.backends import (
     user_memory_namespace,
     workspace_memory_namespace,
 )
-from src.server.app import setup
+from src.server import runtime
 from src.server.app._store_helpers import (
     aget,
     coerce_str,
@@ -85,7 +85,7 @@ def _value_to_read(tier: str, key: str, value: Any) -> MemoryReadResponse:
 @router.get("/user", response_model=MemoryListResponse)
 async def list_user_memory(user_id: CurrentUserId) -> MemoryListResponse:
     """List all user-tier memory entries for the caller."""
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = user_memory_namespace(user_id)
     entries, truncated = await paginate_namespace(store, namespace, _value_to_entry)
     return MemoryListResponse(tier="user", entries=entries, truncated=truncated)
@@ -98,7 +98,7 @@ async def read_user_memory(
 ) -> MemoryReadResponse:
     """Read one user-tier memory file by its key."""
     validate_key(key)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     item = await aget(store, user_memory_namespace(user_id), key)
     if item is None:
         raise HTTPException(status_code=404, detail="Memory entry not found")
@@ -117,7 +117,7 @@ async def list_workspace_memory(
     a shared workspace's (its holder's tier, never a member's own memory)."""
     workspace = await db_get_workspace(workspace_id)
     access = await workspace_access(workspace, user_id)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = workspace_memory_namespace(access.owner_id, workspace_id)
     entries, truncated = await paginate_namespace(store, namespace, _value_to_entry)
     return MemoryListResponse(
@@ -135,7 +135,7 @@ async def read_workspace_memory(
     validate_key(key)
     workspace = await db_get_workspace(workspace_id)
     access = await workspace_access(workspace, user_id)
-    store = require_store(setup.store)
+    store = require_store(runtime.store)
     namespace = workspace_memory_namespace(access.owner_id, workspace_id)
     item = await aget(store, namespace, key)
     if item is None:

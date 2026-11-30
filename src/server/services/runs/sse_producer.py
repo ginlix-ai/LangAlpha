@@ -101,9 +101,9 @@ def resolve_token_threshold(agent_config=None) -> int:
     """
     cfg = agent_config
     if cfg is None:
-        from src.server.app import setup
+        from src.server import runtime
 
-        cfg = setup.agent_config
+        cfg = runtime.agent_config
     if cfg is None:
         return DEFAULT_TOKEN_THRESHOLD
     return cfg.compaction.token_threshold
@@ -1017,9 +1017,9 @@ class RunSSEProducer:
         try:
             checkpointer = getattr(graph, "checkpointer", None)
             if checkpointer is None:
-                from src.server.app import setup
+                from src.server import runtime
 
-                checkpointer = setup.checkpointer
+                checkpointer = runtime.checkpointer
             if checkpointer is None:
                 return False
 

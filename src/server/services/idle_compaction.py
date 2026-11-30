@@ -155,11 +155,11 @@ async def arm_after_turn(job: dict[str, Any]) -> None:
     completed turn, or drop the one an earlier turn armed when this one
     leaves nothing to fire. Only for the thread's latest run: a job that runs
     late leaves the later turn's row alone."""
-    from src.server.app import setup
+    from src.server import runtime
 
     payload = job.get("payload") or {}
     thread_id = str(payload["thread_id"])
-    settings = setup.agent_config.compaction if setup.agent_config is not None else None
+    settings = runtime.agent_config.compaction if runtime.agent_config is not None else None
     if settings is None or not idle.enabled():
         return
     reason, run_seq = await _arm(thread_id, payload, settings)

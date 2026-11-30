@@ -987,20 +987,20 @@ class TestResolveTokenThreshold:
         base = self._cfg(200_000)
         handler = self._handler(agent_config=per_request)
 
-        with patch("src.server.app.setup.agent_config", base):
+        with patch("src.server.runtime.agent_config", base):
             assert handler._resolve_token_threshold() == 100_000
 
     def test_falls_back_to_base_config_when_no_per_request(self):
         base = self._cfg(180_000)
         handler = self._handler(agent_config=None)
 
-        with patch("src.server.app.setup.agent_config", base):
+        with patch("src.server.runtime.agent_config", base):
             assert handler._resolve_token_threshold() == 180_000
 
     def test_falls_back_to_default_when_nothing_configured(self):
         handler = self._handler(agent_config=None)
 
-        with patch("src.server.app.setup.agent_config", None):
+        with patch("src.server.runtime.agent_config", None):
             assert handler._resolve_token_threshold() == 120_000
 
 

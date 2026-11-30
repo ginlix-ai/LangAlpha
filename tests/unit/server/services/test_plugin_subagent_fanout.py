@@ -195,7 +195,7 @@ def test_reserved_names_are_every_deployment_subagent_and_every_bundles():
     deployment = SimpleNamespace(subagents=SubagentsConfig(enabled=["general-purpose"]))
     bundle_plan = read_agent("market-brief", _md())
     with (
-        patch("src.server.app.setup.agent_config", deployment),
+        patch("src.server.runtime.agent_config", deployment),
         patch.object(bundled, "bundled_agent_plans", return_value=[("house", bundle_plan)]),
     ):
         reserved = reserved_subagent_names()

@@ -48,9 +48,9 @@ async def list_builtin_servers(
     not rows, and the catalog wire shape stays untouched. ``all_scopes`` adds
     each builtin's per-workspace disable-markers for the "active in" checklist.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
-    if setup.agent_config is None:
+    if runtime.agent_config is None:
         # Startup race: report an empty list rather than 500.
         return BuiltinServerList(servers=[])
     from ptc_agent.core.mcp_registry import get_global_registry
@@ -68,7 +68,7 @@ async def list_builtin_servers(
             if m["source"] == "builtin":
                 marked.setdefault(m["name"], []).append(m["workspace_id"])
     servers = []
-    for s in setup.agent_config.mcp.servers:
+    for s in runtime.agent_config.mcp.servers:
         if not getattr(s, "enabled", True):
             continue
         connector = connectors.get(s.name)

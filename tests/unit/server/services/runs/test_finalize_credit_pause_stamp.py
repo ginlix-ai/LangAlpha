@@ -199,7 +199,7 @@ async def _recovered_outcome(*requests, salvaged=None):
         return_value=(salvaged or ProducerRecord(provenance=[]), "salvaged")
     )
     with (
-        patch("src.server.app.setup.checkpointer", saver),
+        patch("src.server.runtime.checkpointer", saver),
         patch(
             "src.server.services.runs.coordinator.RunCoordinator.get_instance",
             return_value=coordinator,

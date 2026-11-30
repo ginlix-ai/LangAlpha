@@ -113,9 +113,9 @@ def disable_unreachable_platform_servers(config: Any) -> None:
 
 def platform_accounts_configured() -> bool:
     """Whether the operator's config declares any server on a platform account."""
-    from src.server.app import setup
+    from src.server import runtime
 
-    config = setup.agent_config
+    config = runtime.agent_config
     return config is not None and any(
         s.enabled and s.auth in PLATFORM_ACCOUNTS for s in config.mcp.servers
     )

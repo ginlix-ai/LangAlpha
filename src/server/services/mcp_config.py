@@ -282,12 +282,12 @@ def builtin_names(*, enabled_only: bool = False) -> set[str]:
     the set. A user server may take none of them, a disabled one included;
     an organization connector only stays off the ones a workspace resolves
     (``enabled_only``), as the resolver reserves for it."""
-    from src.server.app import setup
+    from src.server import runtime
 
-    if setup.agent_config is None:
+    if runtime.agent_config is None:
         return set()
     return {
-        s.name for s in setup.agent_config.mcp.servers
+        s.name for s in runtime.agent_config.mcp.servers
         if not enabled_only or getattr(s, "enabled", True)
     }
 

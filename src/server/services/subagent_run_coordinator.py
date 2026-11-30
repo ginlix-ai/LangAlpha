@@ -484,9 +484,9 @@ class SubagentRunCoordinator:
     async def _read_task_checkpoint_tip(self, task_id: str) -> Optional[str]:
         """Best-effort final pin: the task namespace's checkpoint tip."""
         try:
-            from src.server.app import setup
+            from src.server import runtime
 
-            saver = setup.checkpointer
+            saver = runtime.checkpointer
             if saver is None:
                 return None
             cp = await saver.aget_tuple(

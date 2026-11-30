@@ -94,13 +94,13 @@ _GATE_CASES: list[tuple[CredentialSource, bool, bool]] = [
 @contextmanager
 def _gated_route(stub_config, enforce_mock):
     """The message route with everything past the credit gate stubbed out."""
-    from src.server.app import setup as setup_module
+    from src.server import runtime
 
     wm_singleton = MagicMock()
     wm_singleton.has_ready_session.return_value = True
 
     with (
-        patch.object(setup_module, "agent_config", MagicMock()),
+        patch.object(runtime, "agent_config", MagicMock()),
         patch(
             "src.server.services.llm.config.resolve_llm_config",
             new=AsyncMock(return_value=stub_config),

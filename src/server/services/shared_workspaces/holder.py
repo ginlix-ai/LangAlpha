@@ -44,10 +44,10 @@ def holder_withheld_skills() -> frozenset[str]:
     """The skills shipped in the same bundle as a built-in the holder goes
     without (:func:`withheld_from_holder`): they teach that server's use, so
     a computer without it carries none of them."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.plugins.bundled import enforcement_owners
 
-    config = setup.agent_config
+    config = runtime.agent_config
     if config is None:
         return frozenset()
     owners = enforcement_owners()

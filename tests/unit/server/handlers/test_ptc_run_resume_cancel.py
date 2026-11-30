@@ -61,10 +61,10 @@ async def _resume_as(role: str, model: str):
     workspaces.restore_sibling_folders = AsyncMock()
     cancel = AsyncMock(return_value=[])
     built = MagicMock(side_effect=_Built())
-    setup, manager, registries = MagicMock(), MagicMock(), MagicMock()
+    runtime_handles, manager, registries = MagicMock(), MagicMock(), MagicMock()
     with ExitStack() as stack:
         for target, value in [
-            ("setup", setup),
+            ("runtime", runtime_handles),
             ("ensure_thread", AsyncMock()),
             ("_resolve_fork", MagicMock(return_value=("Q", None))),
             ("begin_run", AsyncMock(return_value=MagicMock(turn_index=1, finalized=False))),
@@ -98,7 +98,7 @@ async def _resume_as(role: str, model: str):
             ("src.server.services.wakeups.cancel_notice.ThreadCancelNotices", MagicMock()),
         ]:
             stack.enter_context(patch(target, value))
-        setup.agent_config = MagicMock()
+        runtime_handles.agent_config = MagicMock()
         manager.get_instance.return_value = workspaces
         registries.get_instance.return_value.get_or_create_registry = AsyncMock(return_value=MagicMock())
         gen = astream_ptc_workflow(

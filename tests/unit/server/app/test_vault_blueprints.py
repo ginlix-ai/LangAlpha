@@ -63,7 +63,7 @@ def _vault(cfg, secret_names=frozenset()):
             "src.server.database.plugins.list_plugins",
             new=AsyncMock(return_value=[]),
         ),
-        patch("src.server.app.setup.agent_config", cfg),
+        patch("src.server.runtime.agent_config", cfg),
     ):
         yield
 

@@ -73,7 +73,7 @@ async def _turn(wm, signal, *, settled=None, gave_back=None, closing=None, held=
     run_end = AsyncMock()
     manager = LocalRunExecutor.get_instance()
     with (
-        patch(f"{PTC}.setup") as mock_setup,
+        patch(f"{PTC}.runtime") as mock_setup,
         patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
         patch(f"{PTC}._resolve_fork", return_value=("Q", None)),
         patch(f"{PTC}.begin_run", side_effect=_begin),

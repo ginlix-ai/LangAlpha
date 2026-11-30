@@ -61,8 +61,8 @@ from src.observability import (
     sse_reconnects,
 )
 
-# Import setup module to access initialized globals
-from src.server.app import setup
+# The process handles the lifespan sets at startup
+from src.server import runtime
 
 from ._deps import SSE_HEADERS, _get_service_token, _track_task, logger, router
 
@@ -581,7 +581,7 @@ async def _handle_send_message(
         workspace_id = named_workspace_id(workspace_id, thread_meta)
 
         # Validate that agent_config is initialized
-        if not hasattr(setup, "agent_config") or setup.agent_config is None:
+        if not hasattr(runtime, "agent_config") or runtime.agent_config is None:
             raise HTTPException(
                 status_code=503,
                 detail="PTC Agent not initialized. Check server startup logs.",

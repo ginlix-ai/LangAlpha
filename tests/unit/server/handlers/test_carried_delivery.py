@@ -131,7 +131,7 @@ async def _stamped(
     config.llm.name = "claude-test"
     config.subagents.enabled = False
     with (
-        patch(f"{PTC}.setup"),
+        patch(f"{PTC}.runtime"),
         patch(f"{PTC}.WorkspaceManager") as workspaces,
         patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
         patch(f"{PTC}.wait_or_steer", new=AsyncMock(return_value=(True, None))),

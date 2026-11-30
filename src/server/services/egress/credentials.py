@@ -291,9 +291,9 @@ async def _header_credential(grant: Mapping[str, Any]) -> VendorCredential:
 
 def _builtin_server(name: str) -> MCPServerConfig | None:
     """The operator's config for built-in ``name``, if it still declares one."""
-    from src.server.app import setup
+    from src.server import runtime
 
-    config = setup.agent_config
+    config = runtime.agent_config
     if config is None:
         return None
     return next((s for s in config.mcp.servers if s.name == name and s.enabled), None)

@@ -84,7 +84,7 @@ def _stub_workflow(release_burst=None, admit=None):
     are mocked so a background dispatch returns its JSON ack without real
     Redis/task work. Yields the singleton mocks for call-shape assertions.
     """
-    from src.server.app import setup as setup_module
+    from src.server import runtime
 
     wm = MagicMock()
     wm.has_ready_session.return_value = True
@@ -117,7 +117,7 @@ def _stub_workflow(release_burst=None, admit=None):
                 }
             ),
         ),
-        patch.object(setup_module, "agent_config", MagicMock()),
+        patch.object(runtime, "agent_config", MagicMock()),
         patch(
             "src.server.services.llm.config.resolve_llm_config",
             new=AsyncMock(return_value=_make_config()),

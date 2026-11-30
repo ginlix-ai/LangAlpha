@@ -23,7 +23,7 @@ from ptc_agent.core.sandbox.livefs_runtime.protocol import (
     PROVISIONAL_HEADER,
     etag,
 )
-from src.server.app import setup
+from src.server import runtime
 from src.server.app.mount_calls import caller, mutation
 from src.server.services.livefs.routes import LivefsError
 from src.server.services.livefs.tokens import KIND, LivefsIdentity
@@ -66,7 +66,7 @@ async def _mutation(
         request,
         identity,
         op,
-        lambda _, context: change(LivefsTree(identity, setup.store, context)),
+        lambda _, context: change(LivefsTree(identity, runtime.store, context)),
         log=logger,
         label="livefs",
         refusal=refusal,
@@ -81,7 +81,7 @@ async def list_dir(
     identity: LivefsIdentity = Depends(_caller),
 ) -> Any:
     try:
-        listing = await LivefsTree(identity, setup.store).list(path)
+        listing = await LivefsTree(identity, runtime.store).list(path)
     except LivefsError as exc:
         return _error(exc)
     return listing._asdict()
@@ -93,7 +93,7 @@ async def read_file(
     identity: LivefsIdentity = Depends(_caller),
 ) -> Response:
     try:
-        content, version, _ = await LivefsTree(identity, setup.store).read(path)
+        content, version, _ = await LivefsTree(identity, runtime.store).read(path)
     except LivefsError as exc:
         return _error(exc)
     return Response(

@@ -373,7 +373,7 @@ class TestEnforcementReadsTheBootSnapshot:
     def test_a_bundle_removed_after_boot_still_enforces_its_disable(
         self, bundles_dir, monkeypatch
     ):
-        from src.server.app import setup
+        from src.server import runtime
         from src.server.services.plugins.bundled import (
             component_owners,
             enforcement_owners,
@@ -383,7 +383,7 @@ class TestEnforcementReadsTheBootSnapshot:
             bundles_dir, "market", manifest=_manifest("market"),
             mcp={"mcpServers": {"price": {"type": "stdio", "command": "uv"}}},
         )
-        monkeypatch.setattr(setup, "bundle_owners", component_owners())
+        monkeypatch.setattr(runtime, "bundle_owners", component_owners())
 
         for child in sorted(bundle.iterdir()):
             child.unlink()
@@ -398,10 +398,10 @@ class TestEnforcementReadsTheBootSnapshot:
 
     def test_without_a_snapshot_it_reads_disk(self, bundles_dir, monkeypatch):
         """The CLI and the tests never run lifespan; both still get an answer."""
-        from src.server.app import setup
+        from src.server import runtime
         from src.server.services.plugins.bundled import enforcement_owners
 
-        monkeypatch.setattr(setup, "bundle_owners", None)
+        monkeypatch.setattr(runtime, "bundle_owners", None)
         _write(
             bundles_dir, "market", manifest=_manifest("market"),
             mcp={"mcpServers": {"price": {"type": "stdio", "command": "uv"}}},

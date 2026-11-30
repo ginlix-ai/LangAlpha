@@ -178,7 +178,7 @@ async def test_the_listing_shows_only_what_a_workspace_resolves():
     with ExitStack() as stack:
         for p in _reads((shadow, CRM)):
             stack.enter_context(p)
-        stack.enter_context(patch("src.server.app.setup.agent_config", base))
+        stack.enter_context(patch("src.server.runtime.agent_config", base))
         listed = await list_org_connectors("u")
     assert [c.name for c in listed.connectors] == ["crm"]
     assert [e.name for e in resolved.entries if e.origin is Origin.ORG] == ["crm"]

@@ -147,7 +147,7 @@ async def test_admission_at_both_doors_asks_for_the_recorded_account(owner):
 
     with ExitStack() as stack:
         _platform(stack, seen)
-        stack.enter_context(patch("src.server.app.setup.agent_config", MagicMock()))
+        stack.enter_context(patch("src.server.runtime.agent_config", MagicMock()))
         stack.enter_context(patch(f"{messaging.__name__}.get_thread_auth_meta", new=AsyncMock(return_value=None)))
         stack.enter_context(patch("src.server.services.turn_runtime.requested_workspace", new=AsyncMock(return_value=_workspace(owner))))
         resolve = stack.enter_context(patch("src.server.services.llm.thread_model.resolve_turn_config", new=AsyncMock(return_value=config)))
@@ -192,7 +192,7 @@ def _turn_patches(stack: ExitStack, seen: _Seen) -> dict:
         return await acquire(workspace_id, **kw)
 
     wm.get_session_for_workspace.side_effect = _session
-    stack.enter_context(patch(f"{PTC}.setup")).agent_config = MagicMock()
+    stack.enter_context(patch(f"{PTC}.runtime")).agent_config = MagicMock()
     stack.enter_context(patch(f"{PTC}.WorkspaceManager")).get_instance.return_value = wm
     stack.enter_context(patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())))
     for name in ("keep_named_model", "turn_start_checkpoint_id", "open_with_steers_ahead"):
@@ -384,7 +384,7 @@ async def test_a_call_between_turns_is_recorded_as_the_turns_account(spend):  # 
     with ExitStack() as stack:
         _platform(stack, seen)
         _usage_rows(stack, seen)
-        stack.enter_context(patch("src.server.app.setup.agent_config", config))
+        stack.enter_context(patch("src.server.runtime.agent_config", config))
         stack.enter_context(patch("src.server.services.thread_mutation.ThreadMutationRunner.get_instance",
                                   return_value=MagicMock(exclusive=_exclusive)))
         stack.enter_context(patch("src.server.database.conversation.get_thread_auth_meta",

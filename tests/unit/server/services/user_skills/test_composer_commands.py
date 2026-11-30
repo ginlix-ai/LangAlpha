@@ -73,11 +73,11 @@ def test_a_configured_drop_in_root_is_the_one_that_gets_reserved(
     well: a name reserved against the wrong root is a name a user can take,
     and the sync then overwrites the operator's copy with theirs.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
     (tmp_path / "operators-own-skill").mkdir()
     monkeypatch.setattr(
-        setup,
+        runtime,
         "agent_config",
         SimpleNamespace(skills=SimpleNamespace(user_skills_dir=str(tmp_path))),
         raising=False,
@@ -100,7 +100,7 @@ def test_the_preview_shows_the_skill_the_operator_actually_delivers(
     """
     from ptc_agent.agent.middleware.skills.content import load_skill_content
     from ptc_agent.agent.middleware.skills.registry import get_skill_registry
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.user_skills.validate import configured_skill_dirs
 
     registry = get_skill_registry()
@@ -109,7 +109,7 @@ def test_the_preview_shows_the_skill_the_operator_actually_delivers(
     (tmp_path / shipped / "SKILL.md").write_text("# OPERATOR OVERRIDE")
 
     monkeypatch.setattr(
-        setup,
+        runtime,
         "agent_config",
         SimpleNamespace(skills=SimpleNamespace(user_skills_dir=str(tmp_path))),
         raising=False,

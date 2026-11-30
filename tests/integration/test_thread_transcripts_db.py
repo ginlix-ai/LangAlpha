@@ -633,7 +633,7 @@ async def test_a_task_a_fork_carries_is_rendered_where_its_lane_lives(thread, te
     from langgraph.checkpoint.base import empty_checkpoint
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.runs import subagent_runs
     from src.server.services.transcripts import behind_in_store
 
@@ -652,7 +652,7 @@ async def test_a_task_a_fork_carries_is_rendered_where_its_lane_lives(thread, te
             (json.dumps({"fork": {"borrow": {"task_lanes": [lane]}}}), thread.id),
         )
     saver = AsyncPostgresSaver(test_db_pool)
-    with patch.object(setup, "checkpointer", saver):
+    with patch.object(runtime, "checkpointer", saver):
         (behind,) = await behind_in_store([(thread.id, None)])
         assert "k1" not in behind.tasks and TASK not in behind.agents
 

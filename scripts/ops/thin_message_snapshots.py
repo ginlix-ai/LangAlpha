@@ -536,9 +536,9 @@ async def run(args: argparse.Namespace, conninfo: str) -> int:
             # Stored lines are keyed by the config the server reads (the
             # compaction threshold), so coverage is judged under it too.
             from ptc_agent.config import ConfigContext, load_from_files
-            from src.server.app import setup
+            from src.server import runtime
 
-            setup.agent_config = await load_from_files(context=ConfigContext.SDK)
+            runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
         async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
             await conn.execute(
                 "SELECT set_config('statement_timeout', %s, false)",

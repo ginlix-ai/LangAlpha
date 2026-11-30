@@ -2418,7 +2418,7 @@ class TestPlatformCredential:
         meter = SimpleNamespace(vendor="unit", is_paid=lambda tool: False)
         with (
             patch(
-                "src.server.app.setup.agent_config",
+                "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
             patch.dict(
@@ -2526,7 +2526,7 @@ class TestPaidCallDispatch:
         metering = "src.server.services.egress.metering"
         with (
             patch(
-                "src.server.app.setup.agent_config",
+                "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
             patch.dict(

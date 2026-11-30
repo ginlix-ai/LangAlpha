@@ -28,13 +28,20 @@ async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
     pool's workers outlive ``main()``, and ``asyncio.run()`` can wait on
     them at exit forever. Each close is registered before its open, so a
     failed open still closes what came up before it."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database import pool as db_pool
     from src.server.utils.checkpointer import (
         close_checkpointer_pool,
         get_checkpointer,
         open_checkpointer_pool,
     )
+
+    # The server takes its TLS roots from certifi, since a host Python's own
+    # store can be empty; a job that calls out does the same.
+    import certifi
+
+    os.environ["SSL_CERT_FILE"] = certifi.where()
+    os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
 
     async with contextlib.AsyncExitStack() as stack:
         pool = db_pool.get_or_create_pool()
@@ -55,11 +62,11 @@ async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
         )
         stack.push_async_callback(close_checkpointer_pool, checkpointer)
         await open_checkpointer_pool(checkpointer)
-        setup.checkpointer = checkpointer
+        runtime.checkpointer = checkpointer
         if agent_config:
             from ptc_agent.config import ConfigContext, load_from_files
 
-            setup.agent_config = await load_from_files(context=ConfigContext.SDK)
+            runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
         yield
 
 

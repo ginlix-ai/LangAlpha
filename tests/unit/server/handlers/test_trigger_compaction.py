@@ -224,7 +224,7 @@ async def test_manual_compact_uses_user_compaction_model(base_config):
     """When user_id is passed and pref sets compaction_model, the agent the
     compaction is asked of is built on it."""
     from ptc_agent.agent.middleware.compaction import Compact
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     stub_resolve = _stub_thread_agent()
@@ -234,7 +234,7 @@ async def test_manual_compact_uses_user_compaction_model(base_config):
     mock_mc = _mock_model_config()
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=ask),
         patch(COMPACT_MESSAGES, new=compact_mock),
@@ -264,7 +264,7 @@ async def test_manual_compact_uses_user_compaction_model(base_config):
         stub_resolve.state.values,
         Compact(),
         thread_id="thread-1",
-        store=setup.store,
+        store=runtime.store,
     )
     assert ask.projects == [PROJECT]
     compact_mock.assert_not_awaited()
@@ -298,7 +298,7 @@ async def test_an_agent_that_compacts_nothing_falls_back_to_the_summarizer(base_
     compact_mock = AsyncMock(return_value=compaction)
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=ask),
         patch(COMPACT_MESSAGES, new=compact_mock),
@@ -330,7 +330,7 @@ async def test_a_view_with_nothing_to_compact_is_a_400(base_config, message):
 
     stub_resolve = _stub_thread_agent()
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=_asked(error=ValueError(message))),
         pytest.raises(HTTPException) as refused,
@@ -358,7 +358,7 @@ async def _compact_on_thread_model(base_config, resolve_stub):
 
     ask = _asked()
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=_stub_thread_agent()),
         patch(ASK, new=ask),
         patch("src.server.database.api_keys.is_byok_active", new_callable=AsyncMock, return_value=False),
@@ -420,7 +420,7 @@ async def test_the_compact_resolves_as_the_threads_next_turn(base_config, thread
     resolve = AsyncMock(side_effect=lambda base_cfg, *a, **k: base_cfg.model_copy(deep=True))
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=_asked()),
         patch("src.server.database.api_keys.is_byok_active", new_callable=AsyncMock, return_value=True),
@@ -460,7 +460,7 @@ async def test_manual_compact_without_user_id_uses_base_config(base_config):
     route_spy = AsyncMock(side_effect=AssertionError("thread route read without user_id"))
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=ask),
         patch(f"{LLM_HANDLER}.resolve_llm_config", new=resolve_spy),
@@ -488,7 +488,7 @@ async def test_resolve_failure_falls_back_to_base_config(base_config):
     failing_resolve = AsyncMock(side_effect=RuntimeError("db down"))
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=ask),
         patch(
@@ -528,7 +528,7 @@ async def test_manual_compact_summarizes_with_the_subsidiary_oauth_client(base_c
         return cfg
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=_asked()),
         patch(
@@ -570,7 +570,7 @@ async def test_manual_compact_without_a_role_client_runs_the_turns_model():
     stub_resolve = _stub_thread_agent()
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=_asked()),
     ):
@@ -609,7 +609,7 @@ async def test_manual_compact_resets_the_token_cache_and_prunes_dead_offloads(ba
     compaction = _compaction(preserved=[kept])
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=_asked(compaction)),
     ):
@@ -632,7 +632,7 @@ async def test_manual_compact_writes_its_marker_naming_the_summary(base_config):
     stub_resolve = _stub_thread_agent()
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=_asked()),
     ):
@@ -699,7 +699,7 @@ async def _compact_after(base_config, values, reader):
     stub_resolve.state.values = values
     stub_resolve.state.config = {"configurable": {"checkpoint_id": "cp-tail"}}
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(ASK, new=_asked()),
         patch(READER_GET_INSTANCE, return_value=reader),
@@ -786,7 +786,7 @@ async def test_manual_offload_writes_its_marker_with_the_ids(base_config):
     offload_mock = AsyncMock(return_value=({"w1", "w2"}, {"r1"}))
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(
             "ptc_agent.agent.middleware.compaction.offload_tool_args",
@@ -824,7 +824,7 @@ async def test_manual_offload_stamps_what_it_leaves_and_answers_with_the_next_su
     measure = AsyncMock(return_value=3_000)
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(
             "ptc_agent.agent.middleware.compaction.offload_tool_args",
@@ -880,7 +880,7 @@ class TestMutationFence:
         stub_resolve = _stub_thread_agent()
 
         with (
-            patch("src.server.app.setup.agent_config", base_config),
+            patch("src.server.runtime.agent_config", base_config),
             patch(f"{HANDLER}._thread_agent", new=stub_resolve),
             patch(ASK, new=ask_mock),
             patch(
@@ -909,7 +909,7 @@ class TestMutationFence:
         stub_resolve = _stub_thread_agent()
 
         with (
-            patch("src.server.app.setup.agent_config", base_config),
+            patch("src.server.runtime.agent_config", base_config),
             patch(f"{HANDLER}._thread_agent", new=stub_resolve),
             patch(
                 "ptc_agent.agent.middleware.compaction.offload_tool_args",
@@ -944,7 +944,7 @@ class TestMutationFence:
         ask_mock = AsyncMock()  # must NEVER run
 
         with (
-            patch("src.server.app.setup.agent_config", base_config),
+            patch("src.server.runtime.agent_config", base_config),
             patch(
                 f"{HANDLER}._thread_agent",
                 new=_stub_thread_agent(),
@@ -976,7 +976,7 @@ class TestMutationFence:
         ask_mock = AsyncMock(return_value=_compaction())
 
         with (
-            patch("src.server.app.setup.agent_config", base_config),
+            patch("src.server.runtime.agent_config", base_config),
             patch(f"{HANDLER}._thread_agent", new=stub_resolve),
             patch(ASK, new=ask_mock),
             patch(RUNNER_GET_INSTANCE, return_value=runner),
@@ -997,7 +997,7 @@ class TestMutationFence:
         offload_mock = AsyncMock(return_value=(set(), set()))
 
         with (
-            patch("src.server.app.setup.agent_config", base_config),
+            patch("src.server.runtime.agent_config", base_config),
             patch(f"{HANDLER}._thread_agent", new=stub_resolve),
             patch(
                 "ptc_agent.agent.middleware.compaction.offload_tool_args",
@@ -1023,7 +1023,7 @@ class TestMutationFence:
         offload_mock = AsyncMock(return_value=(set(), set()))
 
         with (
-            patch("src.server.app.setup.agent_config", base_config),
+            patch("src.server.runtime.agent_config", base_config),
             patch(f"{HANDLER}._thread_agent", new=stub_resolve),
             patch(
                 "ptc_agent.agent.middleware.compaction.offload_tool_args",
@@ -1047,7 +1047,7 @@ class TestMutationFence:
         ask_mock = AsyncMock(side_effect=ConnectionError("boom"))
 
         with (
-            patch("src.server.app.setup.agent_config", base_config),
+            patch("src.server.runtime.agent_config", base_config),
             patch(
                 f"{HANDLER}._thread_agent",
                 new=_stub_thread_agent(),
@@ -1078,7 +1078,7 @@ class TestMutationFence:
         ask_mock = AsyncMock(side_effect=asyncio.CancelledError())
 
         with (
-            patch("src.server.app.setup.agent_config", base_config),
+            patch("src.server.runtime.agent_config", base_config),
             patch(
                 f"{HANDLER}._thread_agent",
                 new=_stub_thread_agent(),
@@ -1109,7 +1109,7 @@ class TestMutationFence:
         offload_mock = AsyncMock(side_effect=asyncio.CancelledError())
 
         with (
-            patch("src.server.app.setup.agent_config", base_config),
+            patch("src.server.runtime.agent_config", base_config),
             patch(
                 f"{HANDLER}._thread_agent",
                 new=_stub_thread_agent(),
@@ -1192,7 +1192,7 @@ class TestSessionAcquireIdentity:
         the provider's cache misses: the caller's profile with its trading
         rule, the direct tools (none when they cannot be bound, as a turn
         runs without them), the store, the project and the role."""
-        from src.server.app import setup
+        from src.server import runtime
         from src.server.handlers.thread_maintenance import _thread_agent
         from src.server.services.egress.direct_tools import DirectMCPBinding
         from src.server.services.workspace_manager import WorkspaceManager
@@ -1251,7 +1251,7 @@ class TestSessionAcquireIdentity:
         assert built["user_id"] == "user-1"
         assert built["user_profile"] == {"name": "profile", "rule": view.trading_rule}
         assert built["thread_id"] == "thread-1"
-        assert built["store"] is setup.store
+        assert built["store"] is runtime.store
         # A relay that is down costs the turn its direct tools, not the turn.
         assert built["direct_mcp"] == (direct if binds else DirectMCPBinding(user_id="user-1"))
         assert built["role"] == "chief_of_staff"
@@ -1434,7 +1434,7 @@ async def _compact_claude_code_thread(base_config, held_model, *, compaction=Non
     ask = _asked()
     resolve = resolve or AsyncMock(return_value=_claude_code_config(base_config))
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(ASK, new=ask),
         patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": held_model, "msg_type": "ptc", "workspace_id": "ws-1"}),
@@ -1586,7 +1586,7 @@ async def test_a_thread_claude_code_last_replied_on_is_not_summarized_by_another
     stub.messages[:] = [HumanMessage("hi"), AIMessage("hello", response_metadata={"claude_message_id": "msg_1"})]
     ask = _asked()
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(ASK, new=ask),
         patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": None, "msg_type": "ptc", "workspace_id": "ws-1"}),
@@ -1606,7 +1606,7 @@ async def test_a_claude_code_thread_is_not_offloaded(base_config):
 
     stub = _stub_thread_agent()
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": "claude-haiku-5-5-code"}),
         pytest.raises(HTTPException) as refused,
@@ -1628,7 +1628,7 @@ async def test_a_thread_claude_code_last_replied_on_is_not_offloaded(base_config
     stub.messages[:] = [HumanMessage("hi"), AIMessage("hello", response_metadata={"claude_message_id": "msg_1"})]
     stub.state.values = {}
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": None}),
         pytest.raises(HTTPException) as refused,
@@ -1669,7 +1669,7 @@ async def _compact_by_the_user(base_config, ask, summarizer=None):
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=_stub_thread_agent()),
         patch(ASK, new=ask),
         patch(
@@ -1893,7 +1893,7 @@ async def test_an_api_thread_waiting_on_the_user_is_compacted_as_before(base_con
     stub.messages[:] = [HumanMessage("hi"), AIMessage("", tool_calls=[{"name": "ask_user", "args": {}, "id": "t1", "type": "tool_call"}])]
     ask = _asked()
     with (
-        patch("src.server.app.setup.agent_config", base_config),
+        patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(ASK, new=ask),
     ):

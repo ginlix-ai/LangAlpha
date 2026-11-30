@@ -41,7 +41,7 @@ async def test_a_turn_reads_the_sender_for_the_person_and_the_owner_for_the_mach
     registry_store.get_or_create_registry = AsyncMock(return_value=MagicMock())
     inputs = AsyncMock(side_effect=_Stop("stop at the agent inputs"))
     with (
-        patch(f"{PTC}.setup") as mock_setup,
+        patch(f"{PTC}.runtime") as mock_setup,
         patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
         patch(f"{PTC}._resolve_fork", return_value=("Q", None)),
         patch(f"{PTC}.begin_run", new_callable=AsyncMock) as begin_run,

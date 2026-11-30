@@ -56,7 +56,7 @@ async def _start(request: ChatRequest, prior: PriorThread, failed_run: dict):
     config.llm.name = "claude-test"
     config.subagents.enabled = False
     with (
-        patch(f"{PTC}.setup"),
+        patch(f"{PTC}.runtime"),
         patch(f"{PTC}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
         patch(f"{PTC}.WorkspaceManager") as workspaces,
         patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=prior)),

@@ -27,7 +27,7 @@ DRAIN_STOP = {"cancelled_by_user": False, "interrupted_by_restart": True}
 async def thread_id(seed_workspace, test_db_pool, patched_get_db_connection):
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.conversation import create_thread
 
     tid = str(uuid.uuid4())
@@ -38,7 +38,7 @@ async def thread_id(seed_workspace, test_db_pool, patched_get_db_connection):
         msg_type="ptc",
     )
     saver = AsyncPostgresSaver(test_db_pool)
-    with patch.object(setup, "checkpointer", saver):
+    with patch.object(runtime, "checkpointer", saver):
         yield tid
 
 

@@ -80,7 +80,7 @@ class TestListModelsResponse:
         with (
             patch("src.llms.llm.get_configured_llm_models", return_value=mock_models),
             patch("src.llms.llm.LLM", mock_llm_cls),
-            patch("src.server.app.setup.agent_config", agent_cfg),
+            patch("src.server.runtime.agent_config", agent_cfg),
         ):
             resp = await client.get("/api/v1/models")
 
@@ -112,7 +112,7 @@ class TestListModelsResponse:
         with (
             patch("src.llms.llm.get_configured_llm_models", return_value=mock_models),
             patch("src.llms.llm.LLM", mock_llm_cls),
-            patch("src.server.app.setup.agent_config", agent_cfg),
+            patch("src.server.runtime.agent_config", agent_cfg),
         ):
             resp = await client.get("/api/v1/models")
 
@@ -159,7 +159,7 @@ class TestListModelsResponse:
         with (
             patch("src.llms.llm.get_configured_llm_models", return_value=mock_models),
             patch("src.llms.llm.LLM", mock_llm_cls),
-            patch("src.server.app.setup.agent_config", agent_cfg),
+            patch("src.server.runtime.agent_config", agent_cfg),
         ):
             resp = await client.get("/api/v1/models")
 
@@ -184,7 +184,7 @@ class TestListModelsResponse:
         with (
             patch("src.llms.llm.get_configured_llm_models", return_value=mock_models),
             patch("src.llms.llm.LLM", mock_llm_cls),
-            patch("src.server.app.setup.agent_config", agent_cfg),
+            patch("src.server.runtime.agent_config", agent_cfg),
         ):
             resp = await client.get("/api/v1/models")
 
@@ -209,7 +209,7 @@ class TestListModelsResponse:
         with (
             patch("src.llms.llm.get_configured_llm_models", return_value=mock_models),
             patch("src.llms.llm.LLM", mock_llm_cls),
-            patch("src.server.app.setup.agent_config", agent_cfg),
+            patch("src.server.runtime.agent_config", agent_cfg),
         ):
             resp = await client.get("/api/v1/models")
 
@@ -226,7 +226,7 @@ class TestListModelsResponse:
         mock_models = {"anthropic": [{"name": "claude-opus-5-5", "model_id": "claude-opus-5-5"}]}
         with (
             patch("src.llms.llm.get_configured_llm_models", return_value=mock_models),
-            patch("src.server.app.setup.agent_config", _mock_agent_config()),
+            patch("src.server.runtime.agent_config", _mock_agent_config()),
         ):
             resp = await client.get("/api/v1/models")
 

@@ -254,9 +254,9 @@ def _effective_server(
 async def list_servers(workspace_id: str, user_id: CurrentUserId) -> EffectiveServerList:
     workspace = await _require_owned_workspace(workspace_id, user_id)
 
-    from src.server.app import setup
+    from src.server import runtime
 
-    base_config = setup.agent_config
+    base_config = runtime.agent_config
     if base_config is None:
         # Startup race: report an empty effective set rather than 500.
         return EffectiveServerList(
@@ -640,10 +640,10 @@ async def discover_server(
 ) -> dict:
     workspace = await _require_owned_workspace(workspace_id, user_id)
 
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.mcp_discovery import discover_and_cache
 
-    base_config = setup.agent_config
+    base_config = runtime.agent_config
     if base_config is None:
         raise HTTPException(status_code=503, detail="Agent config not ready")
 
@@ -796,9 +796,9 @@ async def _sync_sandbox_grants_now(workspace_id: str, user_id: str) -> None:
     read from the same ``grant_scope``: narrowing it to the directly bound
     servers would retire the grants the sandbox wrappers dial through.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
-    base_config = setup.agent_config
+    base_config = runtime.agent_config
     if base_config is None:
         return
     from src.server.services.egress.grant_resync import sync_grants_until_current

@@ -551,7 +551,7 @@ async def test_list_models(client):
             "src.llms.llm.LLM",
             mock_llm_cls,
         ),
-        patch("src.server.app.setup.agent_config", agent_cfg),
+        patch("src.server.runtime.agent_config", agent_cfg),
     ):
         resp = await client.get("/api/v1/models")
 

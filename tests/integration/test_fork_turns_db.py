@@ -140,14 +140,14 @@ async def thread(seed_workspace, test_db_pool, patched_get_db_connection):
             )
         ]
     )
-    from src.server.app import setup
+    from src.server import runtime
 
     with (
         patch(
             "src.server.handlers.checkpoint_handler.get_checkpointer",
             return_value=saver,
         ),
-        patch.object(setup, "checkpointer", saver),
+        patch.object(runtime, "checkpointer", saver),
     ):
         yield SimpleNamespace(id=thread_id, graph=graph, saver=saver, runs=runs)
     await saver.adelete_thread(thread_id)
@@ -448,7 +448,7 @@ async def _settle(
 ):
     """The owner's finalize, which reads the checkpoint it commits itself.
     ``pending_input`` is what START handed the run's handle."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.runs.coordinator import (
         RunCoordinator,
         RunHandle,
@@ -470,7 +470,7 @@ async def _settle(
         attempt_no=1,
         pending_input=pending_input or {},
     )
-    with patch.object(setup, "checkpointer", thread.saver):
+    with patch.object(runtime, "checkpointer", thread.saver):
         result = await coordinator.finalize_run(
             handle, RunOutcome(status=status, metadata=metadata or {})
         )
@@ -513,7 +513,7 @@ async def test_an_edit_that_failed_before_its_first_step_keeps_its_fork(
 async def _recover(thread, run_id):
     """The recovery scanner's settle of a run whose worker died, which a
     sibling worker makes from the run's row alone."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.runs.lifecycle import ProducerRecord, list_open_runs
     from src.server.services.runs.coordinator import RunCoordinator
     from src.server.services.runs.recovery import RecoveryScanner
@@ -534,7 +534,7 @@ async def _recover(thread, run_id):
         r for r in await list_open_runs() if str(r["conversation_response_id"]) == run_id
     ]
     with (
-        patch.object(setup, "checkpointer", thread.saver),
+        patch.object(runtime, "checkpointer", thread.saver),
         patch(
             "src.server.services.runs.coordinator.RunCoordinator.get_instance",
             return_value=coordinator,
@@ -1523,7 +1523,7 @@ async def test_a_run_that_reached_the_graph_is_retried_from_its_checkpoint(
 async def _reconcile(thread, run_id):
     """The dispatch consumer's last-resort settle of a run its generator left
     open, which knows the thread and the run and nothing of the request."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.runs.coordinator import RunCoordinator
 
     coordinator = RunCoordinator()
@@ -1535,7 +1535,7 @@ async def _reconcile(thread, run_id):
     ):
         setattr(coordinator, tail, MagicMock())
     with (
-        patch.object(setup, "checkpointer", thread.saver),
+        patch.object(runtime, "checkpointer", thread.saver),
         patch(
             "src.server.services.runs.executor.LocalRunExecutor.get_instance",
             return_value=SimpleNamespace(append_run_end_event=AsyncMock()),
@@ -2092,7 +2092,7 @@ async def unstarted(request, seed_workspace, test_db_pool, patched_get_db_connec
     """A new thread whose first send failed before the graph took it: one
     turn of rows, stamped, and no checkpoint. The send's query type is the
     fixture's parameter, ``initial`` by default."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.conversation import create_thread
     from src.server.models.chat import ChatRequest
     from src.server.services.runs.pending_input import pending_input_stamp
@@ -2110,7 +2110,7 @@ async def unstarted(request, seed_workspace, test_db_pool, patched_get_db_connec
             "src.server.handlers.checkpoint_handler.get_checkpointer",
             return_value=saver,
         ),
-        patch.object(setup, "checkpointer", saver),
+        patch.object(runtime, "checkpointer", saver),
     ):
         thread = SimpleNamespace(id=thread_id, graph=_graph(saver), saver=saver)
         run_id, turn_index = await _start(
@@ -2194,7 +2194,7 @@ async def test_a_regenerated_system_turn_that_never_ran_stays_a_system_turn(
 @pytest_asyncio.fixture(loop_scope="session")
 async def new_thread(seed_workspace, test_db_pool, patched_get_db_connection):
     """A thread with no turn yet, and so no checkpoint."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.database.conversation import create_thread
 
     saver = AsyncPostgresSaver(test_db_pool)
@@ -2210,7 +2210,7 @@ async def new_thread(seed_workspace, test_db_pool, patched_get_db_connection):
             "src.server.handlers.checkpoint_handler.get_checkpointer",
             return_value=saver,
         ),
-        patch.object(setup, "checkpointer", saver),
+        patch.object(runtime, "checkpointer", saver),
     ):
         yield SimpleNamespace(id=thread_id, graph=_graph(saver), saver=saver)
     await saver.adelete_thread(thread_id)

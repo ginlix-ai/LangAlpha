@@ -252,11 +252,11 @@ async def list_connectors(user_id: str) -> tuple[Connector, ...]:
 
 
 def _agent_config() -> AgentConfig:
-    from src.server.app import setup
+    from src.server import runtime
 
-    if setup.agent_config is None:
+    if runtime.agent_config is None:
         raise SubagentsUnavailable("agent configuration not loaded")
-    return setup.agent_config
+    return runtime.agent_config
 
 
 def _label(name: str) -> str:

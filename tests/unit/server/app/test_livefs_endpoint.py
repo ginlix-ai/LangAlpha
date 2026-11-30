@@ -32,6 +32,7 @@ from ptc_agent.core.sandbox.livefs_runtime.protocol import MAX_FILE_BYTES
 from src.config import logging_config
 from src.observability.private_query import drop_span_query
 from src.server.app import livefs as livefs_app
+from src.server import runtime
 from src.server.app import setup as setup_mod
 from src.server.database import user as user_db
 from src.server.database.home_workspace import get_home_workspace_id
@@ -96,7 +97,7 @@ def reported(monkeypatch) -> list[tuple[str | None, dict]]:
 
 @pytest_asyncio.fixture
 async def client(monkeypatch, reported):
-    monkeypatch.setattr(setup_mod, "store", InMemoryStore(), raising=False)
+    monkeypatch.setattr(runtime, "store", InMemoryStore(), raising=False)
     monkeypatch.setattr(tokens, "db", _Tokens())
     monkeypatch.setattr(cache, "get_cache_client", lambda: _NoCache())
     # Each command filed that it runs for no conversation.

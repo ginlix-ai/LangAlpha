@@ -77,7 +77,7 @@ async def test_a_threads_resolver_reads_the_routes_owner_for_the_workspace():
 
     resolve = AsyncMock(return_value="config")
     with (
-        patch("src.server.app.setup.agent_config", MagicMock()),
+        patch("src.server.runtime.agent_config", MagicMock()),
         patch("src.server.services.llm.config.resolve_llm_config", resolve),
     ):
         await thread_resolver(

@@ -21,7 +21,7 @@ from langgraph.store.memory import InMemoryStore
 
 from ptc_agent.agent.backends import lock_for_namespace
 from src.server.app import memo as memo_mod
-from src.server.app import setup as setup_mod
+from src.server import runtime
 from src.server.app.memo import (
     MemoWriteRequest,
     delete_user_memo,
@@ -48,11 +48,11 @@ def _upload(filename: str, content: bytes, content_type: str) -> UploadFile:
 @pytest.fixture
 def store(monkeypatch):
     s = InMemoryStore()
-    monkeypatch.setattr(setup_mod, "store", s, raising=False)
+    monkeypatch.setattr(runtime, "store", s, raising=False)
     # Stub the LLM service so background tasks don't try to hit it.
     llm = MagicMock()
     llm.complete = AsyncMock(side_effect=RuntimeError("no LLM in tests"))
-    monkeypatch.setattr(setup_mod, "llm_service", llm, raising=False)
+    monkeypatch.setattr(runtime, "llm_service", llm, raising=False)
     # Sandbox-source uploads now run an ownership check via db_get_workspace.
     # By default return a workspace owned by user_abc so existing tests pass;
     # specific tests can override with their own monkeypatch.
@@ -720,8 +720,8 @@ async def test_memo_namespace_does_not_leak_memory_rows_under_postgres_semantics
     namespace.
     """
     fake = _StringPrefixStore()
-    monkeypatch.setattr(setup_mod, "store", fake, raising=False)
-    monkeypatch.setattr(setup_mod, "llm_service", None, raising=False)
+    monkeypatch.setattr(runtime, "store", fake, raising=False)
+    monkeypatch.setattr(runtime, "llm_service", None, raising=False)
 
     # Seed two rows the agent's memory tier writes — these MUST NOT show up
     # under the memo router.
@@ -1080,7 +1080,7 @@ async def test_kickoff_metadata_skips_task_when_handover_fails(store):
         patch.object(
             memo_mod, "_kickoff_metadata_handover", side_effect=_failing_handover,
         ),
-        patch.object(memo_mod.setup, "llm_service", fake_llm, create=True),
+        patch.object(memo_mod.runtime, "llm_service", fake_llm, create=True),
     ):
         dispatched = await memo_mod._kickoff_metadata(
             user_id="user_abc", namespace=NAMESPACE, key="redis-down.md",
@@ -1124,7 +1124,7 @@ async def test_kickoff_metadata_awaits_handover_before_creating_task(store):
         patch.object(
             memo_mod, "_kickoff_metadata_handover", side_effect=_tracking_handover,
         ),
-        patch.object(memo_mod.setup, "llm_service", fake_llm, create=True),
+        patch.object(memo_mod.runtime, "llm_service", fake_llm, create=True),
     ):
         dispatched = await memo_mod._kickoff_metadata(
             user_id="user_abc", namespace=NAMESPACE, key="regen.md",

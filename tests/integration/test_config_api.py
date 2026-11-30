@@ -123,7 +123,7 @@ class TestModelsEndpointIntegration:
         with (
             patch("src.llms.llm.get_configured_llm_models", return_value=mock_models),
             patch("src.llms.llm.LLM", mock_llm_cls),
-            patch("src.server.app.setup.agent_config", agent_cfg),
+            patch("src.server.runtime.agent_config", agent_cfg),
         ):
             resp = await api_keys_client.get("/api/v1/models")
 

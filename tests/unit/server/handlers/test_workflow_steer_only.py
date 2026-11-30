@@ -86,7 +86,7 @@ async def test_ptc_foreground_forwards_steer_only_and_can_steer():
     wm.has_ready_session = MagicMock(return_value=True)
 
     with (
-        patch(f"{PTC}.setup") as mock_setup,
+        patch(f"{PTC}.runtime") as mock_setup,
         patch(f"{PTC}.LocalRunExecutor") as mock_btm_cls,
         patch(f"{PTC}.WorkspaceManager") as mock_wm_cls,
         patch(RELEASE, new_callable=AsyncMock),
@@ -131,7 +131,7 @@ async def test_ptc_dispatched_forwards_can_steer_false():
     wm.has_ready_session = MagicMock(return_value=True)
 
     with (
-        patch(f"{PTC}.setup") as mock_setup,
+        patch(f"{PTC}.runtime") as mock_setup,
         patch(f"{PTC}.LocalRunExecutor") as mock_btm_cls,
         patch(f"{PTC}.WorkspaceManager") as mock_wm_cls,
         patch(RELEASE, new_callable=AsyncMock),
@@ -235,7 +235,7 @@ async def _run_to_admission(
 
     frames: list[str] = []
     with (
-        patch(f"{PTC}.setup") as mock_setup,
+        patch(f"{PTC}.runtime") as mock_setup,
         patch(f"{PTC}.LocalRunExecutor") as mock_btm_cls,
         patch(f"{PTC}.WorkspaceManager") as mock_wm_cls,
         patch(RELEASE, new_callable=AsyncMock),

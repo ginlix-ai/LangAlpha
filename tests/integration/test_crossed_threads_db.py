@@ -330,7 +330,7 @@ def _keys(messages) -> list[str]:
 async def saver(test_db_pool, patched_get_db_connection, monkeypatch):
     """The test pool as the server's checkpointer. The transcript store reads
     rows as tuples, as the app pool returns them, not as the test pool's dicts."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.history.reader import CheckpointHistoryReader
 
     @asynccontextmanager
@@ -344,7 +344,7 @@ async def saver(test_db_pool, patched_get_db_connection, monkeypatch):
 
     monkeypatch.setattr("src.server.database.thread_transcripts.get_db_connection", tuple_rows)
     saver = AsyncPostgresSaver(test_db_pool)
-    monkeypatch.setattr(setup, "checkpointer", saver)
+    monkeypatch.setattr(runtime, "checkpointer", saver)
     CheckpointHistoryReader.reset_instance()
     yield saver
     CheckpointHistoryReader.reset_instance()

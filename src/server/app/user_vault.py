@@ -48,15 +48,14 @@ def _collect_config_blueprints() -> dict[str, dict]:
     regex are discarded, but its name is appended to `sources` so the UI can
     show which integrations share the credential.
     """
-    # Lazy import to avoid circular dependency between `setup` module and router
-    # registration. `setup.agent_config` is populated in `lifespan()` at startup.
-    from src.server.app import setup
+    # `runtime.agent_config` is populated in `lifespan()` at startup.
+    from src.server import runtime
 
     collected: dict[str, dict] = {}
-    if setup.agent_config is None:
+    if runtime.agent_config is None:
         # Startup race: request landed before lifespan completed.
         return collected
-    for server in setup.agent_config.mcp.servers:
+    for server in runtime.agent_config.mcp.servers:
         if not server.enabled:
             continue
         for bp in server.vault_blueprints:

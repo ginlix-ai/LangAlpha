@@ -107,9 +107,9 @@ async def _reset_market_data() -> None:
 
 
 def _current_config():
-    from src.server.app import setup
+    from src.server import runtime
 
-    return setup.agent_config
+    return runtime.agent_config
 
 
 async def _rebuild_config(config, rows: Mapping[str, str], changed: set[str]) -> None:

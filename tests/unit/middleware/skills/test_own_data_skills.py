@@ -87,7 +87,7 @@ def test_a_shared_workspaces_computer_goes_without_a_per_user_account_bundles_sk
     """The skills shipped beside a built-in the holder goes without teach only
     that server, so the computer is not given them either."""
     from ptc_agent.config.core import MCPConfig, MCPServerConfig
-    from src.server.app import setup
+    from src.server import runtime
 
     firecrawl = MCPServerConfig(
         name="firecrawl",
@@ -96,7 +96,7 @@ def test_a_shared_workspaces_computer_goes_without_a_per_user_account_bundles_sk
         auth="firecrawl_account",
     )
     monkeypatch.setattr(
-        setup, "agent_config", types.SimpleNamespace(mcp=MCPConfig(servers=[firecrawl]))
+        runtime, "agent_config", types.SimpleNamespace(mcp=MCPConfig(servers=[firecrawl]))
     )
 
     assert shared_computer_withheld("shared-0000") == OWN_DATA | {"data-catalog"}

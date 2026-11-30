@@ -3348,7 +3348,7 @@ class TestRelayExecutionWarning:
     @asynccontextmanager
     async def _patches(self, *, row=None, connection=None, secret=""):
         with (
-            patch("src.server.app.setup.agent_config", MagicMock()),
+            patch("src.server.runtime.agent_config", MagicMock()),
             patch("src.config.env.EGRESS_RELAY_SECRET", secret),
             patch(
                 "src.server.services.mcp_catalog.get_connection",

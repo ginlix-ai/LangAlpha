@@ -205,11 +205,11 @@ class CheckpointHistoryReader:
     @classmethod
     def get_instance(cls) -> CheckpointHistoryReader:
         if cls._instance is None:
-            from src.server.app import setup
+            from src.server import runtime
 
-            if not setup.checkpointer:
+            if not runtime.checkpointer:
                 raise RuntimeError("Checkpointer not initialized")
-            cls._instance = cls(setup.checkpointer)
+            cls._instance = cls(runtime.checkpointer)
         return cls._instance
 
     @classmethod

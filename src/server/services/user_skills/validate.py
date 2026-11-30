@@ -128,9 +128,9 @@ def configured_skill_dirs() -> list[Path]:
     preview, which would otherwise show the shipped copy of a skill the
     operator has overridden.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
-    config = setup.agent_config
+    config = runtime.agent_config
     if config is None:
         return host_skill_dirs()
     return host_skill_dirs(config.skills.user_skills_dir)
@@ -143,9 +143,9 @@ def reserved_skill_names() -> frozenset[str]:
     cache on the value also means a call made before startup finished cannot
     pin the default over the configured answer.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
-    config = setup.agent_config
+    config = runtime.agent_config
     return _reserved_skill_names(
         config.skills.user_skills_dir if config is not None else None
     )

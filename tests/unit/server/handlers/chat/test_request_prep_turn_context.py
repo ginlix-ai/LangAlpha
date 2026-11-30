@@ -585,10 +585,10 @@ class TestEnsureThread:
     @pytest.mark.asyncio
     async def test_no_title_generation_without_llm_service(self):
         """The scheduler owns llm_service resolution, so neither creation door
-        carries a `getattr(setup, ...)` locator that could drift."""
+        carries a `getattr(runtime, ...)` locator that could drift."""
         from src.server.services.thread_title import schedule_title_generation
 
-        with patch("src.server.app.setup") as mock_setup:
+        with patch("src.server.runtime") as mock_setup:
             mock_setup.llm_service = None
             assert (
                 schedule_title_generation(

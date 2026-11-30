@@ -41,8 +41,8 @@ from src.server.utils.checkpoint_helpers import (
     update_at_commit,
 )
 
-# Import setup module to access initialized globals
-from src.server.app import setup
+# The process handles the lifespan sets at startup
+from src.server import runtime
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ class ThreadAgent:
                 self.state.values if values is None else values,
                 ask,
                 thread_id=self.thread_id,
-                store=setup.store,
+                store=runtime.store,
             )
 
     async def compact_claude_code(self):
@@ -137,7 +137,7 @@ async def _thread_agent(
 ) -> ThreadAgent:
     """Validate thread, build graph, get state, build backend.
 
-    ``config`` is the resolved AgentConfig; defaults to ``setup.agent_config``.
+    ``config`` is the resolved AgentConfig; defaults to ``runtime.agent_config``.
     ``checkpointer`` overrides the global pooled saver — a mutation passes its
     fence-bound saver so checkpoint writes die with the lock session (I2).
     ``user_id`` identifies the caller to the session acquire, whose MCP resolve
@@ -228,7 +228,7 @@ async def _thread_agent(
 
     # Graph
     checkpointer = checkpointer if checkpointer is not None else get_checkpointer()
-    effective_config = config if config is not None else setup.agent_config
+    effective_config = config if config is not None else runtime.agent_config
     if not effective_config:
         raise HTTPException(
             status_code=500, detail="Agent configuration not initialized"
@@ -591,7 +591,7 @@ async def _compaction_config(
     back neither to the default nor to the base config. A read passes
     ``clear_dead=False`` and leaves a removed model on the thread
     (``thread_model.turn_model``)."""
-    agent_cfg = setup.agent_config
+    agent_cfg = runtime.agent_config
     if not (user_id and agent_cfg is not None):
         return agent_cfg, None
     meta, route = await thread_route(thread_id, user_id)
@@ -623,7 +623,7 @@ async def _compaction_config(
             f"[compact] resolve_llm_config failed for user {user_id}: {e}; "
             "falling back to base agent_config"
         )
-        agent_cfg = setup.agent_config
+        agent_cfg = runtime.agent_config
     return agent_cfg, route
 
 
@@ -764,7 +764,7 @@ async def trigger_offload(thread_id: str, *, user_id: str | None = None) -> dict
             refuse_claude_code(claude_replied_last(messages))
 
             # Set: resolving the graph above refuses to run without it.
-            settings = OffloadSettings.from_config(setup.agent_config.compaction)
+            settings = OffloadSettings.from_config(runtime.agent_config.compaction)
             try:
                 offloaded_arg_ids, offloaded_read_ids = await offload_tool_args(
                     messages,

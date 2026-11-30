@@ -430,7 +430,7 @@ async def link(sandbox: Any, *, computer_id: str, user_id: str | None) -> LinkSt
     served goes down, so code is refused at those paths rather than writing
     files there that the store never sees and a later link sets aside.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
     computer_id = str(computer_id)
     if not _usable(sandbox, user_id):
@@ -446,7 +446,7 @@ async def link(sandbox: Any, *, computer_id: str, user_id: str | None) -> LinkSt
             if folders is None:
                 return LinkState(error=MountError.BUSY, reason="folders are moving")
             identity = tokens.LivefsIdentity(computer_id, user_id, sandbox.layout.root)
-            links = await LivefsTree(identity, setup.store).links()
+            links = await LivefsTree(identity, runtime.store).links()
             outcome = await livefs_mount.link(
                 sandbox, [link for group in links.values() for link in group]
             )

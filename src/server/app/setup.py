@@ -3,7 +3,7 @@ FastAPI application setup, initialization, and middleware configuration.
 
 This module contains:
 - Application lifespan management (startup/shutdown)
-- Global state initialization (agent_config, workspace_manager, checkpointer)
+- Process handles set in src/server/runtime.py (agent_config, checkpointer, ...)
 - Middleware setup (CORS, request ID)
 - Router registration
 """
@@ -53,6 +53,7 @@ from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.services.computer_errors import NeedsComputer
 from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.packs import ServerPart, load_packs
+from src.server import runtime
 from src.server.preview_proxy import install_preview_proxy
 from src.config.logging_config import configure_logging
 from src.config.settings import get_allowed_origins
@@ -97,19 +98,6 @@ logger = logging.getLogger(__name__)
 
 
 INTERNAL_SERVER_ERROR_DETAIL = "Internal Server Error"
-
-# Global variables
-agent_config = None  # PTC Agent configuration (loaded from config files)
-# Which bundle owns each shipped MCP server and skill, as of the read that
-# composed `agent_config`. Enforcement reads this rather than re-reading
-# plugins/, so it cannot disagree with the server set actually running; the
-# Plugins page keeps the live read, where showing an edited manifest at once
-# is the point. See services/plugins/bundled.enforcement_owners.
-bundle_owners = None
-workspace_manager = None  # Workspace manager instance
-checkpointer = None  # PTC Agent LangGraph checkpointer for state persistence
-store = None  # LangGraph Store for cross-turn metadata persistence
-llm_service = None  # Generic one-shot LLM call wrapper (BYOK/OAuth-aware)
 
 # PID 1 process names that correctly reap orphaned subprocesses.
 # `docker-init` is Docker's bundled tini wrapper (what `init: true` in compose
@@ -239,12 +227,12 @@ async def _close_db_pools() -> None:
     # Closing first left that flush — and the history projection behind it —
     # retrying against a dead pool and falling back to a slow listing, which
     # dragged graceful shutdown past the deploy's grace period.
-    if checkpointer is not None:
+    if runtime.checkpointer is not None:
         try:
             from src.server.utils.checkpointer import close_checkpointer_pool
 
             logger.info("Closing PTC Agent checkpointer pool...")
-            await close_checkpointer_pool(checkpointer)
+            await close_checkpointer_pool(runtime.checkpointer)
             logger.info("PTC Agent checkpointer pool closed")
         except Exception as e:
             logger.warning(f"Error closing PTC Agent checkpointer pool: {e}")
@@ -310,13 +298,7 @@ def _stop_supervisor(exc: Exception) -> None:
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     """Initialize resources when server starts, cleanup when stops."""
-    global \
-        agent_config, \
-        bundle_owners, \
-        workspace_manager, \
-        checkpointer, \
-        store, \
-        llm_service
+    workspace_manager = None
 
     # Configure logging based on environment settings (first thing on startup)
     configure_logging()
@@ -486,7 +468,7 @@ async def _lifespan(app: FastAPI):
         from ptc_agent.config import load_from_files, ConfigContext
 
         logger.info("Loading PTC Agent configuration...")
-        agent_config = await load_from_files(
+        runtime.agent_config = await load_from_files(
             context=ConfigContext.SDK,
             autodetect=config_reading.autodetect,
             in_reach=config_reading.in_reach,
@@ -495,29 +477,31 @@ async def _lifespan(app: FastAPI):
         from src.config.env import PUBLIC_APP_URL, SERVER_BASE_URL
 
         check_preview_proxy_config(
-            proxy_required_by=preview_proxy_requirements(agent_config.sandbox),
+            proxy_required_by=preview_proxy_requirements(
+                runtime.agent_config.sandbox
+            ),
             app_urls=(SERVER_BASE_URL, PUBLIC_APP_URL, *get_allowed_origins()),
         )
 
         from src.server.services.plugins.bundled import component_owners
 
-        bundle_owners = component_owners()
+        runtime.bundle_owners = component_owners()
 
         from src.server.services.platform_secret_rollout import (
             reconcile_platform_secrets_at_boot,
         )
 
-        await reconcile_platform_secrets_at_boot(agent_config)
+        await reconcile_platform_secrets_at_boot(runtime.agent_config)
 
         from src.server.services.firecrawl_accounts import warn_if_discovery_keyless
 
-        warn_if_discovery_keyless(agent_config)
+        warn_if_discovery_keyless(runtime.agent_config)
 
         from src.server.services.egress.platform_accounts import (
             disable_unreachable_platform_servers,
         )
 
-        disable_unreachable_platform_servers(agent_config)
+        disable_unreachable_platform_servers(runtime.agent_config)
         logger.info("PTC Agent configuration loaded successfully")
 
         # Connect once, freeze, install as the process-global registry so every
@@ -531,7 +515,7 @@ async def _lifespan(app: FastAPI):
 
         mcp_registry = None
         try:
-            core_config = agent_config.to_core_config()
+            core_config = runtime.agent_config.to_core_config()
             mcp_registry = MCPRegistry(core_config)
             await mcp_registry.connect_all(retry_builtin_remote=True)
             await mcp_registry.freeze()
@@ -563,7 +547,9 @@ async def _lifespan(app: FastAPI):
         # point.
         from src.server.services.llm.service import LLMService
 
-        llm_service = LLMService(agent_config=agent_config, logger=logger)
+        runtime.llm_service = LLMService(
+            agent_config=runtime.agent_config, logger=logger
+        )
         logger.info("LLMService initialized")
 
         # Initialize workspace manager. Its idle sweep times each computer by
@@ -571,7 +557,7 @@ async def _lifespan(app: FastAPI):
         from src.server.services.workspace_manager import WorkspaceManager
 
         workspace_manager = WorkspaceManager.get_instance(
-            config=agent_config,
+            config=runtime.agent_config,
             cleanup_interval=300,  # 5 minutes
         )
         await workspace_manager.start_cleanup_task()
@@ -613,7 +599,7 @@ async def _lifespan(app: FastAPI):
             )
 
             PlatformSecretSweeper.get_instance().start(
-                agent_config.to_core_config()
+                runtime.agent_config.to_core_config()
             )
         except Exception as e:
             logger.warning(f"Failed to start PlatformSecretSweeper: {e}")
@@ -636,7 +622,7 @@ async def _lifespan(app: FastAPI):
             setup_store,
         )
 
-        checkpointer = get_checkpointer(
+        runtime.checkpointer = get_checkpointer(
             memory_type=os.getenv("MEMORY_DB_TYPE", "postgres"),
             db_host=os.getenv("DB_HOST", "localhost"),
             db_port=os.getenv("DB_PORT", "5432"),
@@ -644,24 +630,24 @@ async def _lifespan(app: FastAPI):
             db_user=os.getenv("DB_USER", "postgres"),
             db_password=os.getenv("DB_PASSWORD", "postgres"),
         )
-        await open_checkpointer_pool(checkpointer)
+        await open_checkpointer_pool(runtime.checkpointer)
         # Validate checkpointer pool is ready with a health check
-        if checkpointer and hasattr(checkpointer, "conn"):
-            pool = checkpointer.conn
+        if runtime.checkpointer and hasattr(runtime.checkpointer, "conn"):
+            pool = runtime.checkpointer.conn
             async with pool.connection() as conn:
                 await conn.execute("SELECT 1")
         logger.info("PTC Agent checkpointer initialized")
 
         # Initialize LangGraph Store (shares pool with checkpointer)
         try:
-            store = get_store(checkpointer)
-            if store:
-                await setup_store(store)
+            runtime.store = get_store(runtime.checkpointer)
+            if runtime.store:
+                await setup_store(runtime.store)
                 logger.info("LangGraph Store initialized")
         except Exception as e:
             logger.warning(f"LangGraph Store setup failed: {e}")
             logger.warning("Offloaded ID dedup will use in-memory fallback")
-            store = None
+            runtime.store = None
 
         # Phase 2 (I2): the pinned-session writer pool. Only meaningful with
         # a Postgres checkpointer in the SAME database as the app tables —
@@ -671,9 +657,11 @@ async def _lifespan(app: FastAPI):
             from src.server.database.pool import get_db_connection_string
             from src.server.services import writer_guard
 
-            if checkpointer is not None and hasattr(checkpointer, "conn"):
+            if runtime.checkpointer is not None and hasattr(
+                runtime.checkpointer, "conn"
+            ):
                 app_dsn = get_db_connection_string()
-                cp_pool = checkpointer.conn
+                cp_pool = runtime.checkpointer.conn
                 cp_dsn = getattr(cp_pool, "conninfo", None) or getattr(
                     cp_pool, "_conninfo", ""
                 )
@@ -715,13 +703,13 @@ async def _lifespan(app: FastAPI):
     # A gate of the same kind, outside the catch-all: with the CLI inside
     # cloud computers' sandboxes, a kind with no Medium tier would refuse every
     # one of its computers as too small.
-    if agent_config is not None:
+    if runtime.agent_config is not None:
         from src.server.services.claude_code.hosted import check_sandbox_tiers
         from src.server.services.egress.reachability import check_sandbox_urls
 
-        check_sandbox_tiers(agent_config.sandbox)
+        check_sandbox_tiers(runtime.agent_config.sandbox)
         # Whether the provider's sandboxes can dial the addresses minted for them.
-        check_sandbox_urls(agent_config.sandbox)
+        check_sandbox_urls(runtime.agent_config.sandbox)
 
     setup_settings.start()
 

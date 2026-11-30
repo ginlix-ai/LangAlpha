@@ -354,7 +354,7 @@ async def _relay_execution_warning(user_id: str, name: str) -> str | None:
     nothing and the tool is gone from both agents.
     """
     from src.config.env import EGRESS_RELAY_SECRET
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.brokerage_capabilities import vendor_for_url
     from src.server.services.egress.reachability import (
         effective_relay_base_url,
@@ -362,7 +362,7 @@ async def _relay_execution_warning(user_id: str, name: str) -> str | None:
     )
     from src.server.services.tool_binding import inputs_from_row, resolve_plan
 
-    if setup.agent_config is None:
+    if runtime.agent_config is None:
         return None
     connection = await get_connection(user_id, name)
     # A revoked connection is history, not a claim on the row (the rule the
@@ -392,7 +392,7 @@ async def _relay_provider_kind(user_id: str) -> str | None:
     A user's own machine decides where their sandboxes run, so its kind beats
     the deployment default; a user with no computer yet gets the default.
     """
-    from src.server.app import setup
+    from src.server import runtime
 
     try:
         from src.server.database.computer import get_primary_computer
@@ -402,9 +402,9 @@ async def _relay_provider_kind(user_id: str) -> str | None:
             return str(computer["kind"])
     except Exception as e:
         logger.debug(f"Could not resolve the user's computer kind: {e}")
-    if setup.agent_config is None:
+    if runtime.agent_config is None:
         return None
-    return setup.agent_config.sandbox.provider
+    return runtime.agent_config.sandbox.provider
 
 
 async def apply_catalog_enabled(

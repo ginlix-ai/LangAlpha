@@ -20,7 +20,7 @@ from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
 )
 import src.config.settings as settings_mod
 from src.config.models import WorkflowOrchestrationConfig
-from src.server.app import setup as setup_mod
+from src.server import runtime
 from src.server.app import workflows as workflows_mod
 from src.server.app.workflows import (
     WorkflowWriteRequest,
@@ -50,7 +50,7 @@ def _script(name: str, description: str = "description") -> str:
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> InMemoryStore:
     value = InMemoryStore()
-    monkeypatch.setattr(setup_mod, "store", value, raising=False)
+    monkeypatch.setattr(runtime, "store", value, raising=False)
     for name in (BUILTIN_SHADOWED, BUILTIN_ONLY):
         directory = tmp_path / "workflows" / name
         directory.mkdir(parents=True)

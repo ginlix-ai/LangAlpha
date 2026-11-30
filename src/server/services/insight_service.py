@@ -189,9 +189,9 @@ async def _llm_extract_fallback(raw_text: str, user_id: str | None) -> dict:
     """
     from src.server.models.market_insight import InsightOutputSchema
     from src.server.services.llm.service import LLMService
-    from src.server.app import setup
+    from src.server import runtime
 
-    svc = LLMService(agent_config=setup.agent_config, logger=logger)
+    svc = LLMService(agent_config=runtime.agent_config, logger=logger)
     result = await svc.complete(
         user_id=user_id,
         system_prompt=(
@@ -266,10 +266,10 @@ async def _research(
 
     from ptc_agent.agent.insight_graph import build_insight_graph
     from src.observability.langsmith_tracer import with_run_tracer
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.llm.config import apply_fetch_override
 
-    agent_config = setup.agent_config
+    agent_config = runtime.agent_config
     if not agent_config:
         raise RuntimeError("Agent config not initialized")
 
@@ -405,9 +405,9 @@ class InsightService:
             return
 
         # Check that agent config is available (replaces TAVILY_API_KEY check)
-        from src.server.app import setup
+        from src.server import runtime
 
-        if not setup.agent_config:
+        if not runtime.agent_config:
             logger.warning(
                 "[MARKET_INSIGHT] Agent config not initialized — service disabled"
             )

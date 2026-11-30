@@ -125,9 +125,9 @@ def saved_default_model(model_pref: dict, slot: str) -> str | None:
 
 def deployment_llm():
     """The deployment's own ``LLMConfig``, or None when it names no model."""
-    from src.server.app import setup
+    from src.server import runtime
 
-    return setup.agent_config.llm if setup.agent_config and setup.agent_config.llm else None
+    return runtime.agent_config.llm if runtime.agent_config and runtime.agent_config.llm else None
 
 
 def plan_exempt_models(llm, slot: str) -> frozenset[str]:

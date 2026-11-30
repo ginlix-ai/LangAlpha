@@ -141,7 +141,7 @@ def armed():
     arm, disarm = AsyncMock(), AsyncMock()
     state = SimpleNamespace(computer={"status": "running", "kind": "ssh"}, stop=None)
     with (
-        patch("src.server.app.setup.agent_config", SimpleNamespace(compaction=SETTINGS)),
+        patch("src.server.runtime.agent_config", SimpleNamespace(compaction=SETTINGS)),
         patch("src.server.database.runs.lifecycle.get_latest_attempt", latest),
         patch(
             "src.server.database.conversation.threads_read.get_thread_branch_read",
@@ -203,7 +203,7 @@ async def test_with_start_computer_off_its_idle_stop_comes_first_and_nothing_is_
     armed.state.computer = {"status": "running", "kind": "e2b"}
     armed.state.stop = _at(T + 900)
 
-    with patch("src.server.app.setup.agent_config", SimpleNamespace(compaction=settings)):
+    with patch("src.server.runtime.agent_config", SimpleNamespace(compaction=settings)):
         await arm_after_turn(JOB)
         armed.state.computer = {"status": "stopped", "kind": "e2b"}
         await arm_after_turn(JOB)
@@ -240,7 +240,7 @@ async def test_a_claude_code_thread_whose_cli_runs_elsewhere_arms_whatever_its_c
     timed = AsyncMock(return_value=Firing("CC", _at(T + 3600 - LEAD), _at(T + 3600 - 300)))
     off = AsyncMock(return_value=True)
     with (
-        patch("src.server.app.setup.agent_config", SimpleNamespace(compaction=settings)),
+        patch("src.server.runtime.agent_config", SimpleNamespace(compaction=settings)),
         patch.object(idle_compaction, "cli_off_computer", off),
         patch.object(idle_compaction, "_claude_code_firing", timed),
         patch("src.server.database.computer.get_computer_for_workspace", AsyncMock()) as computer,

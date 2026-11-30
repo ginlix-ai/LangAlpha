@@ -131,7 +131,7 @@ async def test_a_dead_workers_run_is_stamped_only_when_no_step_is_its_own(
     run = {"metadata": {"msg_type": "ptc", **untaken_input_metadata(STAMP)}}
     with (
         patch(
-            "src.server.app.setup.checkpointer",
+            "src.server.runtime.checkpointer",
             SimpleNamespace(aget_tuple=AsyncMock(return_value=None)),
         ),
         patch("src.server.utils.checkpoint_helpers.newest_checkpoint", read),
@@ -153,7 +153,7 @@ async def test_a_dead_workers_stopped_run_is_stamped_from_its_row():
     }
     with (
         patch(
-            "src.server.app.setup.checkpointer",
+            "src.server.runtime.checkpointer",
             SimpleNamespace(aget_tuple=AsyncMock(return_value=None)),
         ),
         patch(
@@ -202,7 +202,7 @@ async def test_an_orphaned_dispatch_is_stamped_only_when_no_step_is_its_own(
         patch(
             "src.server.database.runs.lifecycle.get_run", AsyncMock(return_value=run)
         ),
-        patch("src.server.app.setup.checkpointer", SimpleNamespace()),
+        patch("src.server.runtime.checkpointer", SimpleNamespace()),
         patch("src.server.utils.checkpoint_helpers.newest_checkpoint", read),
         patch(LIFECYCLE, side_effect=finalize),
         patch(

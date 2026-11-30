@@ -93,12 +93,12 @@ def dial_identity(server_name: str, row: Mapping[str, Any]) -> str:
 
 def platform_model() -> str | None:
     """The model shared brokerage descriptions are written with."""
-    from src.server.app import setup
+    from src.server import runtime
     from src.server.services.llm.config import slot_model
 
-    if setup.agent_config is None or setup.agent_config.llm is None:
+    if runtime.agent_config is None or runtime.agent_config.llm is None:
         return None
-    return slot_model(setup.agent_config.llm, "background")
+    return slot_model(runtime.agent_config.llm, "background")
 
 
 def described_tools(scope: Scope, tools: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

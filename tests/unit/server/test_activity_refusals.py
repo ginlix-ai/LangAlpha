@@ -286,7 +286,7 @@ async def test_an_insight_runs_refusal_is_recorded(insert, in_org):
 
     refusal = policy_denied("models.allowed", "No.", "organization", model="m")
     with (
-        patch("src.server.app.setup.agent_config", MagicMock()),
+        patch("src.server.runtime.agent_config", MagicMock()),
         patch(
             "src.server.services.llm.config.resolve_llm_config",
             AsyncMock(side_effect=refusal),
