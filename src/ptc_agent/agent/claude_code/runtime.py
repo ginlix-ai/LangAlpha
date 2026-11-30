@@ -987,9 +987,12 @@ class ClaudeTurn:
     async def compact_between_turns(self, state: ClaudeCodeState) -> SessionCompaction | None:
         """A manual compaction, which moves the session to this build's pin
         as a turn start due one does. None when the thread has no session yet
-        or the CLI found nothing to summarize."""
+        or the CLI found nothing to summarize. On a detached spec, which
+        knows no pin of this build's, the session keeps its own, due to move
+        at its next launch as after a compaction the CLI made mid-turn, and
+        one with no pin of its own is not compacted."""
         records = state.get("claude_session") or {}
-        if not records.get("session_id"):
+        if not records.get("session_id") or not (self.spec.builds_pin or records.get("pinned")):
             return None
         writes = await self._compact(state)
         return SessionCompaction(records.get("entries") or [], writes) if writes else None
@@ -997,14 +1000,16 @@ class ClaudeTurn:
     async def _compact(self, state: ClaudeCodeState) -> list[SessionWrite]:
         """The CLI compacting the session under the pin it runs on, its
         records carrying this build's pin, which the session runs on from
-        then on: the CLI records a launch's prompt and tools after a compaction."""
+        then on: the CLI records a launch's prompt and tools after a compaction.
+        On a detached spec they carry the session's own, due to move."""
         records = state.get("claude_session") or {}
         entries, answered = resume_from(records, state["messages"])
-        writes = await compact(self.spec, records.get("pinned") or self.current_pin(), self.launcher,
+        kept = records.get("pinned")
+        writes = await compact(self.spec, kept or self.current_pin(), self.launcher,
                                plan=await self.watch(), thread_key=self.run_key, identity=self.identity,
                                records={**records, "entries": answered_in(entries, answered) if answered else entries},
                                transcript_note=self.compaction.transcript_note(self.thread_key, state, self.checkpoint_ns))
-        return _pinned_after(writes, self.current_pin())
+        return _pinned_after(writes, self.current_pin()) if self.spec.builds_pin else _pinned_after(writes, kept, due=True)
 
     async def ahead_parts(self, state: ClaudeCodeState) -> dict[str, int]:
         """What the thread's next run sends ahead of its messages, in tokens
@@ -1060,7 +1065,10 @@ class ClaudeTurn:
         return pin, prompt
 
     def current_pin(self) -> SessionPin:
-        """The prompt and tools this build would start a session on."""
+        """The prompt and tools this build would start a session on, which a
+        detached spec does not know."""
+        if not self.spec.builds_pin:
+            raise RuntimeError("a detached Claude Code spec knows no pin of this build's")
         return {
             "system_prompt": self.spec.system_prompt,
             "tools": tool_specs(self.spec.tools, self.spec.read_only),
@@ -1495,6 +1503,23 @@ def build_claude_code_graph(
     g.add_node("held", held_call, destinations=("model",))
     for a, b in [*pairwise([START, *(name for name, _ in entry), "resume"]), *pairwise(held)]:
         g.add_edge(a, b)
+    return g.compile(checkpointer=checkpointer)
+
+
+#: The step a write between turns lands as (``session_graph``).
+BETWEEN_TURNS_NODE = "model"
+
+
+def session_graph(checkpointer: Any) -> Any:
+    """A Claude Code thread's checkpoint without the turn graph's steps, to
+    read and write its state between turns with no agent built: its channels
+    are the turn graph's (``ClaudeCodeState``), its delta channels replayed
+    as that graph replays them, and a write made ``as_node``
+    ``BETWEEN_TURNS_NODE`` lands as a ``model`` step's, which no step of
+    the turn graph follows, so its next turn starts as after its own end."""
+    g = StateGraph(ClaudeCodeState)
+    g.add_node(BETWEEN_TURNS_NODE, lambda state: {})
+    g.add_edge(START, BETWEEN_TURNS_NODE)
     return g.compile(checkpointer=checkpointer)
 
 

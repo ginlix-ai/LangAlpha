@@ -156,7 +156,23 @@ class SummarySpan:
     gap: tuple[int, int] | None = None
 
 
-def _reach(backend: SandboxBackend | None) -> TranscriptReach | None:
+@dataclass(frozen=True)
+class ReachOnly:
+    """In place of an agent's backend where all that is known of it is where
+    its transcripts reach: a Claude Code compaction between turns made
+    without the workspace's computer (``RuntimeSpec.detached``), whose
+    summaries point at the transcript the next turn's tools read there.
+    No mount runs to settle (``settled_livefs``): no command reads the
+    transcript before that turn, whose computer serves the folder by then,
+    so give it a reach that does not wait on one (``shell`` off)."""
+
+    transcripts: TranscriptReach | None
+
+    async def settled_livefs(self, workspace_id: str | None = None) -> MountHandle | None:
+        return None
+
+
+def _reach(backend: SandboxBackend | ReachOnly | None) -> TranscriptReach | None:
     return backend.transcripts if backend is not None else None
 
 
@@ -168,7 +184,7 @@ def shell_reads_transcripts(backend: SandboxBackend | None) -> bool:
 
 
 def transcript_target(
-    backend: SandboxBackend | None, thread_id: str | None, checkpoint_ns: str = ""
+    backend: SandboxBackend | ReachOnly | None, thread_id: str | None, checkpoint_ns: str = ""
 ) -> TranscriptTarget | None:
     reach = _reach(backend)
     if not thread_id or reach is None:
@@ -182,7 +198,7 @@ def transcript_target(
 
 
 async def aexport_transcript(
-    backend: SandboxBackend | None,
+    backend: SandboxBackend | ReachOnly | None,
     transcript: TranscriptTarget | None,
     messages: list[AnyMessage],
     *,

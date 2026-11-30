@@ -35,7 +35,7 @@ from ptc_agent.agent.claude_code.session import CheckpointSessionStore, SessionP
 from ptc_agent.agent.claude_code.tools_bridge import SERVER, ToolResults, allow_rule, build_tool_server
 from ptc_agent.agent.middleware.comment_guidance import CommentGuidanceMiddleware
 from ptc_agent.agent.middleware.file_operations.multimodal import MAX_CONTENT_BYTES
-from src.llms.claude_code import ClaudeTurnFailed
+from src.llms.claude_code import ClaudeCodeTarget, ClaudeTurnFailed
 from src.server.utils.error_sanitization import sanitize_error_text
 
 #: How much of the CLI's stderr a failed start passes on.
@@ -85,7 +85,9 @@ class RuntimeSpec:
     reaches Claude as appended messages.
     """
 
-    system_prompt: str
+    #: None for a spec made without the agent (``detached``), which knows
+    #: no prompt and tools of this build's to move a session to.
+    system_prompt: str | None
     model: str
     tools: Sequence[BaseTool]
     #: The client metadata usage is recorded under (``billing_attribution``),
@@ -104,12 +106,30 @@ class RuntimeSpec:
     #: Code turn sends after the message whole (``CommentGuidanceMiddleware.inline``).
     comment_guidance: CommentGuidanceMiddleware | None = None
 
+    @classmethod
+    def detached(cls, target: ClaudeCodeTarget) -> RuntimeSpec:
+        """A spec for a compaction between turns made without the agent, where
+        its CLI runs off the computer whose tools the build reads: the
+        compaction then runs on the session's own pin, which is all it sends,
+        and the session moves to this build's at its next launch."""
+        return cls(system_prompt=None, model=target.model, tools=(), billing=billing_of(target), effort=target.effort)
+
+    @property
+    def builds_pin(self) -> bool:
+        """Whether it knows this build's prompt and tools (``ClaudeTurn.current_pin``)."""
+        return self.system_prompt is not None
+
     @property
     def catalog_model(self) -> str:
         """The thread's catalog row, which ``model`` (the CLI's model id) can
         sit behind more than one of; the id for a spec the LLM layer never
         stamped."""
         return self.billing.get("manifest_model") or self.model
+
+
+def billing_of(target: ClaudeCodeTarget) -> dict[str, str]:
+    """The client metadata a Claude Code target's usage is recorded under."""
+    return {k: v for k, v in (target.metadata or {}).items() if isinstance(v, str)}
 
 
 def is_haiku(model: str) -> bool:
