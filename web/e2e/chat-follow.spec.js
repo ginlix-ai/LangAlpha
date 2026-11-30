@@ -141,6 +141,46 @@ test.describe('pin on send', () => {
     expect(prev.floor).toBe('');
   });
 
+  // One live mark at a time: the jump carries the turn's only while the
+  // turn's own is out of sight.
+  test('marks the jump as running only once the end of the turn is out of view', async ({ page }) => {
+    const opening = 'Mostly yields, not mix.';
+    await configureSSE({
+      method: 'POST',
+      path: `/api/v1/threads/${TH}/messages`,
+      events: [
+        sseEvents.messageChunk(opening, 'text', 2),
+        { ...sseEvents.messageChunk(' A richer mix should have lifted it.', 'text', 2), holdUntil: 'held' },
+        sseEvents.finishStop(2),
+        sseEvents.creditUsage(),
+      ],
+      delay: 10,
+    });
+    await page.locator('textarea').fill(QUESTION);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await view(page)).userTop, { timeout: 3000 }).toBeCloseTo(PIN_GAP, 0);
+    await expect(page.getByText(opening)).toBeVisible();
+    const pill = page.locator('.jump-to-latest-pill');
+    const mark = pill.locator('.breathing-dot');
+    const ownMark = page.getByTestId('streaming-indicator');
+
+    const box = await viewport(page).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + 200);
+    await page.mouse.wheel(0, -200);
+    await expect(pill).toHaveAttribute('data-state', 'open');
+    await expect(ownMark).toBeInViewport();
+    await expect(mark).toHaveCount(0);
+
+    await page.mouse.wheel(0, -600);
+    await expect(ownMark).not.toBeInViewport();
+    await expect(mark).toHaveCount(1);
+    await expect(pill).toHaveAccessibleName(/still arriving/);
+
+    await releaseSSE('held');
+    await expect(streaming(page)).toBeHidden({ timeout: 15000 });
+    await expect(mark).toHaveCount(0);
+  });
+
   test('pins at once for a reader who prefers reduced motion', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.locator('textarea').fill(QUESTION);
@@ -597,6 +637,7 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     return events;
   };
   const pill = (page) => page.locator('.jump-to-latest-pill');
+  const liveMark = (page) => pill(page).locator('.breathing-dot');
 
   test.beforeEach(async ({ page }) => {
     await resetMockServer();
@@ -617,6 +658,8 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     await expect(pill(page)).toHaveAttribute('data-state', 'open');
     const parked = await view(page);
     expect(Math.abs(parked.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+    // The turn's own mark is under the fold, so the jump carries it.
+    await expect(liveMark(page)).toHaveCount(1);
     // More of the reply moves nothing.
     await releaseSSE('outgrown');
     await expect.poll(async () => (await view(page)).fromBottom).toBeGreaterThan(parked.fromBottom + 200);
@@ -639,8 +682,11 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     await send(page, QUESTION);
     await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
     const parked = await view(page);
+    await expect(liveMark(page)).toHaveCount(1);
     await releaseSSE('outgrown');
     await expect(streaming(page)).toHaveCount(0, { timeout: 15000 });
+    // A finished reply is not marked as running.
+    await expect(liveMark(page)).toHaveCount(0);
     // Past the fold the settled turn makes of its work.
     await page.waitForTimeout(1200);
     const settled = await view(page);
