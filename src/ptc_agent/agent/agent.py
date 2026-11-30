@@ -119,8 +119,8 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
 )
 from ptc_agent.agent.middleware.skills.discovery import SkillMetadata
 from ptc_agent.agent.middleware.skills.registry import (
-    SUBAGENT_WITHHELD_SKILLS,
     build_effective_skill_registry,
+    subagent_withheld_skills,
 )
 from ptc_agent.agent.prompts import (
     build_tool_summary_from_registry,
@@ -846,10 +846,11 @@ class PTCAgent:
         # Subagents never bind the annotation tools (see where they are
         # appended), so neither their manifest nor a preload may offer the
         # guide to them.
+        withheld_from_subagents = subagent_withheld_skills()
         subagent_skill_registry = {
             name: skill
             for name, skill in skill_registry.items()
-            if name not in SUBAGENT_WITHHELD_SKILLS
+            if name not in withheld_from_subagents
         }
 
         # One per stack rather than one shared instance, because the two stacks

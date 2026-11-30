@@ -18,7 +18,7 @@ from ptc_agent.agent.middleware.skills.content import (
     resolve_skill_dir,
 )
 from ptc_agent.agent.middleware.skills.registry import (
-    SKILL_REGISTRY,
+    builtin_skills,
     get_command_to_skill_map,
     get_skill,
     list_skills,
@@ -59,7 +59,7 @@ def _body(shipped_skill_md) -> str:
 
 
 def test_portfolio_diagnosis_is_a_user_visible_skill():
-    skill = SKILL_REGISTRY["portfolio-diagnosis"]
+    skill = builtin_skills()["portfolio-diagnosis"]
     assert skill.hidden is False
     assert skill.tool_names == ()
     assert skill.skill_md_path == "skills/portfolio-diagnosis/SKILL.md"
@@ -69,7 +69,7 @@ def test_portfolio_diagnosis_is_a_user_visible_skill():
 
 
 def test_onboarding_stays_hidden_but_resolves_by_name():
-    skill = SKILL_REGISTRY["onboarding"]
+    skill = builtin_skills()["onboarding"]
     assert skill.hidden is True
     assert skill.command is None
     assert "onboarding" not in {s["name"] for s in list_skills()}
@@ -82,7 +82,7 @@ def test_onboarding_description_matches_its_frontmatter(shipped_skill_md):
     match = _FRONTMATTER_RE.match(_body(shipped_skill_md))
     assert match
     frontmatter = yaml.safe_load(match.group(1))
-    assert frontmatter["description"] == SKILL_REGISTRY["onboarding"].description
+    assert frontmatter["description"] == builtin_skills()["onboarding"].description
 
 
 @pytest.mark.parametrize("name", ["onboarding", "portfolio-diagnosis"])

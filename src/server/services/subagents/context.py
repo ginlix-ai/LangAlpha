@@ -274,7 +274,10 @@ async def _skill_names(user_id: str) -> frozenset[str]:
     user-wide, so a name only one workspace has would be missing everywhere
     else.
     """
-    from ptc_agent.agent.middleware.skills import SUBAGENT_WITHHELD_SKILLS, get_skill_registry
+    from ptc_agent.agent.middleware.skills import (
+        get_skill_registry,
+        subagent_withheld_skills,
+    )
     from src.config.features import default_feature_enabled
     from src.server.database.user_skills import list_user_skills
     from src.server.services.features import effective_flags_for_user
@@ -290,7 +293,7 @@ async def _skill_names(user_id: str) -> frozenset[str]:
         if not skill.hidden
     }
     own = {row["name"] for row in rows}
-    return frozenset(platform | own) - SUBAGENT_WITHHELD_SKILLS
+    return frozenset(platform | own) - subagent_withheld_skills()
 
 
 async def _connectors(

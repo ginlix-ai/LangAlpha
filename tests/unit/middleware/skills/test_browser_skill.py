@@ -7,7 +7,7 @@ from src.config.features import FEATURES, FeatureGate
 
 def test_the_browser_is_opt_in_and_owns_its_skill():
     assert FEATURES["browser"].gate is FeatureGate.OPT_IN
-    assert registry.SKILL_REGISTRY["browser"].feature == "browser"
+    assert registry.builtin_skills()["browser"].feature == "browser"
 
 
 def test_the_skill_follows_each_person_s_switch(monkeypatch):

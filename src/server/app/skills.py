@@ -28,8 +28,8 @@ from typing import Literal, Optional
 from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
 
 from ptc_agent.agent.middleware.skills import (
-    SKILL_REGISTRY,
     build_effective_skill_registry,
+    builtin_skills,
     list_skills,
     resolve_skill_dir,
 )
@@ -516,7 +516,7 @@ async def _apply_user_command_edit(
 
     # A registry name is definitively the platform tier: user skill names can
     # never equal builtin names (reserved at upload).
-    skill = SKILL_REGISTRY.get(name)
+    skill = builtin_skills().get(name)
     if skill is not None:
         return await _apply_platform_command_edit(user_id, skill, command)
 
@@ -547,7 +547,7 @@ async def _apply_workspace_command_edit(
         raise HTTPException(status_code=409, detail=str(e))
     if row is not None:
         return _user_row_to_info(row)
-    if name in SKILL_REGISTRY or await get_user_skill(user_id, name) is not None:
+    if name in builtin_skills() or await get_user_skill(user_id, name) is not None:
         raise HTTPException(
             status_code=409,
             detail="This skill is inherited; rename its command in Plugins",
@@ -581,7 +581,7 @@ async def patch_skill(
     if row is not None:
         return _user_row_to_info(row)
 
-    skill = SKILL_REGISTRY.get(name)
+    skill = builtin_skills().get(name)
     if skill is None:
         raise HTTPException(status_code=404, detail="Skill not found")
     disabled = await set_builtin_skill_disabled(user_id, name, disabled=not body.enabled)
@@ -898,7 +898,7 @@ async def patch_workspace_skill(
             info.disabled_scope = "workspace"
         return info
 
-    skill = SKILL_REGISTRY.get(name)
+    skill = builtin_skills().get(name)
     if skill is None:
         raise HTTPException(status_code=404, detail="Skill not found")
     user_disabled = name in await get_disabled_builtin_skills(user_id)

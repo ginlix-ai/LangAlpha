@@ -2,7 +2,7 @@
 
 import ptc_agent.agent.middleware.skills.registry as registry
 from ptc_agent.agent.middleware.skills.registry import (
-    SKILL_REGISTRY,
+    builtin_skills,
     get_command_to_skill_map,
     get_skill,
     get_skill_registry,
@@ -12,8 +12,8 @@ from ptc_agent.agent.middleware.skills.registry import (
 
 
 def test_registered_as_a_tool_less_skill():
-    assert "market-watch" in SKILL_REGISTRY
-    skill = SKILL_REGISTRY["market-watch"]
+    assert "market-watch" in builtin_skills()
+    skill = builtin_skills()["market-watch"]
     assert skill.name == "market-watch"
     assert skill.tool_names == ()
     assert skill.skill_md_path == "skills/market-watch/SKILL.md"
@@ -49,7 +49,7 @@ def test_feature_off_leaves_unflagged_skills_untouched(monkeypatch):
     monkeypatch.setattr(registry, "is_feature_enabled_system", lambda key: False)
 
     assert get_skill("chart-annotation") is not None
-    assert "pdf" in SKILL_REGISTRY
+    assert "pdf" in builtin_skills()
     assert "pdf" not in skills_outside_sandbox()
     assert "chart-annotation" in {s["name"] for s in list_skills()}
 

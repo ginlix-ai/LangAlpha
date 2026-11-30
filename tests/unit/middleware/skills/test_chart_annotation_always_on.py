@@ -14,7 +14,7 @@ from ptc_agent.agent.middleware.skills.content import (
     build_skill_content,
 )
 from ptc_agent.agent.middleware.skills.registry import (
-    SKILL_REGISTRY,
+    builtin_skills,
     list_skills,
 )
 from ptc_agent.agent.prompts import get_loader
@@ -28,14 +28,14 @@ ANNOTATION_TOOLS = {"manage_chart_layers"}
 
 def test_no_skill_gates_the_layer_tool():
     # _filter_tools hides exactly these names until a skill loads.
-    gated = {name for skill in SKILL_REGISTRY.values() for name in skill.tool_names}
+    gated = {name for skill in builtin_skills().values() for name in skill.tool_names}
     assert not ANNOTATION_TOOLS & gated
 
 
 def test_the_skill_lists_the_tools_its_switch_removes():
     from src.tools.chart_annotation import CHART_LAYER_TOOLS
 
-    skill = SKILL_REGISTRY["chart-annotation"]
+    skill = builtin_skills()["chart-annotation"]
     assert set(skill.switched_tools) == {t.name for t in CHART_LAYER_TOOLS}
     (listed,) = [s for s in list_skills() if s["name"] == "chart-annotation"]
     assert set(listed["tools"]) == ANNOTATION_TOOLS
@@ -62,7 +62,7 @@ def test_loading_a_guidance_only_skill_lists_no_tools():
         return_value="GUIDE BODY",
     ):
         result = build_skill_content(
-            [SkillRequest(name="chart-annotation")], registry=SKILL_REGISTRY
+            [SkillRequest(name="chart-annotation")], registry=builtin_skills()
         )
 
     assert "GUIDE BODY" in result.content

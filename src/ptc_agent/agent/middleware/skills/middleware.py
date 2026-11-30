@@ -1,7 +1,7 @@
 """Dynamic skill loader middleware — unified skill source of truth.
 
 This middleware handles two skill sources:
-- **Registry skills** (``SKILL_REGISTRY``) — our provided skills with tool gating
+- **Registry skills** (``builtin_skills()``) — our provided skills with tool gating
 - **Discovered skills** (filesystem scan) — user-installed skills without tools
 
 The agent loads a skill by reading its SKILL.md with the ``Read`` tool; the
@@ -54,8 +54,8 @@ from ptc_agent.agent.middleware.skills.discovery import (
     adiscover_skills,
 )
 from ptc_agent.agent.middleware.skills.registry import (
-    SKILL_REGISTRY,
     SkillDefinition,
+    builtin_skills,
     get_skill_registry,
 )
 
@@ -183,7 +183,7 @@ class SkillsMiddleware(AgentMiddleware):
 
         Args:
             skill_registry: Optional custom skill registry. Defaults to the
-                enabled skills of SKILL_REGISTRY.
+                enabled built-in skills.
             backend: Optional SandboxBackend for filesystem scanning of user-installed
                 skills.
             sources: Optional list of sandbox paths to scan for SKILL.md files.
@@ -275,7 +275,7 @@ class SkillsMiddleware(AgentMiddleware):
             # Disabled names ride along because a disabled user-tier skill is in
             # neither set, while its directory may still be on a stale sandbox.
             registry_owned = (
-                set(self.skill_registry) | set(SKILL_REGISTRY) | self._disabled_skills
+                set(self.skill_registry) | set(builtin_skills()) | self._disabled_skills
             )
             update["discovered_skills"] = [
                 s for name, s in all_skills.items() if name not in registry_owned

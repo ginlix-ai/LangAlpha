@@ -10,7 +10,8 @@ The compiler handles:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from functools import cached_property
+from functools import cached_property, lru_cache
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
@@ -18,7 +19,7 @@ import structlog
 from ptc_agent.agent.middleware.runtime_context.profile import turn_keys
 from ptc_agent.agent.middleware.skills.content import load_skill_content
 from ptc_agent.agent.middleware.skills.registry import SkillDefinition
-from ptc_agent.agent.parts import PromptBuild
+from ptc_agent.agent.parts import AgentPart, PromptBuild, installed
 from ptc_agent.agent.prompts import (
     RegistryTools,
     format_registry_tools,
@@ -54,6 +55,31 @@ _SECTION_DEFAULTS: dict[str, bool] = {
     "workspace_context": False,
     "ask_user_guidelines": False,
 }
+
+@lru_cache(maxsize=8)
+def _server_classes(
+    parts: tuple[AgentPart, ...],
+) -> Mapping[str, Callable[[str | None], bool]]:
+    # Keyed on the parts, as the tool words are: every subagent compile reads it.
+    out: dict[str, Callable[[str | None], bool]] = {}
+    for part in parts:
+        if part.server_classes is None:
+            continue
+        for name, belongs in part.server_classes().items():
+            if name in out:
+                raise ValueError(
+                    f"the {part.name!r} agent part names the server class "
+                    f"{name!r}, which another part already gives"
+                )
+            out[name] = belongs
+    return MappingProxyType(out)
+
+
+def server_classes() -> Mapping[str, Callable[[str | None], bool]]:
+    """Each class of server the installed parts tell apart by address, by
+    the name of the subagent switch that allows it."""
+    return _server_classes(installed())
+
 
 def _with_preloaded(prompt: str, preloaded: str) -> str:
     """A standalone prompt closed by the block ``subagent_base.md.j2`` ends
@@ -415,21 +441,24 @@ class SubagentCompiler:
         """The servers this subagent's code may call, or None for all of them.
 
         Taken from this turn's registry, which already holds only what the
-        workspace selected. A brokerage connection is told apart by its
-        address, the one identity its rules are keyed on.
+        workspace selected. A class of server, such as a brokerage
+        connection, is told apart by its address, the one identity its rules
+        are keyed on, and is allowed by the definition's switch of its name
+        rather than by ``connectors``.
         """
-        if defn.connectors and defn.brokerages != "off":
+        classes = server_classes()
+        switched_on = {name for name in classes if getattr(defn, name) != "off"}
+        if defn.connectors and switched_on == classes.keys():
             return None
         registry = self._registry
         if registry is None:
             return frozenset()
-        from src.server.services.brokerage_capabilities import vendor_for_url
-
         allowed: set[str] = set()
         for name in {*registry.tools_by_server, *registry.server_configs}:
-            config = registry.server_configs.get(name)
-            if vendor_for_url(getattr(config, "url", None)) is not None:
-                if defn.brokerages != "off":
+            url = getattr(registry.server_configs.get(name), "url", None)
+            of = {cls for cls, belongs in classes.items() if belongs(url)}
+            if of:
+                if of <= switched_on:
                     allowed.add(name)
             elif defn.connectors:
                 allowed.add(name)

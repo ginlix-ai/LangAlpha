@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from ptc_agent.agent.middleware.runtime_context.profile import ProfileSnapshot
+    from ptc_agent.agent.middleware.skills.registry import SkillDefinition
     from ptc_agent.agent.provenance import ProvenanceSource
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.config.agent import AgentConfig
@@ -172,6 +173,26 @@ class ProfilePart(Protocol):
 
 
 @dataclass(frozen=True)
+class PlacedSkill:
+    """A part's built-in skill and its place in the registry.
+
+    ``after`` names the skill this one follows: the agent's own, or one this
+    or an earlier part placed; None places it at the very start. Skills that
+    name one place come right after it in the order given, so a part writes
+    its skills in registry order and repeats the anchor rather than chaining
+    each to the last.
+
+    ``subagents`` False keeps the skill from every subagent, for a guide to
+    tools only the main agent binds: its manifest, its preloads and the
+    names a subagent setting may prefer all leave it out.
+    """
+
+    skill: SkillDefinition
+    after: str | None
+    subagents: bool = True
+
+
+@dataclass(frozen=True)
 class SkillBuild:
     """What a part may read to decide the skills a build has no use for."""
 
@@ -226,6 +247,15 @@ class AgentPart:
     which is the order those tools reach a subagent's model. A word or set
     name the agent or another part already has is refused.
 
+    ``server_classes`` returns, by the name of a subagent definition's
+    switch, a test of a server's address saying the server is of that class.
+    A class of server is told apart by its address, the one identity its
+    rules are keyed on, since a server's name is the user's to choose. A
+    subagent's code may call a server of a class unless the definition's
+    switch of that name is ``"off"``, and a server of no class only while
+    its ``connectors`` is on. A class name another part already gives is
+    refused.
+
     ``forwarded_artifacts`` returns, by artifact type, the payload keys kept
     when a subagent's stream forwards an artifact of that type to its task's
     lane. Every other artifact a subagent emits stays off the lane, which
@@ -246,6 +276,13 @@ class AgentPart:
     a call that vanished under it, while consent still decides before any
     vendor is reached. Each one is a ``DirectToolGuard`` as well, which a
     Claude Code turn reads to hold the calls it may put to the user.
+
+    ``skills`` returns the part's built-in skills, each with its place. The
+    registry's order is the order the model reads them in, in the manifest
+    and the skills list, so a part's skill names the skill it follows rather
+    than being appended, and the agent's own skills keep their order. An
+    anchor no skill has, and a name the agent or another part already has,
+    are refused.
 
     ``withheld_skills`` returns the skills this build has no use for, which
     are dropped from its registry, so neither the manifest nor the prompt
@@ -306,9 +343,13 @@ class AgentPart:
     provenance_extractors: Callable[[], Mapping[str, ProvenanceExtractor]] | None = None
     subagents: Callable[[], tuple[SubagentDefinition, ...]] | None = None
     tool_words: Callable[[], Mapping[str, str]] | None = None
+    server_classes: Callable[[], Mapping[str, Callable[[str | None], bool]]] | None = (
+        None
+    )
     forwarded_artifacts: Callable[[], Mapping[str, tuple[str, ...]]] | None = None
     job_outbox: JobOutbox | None = None
     direct_tool_guards: Callable[[DirectToolBuild], tuple[Any, ...]] | None = None
+    skills: Callable[[], tuple[PlacedSkill, ...]] | None = None
     withheld_skills: Callable[[SkillBuild], Iterable[str]] | None = None
     prompt_defaults: Callable[[], Mapping[str, Any]] | None = None
     prompt_vars: Callable[[PromptBuild], Mapping[str, Any]] | None = None

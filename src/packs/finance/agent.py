@@ -10,8 +10,11 @@ from ptc_agent.agent.parts import AgentPart, OutboxPublished, ToolSet
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from collections.abc import Callable
+
     from ptc_agent.agent.parts import (
         DirectToolBuild,
+        PlacedSkill,
         ProfilePart,
         PromptBuild,
         ProvenanceExtractor,
@@ -96,6 +99,18 @@ def _tool_words() -> Mapping[str, str]:
     return {"market_data": "finance"}
 
 
+def _is_brokerage(url: str | None) -> bool:
+    from src.server.services.brokerage_capabilities import vendor_for_url
+
+    return vendor_for_url(url) is not None
+
+
+def _server_classes() -> Mapping[str, Callable[[str | None], bool]]:
+    """A brokerage connection, which a subagent's ``brokerages`` switch
+    allows apart from its other connectors."""
+    return {"brokerages": _is_brokerage}
+
+
 def _forwarded_artifacts() -> Mapping[str, tuple[str, ...]]:
     from src.server.models.chart_layer import CHART_LAYER_FORWARDED_KEYS
 
@@ -128,6 +143,12 @@ def _direct_tool_guards(build: DirectToolBuild) -> tuple[Any, ...]:
     from ptc_agent.agent.middleware.order_governance import OrderGovernanceMiddleware
 
     return (OrderGovernanceMiddleware(build.inputs, build.tools),)
+
+
+def _skills() -> tuple[PlacedSkill, ...]:
+    from src.packs.finance.skills import SKILLS
+
+    return SKILLS
 
 
 def _withheld_skills(build: SkillBuild) -> Iterable[str]:
@@ -226,9 +247,11 @@ AGENT = AgentPart(
     provenance_extractors=_provenance_extractors,
     subagents=_subagents,
     tool_words=_tool_words,
+    server_classes=_server_classes,
     forwarded_artifacts=_forwarded_artifacts,
     job_outbox=_job_outbox,
     direct_tool_guards=_direct_tool_guards,
+    skills=_skills,
     withheld_skills=_withheld_skills,
     prompt_defaults=_prompt_defaults,
     prompt_vars=_prompt_vars,

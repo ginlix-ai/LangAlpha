@@ -16,7 +16,7 @@ from ptc_agent.agent.middleware.runtime_context.baseline import (
     BaselineContextMiddleware,
 )
 from ptc_agent.agent.middleware.runtime_context.profile import render_user_profile
-from ptc_agent.agent.middleware.skills.registry import SKILL_REGISTRY
+from ptc_agent.agent.middleware.skills.registry import builtin_skills
 from ptc_agent.agent.prompts import reset_loader
 from src.server.models.profile_vocabulary import (
     STRUCTURED_PREFERENCES,
@@ -126,7 +126,7 @@ class TestEachValueSelectsGuidance:
             "skills/html-report/SKILL.md",
             "skills/ui-design/SKILL.md",
         }
-        assert named <= {skill.skill_md_path for skill in SKILL_REGISTRY.values()}
+        assert named <= {skill.skill_md_path for skill in builtin_skills().values()}
 
     def test_the_template_knows_every_value_the_server_accepts(self):
         """The vocabulary is code and the guidance is template text. A value

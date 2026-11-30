@@ -27,9 +27,15 @@ from ptc_agent.agent.middleware.runtime_context.profile import (
     render_user_profile,
     turn_keys,
 )
+from ptc_agent.agent.middleware.skills.registry import (
+    SkillDefinition,
+    builtin_skills,
+    subagent_withheld_skills,
+)
 from ptc_agent.agent.parts import (
     AgentPart,
     OutboxPublished,
+    PlacedSkill,
     PromptBuild,
     RowBuild,
     ToolBuild,
@@ -307,6 +313,171 @@ def test_a_part_cannot_take_a_tool_word_or_set_already_named(
         tool_word_sets()
 
 
+AGENTS_OWN_SKILLS = [
+    "run-workflow",
+    "langalpha-doc",
+    "pdf",
+    "docx",
+    "pptx",
+    "xlsx",
+    "inline-widget",
+    "interactive-dashboard",
+    "web-scraping",
+    "browser",
+    "html-report",
+    "ui-design",
+]
+
+
+def test_finances_skills_sit_where_the_model_has_always_read_them():
+    assert list(builtin_skills()) == [
+        "onboarding",
+        "chart-annotation",
+        "market-watch",
+        "run-workflow",
+        "langalpha-doc",
+        "pdf",
+        "docx",
+        "pptx",
+        "xlsx",
+        "research-conventions",
+        "comps-analysis",
+        "dcf-model",
+        "earnings-preview",
+        "company-profile",
+        "idea-generation",
+        "check-model",
+        "morning-note",
+        "catalyst-calendar",
+        "check-deck",
+        "thesis-tracker",
+        "portfolio-diagnosis",
+        "model-update",
+        "impact-analysis",
+        "trade-pitch",
+        "order-execution",
+        "3-statements",
+        "earnings-analysis",
+        "sector-overview",
+        "competitive-analysis",
+        "inline-widget",
+        "interactive-dashboard",
+        "dashboard-page",
+        "initiating-coverage",
+        "web-scraping",
+        "browser",
+        "html-report",
+        "ui-design",
+    ]
+    assert subagent_withheld_skills() == {"chart-annotation", "order-execution"}
+
+
+def test_with_no_part_installed_the_skills_are_the_agents_own(installing):
+    installing(())
+
+    assert list(builtin_skills()) == AGENTS_OWN_SKILLS
+    assert subagent_withheld_skills() == frozenset()
+
+
+def _placed(name: str, after: str | None) -> PlacedSkill:
+    return PlacedSkill(SkillDefinition(name=name, description=name), after=after)
+
+
+def test_a_parts_skills_follow_their_anchor_in_the_order_given(installing):
+    one = AgentPart(
+        name="one",
+        skills=lambda: (_placed("a", None), _placed("b", None), _placed("c", "pdf")),
+    )
+    two = AgentPart(name="two", skills=lambda: (_placed("d", "pdf"),))
+    installing((one, two))
+
+    names = list(builtin_skills())
+
+    assert names[:3] == ["a", "b", "run-workflow"]
+    assert names[names.index("pdf") :][:4] == ["pdf", "c", "d", "docx"]
+
+
+@pytest.mark.parametrize(
+    ("placed", "named"),
+    [
+        (_placed("probe", "no-such-skill"), "'no-such-skill'"),
+        (_placed("pdf", "xlsx"), "'pdf'"),
+        (_placed("market-watch", None), "'market-watch'"),
+    ],
+)
+def test_a_part_cannot_take_a_skill_name_or_name_no_skills_place(
+    installing, placed, named
+):
+    installing((FINANCE, AgentPart(name="probe", skills=lambda: (placed,))))
+
+    with pytest.raises(ValueError, match=f"'probe'.*{named}"):
+        builtin_skills()
+
+
+def _compiler_over(servers: dict[str, str | None]) -> Any:
+    from ptc_agent.agent.prompts import RegistryTools
+    from ptc_agent.agent.subagents.compiler import SubagentCompiler
+
+    compiler = SubagentCompiler.__new__(SubagentCompiler)
+    compiler.__dict__["_registry"] = RegistryTools(
+        tools_by_server={name: [] for name in servers},
+        server_configs={
+            name: SimpleNamespace(url=url) for name, url in servers.items()
+        },
+    )
+    return compiler
+
+
+def _subagent(**access: Any) -> SubagentDefinition:
+    return SubagentDefinition(
+        name="probe", description="probe", tools=["execute_code"], **access
+    )
+
+
+def test_a_server_class_is_allowed_by_its_own_switch(installing):
+    installing(
+        (
+            AgentPart(
+                name="probe",
+                server_classes=lambda: {
+                    "brokerages": lambda url: url == "https://broker.test"
+                },
+            ),
+        )
+    )
+    compiler = _compiler_over(
+        {"broker": "https://broker.test", "plain": "https://plain.test"}
+    )
+
+    def allowed(**access: Any) -> frozenset[str] | None:
+        return compiler._allowed_servers(_subagent(**access))
+
+    assert allowed(connectors=True, brokerages="on") is None
+    assert allowed(connectors=True, brokerages="off") == {"plain"}
+    assert allowed(connectors=False, brokerages="on") == {"broker"}
+    assert allowed(connectors=False, brokerages="off") == frozenset()
+
+
+def test_with_no_part_installed_every_server_follows_connectors(installing):
+    installing(())
+    compiler = _compiler_over({"broker": "https://api.ibkr.com", "plain": None})
+
+    assert compiler._allowed_servers(_subagent(brokerages="off")) is None
+    assert compiler._allowed_servers(_subagent(connectors=False)) == frozenset()
+
+
+def test_two_parts_cannot_give_one_server_class(installing):
+    from ptc_agent.agent.subagents.compiler import server_classes
+
+    def probe(name: str) -> AgentPart:
+        return AgentPart(name=name, server_classes=lambda: {"brokerages": bool})
+
+    installing((probe("one"), probe("two")))
+
+    with pytest.raises(ValueError, match="'two'.*'brokerages'"):
+        server_classes()
+
+
 def _build(**config: Any) -> SimpleNamespace:
     """A main agent's build in order: its tools, each subagent's, and the
     tools the asset gate lets past. Messaging is on, so the main-only place
@@ -578,7 +749,8 @@ def test_with_no_part_installed_a_direct_tool_has_only_its_consent_gate(installi
 
     assert "DirectMcpPolicyMiddleware" in build.names
     assert "OrderGovernanceMiddleware" not in build.names
-    assert "order-execution" in build.skills
+    # The order guide is finance's skill, so the agent alone has none.
+    assert "order-execution" not in build.skills
 
 
 def test_finances_order_gate_sits_just_outside_the_consent_gate():

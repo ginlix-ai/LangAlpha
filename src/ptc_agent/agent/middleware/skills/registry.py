@@ -6,10 +6,13 @@ agent reads its SKILL.md or a turn requests it; any tools it gates are
 pre-registered but hidden until then.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
+from types import MappingProxyType
 from typing import Any, Callable, Literal
 
+from ptc_agent.agent.parts import AgentPart, installed
 from src.config.features import is_feature_enabled_system
 from src.config.settings import get_workflow_orchestration_config
 
@@ -94,74 +97,10 @@ def _is_enabled(
     return resolve(skill.feature)
 
 
-# Skills no subagent gets: the chart guide covers annotation tools that only
-# the main agent binds, and the order guide covers brokerage tools that only
-# the main agent binds directly, so a subagent's manifest, its preloads and the
-# names a subagent setting may prefer all leave them out.
-SUBAGENT_WITHHELD_SKILLS: frozenset[str] = frozenset({"chart-annotation", "order-execution"})
-
-# Registry of all available skills
+# The agent's own skills, in the order the model reads them; the installed
+# parts place theirs among these (see ``builtin_skills``).
 # Skills are pre-registered at agent creation but tools are hidden until loaded
-SKILL_REGISTRY: dict[str, SkillDefinition] = {
-    "onboarding": SkillDefinition(
-        name="onboarding",
-        # Keep in sync with the `description:` in
-        # plugins/langalpha_service/skills/onboarding/SKILL.md frontmatter.
-        description="First run after the user saves their investing profile: import holdings and watchlists from the brokerage they connected or the screenshots they attached, then propose three first tasks (one on their portfolio or watchlist, one from their profile, one on today's market) and do the one they pick.",
-        # Guidance-only: the agent saves what it learns to the profile files
-        # under .agents/user/profile/, so the skill binds no tools of its own.
-        # The web's kickoff names the action and may carry the day's market
-        # brief as a directive. This loads alone: when the user picks the
-        # health check, the body sends the agent to portfolio-diagnosis's
-        # SKILL.md.
-        skill_md_path="skills/onboarding/SKILL.md",
-        hidden=True,
-    ),
-    "chart-annotation": SkillDefinition(
-        name="chart-annotation",
-        # Keep this text in sync with the `description:` in
-        # plugins/langalpha_deliverables/skills/chart-annotation/SKILL.md
-        # frontmatter, both are live (this one drives PTC discovery; the
-        # frontmatter drives the sandbox skill manifest), so they must not
-        # drift.
-        description=(
-            "Drawing on the user's chart from Python with chartkit, as one "
-            "chart layer per analysis (levels, lines, zones, indicators, "
-            "channels, fibs, projections, trade setups). Also answering a "
-            "comment the user leaves on a chart."
-        ),
-        switched_tools=("manage_chart_layers",),
-        skill_md_path="skills/chart-annotation/SKILL.md",
-        # Guidance-only: every chat in the app can open the chart a layer
-        # lands on (MarketView's, or the chart tab a chat card opens), so the
-        # main agent binds manage_chart_layers without loading this, and
-        # drops it when this skill is switched off.
-        # MarketView still injects it each turn, because its per-turn
-        # instruction carries the active chart's symbol and timeframe.
-        command="chart-annotation",
-    ),
-    "market-watch": SkillDefinition(
-        name="market-watch",
-        # Keep in sync with the `description:` in
-        # plugins/langalpha_research/skills/market-watch/SKILL.md
-        # frontmatter (this drives PTC discovery; the frontmatter drives the
-        # sandbox skill manifest).
-        description=(
-            "Track live prices for the tickers central to the current task. "
-            "Registers symbols for an ambient real-time price feed, keeps "
-            "analysis current with the newest quotes, and re-checks staleness "
-            "before stating prices."
-        ),
-        # Guidance-only skill: the watch_market tool (subsystem c) and the
-        # <market-watch> stamping middleware (subsystem b) are registered
-        # whenever the market_watch feature resolves enabled. This skill
-        # just tells the agent how to use them. Activated by the frontend
-        # Watch toggle via additional_context.
-        skill_md_path="skills/market-watch/SKILL.md",
-        command="market-watch",
-        feature="market_watch",
-        requires=("research-conventions",),
-    ),
+_OWN_SKILLS: dict[str, SkillDefinition] = {
     "run-workflow": SkillDefinition(
         name="run-workflow",
         # Keep in sync with the `description:` in
@@ -217,174 +156,6 @@ SKILL_REGISTRY: dict[str, SkillDefinition] = {
         description="Excel workbooks with live formulas: build or edit .xlsx models with openpyxl, recalculate with IronCalc or LibreOffice, audit conventions, profile messy uploads, render for review",
         skill_md_path="skills/xlsx/SKILL.md",
     ),
-    "research-conventions": SkillDefinition(
-        name="research-conventions",
-        # Keep in sync with the `description:` in
-        # plugins/langalpha_research/skills/research-conventions/SKILL.md
-        # frontmatter (this drives PTC discovery; the frontmatter drives the
-        # sandbox skill manifest).
-        description=(
-            "The evidence, judgement, intake and market-data rules every "
-            "research deliverable follows. Read before the first deliverable "
-            "of a research task; when a number has no source; when two "
-            "sources disagree; when a figure may be stale; when deciding what "
-            "to ask the user; before any valuation, thesis or recommendation."
-        ),
-        # No `command`: the shared layer is read by the research skills that
-        # point into it, never invoked as a slash command of its own.
-        skill_md_path="skills/research-conventions/SKILL.md",
-    ),
-    "comps-analysis": SkillDefinition(
-        name="comps-analysis",
-        description="Comparable company analysis: peer set, operating metrics, valuation multiples, statistics and an implied value. Triggers on comps, trading comparables, how does it trade against peers, peer benchmarking, what multiple should it get.",
-        skill_md_path="skills/comps-analysis/SKILL.md",
-        command="comps-analysis",
-        requires=("research-conventions",),
-    ),
-    "dcf-model": SkillDefinition(
-        name="dcf-model",
-        description="Build a DCF valuation in Excel: FCF projections, WACC, terminal value, scenarios, sensitivity grids, reverse DCF. Triggers on build a DCF, what is it worth, intrinsic value, fair value, price target from cash flows.",
-        skill_md_path="skills/dcf-model/SKILL.md",
-        command="dcf-model",
-        requires=("research-conventions",),
-    ),
-    "earnings-preview": SkillDefinition(
-        name="earnings-preview",
-        description="Pre-print setup for a company about to report: the expectation bar, EPS-quality watch, call questions, scenarios and the reaction framework. Triggers on earnings preview, what to watch for [company] earnings, pre-earnings setup, preview Q[N].",
-        skill_md_path="skills/earnings-preview/SKILL.md",
-        command="earnings-preview",
-        requires=("research-conventions",),
-    ),
-    "company-profile": SkillDefinition(
-        name="company-profile",
-        description="One-page company profile slide, four quadrants of overview, financial summary, share price chart and key facts. Also the compact profile paragraph when it has to sit inside a memo, a deck or a chat reply. Triggers on one-page profile, tear sheet, company snapshot, profile slide, quick profile of [company].",
-        skill_md_path="skills/company-profile/SKILL.md",
-        command="company-profile",
-        requires=("research-conventions",),
-    ),
-    "idea-generation": SkillDefinition(
-        name="idea-generation",
-        description="Find long and short candidates across a universe when no name is on the table yet: mandate, universe validation, archetype screens, thematic sweep, triage, idea cards, idea log. Triggers on idea generation, stock screen, find ideas, what looks interesting, screen for, new ideas, pitch me something.",
-        skill_md_path="skills/idea-generation/SKILL.md",
-        command="idea-generation",
-        requires=("research-conventions",),
-    ),
-    "check-model": SkillDefinition(
-        name="check-model",
-        description="Audit a model somebody already built, and report on it without editing it: structure, formulas, integrity identities, source tie-out and reasonableness, ending in a routed issue log. Triggers on check my formulas, QA this spreadsheet, audit model, model review, something is off in my model, why does my balance sheet not balance.",
-        skill_md_path="skills/check-model/SKILL.md",
-        command="check-model",
-        requires=("research-conventions",),
-    ),
-    "morning-note": SkillDefinition(
-        name="morning-note",
-        description="Daily research briefing on overnight news, pre-market movers, earnings and macro events. Triggers on morning note, morning meeting, what happened overnight, morning call prep, daily note, trade idea for the open.",
-        skill_md_path="skills/morning-note/SKILL.md",
-        command="morning-note",
-        requires=("research-conventions",),
-    ),
-    "catalyst-calendar": SkillDefinition(
-        name="catalyst-calendar",
-        description="Dated events ranked by what they can change: earnings, regulatory decisions, flow events, macro releases, with prep owners and a weekly preview. Triggers on catalyst calendar, upcoming events, what is coming up, earnings calendar, event calendar, catalyst tracker, what should I prepare for.",
-        skill_md_path="skills/catalyst-calendar/SKILL.md",
-        command="catalyst-calendar",
-        requires=("research-conventions",),
-    ),
-    "check-deck": SkillDefinition(
-        name="check-deck",
-        description="QC an investment deck (a .pptx) before it circulates: number consistency, chart and narrative alignment, source coverage, language, then a circulation verdict. Triggers on check this deck, deck QC, review my presentation, is this ready to send, proofread the pitch book.",
-        skill_md_path="skills/check-deck/SKILL.md",
-        command="check-deck",
-        requires=("research-conventions",),
-    ),
-    "thesis-tracker": SkillDefinition(
-        name="thesis-tracker",
-        description="Keep a live thesis honest: pillar status, evidence ledger, monitoring triggers, drift detection. Triggers on thesis tracker, thesis update, is the thesis still intact, post-earnings thesis check, portfolio thesis review, re-underwrite.",
-        skill_md_path="skills/thesis-tracker/SKILL.md",
-        command="thesis-tracker",
-        requires=("research-conventions",),
-    ),
-    "portfolio-diagnosis": SkillDefinition(
-        name="portfolio-diagnosis",
-        # Keep in sync with the `description:` in
-        # plugins/langalpha_research/skills/portfolio-diagnosis/SKILL.md
-        # frontmatter (locked by a unit test).
-        description=(
-            "Health check of the user's own portfolio against their investing "
-            "profile: concentration, exposure by sector, region and asset "
-            "class, cash, currency mix, and risk fit (volatility, beta, "
-            "drawdown), ending in a few next steps. Triggers on diagnose my "
-            "portfolio, portfolio review, portfolio health check, am I too "
-            "concentrated, how risky is my portfolio."
-        ),
-        skill_md_path="skills/portfolio-diagnosis/SKILL.md",
-        # The figures come from one execute_code call. Onboarding reads it by
-        # path for the health check; the command reaches it any time after.
-        command="portfolio-diagnosis",
-    ),
-    "model-update": SkillDefinition(
-        name="model-update",
-        description="Refresh an existing financial model after a print, a guidance change, a consensus move, a filing, a KPI release or a capital-structure change. Triggers on update the model, roll it forward, the new quarter is out, revise estimates, refresh the price target.",
-        skill_md_path="skills/model-update/SKILL.md",
-        command="model-update",
-        requires=("research-conventions",),
-    ),
-    "impact-analysis": SkillDefinition(
-        name="impact-analysis",
-        description="Translate a macro, policy, rate, commodity, geopolitical or industry shock into equity exposure through a named transmission channel. Triggers on what does X mean for, impact of, exposure to, who benefits from, tariff, rate cut, oil shock, new regulation.",
-        skill_md_path="skills/impact-analysis/SKILL.md",
-        command="impact-analysis",
-        requires=("research-conventions",),
-    ),
-    "trade-pitch": SkillDefinition(
-        name="trade-pitch",
-        description="Turn finished analysis on one named security into a position: variant view, falsifiable evidence, scenario tree, expression, risk and monitoring. Triggers on pitch this name, should I buy, a long idea or short idea on a named stock, position, trade recommendation, risk reward.",
-        skill_md_path="skills/trade-pitch/SKILL.md",
-        command="trade-pitch",
-        requires=("research-conventions",),
-    ),
-    "order-execution": SkillDefinition(
-        name="order-execution",
-        # Keep in sync with the `description:` in
-        # plugins/langalpha_service/skills/order-execution/SKILL.md
-        # frontmatter (locked by a unit test). Guidance only: agent.py drops it
-        # from any build that binds no brokerage order tool.
-        description=(
-            "Read before placing, changing or cancelling an order through a "
-            "brokerage tool. The rules every order follows, the defaults the "
-            "user's own order preferences replace, the wakeups and tools that "
-            "follow an order, and where to save how the user likes orders placed."
-        ),
-        skill_md_path="skills/order-execution/SKILL.md",
-    ),
-    "3-statements": SkillDefinition(
-        name="3-statements",
-        description="Build or repair an integrated three-statement model: linked IS, BS and CF, supporting schedules, scenarios and a Checks sheet. Triggers on three-statement model, build me a model, link the statements, populate this template, make my balance sheet balance.",
-        skill_md_path="skills/3-statements/SKILL.md",
-        command="3-statement-model",
-        requires=("research-conventions",),
-    ),
-    "earnings-analysis": SkillDefinition(
-        name="earnings-analysis",
-        description="Post-print earnings update for a covered name: beat/miss decomposition, EPS quality, transcript debate map, estimate revisions, thesis impact. Also the call-only ask that wants the transcript Q&A and the debate map alone. Triggers on earnings update, post-earnings report, analyze quarterly results, Q[N] update, what management said on the call.",
-        skill_md_path="skills/earnings-analysis/SKILL.md",
-        command="earnings-analysis",
-        requires=("research-conventions",),
-    ),
-    "sector-overview": SkillDefinition(
-        name="sector-overview",
-        description="Sector and industry landscape report, built on the sector's own archetypes, metrics and valuation lenses. Triggers on sector overview, industry landscape, industry primer, sector deep dive, market map.",
-        skill_md_path="skills/sector-overview/SKILL.md",
-        command="sector-overview",
-        requires=("research-conventions",),
-    ),
-    "competitive-analysis": SkillDefinition(
-        name="competitive-analysis",
-        description="Competitive landscape analysis: positioning, scorecards, moat assessment, market share trends. Triggers on competitive analysis, competitive landscape, competitor benchmarking, moat assessment, market share, who are the competitors.",
-        skill_md_path="skills/competitive-analysis/SKILL.md",
-        command="competitive-analysis",
-        requires=("research-conventions",),
-    ),
     "inline-widget": SkillDefinition(
         name="inline-widget",
         description="Inline HTML widgets: charts, dashboards, tables, calculators, galleries and questions the user answers by clicking, rendered in the chat via ShowWidget",
@@ -397,19 +168,6 @@ SKILL_REGISTRY: dict[str, SkillDefinition] = {
         command="web-app",
         # Its apps read the LangAlpha kit from dashboard-page's references.
         requires=("dashboard-page",),
-    ),
-    "dashboard-page": SkillDefinition(
-        name="dashboard-page",
-        description="The user's own LangAlpha Dashboard: build or change the page they see when they open LangAlpha, with live market data and custom data refreshed on a schedule",
-        skill_md_path="skills/dashboard-page/SKILL.md",
-        command="dashboard",
-    ),
-    "initiating-coverage": SkillDefinition(
-        name="initiating-coverage",
-        description="First-time coverage of a company, or a refresh of coverage already published, run one task per request by default: company research, financial model, valuation, charts, then a 30 to 50 page report with a model. Triggers on initiation report, initiate coverage, initiating coverage, full equity research report, refresh the initiation.",
-        skill_md_path="skills/initiating-coverage/SKILL.md",
-        command="initiating-coverage",
-        requires=("research-conventions",),
     ),
     "web-scraping": SkillDefinition(
         name="web-scraping",
@@ -436,6 +194,61 @@ SKILL_REGISTRY: dict[str, SkillDefinition] = {
         skill_md_path="skills/ui-design/SKILL.md",
     ),
 }
+
+
+@dataclass(frozen=True)
+class _Builtins:
+    skills: Mapping[str, SkillDefinition]
+    subagent_withheld: frozenset[str]
+
+
+@lru_cache(maxsize=8)
+def _builtins(parts: tuple[AgentPart, ...]) -> _Builtins:
+    # Keyed on the parts, as the subagent roster is: every accessor and every
+    # build reads this, a process that installs once works it out once, and a
+    # test that swaps them sees it.
+    skills = dict(_OWN_SKILLS)
+    order = list(_OWN_SKILLS)
+    withheld: set[str] = set()
+    # The last skill placed after each anchor, so the next one follows it.
+    last: dict[str | None, str] = {}
+    for part in parts:
+        if part.skills is None:
+            continue
+        for placed in part.skills():
+            name, anchor = placed.skill.name, placed.after
+            if name in skills:
+                raise ValueError(
+                    f"the {part.name!r} agent part defines the skill {name!r}, "
+                    "which is already built in"
+                )
+            if anchor is not None and anchor not in skills:
+                raise ValueError(
+                    f"the {part.name!r} agent part places the skill {name!r} "
+                    f"after {anchor!r}, which no skill has"
+                )
+            follows = last.get(anchor, anchor)
+            order.insert(0 if follows is None else order.index(follows) + 1, name)
+            skills[name] = placed.skill
+            last[anchor] = name
+            if not placed.subagents:
+                withheld.add(name)
+    return _Builtins(
+        skills=MappingProxyType({name: skills[name] for name in order}),
+        subagent_withheld=frozenset(withheld),
+    )
+
+
+def builtin_skills() -> Mapping[str, SkillDefinition]:
+    """Every built-in skill by name, in the order the model reads them: the
+    agent's own and the installed parts', before any gate drops one."""
+    return _builtins(installed()).skills
+
+
+def subagent_withheld_skills() -> frozenset[str]:
+    """Skills no subagent gets, as the installed parts place them."""
+    return _builtins(installed()).subagent_withheld
+
 
 # Built-ins only the retired Flash agent loaded. Threads it started still name
 # them, and no build has a SKILL.md for them.
@@ -495,7 +308,7 @@ def resolve_disabled_skills(disabled: Iterable[str]) -> frozenset[str]:
         return blocked
     return blocked - {
         required
-        for name, skill in SKILL_REGISTRY.items()
+        for name, skill in builtin_skills().items()
         if name not in blocked
         for required in skill.requires
     }
@@ -551,7 +364,7 @@ def get_skill_registry(
     """
     return {
         name: skill
-        for name, skill in SKILL_REGISTRY.items()
+        for name, skill in builtin_skills().items()
         if _is_enabled(skill, feature_resolver)
     }
 
@@ -567,14 +380,14 @@ def skills_outside_sandbox() -> frozenset[str]:
     """
     return frozenset(
         name
-        for name, skill in SKILL_REGISTRY.items()
+        for name, skill in builtin_skills().items()
         if skill.hidden or not _is_enabled(skill)
     )
 
 
 def get_skill(skill_name: str) -> SkillDefinition | None:
     """Get an enabled skill definition by name, or None."""
-    skill = SKILL_REGISTRY.get(skill_name)
+    skill = builtin_skills().get(skill_name)
     if skill is None or not _is_enabled(skill):
         return None
     return skill
@@ -589,7 +402,7 @@ def get_command_to_skill_map() -> dict[str, str]:
     """
     return {
         skill.command: name
-        for name, skill in SKILL_REGISTRY.items()
+        for name, skill in builtin_skills().items()
         if skill.command and _is_enabled(skill)
     }
 
@@ -611,6 +424,6 @@ def list_skills() -> list[dict[str, Any]]:
             "tools": skill.listed_tool_names(),
             "command": skill.command,
         }
-        for skill in SKILL_REGISTRY.values()
+        for skill in builtin_skills().values()
         if _is_enabled(skill) and not skill.hidden
     ]

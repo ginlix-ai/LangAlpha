@@ -6,8 +6,8 @@ import pytest
 import yaml
 
 from ptc_agent.agent.middleware.skills.registry import (
-    SKILL_REGISTRY,
-    SUBAGENT_WITHHELD_SKILLS,
+    builtin_skills,
+    subagent_withheld_skills,
     get_command_to_skill_map,
     get_skill,
     get_skill_registry,
@@ -28,8 +28,8 @@ _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 @pytest.mark.parametrize("name", NEW_SKILLS)
 def test_skill_registered(name):
     """Both new skills are present in the registry as plain, tool-less skills."""
-    assert name in SKILL_REGISTRY
-    skill = SKILL_REGISTRY[name]
+    assert name in builtin_skills()
+    skill = builtin_skills()[name]
     assert skill.name == name
     assert skill.tool_names == ()
     assert skill.command == EXPECTED_COMMANDS[name]
@@ -80,7 +80,7 @@ def _shipped_names() -> list[str]:
     from ptc_agent.config.plugins import bundled_skill_dirs
 
     shipped = {p.parent.name for root in bundled_skill_dirs() for p in root.glob("*/SKILL.md")}
-    return sorted(name for name in SKILL_REGISTRY if name in shipped)
+    return sorted(name for name in builtin_skills() if name in shipped)
 
 
 @pytest.mark.parametrize("name", _shipped_names())
@@ -88,11 +88,11 @@ def test_registry_description_mirrors_frontmatter(name, shipped_skill_md):
     """The registry description is what discovery shows the model; the frontmatter is what
     the agent reads once the skill loads. The two are one string, verbatim."""
     frontmatter = yaml.safe_load(_FRONTMATTER_RE.match(shipped_skill_md(name).read_text(encoding="utf-8")).group(1))
-    assert frontmatter["description"] == SKILL_REGISTRY[name].description, name
+    assert frontmatter["description"] == builtin_skills()[name].description, name
 
 
 def test_order_execution_is_main_agent_guidance_only():
-    skill = SKILL_REGISTRY["order-execution"]
+    skill = builtin_skills()["order-execution"]
     assert skill.tool_names == ()
     assert skill.feature is None
-    assert "order-execution" in SUBAGENT_WITHHELD_SKILLS
+    assert "order-execution" in subagent_withheld_skills()
