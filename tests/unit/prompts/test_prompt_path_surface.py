@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from ptc_agent.agent.parts import installed
 from ptc_agent.agent.prompts import get_loader, reset_loader, workspace_path_vars
 from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
 
@@ -56,7 +57,16 @@ BANNED: tuple[tuple[str, re.Pattern[str], str], ...] = (
 
 def _corpus() -> list[Path]:
     """Every file whose text reaches the model as a path instruction."""
-    return sorted([*TEMPLATES_DIR.rglob("*.j2"), *PLUGINS_DIR.glob("*/skills/**/*.md")])
+    # The installed parts' templates render into the same prompts.
+    template_dirs = [TEMPLATES_DIR] + [
+        part.prompt_templates() for part in installed() if part.prompt_templates
+    ]
+    return sorted(
+        [
+            *(path for folder in template_dirs for path in folder.rglob("*.j2")),
+            *PLUGINS_DIR.glob("*/skills/**/*.md"),
+        ]
+    )
 
 
 def _rendered_prompts() -> dict[str, str]:

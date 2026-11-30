@@ -44,6 +44,7 @@ from .loader import (
     format_current_time,
     get_loader,
     init_loader,
+    part_prompt_vars,
     reset_loader,
 )
 
@@ -60,6 +61,7 @@ __all__ = [
     "get_loader",
     "guidance_template_vars",
     "init_loader",
+    "part_prompt_vars",
     "read_registry_tools",
     "reset_loader",
     "resolve_prompt_guidance",

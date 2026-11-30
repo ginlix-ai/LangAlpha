@@ -1,16 +1,56 @@
 """Jinja2 template loader for prompt templates."""
 
 import os
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import yaml
 from jinja2 import Environment, FileSystemLoader
 
+from ptc_agent.agent.parts import AgentPart, PromptBuild, installed
 from ptc_agent.agent.prompts.formatter import workspace_path_vars
 from ptc_agent.core.paths import DEFAULT_SANDBOX_ROOT
 from src.utils.timezone_utils import get_timezone_label, zone_or_none
+
+_SLOTS = "slots"
+
+
+@dataclass(frozen=True)
+class _Rendering:
+    """What one set of installed parts adds to every render."""
+
+    env: Environment
+    defaults: Mapping[str, Any]
+
+
+def _template_names(folder: Path) -> list[str]:
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*.j2"))
+
+
+def part_prompt_vars(build: PromptBuild) -> dict[str, Any]:
+    """The installed parts' variables for one build's prompt.
+
+    Two parts setting one variable would leave its value to their order, so
+    that is refused rather than settled.
+    """
+    merged: dict[str, Any] = {}
+    owners: dict[str, str] = {}
+    for part in installed():
+        if part.prompt_vars is None:
+            continue
+        for key, value in part.prompt_vars(build).items():
+            if key in owners:
+                raise ValueError(
+                    f"the {part.name!r} agent part sets the prompt variable "
+                    f"{key!r}, which the {owners[key]!r} agent part already sets"
+                )
+            owners[key] = part.name
+            merged[key] = value
+    return merged
 
 
 class PromptLoader:
@@ -39,14 +79,76 @@ class PromptLoader:
         self.templates_dir = templates_dir or Path(__file__).parent / "templates"
         # Capture session start time once at initialization for cache consistency
         self._session_start_time = session_start_time or datetime.now(tz=UTC)
-        self.env = Environment(
-            loader=FileSystemLoader(str(self.templates_dir)),
+        self._auto_reload = os.getenv("LANGALPHA_RELOAD") == "1"
+        self._config = self._load_config()
+        # By the installed parts, so a test that swaps them never renders a
+        # template compiled against another set's search path.
+        self._renderings: dict[tuple[AgentPart, ...], _Rendering] = {}
+
+    @property
+    def env(self) -> Environment:
+        return self._rendering().env
+
+    def _rendering(self) -> _Rendering:
+        parts = installed()
+        rendering = self._renderings.get(parts)
+        if rendering is None:
+            rendering = self._renderings[parts] = self._build_rendering(parts)
+        return rendering
+
+    def _build_rendering(self, parts: tuple[AgentPart, ...]) -> _Rendering:
+        """The environment and defaults of ``parts``, refusing a part that
+        would replace a template or a default someone else provides: which one
+        won would depend on the search order, not on what either meant."""
+        folders = [self.templates_dir]
+        owners = dict.fromkeys(_template_names(self.templates_dir), "the agent")
+        slots: dict[str, list[str]] = {}
+        for part in parts:
+            if part.prompt_templates is None:
+                continue
+            folder = part.prompt_templates()
+            for name in _template_names(folder):
+                if name in owners:
+                    raise ValueError(
+                        f"the {part.name!r} agent part provides the prompt "
+                        f"template {name!r}, which {owners[name]} already has"
+                    )
+                owners[name] = f"the {part.name!r} agent part"
+                head, _, rest = name.partition("/")
+                if head != _SLOTS:
+                    continue
+                slot, _, file = rest.rpartition("/")
+                if not slot or "/" in slot or file != f"{part.name}.md.j2":
+                    raise ValueError(
+                        f"the {part.name!r} agent part's template {name!r} fills "
+                        f"no slot: a slot's file is {_SLOTS}/<slot>/{part.name}.md.j2"
+                    )
+                slots.setdefault(slot, []).append(name)
+            folders.append(folder)
+        filled = {slot: tuple(names) for slot, names in slots.items()}
+        env = Environment(
+            loader=FileSystemLoader([str(folder) for folder in folders]),
             trim_blocks=True,
             lstrip_blocks=True,
             keep_trailing_newline=True,
-            auto_reload=os.getenv("LANGALPHA_RELOAD") == "1",
+            auto_reload=self._auto_reload,
         )
-        self._config = self._load_config()
+        env.globals["slots"] = lambda name: filled.get(name, ())
+
+        defaults: dict[str, Any] = {}
+        default_owners = dict.fromkeys(self._config.get("defaults", {}), "prompts.yaml")
+        for part in parts:
+            if part.prompt_defaults is None:
+                continue
+            for key, value in part.prompt_defaults().items():
+                if key in default_owners:
+                    raise ValueError(
+                        f"the {part.name!r} agent part sets the prompt default "
+                        f"{key!r}, which {default_owners[key]} already sets"
+                    )
+                default_owners[key] = f"the {part.name!r} agent part"
+                defaults[key] = value
+        return _Rendering(env=env, defaults=MappingProxyType(defaults))
 
     @property
     def session_date(self) -> str:
@@ -74,15 +176,18 @@ class PromptLoader:
         """Render a template with variables.
 
         Args:
-            template_name: Path to template relative to templates_dir
+            template_name: Path to template relative to templates_dir, or
+                to an installed part's template folder
             **kwargs: Variables to pass to the template
 
         Returns:
             Rendered template string
         """
-        template = self.env.get_template(template_name)
+        rendering = self._rendering()
+        template = rendering.env.get_template(template_name)
         # Build context with session time, config defaults, then user overrides
-        # Order: session time (lowest) -> config defaults -> kwargs (highest)
+        # Order: session time (lowest) -> config defaults -> the parts'
+        # defaults -> kwargs (highest)
         context = {
             "date": self.session_date,
             "datetime": self.session_datetime,
@@ -91,6 +196,7 @@ class PromptLoader:
             # instead of a template error.
             **workspace_path_vars(None, root=DEFAULT_SANDBOX_ROOT),
             **self._config.get("defaults", {}),
+            **rendering.defaults,
             **kwargs,  # User can override date if needed
         }
         return template.render(**context)

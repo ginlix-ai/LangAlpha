@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -127,6 +128,7 @@ from ptc_agent.agent.prompts import (
     format_subagent_summary,
     get_loader,
     guidance_template_vars,
+    part_prompt_vars,
     workspace_path_vars,
 )
 from ptc_agent.agent.subagents import create_subagents
@@ -155,7 +157,14 @@ from ptc_agent.agent.tools.computer_reach import (
     ComputerTarget,
     ComputerTools,
 )
-from ptc_agent.agent.parts import DirectToolBuild, RowBuild, SkillBuild, ToolBuild, ToolSet
+from ptc_agent.agent.parts import (
+    DirectToolBuild,
+    PromptBuild,
+    RowBuild,
+    SkillBuild,
+    ToolBuild,
+    ToolSet,
+)
 from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
 from src.llms.claude_code import ClaudeCodeTarget
@@ -219,16 +228,15 @@ class PTCAgent:
         crawl_enabled: bool = False,
         scratchpad_enabled: bool = False,
         direct_tool_summary: str = "",
-        order_skill: bool = False,
         workspace: WorkspaceLayout | None = None,
         legacy_layout: bool = False,
         files_mounted: bool = False,
         history_files: bool = False,
-        chart_annotation_enabled: bool = True,
         role: AgentRole = "analyst",
         channels_enabled: bool = False,
         claude_code: bool = False,
         langalpha_doc_enabled: bool = False,
+        part_vars: Mapping[str, Any] = MappingProxyType({}),
     ) -> str:
         """Build the static system prompt (excludes time/profile for cacheability).
 
@@ -245,9 +253,10 @@ class PTCAgent:
         the user at a time. ``user_memory_enabled`` and ``user_data_enabled``
         are ``IdentityGates.prompt_vars``: a shared workspace's prompt points
         at no memory tier or data of one member's, since none is there.
-        ``langalpha_doc_enabled`` follows the user's switch for that skill,
-        as ``order_skill`` does: its section names files only a workspace
-        with the skill holds.
+        ``langalpha_doc_enabled`` follows the user's switch for that skill:
+        its section names files only a workspace with the skill holds.
+        ``part_vars`` are the installed parts' variables for this build
+        (``part_prompt_vars``), passed beside the agent's own.
         """
         loader = get_loader()
         return loader.get_system_prompt(
@@ -267,15 +276,13 @@ class PTCAgent:
             user_memory_enabled=user_memory_enabled,
             user_data_enabled=user_data_enabled,
             drive_enabled=drive_enabled,
-            market_watch_enabled=self.config.feature_enabled("market_watch"),
+            **part_vars,
             plan_enabled=plan_enabled,
             crawl_enabled=crawl_enabled,
             scratchpad_enabled=scratchpad_enabled,
             direct_tool_summary=direct_tool_summary,
-            order_skill=order_skill,
             files_mounted=files_mounted,
             history_files=history_files,
-            chart_annotation_enabled=chart_annotation_enabled,
             role=role,
             channels_enabled=channels_enabled,
             claude_code=claude_code,
@@ -823,7 +830,13 @@ class PTCAgent:
             if part.withheld_skills is not None:
                 for name in part.withheld_skills(skill_build):
                     skill_registry.pop(name, None)
-        order_skill = "order-execution" in skill_registry
+        # What the installed parts render into the prompt, read off the
+        # registry once their skills are withheld.
+        part_vars = part_prompt_vars(
+            PromptBuild(
+                config=self.config, main_agent=True, skills=frozenset(skill_registry)
+            )
+        )
         # The chart-annotation skill no longer gates its tools, but its switch
         # still does: a user who turned it off, or the plugin that ships it,
         # gets neither the tools (their set names the skill) nor the prompt
@@ -1083,14 +1096,13 @@ class PTCAgent:
             crawl_enabled=bool(crawl_tools),
             scratchpad_enabled=scratchpad is not None,
             direct_tool_summary=direct_tool_summary(direct_tools),
-            order_skill=order_skill,
             workspace=workspace_layout,
             legacy_layout=bool(project is not None and project.layout_origin == 3),
-            chart_annotation_enabled=chart_annotation,
             role=role,
             channels_enabled=gates.channels,
             claude_code=claude_code,
             langalpha_doc_enabled=langalpha_doc,
+            part_vars=part_vars,
         )
         # Read once: the baseline freezes this value per epoch, and the
         # prompt is sent with the frozen one (FrozenPromptMiddleware).

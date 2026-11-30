@@ -1,7 +1,7 @@
 """Finance's built-in subagents.
 
-Their role templates sit among the agent's own, where the prompt loader
-finds them by the path each definition names.
+Their role templates sit in the pack's prompt folder, which the prompt
+loader searches after the agent's own, by the path each definition names.
 """
 
 from __future__ import annotations

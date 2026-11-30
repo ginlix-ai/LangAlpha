@@ -17,6 +17,7 @@ from unittest.mock import patch
 import pytest
 
 from ptc_agent.agent.middleware.runtime_context.profile import render_user_profile
+from ptc_agent.agent.parts import installed
 from ptc_agent.agent.prompts import (
     guidance_template_vars,
     init_loader,
@@ -164,8 +165,11 @@ class TestFenceExpressions:
     FENCE = re.compile(r"guidance\s*(?:\|\s*default\(\s*[\"'](\w+)[\"']\s*\)\s*)?==\s*[\"'](\w+)[\"']")
 
     def _fences(self):
-        root = Path(guidance.__file__).parent / "templates"
-        for path in sorted(root.rglob("*.j2")):
+        # The installed parts' templates carry fences of their own.
+        roots = [Path(guidance.__file__).parent / "templates"] + [
+            part.prompt_templates() for part in installed() if part.prompt_templates
+        ]
+        for path in sorted(path for root in roots for path in root.rglob("*.j2")):
             for lineno, line in enumerate(path.read_text().splitlines(), 1):
                 for default, compared in self.FENCE.findall(line):
                     yield path.name, lineno, default, compared

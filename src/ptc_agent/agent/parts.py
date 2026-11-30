@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -119,6 +120,22 @@ class SkillBuild:
 
 
 @dataclass(frozen=True)
+class PromptBuild:
+    """What a part may read to decide the template variables of one prompt.
+
+    ``skills`` names the skills in the build's registry once the parts have
+    withheld theirs. ``tool_sets`` names the sets a subagent binds, and is
+    empty for the main agent. ``config`` is None for a subagent compiled
+    with no build behind it.
+    """
+
+    config: AgentConfig | None
+    main_agent: bool
+    skills: frozenset[str] = frozenset()
+    tool_sets: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
 class AgentPart:
     """One product area's additions, named after the area.
 
@@ -174,6 +191,29 @@ class AgentPart:
     ``withheld_skills`` returns the skills this build has no use for, which
     are dropped from its registry, so neither the manifest nor the prompt
     points the agent at a guide for tools it was not given.
+
+    ``prompt_defaults`` returns template variables every render reads when
+    its caller passes none, merged over ``prompts.yaml``'s defaults and under
+    the caller's, so a component rendered on its own, a preview and the agent
+    read one context. A key ``prompts.yaml`` or another part already sets is
+    refused.
+
+    ``prompt_vars`` returns the variables one build's prompt is rendered
+    with, which the main agent and the subagent compiler pass where they
+    pass their own. A variable another part sets is refused.
+
+    ``prompt_templates`` returns a folder laid out like the agent's own
+    templates. A name is looked up in the agent's folder first and then in
+    each part's, in part order, so a part adds templates and replaces none;
+    one name in two parts' folders, or in a part's and the agent's, is
+    refused when the parts' environment is built. A file at
+    ``slots/<slot>/<part name>.md.j2`` fills the slot an agent template
+    names with ``slots('<slot>')``.
+
+    ``prompt_sources`` returns the part's files the static prompt is made
+    from: its templates and the modules whose text or variables reach it.
+    The release digest hashes them after the agent's own, so a deploy that
+    changes only a part's prompt still reads as a deploy to a pinned thread.
     """
 
     name: str
@@ -186,6 +226,10 @@ class AgentPart:
     job_outbox: JobOutbox | None = None
     direct_tool_guards: Callable[[DirectToolBuild], tuple[Any, ...]] | None = None
     withheld_skills: Callable[[SkillBuild], Iterable[str]] | None = None
+    prompt_defaults: Callable[[], Mapping[str, Any]] | None = None
+    prompt_vars: Callable[[PromptBuild], Mapping[str, Any]] | None = None
+    prompt_templates: Callable[[], Path] | None = None
+    prompt_sources: Callable[[], Iterable[Path]] | None = None
 
 
 _installed: tuple[AgentPart, ...] = ()

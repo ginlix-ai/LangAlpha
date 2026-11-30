@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ptc_agent.agent.parts import AgentPart, OutboxPublished, ToolSet
@@ -11,6 +12,7 @@ if TYPE_CHECKING:
 
     from ptc_agent.agent.parts import (
         DirectToolBuild,
+        PromptBuild,
         ProvenanceExtractor,
         RowBuild,
         SkillBuild,
@@ -137,6 +139,62 @@ def _withheld_skills(build: SkillBuild) -> Iterable[str]:
     return ("order-execution",)
 
 
+_PROMPTS = Path(__file__).parent / "prompts"
+
+
+def _prompt_defaults() -> Mapping[str, Any]:
+    return {
+        # Set at runtime: an order tool is bound and its skill is on.
+        "order_skill": False,
+        # Market watch (live price injection). Gates the watch_market row in
+        # tool_guide. Agent render overrides with the config.yaml master switch.
+        "market_watch_enabled": True,
+        # Tool-tier gate for tool_guide. The main agent binds the set, so the
+        # default matches it; the subagent compiler passes the real per-agent
+        # value because a subagent that cannot call a tool must not be taught to.
+        "finance_enabled": True,
+        # Gates the chart-layer line in the PTC visualizations section.
+        # The agent builds pass false when the chart-annotation skill is off, and
+        # the subagent compiler always does: only the main agent binds the tools.
+        "chart_annotation_enabled": True,
+    }
+
+
+def _prompt_vars(build: PromptBuild) -> Mapping[str, Any]:
+    config = build.config
+    market_watch = config is not None and config.feature_enabled("market_watch")
+    if build.main_agent:
+        # The skills are read after the parts withheld theirs: the order
+        # guide's line goes with a build that binds an order tool. The
+        # chart-annotation skill no longer gates its tools, but its switch
+        # still does: a user who turned it off, or the plugin that ships it,
+        # gets neither the tools (their set names the skill) nor the prompt
+        # line naming them.
+        return {
+            "market_watch_enabled": market_watch,
+            "order_skill": "order-execution" in build.skills,
+            "chart_annotation_enabled": "chart-annotation" in build.skills,
+        }
+    # A subagent's prompt follows its binding: one without the finance set
+    # is taught none of its tools, and the default for market_watch
+    # (true) would advertise a tool already gated out of this user's set.
+    # The chart layer tools bind on the main agent only.
+    return {
+        "market_watch_enabled": market_watch and "finance" in build.tool_sets,
+        "chart_annotation_enabled": False,
+        "finance_enabled": "finance" in build.tool_sets,
+    }
+
+
+def _prompt_templates() -> Path:
+    return _PROMPTS
+
+
+def _prompt_sources() -> Iterable[Path]:
+    here = Path(__file__).parent
+    return (*_PROMPTS.rglob("*.j2"), here / "subagents.py", here / "agent.py")
+
+
 AGENT = AgentPart(
     name="finance",
     tool_sets=_tool_sets,
@@ -148,4 +206,8 @@ AGENT = AgentPart(
     job_outbox=_job_outbox,
     direct_tool_guards=_direct_tool_guards,
     withheld_skills=_withheld_skills,
+    prompt_defaults=_prompt_defaults,
+    prompt_vars=_prompt_vars,
+    prompt_templates=_prompt_templates,
+    prompt_sources=_prompt_sources,
 )

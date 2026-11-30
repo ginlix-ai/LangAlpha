@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -19,10 +20,13 @@ from ptc_agent.agent.middleware.provenance import ProvenanceMiddleware
 from ptc_agent.agent.parts import (
     AgentPart,
     OutboxPublished,
+    PromptBuild,
     RowBuild,
     ToolBuild,
     ToolSet,
 )
+from ptc_agent.agent.prompts import get_loader, part_prompt_vars
+from ptc_agent.agent.prompts.release import source_digest
 from ptc_agent.agent.subagents import SubagentRegistry, builtin_subagents
 from ptc_agent.agent.subagents.assembly import subagent_compiler
 from ptc_agent.agent.subagents.definition import SubagentDefinition
@@ -657,3 +661,110 @@ async def test_a_claude_code_turn_holds_every_guards_tools_and_abandons_in_part_
     assert graph.turn(_RUN).spec.waits("x", {})
     await seen[0]["abandon"](MagicMock(), [])
     assert log == ["one", "two"]
+
+
+def _templates(root: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    return root
+
+
+def _prompt_part(name: str, folder: Path | None = None, **fields: Any) -> AgentPart:
+    if folder is not None:
+        fields["prompt_templates"] = lambda: folder
+    return AgentPart(name=name, **fields)
+
+
+def test_finances_defaults_reach_a_component_rendered_on_its_own():
+    guide = get_loader().get_component("tool_guide")
+
+    assert "## Financial Tools (Direct)" in guide
+    assert "| watch_market |" in guide
+    assert "chart layer" in get_loader().get_component("visualizations")
+
+
+@pytest.mark.parametrize(
+    ("taken", "key"), [((), "guidance"), ((FINANCE,), "finance_enabled")]
+)
+def test_a_part_cannot_set_a_default_already_set(installing, taken, key):
+    installing((*taken, _prompt_part("probe", prompt_defaults=lambda: {key: 1})))
+
+    with pytest.raises(ValueError, match=f"'probe'.*'{key}'"):
+        get_loader().get_component("tool_guide")
+
+
+def test_two_parts_cannot_set_one_prompt_variable(installing):
+    installing(
+        (FINANCE, _prompt_part("probe", prompt_vars=lambda build: {"order_skill": 1}))
+    )
+
+    with pytest.raises(ValueError, match="'probe'.*'order_skill'.*'finance'"):
+        part_prompt_vars(PromptBuild(config=None, main_agent=True))
+
+
+def test_with_no_part_installed_the_guides_name_no_finance_and_still_render(
+    installing,
+):
+    installing(())
+
+    guide = get_loader().get_component("tool_guide", finance_enabled=True)
+    visuals = get_loader().get_component(
+        "visualizations", chart_annotation_enabled=True
+    )
+
+    assert "Financial" not in guide and "get_quote" not in guide
+    assert "## MCP Tools (via Python)" in guide
+    assert "chart layer" not in visuals and "**Choosing a surface**" in visuals
+
+
+def test_a_parts_template_is_found_after_the_agents_own(installing, tmp_path):
+    folder = _templates(tmp_path, {"probe.md.j2": "{{ probe_word }}"})
+    installing(
+        (_prompt_part("probe", folder, prompt_defaults=lambda: {"probe_word": "hi"}),)
+    )
+
+    assert get_loader().render("probe.md.j2") == "hi"
+
+
+def test_a_part_cannot_shadow_an_agent_template(installing, tmp_path):
+    folder = _templates(tmp_path, {"components/tool_guide.md.j2": "mine"})
+    installing((_prompt_part("probe", folder),))
+
+    with pytest.raises(
+        ValueError, match="'probe'.*'components/tool_guide.md.j2'.*agent"
+    ):
+        get_loader().get_component("tool_guide")
+
+
+def test_two_parts_cannot_provide_one_template(installing, tmp_path):
+    one = _templates(tmp_path / "one", {"probe.md.j2": "one"})
+    two = _templates(tmp_path / "two", {"probe.md.j2": "two"})
+    installing((_prompt_part("one", one), _prompt_part("two", two)))
+
+    with pytest.raises(ValueError, match="'two'.*'probe.md.j2'.*'one'"):
+        get_loader().render("probe.md.j2")
+
+
+def test_a_slot_renders_each_parts_file_in_part_order(installing, tmp_path):
+    slot = "slots/visualizations.surfaces"
+    installing(
+        tuple(
+            _prompt_part(
+                name, _templates(tmp_path / name, {f"{slot}/{name}.md.j2": f"{name}\n"})
+            )
+            for name in ("two", "one")
+        )
+    )
+
+    visuals = get_loader().get_component("visualizations")
+
+    assert visuals.endswith("SKILL.md`).\ntwo\none\n")
+
+
+def test_the_digest_covers_a_parts_prompt_sources(installing):
+    installing(())
+    alone = source_digest()
+    installing((_prompt_part("probe", prompt_sources=lambda: (Path(__file__),)),))
+
+    assert source_digest() != alone

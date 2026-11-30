@@ -21,6 +21,51 @@ uv run python scripts/utils/render_prompt.py --subagent equity-analyst
 uv run python scripts/utils/render_prompt.py --role chief_of_staff
 ```
 
+## What an installed part adds
+
+A product area installed as an agent part (`../../parts.py`) adds to these
+templates without editing them, and the loader reads the installed parts on
+every render:
+
+- **Templates.** `AgentPart.prompt_templates` is a folder laid out like this
+  one. A name is looked up here first and then in each part's folder in part
+  order, so a part adds templates and replaces none. A name two folders share
+  is refused when the parts' environment is built. Finance's subagent role
+  templates and its trading rule live in `src/packs/finance/prompts/`.
+- **Slots.** A place in a template here that a part fills is a loop over
+  `slots('<slot>')`, which lists, in part order, the parts' files at
+  `slots/<slot>/<part name>.md.j2`. Write it with block tags only, each on its
+  own line, so `trim_blocks` and `lstrip_blocks` leave the bytes around it as
+  they were:
+
+  ```jinja
+  {% for t in slots('tool_guide.tiers') %}
+  {% include t %}
+  {% endfor %}
+  ```
+
+  The part's file carries its own gate and its blank lines. The slots:
+
+  | Slot | Where |
+  |---|---|
+  | `tool_guide.tiers` | A row of the tier table, between Core and MCP |
+  | `tool_guide.routing` | A routing line, before the MCP line |
+  | `tool_guide.direct_tools` | A section on the part's direct tools, after the routing lines and before `## MCP Tools` |
+  | `visualizations.surfaces` | A paragraph closing the visualizations section, after the choice of surface |
+
+- **Variables.** `AgentPart.prompt_defaults` adds defaults beside
+  `../config/prompts.yaml`'s, read by every render, and `prompt_vars` the
+  values of one build, which the agent and the subagent compiler pass beside
+  their own. A name either one already sets is refused. Finance's
+  `finance_enabled`, `market_watch_enabled`, `chart_annotation_enabled` and
+  `order_skill` are its own (`src/packs/finance/agent.py`).
+- **Release digest.** A file a part's prompt is made from goes in its
+  `prompt_sources`, or a deploy that changes only that file does not read as
+  one to a pinned thread (`../release.py`).
+
+With no part installed every slot renders nothing and the rest of each
+template is unchanged.
+
 ## Two guidance levels: lean and detailed
 
 The service is model-agnostic — the same prompt has to serve frontier models

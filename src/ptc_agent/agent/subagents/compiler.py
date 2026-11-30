@@ -18,11 +18,13 @@ import structlog
 from ptc_agent.agent.middleware.runtime_context.profile import TRADING_KEYS
 from ptc_agent.agent.middleware.skills.content import load_skill_content
 from ptc_agent.agent.middleware.skills.registry import SkillDefinition
+from ptc_agent.agent.parts import PromptBuild
 from ptc_agent.agent.prompts import (
     RegistryTools,
     format_registry_tools,
     get_loader,
     guidance_template_vars,
+    part_prompt_vars,
     read_registry_tools,
     resolve_prompt_guidance,
     workspace_path_vars,
@@ -81,6 +83,17 @@ class _StandIn(str):
 _STAND_IN = _StandIn()
 
 
+class _StandInConfig:
+    """A turn's config where none exists: a turn always has one, and the
+    defaults a template reads have every feature on."""
+
+    def feature_enabled(self, key: str) -> bool:
+        return True
+
+
+_STAND_IN_CONFIG: Any = _StandInConfig()
+
+
 def subagent_template_vars(
     defn: SubagentDefinition,
     *,
@@ -88,7 +101,8 @@ def subagent_template_vars(
     current_time: str | None = _STAND_IN,
     thread_id: str = _STAND_IN,
     files_mounted: bool = True,
-    market_watch: bool = True,
+    config: AgentConfig | None = _STAND_IN_CONFIG,
+    skills: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """What a subagent's templates read beside the loader's path table.
 
@@ -99,31 +113,35 @@ def subagent_template_vars(
     own text, which a copy could not use, and the two cannot come to pass
     different names.
     """
-    return {
+    bound = frozenset(defn.tools)
+    own = {
         "current_time": current_time,
         "thread_id": thread_id,
-        **_tool_gates(defn, market_watch=market_watch),
+        **_tool_gates(bound),
         **guidance_template_vars(guidance),
         "files_mounted": files_mounted,
     }
+    added = part_prompt_vars(
+        PromptBuild(config=config, main_agent=False, skills=skills, tool_sets=bound)
+    )
+    if clash := sorted(own.keys() & added.keys()):
+        raise ValueError(
+            f"an agent part sets the subagent prompt variables {clash}, "
+            "which the compiler already sets"
+        )
+    return {**own, **added}
 
 
-def _tool_gates(defn: SubagentDefinition, *, market_watch: bool) -> dict[str, bool]:
-    """Which tool tiers this subagent's prompt is allowed to advertise.
+def _tool_gates(bound: frozenset[str]) -> dict[str, bool]:
+    """Which of the agent's own tool tiers this subagent's prompt is allowed
+    to advertise.
 
-    The tool guide is shared, the tool sets are not: report-builder binds
-    neither finance nor web, no subagent binds show_widget, and the yaml
-    default for market_watch (true) would advertise a tool ``agent.py`` has
-    already gated out of this user's finance set. The chart annotation
-    tools are off unconditionally: ``agent.py`` binds them on the main
-    agent only, so no tool set can carry them here.
+    The tool guide is shared, the tool sets are not: report-builder binds no
+    web, and no subagent binds show_widget. An installed part gates its own
+    tiers through its ``prompt_vars``.
     """
-    bound = set(defn.tools)
     return {
-        "market_watch_enabled": market_watch and "finance" in bound,
         "show_widget_enabled": "show_widget" in bound,
-        "chart_annotation_enabled": False,
-        "finance_enabled": "finance" in bound,
         "web_enabled": "web_search" in bound,
         "bash_enabled": "bash" in bound,
     }
@@ -316,9 +334,8 @@ class SubagentCompiler:
             current_time=self._current_time,
             thread_id=self._thread_id,
             files_mounted=self._files_mounted,
-            market_watch=(
-                self._config is not None and self._config.feature_enabled("market_watch")
-            ),
+            config=self._config,
+            skills=frozenset(self._skill_registry or ()),
         )
         template_kwargs.update(self._prompt_vars)
         # Resolve the turn's own folder so workspace_paths renders it
