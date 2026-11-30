@@ -243,9 +243,13 @@ critical, so nothing overshoots. Tailwind's bare `transition` and
   `styles/__tests__/motionTokens.test.ts` for CSS. A value no token names on
   purpose, such as a loop's period, takes an exemption with its reason.
 
-**Pin your message, then follow.** On send the reader's message holds near the
-top of the transcript and the reply fills the room under it; once the reply
-outgrows that room the view glides after its tail
+**Pin your message, then stay put.** On send the reader's message holds near
+the top of the transcript and the reply fills the room under it. Once the
+reply outgrows that room the view stays where it is, since a reply arrives
+faster than anyone reads it and following would move the line being read, and
+the jump-to-latest arrow is offered instead. A reader who takes the jump, or
+who chose "Follow the reply" in Settings, is carried from there: the view
+glides after the reply's tail
 (`web/src/pages/ChatAgent/components/chatView/useChatScroll.ts`).
 
 ## Illustrations

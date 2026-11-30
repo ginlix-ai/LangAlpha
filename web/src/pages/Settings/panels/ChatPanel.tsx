@@ -68,8 +68,8 @@ export function ChatPanel() {
           value={replyScroll}
           onChange={(v) => { if (v !== replyScroll) void write(replyScrollPatch(v)); }}
           options={[
-            { value: 'follow', label: t('settings:replyScrollFollow') },
             { value: 'stay', label: t('settings:replyScrollStay') },
+            { value: 'follow', label: t('settings:replyScrollFollow') },
           ]}
         />
         <SegmentedRow
