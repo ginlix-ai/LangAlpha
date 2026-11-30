@@ -4,11 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { Building2, Check, Copy, FileSearch, GitBranch, Info, Pencil, RefreshCw, RotateCcw, StopCircle, ThumbsDown, ThumbsUp, WifiOff } from 'lucide-react';
 import { useAccount } from '@/hooks/useAccount';
 import { ThumbDownDialog } from '../ThumbDownSentDialog';
-import BreathingDot from '@/components/ui/breathing-dot';
 import { copyText } from '@/lib/clipboard';
-import { AnimatePresence, motion } from '@/lib/framer';
+import { AnimatePresence } from '@/lib/framer';
 import { focusIsLost, lastInputWasPointer } from '@/lib/inputModality';
-import { DURATION, EASE_COLLAPSE } from '@/lib/motion';
+import { useMotionSafe } from '@/lib/reducedMotion';
 import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { CitationMetadataProvider } from '../CitationMetadataContext';
 import TextMessageContent, { TurnErrorCard } from '../TextMessageContent';
@@ -46,6 +45,7 @@ import { CommentSendBody } from '../artifactComments/CommentSendBody';
 import { InPlaceSwap } from '@/components/ui/crossfade';
 import { CollapseClockContext, isFreshSend, playEntrance, turnEndDelays } from './transcriptMotion';
 import { useMessageTyping, useProseReport } from './proseTyping';
+import { TurnLiveMark } from './TurnLiveMark';
 import type { TurnFile } from '../../utils/turnFiles';
 import { holdsAnswerText, projectMessageContent, showsRunningStep, type ContentProjection } from './contentProjection';
 import { isImeComposing } from '@/lib/ime';
@@ -56,26 +56,6 @@ import type { ContentSegmentRecord, FeedbackResult, FoldState, MessageRecord, To
 import type { HtmlWidgetData } from '../../hooks/utils/types';
 
 // --- MessageBubble ---
-
-/** How long a turn must show no other sign of life, answer text typing or a
- *  step running, before the streaming indicator fades back in. Longer than a
- *  token-cadence gap or the hand-over from one step to the next, shorter than
- *  a thinking pause. */
-const QUIET_MS = 700;
-/** The indicator's row, which holds its height while the dot is faded out. */
-const INDICATOR_ROW = 16;
-
-/** Whether `busy` has stayed false for `ms`. Turns false the moment it holds. */
-function useStillFor(busy: boolean, ms: number): boolean {
-  const [still, setStill] = useState(!busy);
-  if (busy && still) setStill(false);
-  useEffect(() => {
-    if (busy) return;
-    const timer = setTimeout(() => setStill(true), ms);
-    return () => clearTimeout(timer);
-  }, [busy, ms]);
-  return still;
-}
 
 /** The stopped chip closing a stopped turn, in quiet ink, not red: the
  *  user's own stop, their account's suspension, or a computer that stopped
@@ -112,10 +92,6 @@ const SEND_RISE_PX = 8;
  *  streams: it has no segment until the call lands, and its projection
  *  already carries the call as a preparing activity block. */
 const NO_SEGMENTS: ContentSegmentRecord[] = [];
-
-/** The indicator's row closes in px (never from `auto`: an auto exit inside
- *  the chat scroller forces a layout a row short and clamps the scroll). */
-const INDICATOR_EXIT = { duration: DURATION.exit, ease: EASE_COLLAPSE };
 
 /** The footer's icon buttons: hover changes the fill, a press presses in. */
 const ACTION_BUTTON = 'press p-1 min-h-7 min-w-7 inline-flex items-center justify-center rounded hover:bg-(--color-bg-elevated) disabled:opacity-50 disabled:pointer-events-none';
@@ -299,19 +275,17 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // content-free finish but a tool call's, so an indicator on it left the turn
   // looking finished between two calls.
   const showIndicator = isAssistant && isTurnTail && turnLive && !held;
-  // One live mark at a time. Answer text typing out is its own sign the turn
-  // is alive, and so is a step in flight, whose row or status line carries the
-  // glyph and the shimmer. The indicator fades out for either and back in once
-  // neither has shown for QUIET_MS: a reply that pauses mid-paragraph or a
-  // turn between two steps still reads as working, and the gaps between
-  // bursts, or between a result and the next call, don't blink it. Paragraph
-  // delivery shows text whole, so a paragraph held back is a pause, not typing.
+  // One live mark at a time: the indicator gives way while answer text types
+  // or a step runs (TurnLiveMark). Paragraph delivery shows text whole, so a
+  // paragraph held back is a pause, not typing.
   const typing = useMessageTyping(message.id as string, showIndicator);
   // Only a reply's prose holds its turn running while it types, so only a
   // reply reports its typing.
   const replyId = isAssistant ? message.id as string : undefined;
-  const { streamingMode } = useTranscriptDisplay();
-  const quiet = useStillFor((typing && streamingMode !== 'paragraph') || (showIndicator && showsRunningStep(projection)), QUIET_MS);
+  const { streamingMode, toolCallLayout } = useTranscriptDisplay();
+  // A step's row pulses and shimmers, which a reader who asked for less
+  // motion has stilled; the status line's glyph keeps turning for them.
+  const stepMoves = useMotionSafe() || toolCallLayout === 'status';
   // Whether this bubble has drawn its turn running, so what the end brings
   // (the deck, the Sources pill) arrives in order rather than being there.
   const [sawLive, setSawLive] = useState(!!turnLive);
@@ -713,42 +687,15 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         </div>
       )}
 
-      {/* Streaming indicator, for the whole turn (see `showIndicator`). While
-          answer text types or a step runs it fades rather than unmounts, so
-          its row stays and the transcript bottom does not hop by a line on
-          every pause. */}
+      {/* Streaming indicator, for the whole turn (see `showIndicator`). */}
       <AnimatePresence initial={false}>
-      {showIndicator && (() => {
-        const hasContent = projection.blocks.length > 0 || (message.content as string)?.trim();
-        // The gap above the glyph is padding inside the row, not a margin:
-        // content that renders zero-height (text still held back, a block
-        // with nothing to show yet) lets a margin collapse out through the
-        // bubble's top, and the bubble then jumps up as the first visible
-        // content lands.
-        const gap = hasContent ? 12 : 0;
-        return (
-          <motion.div
+        {showIndicator && (
+          <TurnLiveMark
             key="streaming-indicator"
-            className="flex items-center"
-            style={{
-              opacity: quiet ? 1 : 0,
-              transition: `opacity var(${quiet ? '--motion-enter' : '--motion-exit'}) var(--ease-out)`,
-              height: INDICATOR_ROW + gap, paddingTop: gap, overflow: 'hidden',
-            }}
-            exit={{ height: 0, paddingTop: 0, opacity: 0, transition: INDICATOR_EXIT }}
-            aria-hidden={!quiet}
-            data-testid="streaming-indicator"
-            data-turn-end=""
-            // What the welcome flow's pending mark becomes in its hand-off
-            // (welcome/handoff.css), named only while that runs.
-            data-handoff="agent"
-          >
-            {/* Centred on the steps' icon column, where the status line's
-                glyph turns while a step runs. */}
-            <BreathingDot className="ml-[9px] text-(--color-accent-primary)" />
-          </motion.div>
-        );
-      })()}
+            busy={(typing && streamingMode !== 'paragraph') || (stepMoves && showsRunningStep(projection))}
+            gap={projection.blocks.length > 0 || (message.content as string)?.trim() ? 12 : 0}
+          />
+        )}
       </AnimatePresence>
     </>
   );

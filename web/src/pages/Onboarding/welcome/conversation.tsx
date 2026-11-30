@@ -247,7 +247,7 @@ export function AgentPending({ label, children, testId }: { label: string; child
   return (
     <div className="welcome-chat__rise flex flex-col gap-2" aria-live="polite" data-testid={testId}>
       <div role="status" data-handoff="agent" className="relative flex h-4 items-center">
-        <BreathingDot className="text-(--color-accent-primary)" />
+        <BreathingDot />
         <span className="sr-only">{label}</span>
       </div>
       {children && <span className="text-sm text-(--color-text-secondary)">{children}</span>}

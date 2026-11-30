@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { ArrowDown } from 'lucide-react';
 import BreathingDot from '@/components/ui/breathing-dot';
+import { cn } from '@/lib/utils';
 import './JumpToLatestPill.css';
 
 interface JumpToLatestPillProps {
@@ -36,7 +37,7 @@ export default function JumpToLatestPill({ visible, hasNew, newCount = 0, live =
     <button
       type="button"
       data-state={visible ? 'open' : 'closed'}
-      className={`jump-to-latest-pill${showCount ? ' jump-to-latest-pill--count' : ''}${showLive ? ' jump-to-latest-pill--live' : ''}`}
+      className={cn('jump-to-latest-pill', showCount && 'jump-to-latest-pill--count', showLive && 'jump-to-latest-pill--live')}
       onClick={onJump}
       aria-label={label}
       aria-hidden={!visible || undefined}
@@ -44,7 +45,7 @@ export default function JumpToLatestPill({ visible, hasNew, newCount = 0, live =
       title={label}
     >
       <span className="jump-to-latest-pill__live">
-        {showLive && <BreathingDot className="text-(--color-accent-primary)" />}
+        {showLive && <BreathingDot />}
       </span>
       {showCount && <span className="jump-to-latest-pill__count">{newCount}</span>}
       <ArrowDown className="h-4 w-4" />

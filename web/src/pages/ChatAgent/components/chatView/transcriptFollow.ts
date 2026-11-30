@@ -139,7 +139,7 @@ export interface TranscriptFollow {
    *  above a reply still to come. */
   rejoin(): void;
   /** The first line of reply `id` under the viewport top, for a turn that
-   *  finished under 'reply_start'. */
+   *  finished under 'follow_start'. */
   landOnReply(id: string): void;
   /** A link's jump to message `id`, under the viewport top as a placement
    *  lands it, then focus there. False when this transcript does not draw it. */
@@ -189,7 +189,10 @@ export function createTranscriptFollow({
   // follow lets go and the jump is offered, with nothing having moved. Once
   // per claim: a reader who then goes to the end, by the jump or a scroll of
   // their own, or is put back at it (a tab's return, a thread's), is carried
-  // from there, as one who opens a thread at its end is.
+  // from there, as one who opens a thread at its end is. Until then the claim
+  // stands, past the turn it was made for: a turn that resumes after an
+  // approval is still theirs, and a wheel nudge on the way is not a request
+  // to be carried.
   let parkable = false;
   const park = () => {
     // Only a reader the follow would carry: one who went up into the history

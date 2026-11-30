@@ -214,14 +214,14 @@ export function useChatScroll({
   const getFollow = useCallback(() => (followRef.current ??= createTranscriptFollow({
     following: isNearBottomRef,
     pin: pinTargetRef,
-    placed: (atEnd, parked = false) => {
+    placed: (atEnd, letGo = false) => {
       toggleHoldRef.current = null;
       pillBaselineLenRef.current = messagesLenRef.current;
       setPillState({ visible: !atEnd, hasNew: false, newCount: 0 });
-      setParked(parked);
+      setParked(letGo);
       // Let go, the view has not moved, so no scroll records that the reader
       // is no longer at the end.
-      const c = parked ? getScrollContainer(scrollAreaRef) : null;
+      const c = letGo ? getScrollContainer(scrollAreaRef) : null;
       if (c) recordPlace(c, true);
     },
     stayPut: () => stayPutRef.current && !turnPinRef.current?.waiting,
@@ -352,7 +352,7 @@ export function useChatScroll({
   // minimap's jump lands, then focused, so the next Tab reaches what it holds.
   const revealMessage = useCallback((id: string) => getFollow().reveal(id), [getFollow]);
 
-  // For a turn that finished under 'reply_start': the first line of the reply
+  // For a turn that finished under 'follow_start': the first line of the reply
   // under the viewport top (transcriptFollow), once the thread's entry is.
   const landOnReply = useCallback(
     (id: string) => {

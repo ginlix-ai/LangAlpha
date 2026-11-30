@@ -47,6 +47,12 @@ export function anchorTop(c: HTMLElement, id: string, part?: AnchorPart, delta?:
   return Math.max(0, c.scrollTop + el.getBoundingClientRect().top - c.getBoundingClientRect().top - gap);
 }
 
+/** The last element under `c` that matches, in document order. */
+export function lastMatch(c: HTMLElement, selector: string): HTMLElement | null {
+  const all = c.querySelectorAll<HTMLElement>(selector);
+  return all.length ? all[all.length - 1] : null;
+}
+
 /** The floating composer's height, which the transcript keeps clear under its
  *  last line (--composer-h): the band under it is not viewport anything can
  *  be read in. */

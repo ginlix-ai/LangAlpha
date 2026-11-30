@@ -45,8 +45,8 @@ export const replayNothing = () => configureSSE({
 /**
  * Mocks the chat view on TH with nothing to replay, ready for a send. `layout`
  * sets the account's `tool_call_layout` preference and `replyScroll` its
- * `reply_scroll`; left out, the default preferences apply, which leave the view where it is under a reply that
- * outgrows it.
+ * `reply_scroll`; left out, the default preferences apply, which leave the
+ * view where it is under a reply that outgrows it.
  */
 export async function openThread(page, { layout, replyScroll } = {}) {
   await mockAPI(page, {

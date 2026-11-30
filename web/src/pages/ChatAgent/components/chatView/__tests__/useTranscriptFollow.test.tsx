@@ -83,7 +83,7 @@ describe('useTranscriptFollow turn end', () => {
     expect(follow.landOnReply).toHaveBeenCalledWith('a2');
   });
 
-  it('leaves a finished turn at the end under the default preference', () => {
+  it('leaves a finished turn at the end for a reader who only follows', () => {
     const before = [user('u1'), assistant('a1')];
     const { follow, rerender } = setup({ messages: before, isLoading: false, replyScroll: 'follow' });
     const pending = [...before, user('u2'), assistant('a2')];

@@ -516,7 +516,6 @@ export function replyStartKey(projection: ContentProjection, fold: FoldState, en
   return projection.blocks.find((block) => shown.has(block.key))?.key;
 }
 
-/** The bubble keeps a text when its turn is collapsed. */
 /** Whether the bubble draws a step in flight: a call still being written, a
  *  running call, or a thought being thought. Its row or the status line then
  *  carries a live mark of its own. */
@@ -525,6 +524,7 @@ export function showsRunningStep(projection: ContentProjection): boolean {
     || projection.blocks.some((block) => block.type === 'activity' && block.items.some(isRunning));
 }
 
+/** The bubble keeps a text when its turn is collapsed. */
 export function holdsAnswerText(projection: ContentProjection, endsReply: boolean): boolean {
   return closingTextKey(projection, endsReply) !== undefined || shownTexts(projection, endsReply).size > 0;
 }

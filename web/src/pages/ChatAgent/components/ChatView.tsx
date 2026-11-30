@@ -86,6 +86,7 @@ import ChatMinimap from './ChatMinimap';
 import { DispatchStatusProvider } from '../hooks/usePTCDispatchStatus';
 import JumpToLatestPill from './JumpToLatestPill';
 import { useTurnEndBelowView } from './chatView/useTurnEndBelowView';
+import { TurnEndContext } from './messageList/turnEnd';
 import ShareButton from './ShareButton';
 import { WorkspaceProvider } from '../contexts/WorkspaceContext';
 import { ChartComposerContext } from '@/components/chart/chartComposer';
@@ -196,6 +197,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const location = useLocation();
   const navigate = useNavigate();
   const { preferences } = usePreferences();
+  const replyScroll = readReplyScroll(preferences);
   const marketWatchEnabled = useFeatureEnabled('market_watch');
   const queryClient = useQueryClient();
   const initialMessageSentRef = useRef(false);
@@ -535,7 +537,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     isStreaming,
     currentThreadId,
     threadId,
-    stayPut: readReplyScroll(preferences) === 'stay',
+    stayPut: replyScroll === 'stay',
   });
   const {
     scrollAreaRef,
@@ -574,13 +576,15 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     { ...chat, ...summarized },
     scroll.follow,
     () => getScrollContainer(scrollAreaRef),
-    readReplyScroll(preferences),
+    replyScroll,
   );
   // Older turns of a paged thread, asked for as the reader nears the top and
   // landed under a hold on what they are reading.
   const getMainScrollRoot = useCallback(() => getScrollContainer(scrollAreaRef), [getScrollContainer, scrollAreaRef]);
   // The jump pill carries the running turn's mark while its end is out of sight.
-  const turnEndBelowView = useTurnEndBelowView(getMainScrollRoot, jumpPill.visible && isStreaming, messages[messages.length - 1]?.id);
+  const composerElRef = useRef<HTMLDivElement | null>(null);
+  const getComposer = useCallback(() => composerElRef.current, []);
+  const [turnEndBelowView, setTurnEnd] = useTurnEndBelowView(getMainScrollRoot, getComposer);
   const loadOlderPage = useCallback(() => {
     void loadOlderHistory(holdPlace);
   }, [loadOlderHistory, holdPlace]);
@@ -1588,6 +1592,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   });
 
   const publishComposerHeight = useCallback((el: HTMLDivElement | null) => {
+    composerElRef.current = el;
     const column = el?.parentElement;
     if (!el || !column) return;
     // A cached thread view is display:none and measures 0. Keep the last real
@@ -1600,7 +1605,10 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     publish();
     const ro = new ResizeObserver(publish);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      composerElRef.current = null;
+    };
   }, []);
 
   // The minimap's turn rail: desktop only, on the main thread, with no panel
@@ -1864,6 +1872,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               dispatch-liveness query for every PTC card in the
                               list, which a streamed frame does not re-render. */}
                           <DispatchStatusProvider>
+                            <TurnEndContext value={setTurnEnd}>
                             <LiveMessageList
                               store={liveMessages}
                               isLoading={isLoading}
@@ -1877,6 +1886,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                               holdLine={compactionAbove && <CompactingLine {...compactionAbove} />}
                               forkDivider={forkDivider}
                             />
+                            </TurnEndContext>
                           </DispatchStatusProvider>
                         </MessageActionsProvider>
                         <TranscriptStatus
