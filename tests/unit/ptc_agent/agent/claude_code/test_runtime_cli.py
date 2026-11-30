@@ -25,7 +25,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt import ToolNode
 
 from ptc_agent.agent.claude_code.agent_plan import AgentPlan
-from ptc_agent.agent.claude_code.cli import COMPACT_INSTRUCTIONS
+from ptc_agent.agent.claude_code.cli import COMPACT_INSTRUCTIONS, RuntimeSpec
 from ptc_agent.agent.claude_code.compaction import CompactionRules
 from ptc_agent.agent.claude_code.launcher import Credential, LocalLauncher
 from ptc_agent.agent.claude_code import runtime
@@ -57,7 +57,7 @@ from ptc_agent.agent.middleware.runtime_context.turn import (
 )
 from ptc_agent.agent.tools.plan import UpdatePlanTool
 from ptc_agent.agent.middleware.runtime_context.envelope import frame_reminder
-from src.llms.claude_code import PLAN_NOTICE_KEY, PlanLimit, PlanStopped
+from src.llms.claude_code import PLAN_NOTICE_KEY, ClaudeCodeTarget, PlanLimit, PlanStopped
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
 from .conftest import TEST_KEY
@@ -666,6 +666,45 @@ async def test_a_compaction_between_turns_moves_the_session_to_this_builds_pin_a
     assert deployed.system_prompt in json.dumps(nxt["system"]) and [t["name"] for t in nxt["tools"]] == ["Bash", "Grep"]
     assert after["claude_session"]["pinned"]["system_prompt"] == deployed.system_prompt
     assert sum(e.get("subtype") == "compact_boundary" for e in after["claude_session"]["entries"]) == 1
+
+
+async def test_a_detached_compaction_keeps_the_sessions_pin_and_the_next_launch_moves_it_without_another():
+    deployed = dataclasses.replace(SPEC, system_prompt="You are the redeployed test agent. Reply tersely.")
+    saver = InMemorySaver()
+    graph = build_claude_code_graph(ToolNode(SPEC.tools), checkpointer=saver)
+    between = runtime.session_graph(saver)
+    config = {"configurable": {"thread_id": "t-detached"}}
+    async with FakeMessagesAPI(first_party=True) as api:
+        launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, token=TOKEN)
+        await run_turn(SPEC, launcher, graph, "t-detached", [HumanMessage("FACT: the code word is heron")])
+        turned = await run_turn(SPEC, launcher, graph, "t-detached", [HumanMessage("RUN_TOOL please")])
+        before = (await between.aget_state(config)).values
+        detached = RuntimeSpec.detached(ClaudeCodeTarget(model=SPEC.model, metadata=SPEC.billing))
+        n = len(api.model_requests)
+        compaction = await ClaudeTurn(detached, launcher, identity="test-user", thread_key="t-detached").compact_between_turns(before)
+        (summary,) = api.model_requests[n:]
+        await between.aupdate_state(config, compaction.update(), as_node=runtime.BETWEEN_TURNS_NODE)
+        written = await graph.aget_state(config)
+        after = await run_turn(deployed, launcher, graph, "t-detached", [HumanMessage("RECALL it")])
+        nxt = api.model_requests[n + 1:]
+    assert before == turned
+    assert SPEC.system_prompt in json.dumps(summary["system"])
+    assert written.next == ()
+    assert written.values["claude_session"]["pinned"]["system_prompt"] == SPEC.system_prompt
+    assert written.values["claude_session"]["repin_due"] is True
+    assert after["messages"][-1].text.startswith("I remember")
+    # One request, on the build's prompt: the move made no summary of its own.
+    assert len(nxt) == 1 and deployed.system_prompt in json.dumps(nxt[0]["system"])
+    assert after["claude_session"]["pinned"]["system_prompt"] == deployed.system_prompt
+    assert not after["claude_session"].get("repin_due")
+    assert sum(e.get("subtype") == "compact_boundary" for e in after["claude_session"]["entries"]) == 1
+
+
+async def test_a_detached_compaction_leaves_a_session_with_no_pin_of_its_own():
+    unpinned = {"messages": [HumanMessage("hi")], "claude_session": {"session_id": "s-1", "entries": []}}
+    detached = RuntimeSpec.detached(ClaudeCodeTarget(model=SPEC.model))
+    launcher = LocalLauncher(env={}, token=TOKEN)
+    assert await ClaudeTurn(detached, launcher, identity="test-user", thread_key="t-unpinned").compact_between_turns(unpinned) is None
 
 
 async def test_a_refused_request_fails_the_turn_and_commits_no_reply():

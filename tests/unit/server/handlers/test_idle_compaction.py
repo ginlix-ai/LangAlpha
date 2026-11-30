@@ -15,7 +15,15 @@ import pytest
 from fastapi import HTTPException
 
 from src.server.handlers import idle_compaction as handler
-from src.server.handlers.idle_compaction import _install, _precheck, _Skip, _unless_returned, fire
+from src.server.handlers.idle_compaction import (
+    _install,
+    _precheck,
+    _Skip,
+    _summary_agent,
+    _unless_returned,
+    fire,
+)
+from ptc_agent.config.agent import CompactionConfig, IdleCompactConfig
 from src.server.utils.checkpoint_helpers import INTERRUPT_CHANNEL
 
 ROW = {
@@ -26,6 +34,26 @@ ROW = {
     "user_id": "u-1",
     "deadline": datetime.now(UTC) + timedelta(days=1),
 }
+
+#: What ``_precheck`` passes on for a thread whose computer runs.
+ON_RUNNING = SimpleNamespace(computer={"status": "running"}, runs_in="ws-1")
+
+
+#: The next turn's config on an API model.
+API_CONFIG = SimpleNamespace(llm_client=None, claude_code_admitted=None, compaction=CompactionConfig())
+
+
+@pytest.fixture(autouse=True)
+def resolved(monkeypatch) -> None:
+    """The thread's next turn resolves to an API model, and its agent is
+    built wherever it runs (``_summary_agent``)."""
+    monkeypatch.setattr(handler, "_turn_config", AsyncMock(return_value=API_CONFIG))
+
+    @asynccontextmanager
+    async def built(row, thread, config):
+        yield SimpleNamespace(thread_id=row["thread_id"])
+
+    monkeypatch.setattr(handler, "_summary_agent", built)
 
 
 @pytest.fixture(autouse=True)
@@ -61,10 +89,22 @@ async def test_a_claim_past_its_deadline_is_dropped_before_anything_is_read(monk
 
 
 @pytest.mark.asyncio
+async def test_a_summary_reaching_its_deadline_while_the_computer_started_asks_nothing():
+    """Starting a stopped computer can take a part of the cache window."""
+    agent = SimpleNamespace(ask=AsyncMock())
+
+    with pytest.raises(_Skip) as skip:
+        await handler._agent_summary(agent, {**ROW, "deadline": datetime.now(UTC) - timedelta(seconds=1)})
+
+    assert (skip.value.event, skip.value.reason) == ("discard", "past_deadline")
+    agent.ask.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_the_kind_logged_installed_is_the_one_that_ran(monkeypatch, caplog):
     """A deploy since the arm makes a summary keeping the tail a rebuild."""
     caplog.set_level("INFO")
-    monkeypatch.setattr(handler, "_precheck", AsyncMock())
+    monkeypatch.setattr(handler, "_precheck", AsyncMock(return_value=ON_RUNNING))
     monkeypatch.setattr(handler, "_summarize_and_install", AsyncMock(return_value="I1"))
 
     await fire({**ROW, "kind": "I2"})
@@ -75,7 +115,7 @@ async def test_the_kind_logged_installed_is_the_one_that_ran(monkeypatch, caplog
 @pytest.mark.asyncio
 async def test_a_summary_past_the_compaction_timeout_is_discarded_as_such(monkeypatch, caplog):
     caplog.set_level("INFO")
-    monkeypatch.setattr(handler, "_precheck", AsyncMock())
+    monkeypatch.setattr(handler, "_precheck", AsyncMock(return_value=ON_RUNNING))
     monkeypatch.setattr(handler, "_summarize_and_install", AsyncMock(side_effect=TimeoutError()))
 
     await fire(ROW)
@@ -127,7 +167,7 @@ async def test_an_archived_thread_is_left_as_it_is():
 @pytest.mark.asyncio
 async def test_a_firing_cancelled_by_a_stopping_worker_is_logged_as_such(monkeypatch, caplog):
     caplog.set_level("INFO")
-    monkeypatch.setattr(handler, "_precheck", AsyncMock())
+    monkeypatch.setattr(handler, "_precheck", AsyncMock(return_value=ON_RUNNING))
     monkeypatch.setattr(handler, "_summarize_and_install", AsyncMock(side_effect=asyncio.CancelledError()))
 
     with pytest.raises(asyncio.CancelledError):
@@ -292,3 +332,270 @@ async def test_an_installed_summary_reaches_the_tabs_that_show_the_thread(monkey
         user_id="u-1", thread_id="t-1", workspace_id="ws-1",
         original_message_count=214, summary_text="the summary", shared_org=org,
     )
+
+
+# -- the workspace's computer a summary uses -------------------------------------
+
+
+ON_STOPPED = SimpleNamespace(computer={"status": "stopped", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1")
+ON_SWEPT = SimpleNamespace(computer={"status": "running", "kind": "e2b", "computer_id": "c-1"}, runs_in="ws-1")
+
+
+@pytest.fixture
+def manager(monkeypatch) -> SimpleNamespace:
+    """The computer's acquire, as a turn's, and its reach, in reach."""
+    stub = SimpleNamespace(get_session_for_workspace=AsyncMock())
+    monkeypatch.setattr("src.server.services.workspace_manager.WorkspaceManager.get_instance", lambda: stub)
+    monkeypatch.setattr("src.server.services.ssh_computers.computer_unreachable", AsyncMock(return_value=False))
+    return stub
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_computer_the_sweep_stops_is_started_and_left_to_the_sweep(manager, caplog):
+    """Acquired as a turn, which is its use: the sweep keeps it past the
+    summary and stops it after by its own rules."""
+    caplog.set_level("INFO")
+    await handler._hold_computer(ROW, ON_STOPPED, CompactionConfig())
+
+    manager.get_session_for_workspace.assert_awaited_once_with("ws-1", user_id="u-1")
+    assert "idle=start reason=computer_stopped kind=I1 thread_id=t-1 agent=main computer_id=c-1" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_running_computer_the_sweep_stops_is_acquired_so_it_outlasts_the_summary(manager, caplog):
+    caplog.set_level("INFO")
+    await handler._hold_computer(ROW, ON_SWEPT, CompactionConfig())
+
+    manager.get_session_for_workspace.assert_awaited_once_with("ws-1", user_id="u-1")
+    assert "idle=start" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("computer", "start_computer"),
+    [({"status": "running", "kind": "ssh"}, True), ({"status": "running", "kind": "e2b"}, False)],
+    ids=["never-swept", "start-computer-off"],
+)
+async def test_any_other_computer_is_used_only_while_it_runs(manager, computer, start_computer):
+    settings = CompactionConfig(idle_compact=IdleCompactConfig(start_computer=start_computer))
+    await handler._hold_computer(ROW, SimpleNamespace(computer=computer, runs_in="ws-1"), settings)
+
+    manager.get_session_for_workspace.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_start_that_fails_is_a_skip(manager):
+    manager.get_session_for_workspace.side_effect = RuntimeError("no capacity")
+    with pytest.raises(_Skip) as skip:
+        await handler._hold_computer(ROW, ON_STOPPED, CompactionConfig())
+
+    assert skip.value.reason == "start_failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("computer", "start_computer", "unreachable", "reason"),
+    [
+        (None, True, False, "computer_stopped"),
+        ({"status": "stopped", "kind": "e2b"}, False, False, "computer_stopped"),
+        ({"status": "stopped", "kind": "ssh"}, True, False, "computer_stopped"),
+        ({"status": "running", "kind": "ssh"}, True, True, "computer_unreachable"),
+    ],
+)
+async def test_a_summary_on_a_computer_it_cannot_use_is_skipped(
+    manager, monkeypatch, computer, start_computer, unreachable, reason
+):
+    monkeypatch.setattr(
+        "src.server.services.ssh_computers.computer_unreachable", AsyncMock(return_value=unreachable)
+    )
+    settings = CompactionConfig(idle_compact=IdleCompactConfig(start_computer=start_computer))
+    with pytest.raises(_Skip) as skip:
+        await handler._hold_computer(ROW, SimpleNamespace(computer=computer, runs_in="ws-1"), settings)
+
+    assert skip.value.reason == reason
+    manager.get_session_for_workspace.assert_not_awaited()
+
+
+# -- where the summary's agent is built ------------------------------------------
+
+
+CC_ROW = {**ROW, "kind": "CC"}
+
+
+@pytest.fixture
+def builds(monkeypatch) -> SimpleNamespace:
+    """The two builds ``_summary_agent`` picks between, and the workspace's
+    computer around the full one; ``launcher`` is where the CLI runs off it."""
+    from src.server.services.claude_code import launchers
+    from src.server.services.computer_manager import attaching_only
+
+    seams = SimpleNamespace(launcher=None, on_computer=[], attached=[], due=AsyncMock())
+
+    async def full(*args, **kwargs):
+        seams.attached.append(attaching_only())
+        return "full"
+
+    async def detached(row, thread, config, launcher):
+        seams.attached.append(attaching_only())
+        return ("detached", launcher)
+
+    async def hold_computer(row, thread, settings):
+        seams.on_computer.append(settings)
+
+    monkeypatch.setattr("src.server.handlers.thread_maintenance._thread_agent", full)
+    monkeypatch.setattr(handler, "_detached_agent", detached)
+    monkeypatch.setattr(handler, "_hold_computer", hold_computer)
+    monkeypatch.setattr(handler, "_session_due", seams.due)
+    monkeypatch.setattr(launchers, "off_computer_launcher", lambda admitted, **kw: seams.launcher)
+    return seams
+
+
+CC_CONFIG = SimpleNamespace(llm_client=None, claude_code_admitted="admitted", compaction=CompactionConfig())
+
+
+@pytest.mark.asyncio
+async def test_a_cli_off_the_workspaces_computer_is_summarized_with_none_of_it(builds, caplog):
+    caplog.set_level("INFO")
+    builds.launcher = "the-launcher"
+
+    async with _summary_agent(CC_ROW, ON_STOPPED, CC_CONFIG) as agent:
+        assert agent == ("detached", "the-launcher")
+
+    assert builds.on_computer == [] and builds.attached == [True]
+    assert "idle=detached reason=cli_off_computer kind=CC thread_id=t-1" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row", "config"),
+    [(CC_ROW, CC_CONFIG), (CC_ROW, API_CONFIG), (ROW, CC_CONFIG)],
+    ids=["cli-on-the-computer", "not-admitted", "api-thread"],
+)
+async def test_anything_else_is_summarized_on_the_workspaces_computer(builds, row, config):
+    async with _summary_agent(row, SimpleNamespace(route="route", **vars(ON_STOPPED)), config) as agent:
+        assert agent == "full"
+
+    assert builds.on_computer == [config.compaction] and builds.attached == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("launcher", [None, "the-launcher"], ids=["on-the-computer", "detached"])
+async def test_a_claude_code_firing_not_due_touches_no_computer(builds, launcher):
+    """Its checkpoint says so before either build: a start for it would keep
+    the computer up a whole idle timeout for nothing."""
+    builds.launcher, builds.due.side_effect = launcher, _Skip("skip", "request_changed")
+    with pytest.raises(_Skip):
+        async with _summary_agent(CC_ROW, ON_STOPPED, CC_CONFIG):
+            pass
+
+    assert builds.on_computer == [] and builds.attached == []
+
+
+@pytest.fixture
+def session_at(monkeypatch):
+    """A Claude Code thread's checkpoint holding ``values``, as ``_session_due`` reads it."""
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from ptc_agent.agent.claude_code.runtime import session_graph
+
+    saver = InMemorySaver()
+    monkeypatch.setattr("src.server.utils.checkpoint_helpers.get_checkpointer", lambda: saver)
+
+    async def write(values: dict) -> dict:
+        written = await session_graph(saver).aupdate_state({"configurable": {"thread_id": "t-1"}}, values, as_node="model")
+        return {**CC_ROW, "base_checkpoint_id": written["configurable"]["checkpoint_id"]}
+
+    return write
+
+
+def _cc_config(model: str = "claude-sonnet-5-5"):
+    from src.llms.claude_code import ClaudeCodeTarget
+
+    return SimpleNamespace(compaction=CompactionConfig(), llm_client=ClaudeCodeTarget(model=model))
+
+
+SESSION = {"session_id": "s-1", "entries": [], "pinned": {"system_prompt": "p", "tools": []}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "due", "reason"),
+    [("claude-opus-5-5", True, "request_changed"), ("claude-sonnet-5-5", False, "under_cold"), ("claude-sonnet-5-5", True, None)],
+    ids=["model-changed", "not-due", "due"],
+)
+async def test_a_claude_code_firing_is_judged_on_its_checkpoint_and_the_users_settings(
+    session_at, monkeypatch, model, due, reason
+):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from ptc_agent.agent.claude_code.compaction import CompactionRules
+
+    monkeypatch.setattr(CompactionRules, "idle_plan", lambda self, records: (due, "under_cold" if not due else "cold"))
+    row = await session_at({
+        "messages": [HumanMessage("hi", id="h"), AIMessage("hello", id="a")],
+        "claude_session": [SESSION],
+        "_claude_code_rules": {"model": "claude-sonnet-5-5", "effort": None, "at": 1.0},
+    })
+
+    if reason is None:
+        await handler._session_due(row, _cc_config(model))
+        return
+    with pytest.raises(_Skip) as skip:
+        await handler._session_due(row, _cc_config(model))
+    assert skip.value.reason == reason
+
+
+@pytest.mark.asyncio
+async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_no_step_to_follow(monkeypatch):
+    """Read and written through the session graph, its compaction on a spec
+    that knows no build's pin, by the turn's rules, pointing at the
+    transcript the workspace's computer serves."""
+    from langchain_core.messages import AIMessage, HumanMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from ptc_agent.agent.claude_code.runtime import session_graph
+    from ptc_agent.config.agent import CompactionConfig
+    from src.llms.claude_code import ClaudeCodeTarget
+    from src.server.services.livefs.history_files import ComputerHistory
+
+    saver = InMemorySaver()
+    pinned = {"system_prompt": "p", "tools": [], "source_digest": "d", "prompt_version": 1}
+    base = await session_graph(saver).aupdate_state(
+        {"configurable": {"thread_id": "t-1"}},
+        {"messages": [HumanMessage("hi", id="h"), AIMessage("hello", id="a")],
+         "claude_session": [{"session_id": "s-1", "entries": [], "pinned": pinned}]},
+        as_node="model",
+    )
+    history = ComputerHistory("c-1", [("ws-1", "ws")])
+    monkeypatch.setattr("src.server.utils.checkpoint_helpers.get_checkpointer", lambda: saver)
+    monkeypatch.setattr("src.server.handlers.thread_maintenance._previous_run", AsyncMock(return_value=None))
+    monkeypatch.setattr("src.server.database.conversation.threads_read.get_thread_metadata", AsyncMock(return_value={}))
+    monkeypatch.setattr("src.server.services.livefs.history_files.computer_history", AsyncMock(return_value=history))
+    monkeypatch.setattr(
+        "src.server.services.shared_workspaces.turn.TurnIdentity.of",
+        AsyncMock(return_value=SimpleNamespace(sender="u-1", recorded_as="u-1")),
+    )
+    advance = AsyncMock(return_value=True)
+    monkeypatch.setattr("src.server.database.conversation.threads_write.advance_thread_checkpoint_id", advance)
+    config = SimpleNamespace(compaction=CompactionConfig(), llm_client=ClaudeCodeTarget(model="claude-sonnet-5-5"))
+    thread = SimpleNamespace(
+        meta={"workspace_id": "ws-0"}, route=SimpleNamespace(owner_id="u-1"), computer={"computer_id": "c-1"}, runs_in="ws-1"
+    )
+    launcher = object()
+
+    agent = await handler._detached_agent(
+        {**CC_ROW, "base_checkpoint_id": base["configurable"]["checkpoint_id"]}, thread, config, launcher
+    )
+
+    assert [m.id for m in agent.messages] == ["h", "a"] and agent.claude_code and agent.workspace_id == "ws-0"
+    rules = agent.graph.compaction
+    assert rules.workspace_id == "ws-1" and rules.idle_tokens == CompactionConfig().idle_tokens
+    assert rules.backend.transcripts.home is history and rules.backend.transcripts.shell is False
+    turn = agent.graph.turn({"configurable": {"thread_id": "t-1"}})
+    assert turn.launcher is launcher and turn.identity == "u-1" and turn.spec.builds_pin is False
+    assert turn.spec.model == "claude-sonnet-5-5"
+
+    assert await agent.write({"ui": [{"type": "ui", "id": "u-1", "name": "context_window", "props": {}}]}, "idle_compact")
+    written = advance.await_args.kwargs["to_checkpoint_id"]
+    after = await session_graph(saver).aget_state({"configurable": {"thread_id": "t-1", "checkpoint_id": written}})
+    assert after.next == () and after.values["claude_session"]["pinned"] == pinned
