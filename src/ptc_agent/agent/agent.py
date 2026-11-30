@@ -156,14 +156,13 @@ from ptc_agent.agent.tools.computer_reach import (
     ComputerTarget,
     ComputerTools,
 )
-from ptc_agent.agent.parts import RowBuild, ToolBuild
+from ptc_agent.agent.parts import RowBuild, ToolBuild, ToolSet
 from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
 from src.llms.claude_code import ClaudeCodeTarget
 from src.tools.web.search import get_web_search_tool
 from src.tools.web.fetch import web_fetch_tool
 from src.tools.web.crawl import create_crawl_tools
-from src.tools.chart_annotation import CHART_LAYER_TOOLS
 from src.tools.messaging import build_messaging_tools, messaging_enabled
 from src.tools.wakeups.tool import build_schedule_wakeup_tool
 from src.tools.thread_status.tool import build_thread_status_tool
@@ -682,14 +681,24 @@ class PTCAgent:
             shared_tools.extend(crawl_tools)
 
         # What the installed parts add to every agent of the build, after
-        # the agent's own shared tools.
+        # the agent's own shared tools. A main-only set is bound further
+        # down, after the subagent snapshot.
         part_build = ToolBuild(config=self.config, filesystem_backend=filesystem_backend)
-        part_tool_sets = [
-            tool_set
-            for part in installed_parts()
-            if part.tool_sets is not None
-            for tool_set in part.tool_sets(part_build)
-        ]
+        part_tool_sets: list[ToolSet] = []
+        main_only_tool_sets: list[ToolSet] = []
+        for part in installed_parts():
+            if part.tool_sets is None:
+                continue
+            for tool_set in part.tool_sets(part_build):
+                if tool_set.skill is not None and not tool_set.main_only:
+                    raise ValueError(
+                        f"the {part.name!r} agent part gates the shared tool set "
+                        f"{tool_set.name!r} on a skill, which only a main-only "
+                        "set may be"
+                    )
+                (main_only_tool_sets if tool_set.main_only else part_tool_sets).append(
+                    tool_set
+                )
         for tool_set in part_tool_sets:
             shared_tools.extend(tool_set.tools)
 
@@ -811,7 +820,8 @@ class PTCAgent:
         order_skill = "order-execution" in skill_registry
         # The chart-annotation skill no longer gates its tools, but its switch
         # still does: a user who turned it off, or the plugin that ships it,
-        # gets neither the tools nor the prompt line naming them.
+        # gets neither the tools (their set names the skill) nor the prompt
+        # line naming them.
         chart_annotation = "chart-annotation" in skill_registry
         # Its prompt section names the skill's pages, which a build without
         # skills, or a user who switched the skill off, has no copy of.
@@ -1372,13 +1382,15 @@ class PTCAgent:
             )
             tools.append(run_workflow_tool)
 
-        # The chart-layer tool, main agent only: appended after the subagent
-        # snapshot above, which the default general-purpose subagent is built
-        # from. A drawing is part of the reply the user sees, and a subagent
-        # answers the main agent, not the user.
-        if chart_annotation:
-            tools.extend(CHART_LAYER_TOOLS)
-            asset_gate.free_of_computer(tool.name for tool in CHART_LAYER_TOOLS)
+        # The parts' main-only sets: appended after the subagent snapshot
+        # above, which the default general-purpose subagent is built from. A
+        # drawing on a chart is part of the reply the user sees, and a
+        # subagent answers the main agent, not the user. A set whose skill
+        # the user switched off is not bound, nor exempted from the gate.
+        for tool_set in main_only_tool_sets:
+            if tool_set.skill is None or tool_set.skill in skill_registry:
+                tools.extend(tool_set.tools)
+                asset_gate.free_of_computer(tool_set.free_of_computer)
 
         # Messaging the user (send_message, list_message_targets), present only
         # when a channel gateway is configured. Main agent only, added after the

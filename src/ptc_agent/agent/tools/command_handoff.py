@@ -24,11 +24,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 import structlog
 
 from ptc_agent.agent.limits import pending_read, read_a_running_thread
+from ptc_agent.agent.parts import AgentPart, JobOutbox, OutboxPublished
+from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.command_shelf import Aside, CommandShelf, current_shelf, unfollow
 from ptc_agent.agent.tools.command_wake import Wake
 from ptc_agent.agent.tools.waiting import is_waiting
@@ -266,21 +269,32 @@ async def _published(result: Result, outbox: Outbox, call: CommandCall) -> Resul
         return result
     published = await _publish(outbox, call)
     content, artifact = result
-    if published.layers:
-        artifact = {**artifact, "chart_layers": published.layers}
+    if published.artifact:
+        artifact = {**artifact, **published.artifact}
     if published.text:
         content = content.rstrip("\n") + "\n\n" + published.text
     return content, artifact
 
 
-async def _publish(outbox: Outbox, call: CommandCall) -> Any:
+async def _publish(outbox: Outbox, call: CommandCall) -> OutboxPublished:
     """Store and stream what a job published, for the workspace it ran for."""
-    # Lazy: a build with no server behind it, and every run that published
-    # nothing, never loads the store.
-    from src.tools.chart_annotation.layers import publish_outbox
-
+    take = _outbox_taker(installed_parts())
+    if take is None:
+        return OutboxPublished()
     workspace_id = ((call.config or {}).get("configurable") or {}).get("workspace_id")
-    return await publish_outbox(outbox, str(workspace_id) if workspace_id else None)
+    return await take(outbox, str(workspace_id) if workspace_id else None)
+
+
+@lru_cache(maxsize=8)
+def _outbox_taker(parts: tuple[AgentPart, ...]) -> JobOutbox | None:
+    takers = [part for part in parts if part.job_outbox is not None]
+    if len(takers) > 1:
+        raise ValueError(
+            "the agent parts "
+            + " and ".join(repr(part.name) for part in takers)
+            + " both take a job's outbox, whose lines carry no type to route them by"
+        )
+    return takers[0].job_outbox if takers else None
 
 
 def _marking_running_reads(render: Render) -> Render:

@@ -1,6 +1,9 @@
 """Per-token stream forwarding from a subagent's astream into its task streams."""
 
 import time
+from collections.abc import Mapping
+from functools import lru_cache
+from types import MappingProxyType
 from typing import Any
 
 import structlog
@@ -10,8 +13,9 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
 from ptc_agent.agent.middleware.background_subagent.outcomes import Outcome
+from ptc_agent.agent.parts import AgentPart
+from ptc_agent.agent.parts import installed as installed_parts
 from src.llms.content_utils import ReasoningSpacer
-from src.server.models.chart_layer import CHART_LAYER_FORWARDED_KEYS
 from src.server.utils.content_normalizer import normalize_text_content
 
 logger = structlog.get_logger(__name__)
@@ -24,15 +28,36 @@ logger = structlog.get_logger(__name__)
 _ALLOWED_CUSTOM_EVENT_TYPES = frozenset({"context_window", "provenance"})
 
 # Artifacts forwarded from a subagent's astream, keyed on ``artifact_type``,
-# with the payload keys each keeps. A file_operation is a path-only ping: the
-# client only needs which path changed to refresh its file panel and
-# memory/memo views, and the written content would bloat the per-task buffer.
-_FORWARDED_ARTIFACT_PAYLOAD_KEYS = {
-    "file_operation": ("operation", "file_path", "sandbox_path", "error"),
-    # A layer a subagent's code published is already stored; an open chart
-    # refetches it on the task lane's add, which names it without its body.
-    "chart_layer": CHART_LAYER_FORWARDED_KEYS,
-}
+# with the payload keys each keeps; the installed parts add theirs. A
+# file_operation is a path-only ping: the client only needs which path
+# changed to refresh its file panel and memory/memo views, and the written
+# content would bloat the per-task buffer.
+_OWN_FORWARDED_ARTIFACTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"file_operation": ("operation", "file_path", "sandbox_path", "error")}
+)
+
+
+@lru_cache(maxsize=8)
+def _forwarded_artifacts(parts: tuple[AgentPart, ...]) -> Mapping[str, tuple[str, ...]]:
+    # Keyed on the parts themselves: every forwarded event reads this, so a
+    # process that installs once works it out once.
+    forwarded = dict(_OWN_FORWARDED_ARTIFACTS)
+    for part in parts:
+        if part.forwarded_artifacts is None:
+            continue
+        for kind, keys in part.forwarded_artifacts().items():
+            if kind in forwarded:
+                raise ValueError(
+                    f"the {part.name!r} agent part forwards the artifact type "
+                    f"{kind!r}, which is already forwarded"
+                )
+            forwarded[kind] = tuple(keys)
+    return MappingProxyType(forwarded)
+
+
+def forwarded_artifacts() -> Mapping[str, tuple[str, ...]]:
+    """The payload keys a subagent's lane keeps, by artifact type."""
+    return _forwarded_artifacts(installed_parts())
 
 
 class _SubagentTokenForwarder:
@@ -208,7 +233,7 @@ class _SubagentTokenForwarder:
         """Forward a whitelisted ``custom``-mode event to the per-task buffer.
 
         Only the shapes ``_ALLOWED_CUSTOM_EVENT_TYPES`` and
-        ``_FORWARDED_ARTIFACT_PAYLOAD_KEYS`` name pass, each stamped with the
+        ``forwarded_artifacts()`` name pass, each stamped with the
         stable ``task:{task_id}`` agent_id so the per-task consumer and
         frontend can route it. Everything else (show_widget and the like)
         drops: it would bloat the per-task buffer and Redis stream, and a
@@ -218,7 +243,8 @@ class _SubagentTokenForwarder:
         if not isinstance(data, dict):
             return
         kind = data.get("artifact_type")
-        if isinstance(kind, str) and kind in _FORWARDED_ARTIFACT_PAYLOAD_KEYS:
+        forwarded = forwarded_artifacts()
+        if isinstance(kind, str) and kind in forwarded:
             payload = data.get("payload")
             if not isinstance(payload, dict):
                 payload = {}
@@ -231,7 +257,7 @@ class _SubagentTokenForwarder:
                 "status": data.get("status"),
                 "payload": {
                     k: payload[k]
-                    for k in _FORWARDED_ARTIFACT_PAYLOAD_KEYS[kind]
+                    for k in forwarded[kind]
                     if k in payload
                 },
             }

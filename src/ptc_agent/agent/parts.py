@@ -12,17 +12,31 @@ while requests run. An agent built with none installed is the agent alone.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ptc_agent.agent.provenance import ProvenanceSource
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.config.agent import AgentConfig
+    from ptc_agent.core.sandbox.jobs.protocol import Outbox
 
 # (request, result) of one finished tool call -> the sources it accessed.
 ProvenanceExtractor = Callable[[Any, Any], Iterable["ProvenanceSource"]]
+
+
+@dataclass(frozen=True)
+class OutboxPublished:
+    """What an ended job's outbox came to, for the call that ran it."""
+
+    text: str = ""
+    artifact: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+
+
+# (a job's outbox, the workspace it ran for) -> what it came to.
+JobOutbox = Callable[["Outbox", "str | None"], Awaitable[OutboxPublished]]
 
 
 @dataclass(frozen=True)
@@ -35,17 +49,29 @@ class ToolBuild:
 
 @dataclass(frozen=True)
 class ToolSet:
-    """Tools every agent of a build gets, the main agent and its subagents.
+    """Tools the agents of a build get: the main agent and, unless the set is
+    ``main_only``, its subagents.
 
     ``name`` is the word a subagent's definition asks for the set by.
     ``free_of_computer`` names the tools that reach only the server, which do
     not wait for the computer's synced files; a name that is not bound in
     this build is harmless.
+
+    ``main_only`` binds the set to the main agent alone, after its workflow
+    tool and before the messaging tools, for a tool whose result is part of
+    the reply the user sees: a subagent answers the main agent, not the user,
+    so no subagent is ever offered it.
+
+    ``skill`` binds the set only in a build whose skill registry has that
+    skill, so a user who switched the skill off gets none of its tools. Only
+    a ``main_only`` set may name one.
     """
 
     name: str
     tools: tuple[Any, ...]
     free_of_computer: tuple[str, ...] = ()
+    main_only: bool = False
+    skill: str | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +113,19 @@ class AgentPart:
     ``code``, and their sets bind after ``bash`` and before ``web_search``,
     which is the order those tools reach a subagent's model. A word or set
     name the agent or another part already has is refused.
+
+    ``forwarded_artifacts`` returns, by artifact type, the payload keys kept
+    when a subagent's stream forwards an artifact of that type to its task's
+    lane. Every other artifact a subagent emits stays off the lane, which
+    would otherwise fill with bodies nothing there shows. A type the agent or
+    another part already forwards is refused.
+
+    ``job_outbox`` takes what an ended command's job wrote to its outbox and
+    the workspace it ran for. Code on the computer publishes there, since it
+    has no way to the server of its own, so what a job published is stored
+    and reported where the job ends: its text follows the call's result and
+    its artifact entries join the result's artifact. The outbox's lines carry
+    no type to route them by, so one installed part at most may take it.
     """
 
     name: str
@@ -95,6 +134,8 @@ class AgentPart:
     provenance_extractors: Callable[[], Mapping[str, ProvenanceExtractor]] | None = None
     subagents: Callable[[], tuple[SubagentDefinition, ...]] | None = None
     tool_words: Callable[[], Mapping[str, str]] | None = None
+    forwarded_artifacts: Callable[[], Mapping[str, tuple[str, ...]]] | None = None
+    job_outbox: JobOutbox | None = None
 
 
 _installed: tuple[AgentPart, ...] = ()

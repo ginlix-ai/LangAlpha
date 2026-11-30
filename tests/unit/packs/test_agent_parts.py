@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -11,12 +12,23 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from ptc_agent.agent import parts
 from langchain.agents.middleware import AgentMiddleware
 
+from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
+    forwarded_artifacts,
+)
 from ptc_agent.agent.middleware.provenance import ProvenanceMiddleware
-from ptc_agent.agent.parts import AgentPart, RowBuild, ToolBuild, ToolSet
+from ptc_agent.agent.parts import (
+    AgentPart,
+    OutboxPublished,
+    RowBuild,
+    ToolBuild,
+    ToolSet,
+)
 from ptc_agent.agent.subagents import SubagentRegistry, builtin_subagents
 from ptc_agent.agent.subagents.assembly import subagent_compiler
 from ptc_agent.agent.subagents.definition import SubagentDefinition
 from ptc_agent.agent.subagents.tool_sets import tool_set_order, tool_word_sets
+from ptc_agent.agent.tools.command_handoff import _published
+from ptc_agent.core.sandbox.jobs.protocol import Outbox
 from src.packs.finance.agent import AGENT as FINANCE
 from tests.unit.llms.test_request_lock import _graph_build_of
 
@@ -66,7 +78,7 @@ def test_the_tests_build_the_agent_with_the_configured_packs():
 
 
 def test_finances_tools_keep_the_order_the_model_has_cached():
-    (tool_set,) = _finance_sets(market_watch=True)
+    tool_set, _ = _finance_sets(market_watch=True)
 
     assert tool_set.name == "finance"
     assert [tool.name for tool in tool_set.tools] == [
@@ -77,14 +89,14 @@ def test_finances_tools_keep_the_order_the_model_has_cached():
 
 
 def test_market_watch_is_bound_only_where_the_feature_is_on():
-    (off,) = _finance_sets(market_watch=False)
+    off, _ = _finance_sets(market_watch=False)
 
     assert "watch_market" not in [tool.name for tool in off.tools]
 
 
 def test_the_filing_tool_waits_for_the_computer_and_the_rest_do_not():
     """It writes the filing's text into the workspace."""
-    (tool_set,) = _finance_sets(market_watch=False)
+    tool_set, _ = _finance_sets(market_watch=False)
 
     assert tool_set.free_of_computer == (*MARKET_DATA, "watch_market")
 
@@ -278,3 +290,190 @@ def test_a_part_cannot_take_a_tool_word_or_set_already_named(
 
     with pytest.raises(ValueError, match=f"'probe'.*{named}"):
         tool_word_sets()
+
+
+def _build(**config: Any) -> SimpleNamespace:
+    """A main agent's build in order: its tools, each subagent's, and the
+    tools the asset gate lets past. Messaging is on, so the main-only place
+    has a neighbour after it."""
+    from langchain_core.tools import tool
+
+    from ptc_agent.agent.agent import PTCAgent
+    from ptc_agent.agent.middleware.tool.asset_gate import AssetGateMiddleware
+    from ptc_agent.agent.subagents.compiler import SubagentCompiler
+    from ptc_agent.config.agent import AgentConfig, LLMConfig
+    from ptc_agent.config.core import (
+        DaytonaConfig,
+        FilesystemConfig,
+        LoggingConfig,
+        MCPConfig,
+        SandboxConfig,
+        SecurityConfig,
+    )
+
+    @tool
+    def send_message(text: str) -> str:
+        """Send."""
+        return text
+
+    built, subagent_tools, exempt = [], {}, []
+    resolve, free = (
+        SubagentCompiler._resolve_tools,
+        AssetGateMiddleware.free_of_computer,
+    )
+
+    def resolving(self, definition):
+        tools = resolve(self, definition)
+        subagent_tools[definition.name] = [t.name for t in tools]
+        return tools
+
+    def freeing(self, names):
+        names = list(names)
+        exempt.extend(names)
+        return free(self, names)
+
+    def capture(model, **kw):
+        built.append(kw)
+        return MagicMock()
+
+    client = GenericFakeChatModel(messages=iter([]))
+    agent_config = AgentConfig(
+        llm=LLMConfig(name="deepseek-flash"),
+        security=SecurityConfig(),
+        logging=LoggingConfig(),
+        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="lock")),
+        mcp=MCPConfig(),
+        filesystem=FilesystemConfig(),
+        **config,
+    )
+    sandbox = MagicMock()
+    with (
+        patch.object(AgentConfig, "get_llm_client", return_value=client),
+        patch(
+            "ptc_agent.agent.middleware.compaction.compact.create_llm",
+            return_value=GenericFakeChatModel(messages=iter([])),
+        ),
+        patch("ptc_agent.agent.agent.create_agent", side_effect=capture),
+        patch(
+            "ptc_agent.agent.agent.build_messaging_tools", return_value=[send_message]
+        ),
+        patch.object(SubagentCompiler, "_resolve_tools", resolving),
+        patch.object(AssetGateMiddleware, "free_of_computer", freeing),
+    ):
+        PTCAgent(agent_config).create_agent(
+            llm=client,
+            thread_id="parts-thread",
+            sandbox=sandbox,
+            mcp_registry=MagicMock(),
+            user_id="parts-user",
+            tool_summary="",
+            claude_code_launcher=MagicMock(),
+        )
+    return SimpleNamespace(
+        tools=[t.name for t in built[0]["tools"]],
+        subagent_tools=subagent_tools,
+        exempt=exempt,
+    )
+
+
+def test_with_no_part_installed_no_build_has_the_chart_tool(installing):
+    installing(())
+
+    assert "manage_chart_layers" not in _build().tools
+
+
+def test_the_chart_tool_sits_where_it_always_has_and_no_subagent_gets_it():
+    """A drawing is part of the reply the user sees."""
+    build = _build()
+
+    at = build.tools.index("manage_chart_layers")
+    assert build.tools[at - 1 : at + 2] == [
+        "RunWorkflow",
+        "manage_chart_layers",
+        "send_message",
+    ]
+    assert "manage_chart_layers" in build.exempt
+    assert build.subagent_tools
+    assert not any("manage_chart_layers" in t for t in build.subagent_tools.values())
+
+
+def test_a_main_only_set_whose_skill_is_off_is_neither_bound_nor_exempted():
+    build = _build(disabled_skills=frozenset({"chart-annotation"}))
+
+    assert "manage_chart_layers" not in build.tools
+    assert "manage_chart_layers" not in build.exempt
+
+
+def test_a_shared_set_cannot_be_gated_on_a_skill(installing):
+    probe = ToolSet(name="probe", tools=(), skill="chart-annotation")
+    installing((AgentPart(name="probe", tool_sets=lambda build: (probe,)),))
+
+    with pytest.raises(ValueError, match="'probe'"):
+        _tools()
+
+
+def test_a_subagents_lane_forwards_finances_chart_layers_only_with_finance(
+    installing,
+):
+    assert set(forwarded_artifacts()) == {"file_operation", "chart_layer"}
+    assert "layer" not in forwarded_artifacts()["chart_layer"]
+
+    installing(())
+
+    assert set(forwarded_artifacts()) == {"file_operation"}
+
+
+@pytest.mark.parametrize(
+    ("taken", "kind"), [((), "file_operation"), ((FINANCE,), "chart_layer")]
+)
+def test_a_part_cannot_forward_a_type_already_forwarded(installing, taken, kind):
+    installing(
+        (*taken, AgentPart(name="probe", forwarded_artifacts=lambda: {kind: ()}))
+    )
+
+    with pytest.raises(ValueError, match=f"'probe'.*'{kind}'"):
+        forwarded_artifacts()
+
+
+_CALL = SimpleNamespace(config={"configurable": {"workspace_id": "ws-1"}})
+_OUTBOX = Outbox(('{"layer": 1}',))
+
+
+@pytest.mark.asyncio
+async def test_with_no_part_installed_an_ended_jobs_result_is_unchanged(installing):
+    installing(())
+    artifact = {"mcp_trace": []}
+
+    content, after = await _published(("ok\n", artifact), _OUTBOX, _CALL)
+
+    assert (content, after) == ("ok\n", artifact)
+    assert after is artifact
+
+
+@pytest.mark.asyncio
+async def test_finance_adds_the_layers_a_job_drew_to_its_result():
+    from src.tools.chart_annotation.layers import Published
+
+    layers = [{"id": "spy-orb"}]
+    publish = AsyncMock(
+        return_value=Published(text="Chart layer published.", layers=layers)
+    )
+    with patch("src.tools.chart_annotation.layers.publish_outbox", publish):
+        content, artifact = await _published(
+            ("ok\n", {"mcp_trace": []}), _OUTBOX, _CALL
+        )
+
+    publish.assert_awaited_once_with(_OUTBOX, "ws-1")
+    assert content == "ok\n\nChart layer published."
+    assert artifact == {"mcp_trace": [], "chart_layers": layers}
+
+
+@pytest.mark.asyncio
+async def test_two_parts_cannot_both_take_a_jobs_outbox(installing):
+    probe = AgentPart(
+        name="probe", job_outbox=AsyncMock(return_value=OutboxPublished())
+    )
+    installing((FINANCE, probe))
+
+    with pytest.raises(ValueError, match="'finance'.*'probe'"):
+        await _published(("ok", {}), _OUTBOX, _CALL)

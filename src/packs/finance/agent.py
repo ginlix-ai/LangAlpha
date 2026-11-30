@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.parts import AgentPart, ToolSet
+from ptc_agent.agent.parts import AgentPart, OutboxPublished, ToolSet
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from ptc_agent.agent.parts import ProvenanceExtractor, RowBuild, ToolBuild
     from ptc_agent.agent.subagents.definition import SubagentDefinition
+    from ptc_agent.core.sandbox.jobs.protocol import Outbox
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
@@ -22,6 +23,7 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
         get_quote,
         screen_stocks,
     )
+    from src.tools.chart_annotation import CHART_LAYER_TOOLS
     from src.tools.market_watch import watch_market
     from src.tools.sec.tool import create_sec_filing_tool
 
@@ -46,6 +48,14 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
             tools=tuple(tools),
             # The filing tool writes into the workspace, so it waits.
             free_of_computer=(*(tool.name for tool in market_data), watch_market.name),
+        ),
+        ToolSet(
+            name="chart_layers",
+            tools=tuple(CHART_LAYER_TOOLS),
+            free_of_computer=tuple(tool.name for tool in CHART_LAYER_TOOLS),
+            # A drawing is part of the reply the user sees.
+            main_only=True,
+            skill="chart-annotation",
         ),
     )
 
@@ -76,6 +86,27 @@ def _tool_words() -> Mapping[str, str]:
     return {"market_data": "finance"}
 
 
+def _forwarded_artifacts() -> Mapping[str, tuple[str, ...]]:
+    from src.server.models.chart_layer import CHART_LAYER_FORWARDED_KEYS
+
+    # A layer a subagent's code published is already stored; an open chart
+    # refetches it on the task lane's add, which names it without its body.
+    return {"chart_layer": CHART_LAYER_FORWARDED_KEYS}
+
+
+async def _job_outbox(outbox: Outbox, workspace_id: str | None) -> OutboxPublished:
+    """The chart layers a job's code drew, stored and streamed."""
+    # Lazy: a build with no server behind it, and every run that published
+    # nothing, never loads the store.
+    from src.tools.chart_annotation.layers import publish_outbox
+
+    published = await publish_outbox(outbox, workspace_id)
+    return OutboxPublished(
+        text=published.text,
+        artifact={"chart_layers": published.layers} if published.layers else {},
+    )
+
+
 AGENT = AgentPart(
     name="finance",
     tool_sets=_tool_sets,
@@ -83,4 +114,6 @@ AGENT = AgentPart(
     provenance_extractors=_provenance_extractors,
     subagents=_subagents,
     tool_words=_tool_words,
+    forwarded_artifacts=_forwarded_artifacts,
+    job_outbox=_job_outbox,
 )
