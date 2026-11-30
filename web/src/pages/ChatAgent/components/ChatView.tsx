@@ -92,6 +92,7 @@ import { LinkActionsContext } from '../contexts/LinkActionsContext';
 import type { BrowserUse } from '../session/stream/browserUse';
 import { RouteLeaveGuardContext } from '../contexts/RouteLeaveGuardContext';
 import SubagentStatusBar from './SubagentStatusBar';
+import { latestRun } from '../session/subagents/taskRuns';
 import { ComposerTray, ComposerTrayStrip } from './chatView/ComposerTray';
 import { ReconnectingChip } from './chatView/trayChips';
 import { TrayDock } from './chatView/trayLiquid';
@@ -1133,7 +1134,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   };
   const { status: threadStatus, plansUnderMessages } = useThreadStatusValue({
     marketWatch, commands, threadId: panelThreadId ?? null, isActive, cards, taskHistory: subagentHistoryEntries,
-    messages, isLoading: !!isLoading, hasActiveSubagents, reportBackOwed, owedThreads: reportBackOwedThreads,
+    getTaskRuns, messages, isLoading: !!isLoading, hasActiveSubagents, reportBackOwed, owedThreads: reportBackOwedThreads,
     owedKinds: reportBackOwedKinds, isHome, awaitingAnswer: !!pendingInterrupt, from: dispatcherContext,
     onSelectAgent: handleSelectAgent, onOpenSubagentTask: handleOpenSubagentTask, onOpenCommand: handleToolCallDetailClick,
     onOpenStatusPanel: handleOpenStatusFromChat, onJumpToLatest: jumpToLatest,
@@ -2088,7 +2089,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                 ) : activeAgent && activeAgent.type !== WORKFLOW_TASK_TYPE ? (
                   // Workflow runs are script-driven and take no steering input —
                   // the run detail above is their whole surface.
-                  <SubagentStatusBar agent={activeAgent} onSendInstruction={handleSubagentInstruction} />
+                  <SubagentStatusBar
+                    agent={activeAgent}
+                    model={latestRun(getTaskRuns(activeAgent.id))?.model}
+                    onSendInstruction={handleSubagentInstruction}
+                  />
                 ) : null}
               </div>
               </DockableComposer>

@@ -100,6 +100,7 @@ function Panel({ watch = null, threadId = null, messages = NO_MESSAGES, awaiting
     isActive: true,
     cards: {},
     taskHistory: {},
+    getTaskRuns: () => [],
     messages,
     isLoading: false,
     hasActiveSubagents: false,
