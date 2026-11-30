@@ -924,7 +924,11 @@ never in notify mode.
 A nightly is `<stable patch + 1>-nightly.<UTC yyyymmddHHMM>`, above the release it follows
 and below the next. Version order has to be commit order too, so a nightly builds only a
 commit at or past the last stable release and the last nightly, and a stable release
-publishes only from one at or past the nightly. An install follows the channel its running version came from until
+publishes only from one at or past the nightly. A stable release outranks the nightly
+before it, and an install on the nightly channel reads only the nightly's manifests, so
+a nightly run builds even the commit the nightly already has when the version it was
+titled with (`nightly-refs.sh version`) is below stable, and the release starts a
+nightly run as it finishes. An install follows the channel its running version came from until
 the person picks the other under Update Channel in the menu (`updater.pickChannel`,
 stored as `updateChannel`). **No channel move ever downgrades**: electron-updater's
 `channel` setter turns `allowDowngrade` on, and `applyChannel` turns it back off, because

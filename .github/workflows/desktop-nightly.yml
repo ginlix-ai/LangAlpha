@@ -8,7 +8,9 @@ name: Desktop Nightly
 #
 # A nightly is `<stable patch + 1>-nightly.<UTC yyyymmddHHMM>`: above the stable
 # release it follows, below the next one, so a nightly install never needs a
-# stable update and a stable one never takes a nightly unasked.
+# stable update and a stable one never takes a nightly unasked. A stable release
+# outranks the nightly before it, so a run after one builds even a commit the
+# nightly already has, and desktop-release.yml starts a run as it finishes.
 #
 # It runs unattended, so it uses the `desktop-nightly` environment, which allows
 # main alone and needs no approval: the build's secrets and the feed's address
@@ -93,12 +95,19 @@ jobs:
               skip "main's newest tested commit ${sha:0:10} is not at or past stable $stable"
             fi
           fi
+          IFS=. read -r major minor patch <<< "${stable:-0.0.0}"
+          next="$major.$minor.$((patch + 1))"
           current=$(refs nightly)
           if [ -n "$current" ]; then
             at_or_past "$current" || skip "main's newest tested commit ${sha:0:10} is behind the nightly at ${current:0:10}"
-            # Force rebuilds the same commit, never an older one.
+            # The same commit is built again only on force, or when a stable
+            # release has come out since the nightly was named: the nightly then
+            # sits below stable, and an install on its channel reads only its
+            # manifests, so it would be offered nothing newer than an older build.
             if [ "$current" = "$sha" ] && [ "$FORCE" != true ]; then
-              skip "the nightly is already at ${sha:0:10}"
+              built=$(refs version)
+              [ "${built%%-*}" != "$next" ] || skip "the nightly is already at ${sha:0:10}"
+              echo "::notice::the nightly (${built:-version unknown}) is below stable $stable; building ${sha:0:10} again above it"
             fi
           else
             # The first nightly must carry the app's channel picker, whose saved
@@ -124,8 +133,7 @@ jobs:
             exit 1
           fi
           [ "$at_sha" = "$on_main" ] || skip "main changed a workflow after its newest tested commit ${sha:0:10}"
-          IFS=. read -r major minor patch <<< "${stable:-0.0.0}"
-          version="$major.$minor.$((patch + 1))-nightly.$(date -u +%Y%m%d%H%M)"
+          version="$next-nightly.$(date -u +%Y%m%d%H%M)"
           echo "::notice::building $version from ${sha:0:10}"
           {
             echo "sha=$sha"
@@ -284,6 +292,8 @@ jobs:
           if [ -n "$left" ]; then
             gh api -X DELETE "repos/$REPO/git/refs/tags/$TAG"
           fi
+          # The title carries the version, which the next run's pick reads back
+          # (nightly-refs.sh version) to tell whether a stable release passed it.
           gh release create "$TAG" "${assets[@]}" --repo "$REPO" --target "$SHA" \
             --prerelease --latest=false --title "Desktop nightly $VERSION (self-hosted)" --notes-file notes.md
           at=$(refs commit "$TAG")
