@@ -52,6 +52,7 @@ every render:
   | `tool_guide.routing` | A routing line, before the MCP line |
   | `tool_guide.direct_tools` | A section on the part's direct tools, after the routing lines and before `## MCP Tools` |
   | `visualizations.surfaces` | A paragraph closing the visualizations section, after the choice of surface |
+  | `baseline_identity.fields` | A line of the identity list in `envelope/baseline_identity.md.j2`, after the person's own lines and before `</user_identity>`, in shared workspaces too |
 
 - **Variables.** `AgentPart.prompt_defaults` adds defaults beside
   `../config/prompts.yaml`'s, read by every render, and `prompt_vars` the

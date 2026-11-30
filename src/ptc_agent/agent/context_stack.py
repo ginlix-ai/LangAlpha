@@ -22,8 +22,8 @@ from ptc_agent.agent.middleware.runtime_context import (
     RowCarrierMiddleware,
     TurnContext,
     TurnContextMiddleware,
-    resolve_preferred_market,
 )
+from ptc_agent.agent.middleware.runtime_context.clock import turn_calendar
 from ptc_agent.agent.middleware.runtime_context.epoch import Workspace
 from ptc_agent.agent.middleware.runtime_context.profile import (
     ProfileSwitches,
@@ -127,7 +127,8 @@ def build_context_middleware(
 def _preferred_market(
     user_profile: dict | None, user_data_counts: dict[str, Any] | None
 ) -> str | None:
-    """The market the identity block reports, or None when the reads failed.
+    """The market the identity block reports, by the installed calendar, or
+    None when the reads failed or no part gives a calendar.
 
     Both platform reads answer None on failure, and a market or a zone derived
     from a failed read is the product default rather than this user's. None
@@ -137,9 +138,10 @@ def _preferred_market(
     user's whatever the profile read did; the locale default its tools fall
     back to is ``tool_timezone`` and never comes here.
     """
-    if profile_read_answered(user_profile) and user_data_counts is not None:
-        return resolve_preferred_market(user_profile, user_data_counts)
-    return None
+    calendar = turn_calendar()
+    if calendar is None or not profile_read_answered(user_profile) or user_data_counts is None:
+        return None
+    return calendar.resolve(user_profile, user_data_counts)
 
 
 @dataclass(frozen=True, slots=True)

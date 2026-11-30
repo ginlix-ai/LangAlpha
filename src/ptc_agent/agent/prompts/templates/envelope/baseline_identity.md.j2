@@ -17,5 +17,7 @@
 - Timezone: {{ timezone | default("UTC") }}
 - Locale: {{ locale | default("en-US") }}
 {% endif %}
-- Preferred market: {{ preferred_market | default("US") }}
+{% for t in slots('baseline_identity.fields') %}
+{% include t %}
+{% endfor %}
 </user_identity>

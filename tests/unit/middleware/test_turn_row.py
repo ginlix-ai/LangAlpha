@@ -27,8 +27,8 @@ from ptc_agent.agent.middleware.runtime_context import (
     render_update_row,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.clock import MARKET_CLOCK
 from ptc_agent.agent.middleware.runtime_context.state import STATE_BASELINE
+from src.packs.finance.market_clock import MARKET_CLOCK
 
 # A Wednesday, 13:00 ET: the US market is open, so the session line has a
 # same-day close to name and the weekend branches stay out of it.

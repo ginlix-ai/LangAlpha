@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,10 +14,13 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from ptc_agent.agent import parts
 from langchain.agents.middleware import AgentMiddleware
 
+from ptc_agent.agent.context_stack import build_context_middleware
 from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
     forwarded_artifacts,
 )
 from ptc_agent.agent.middleware.provenance import ProvenanceMiddleware
+from ptc_agent.agent.middleware.runtime_context import TurnContext, render_template
+from ptc_agent.agent.middleware.runtime_context.clock import turn_calendar
 from ptc_agent.agent.parts import (
     AgentPart,
     OutboxPublished,
@@ -768,3 +772,68 @@ def test_the_digest_covers_a_parts_prompt_sources(installing):
     installing((_prompt_part("probe", prompt_sources=lambda: (Path(__file__),)),))
 
     assert source_digest() != alone
+
+
+_TURN_AT = datetime(2026, 9, 9, 17, 0, tzinfo=UTC)
+
+
+async def _turn_row(stack: Any) -> str:
+    written = await stack.turn.abefore_agent({})
+    return written["messages"][0].content
+
+
+def _context(profile: dict) -> Any:
+    return build_context_middleware(
+        now=_TURN_AT,
+        guidance="lean",
+        model_name=None,
+        turn_context=TurnContext(last_turn_at=_TURN_AT - timedelta(days=3)),
+        user_profile=profile,
+        user_data_counts={},
+    )
+
+
+def _identity_block(stack: Any) -> str:
+    return render_template(
+        "envelope/baseline_identity.md.j2",
+        shared=False,
+        **stack.baseline._identity().to_state(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_with_no_part_installed_a_turn_has_no_session_and_no_market(
+    installing,
+):
+    installing(())
+    stack = _context({"name": "Li", "preferred_market": "CN"})
+
+    row = await _turn_row(stack)
+
+    assert row.splitlines() == [
+        "5:00 PM UTC, Wednesday, September 9, 2026",
+        "3d since your last turn",
+    ]
+    assert stack.baseline._identity().preferred_market == ""
+    assert "market" not in _identity_block(stack)
+
+
+@pytest.mark.asyncio
+async def test_finance_gives_the_turn_its_market_calendar():
+    calendar = turn_calendar()
+    stack = _context({"name": "Li"})
+
+    row = await _turn_row(stack)
+
+    assert calendar is not None and calendar.default == "US"
+    assert "US: regular hours, closes Wed 16:00 ET" in row
+    assert "3d since your last turn (1 US session closed in between)" in row
+    assert "- Preferred market: US\n</user_identity>" in _identity_block(stack)
+
+
+def test_two_parts_cannot_both_give_a_turns_calendar(installing):
+    probe = AgentPart(name="probe", turn_calendar=FINANCE.turn_calendar)
+    installing((FINANCE, probe))
+
+    with pytest.raises(ValueError, match="'finance'.*'probe'"):
+        turn_calendar()

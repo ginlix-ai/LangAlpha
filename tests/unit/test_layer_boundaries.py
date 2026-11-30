@@ -142,7 +142,6 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
     ("src/ptc_agent/agent/middleware/plan_close_out.py", "tools"): 1,
     ("src/ptc_agent/agent/middleware/provenance/body_store.py", "server"): 2,
     ("src/ptc_agent/agent/middleware/provenance/command_trace.py", "server"): 7,
-    ("src/ptc_agent/agent/middleware/runtime_context/clock.py", "tools"): 1,
     ("src/ptc_agent/agent/middleware/runtime_context/profile.py", "server"): 1,
     ("src/ptc_agent/agent/middleware/runtime_context/surface.py", "server"): 1,
     ("src/ptc_agent/agent/middleware/runtime_context/turn.py", "server"): 1,
@@ -170,7 +169,6 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
 
 #: generic file -> imports of finance modules.
 FINANCE_CROSSINGS: Counter[str] = Counter({
-    "src/ptc_agent/agent/middleware/runtime_context/clock.py": 1,
     "src/ptc_agent/agent/subagents/compiler.py": 1,
     "src/server/app/artifacts/records.py": 1,
     "src/server/app/mcp_catalog.py": 3,

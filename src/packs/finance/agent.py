@@ -17,6 +17,7 @@ if TYPE_CHECKING:
         RowBuild,
         SkillBuild,
         ToolBuild,
+        TurnCalendar,
     )
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.core.sandbox.jobs.protocol import Outbox
@@ -195,6 +196,14 @@ def _prompt_sources() -> Iterable[Path]:
     return (*_PROMPTS.rglob("*.j2"), here / "subagents.py", here / "agent.py")
 
 
+def _turn_calendar() -> TurnCalendar:
+    """The market clock, so a turn row names the user's market session and
+    the sessions closed since the last turn."""
+    from src.packs.finance.market_clock import TURN_CALENDAR
+
+    return TURN_CALENDAR
+
+
 AGENT = AgentPart(
     name="finance",
     tool_sets=_tool_sets,
@@ -210,4 +219,5 @@ AGENT = AgentPart(
     prompt_vars=_prompt_vars,
     prompt_templates=_prompt_templates,
     prompt_sources=_prompt_sources,
+    turn_calendar=_turn_calendar,
 )

@@ -604,15 +604,19 @@ class TurnContextMiddleware(AgentMiddleware):
 
         A build that could not read the profile passes None; the main agent
         then keeps the market the frozen identity block already states, so the
-        stamp and the block agree, and falls to the product default only when
-        there is no epoch yet. A subagent has no market line at all.
+        stamp and the block agree, and falls to the installed calendar's
+        default only when there is no epoch yet, and to no market with no
+        calendar installed. A subagent has no market line at all.
         """
         if self._preferred_market is not None or self._is_subagent:
             return self._preferred_market
         baseline = state_get(state, STATE_BASELINE)
         identity = baseline.get("identity") if isinstance(baseline, dict) else None
         stated = identity.get("preferred_market") if isinstance(identity, dict) else None
-        return stated if isinstance(stated, str) and stated else "US"
+        if isinstance(stated, str) and stated:
+            return stated
+        calendar = clock.turn_calendar()
+        return calendar.default if calendar is not None else None
 
     def _render(
         self,
@@ -676,7 +680,10 @@ class TurnContextMiddleware(AgentMiddleware):
         clock at another hour, and whenever no row is in view at all, because a
         repeat of a line the model can no longer read is not a repeat.
         """
-        line = clock.market_status_line(market, now, zone, relative=False)
+        calendar = clock.turn_calendar()
+        if calendar is None or market is None:
+            return None
+        line = calendar.status_line(market, now, zone)
         if line is None or self._last_turn_at is None or gap_reported:
             return line
         if last_market is None:
@@ -686,9 +693,7 @@ class TurnContextMiddleware(AgentMiddleware):
             return line
         if stated_zone is not None and stated_zone != zone:
             return line
-        previous = clock.market_status_line(
-            market, self._last_turn_at, zone, relative=False
-        )
+        previous = calendar.status_line(market, self._last_turn_at, zone)
         return None if previous == line else line
 
     def _elapsed(self, now: datetime, market: str | None) -> tuple[str | None, int]:

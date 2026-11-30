@@ -19,6 +19,8 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from ptc_agent.agent.provenance import ProvenanceSource
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.config.agent import AgentConfig
@@ -109,6 +111,32 @@ class DirectToolGuard(Protocol):
     async def abandon(self, message: Any, calls: Sequence[Mapping[str, Any]]) -> None:
         """Drop what it recorded for ``message``'s ``calls``, which a later
         run cut off with nothing to answer them."""
+        ...
+
+
+class TurnCalendar(Protocol):
+    """The calendar a turn's time rows are read against, keyed by a string
+    the part chooses (finance's is a market code)."""
+
+    #: The key a turn reports on when nothing states one.
+    default: str
+
+    def resolve(
+        self,
+        user_profile: Mapping[str, Any] | None,
+        user_data_counts: Mapping[str, Any] | None,
+    ) -> str:
+        """The key for this user."""
+        ...
+
+    def status_line(self, key: str, now: datetime, zone: str | None) -> str | None:
+        """The line the turn row carries at ``now``, as a fact true for the
+        rest of the thread, read in the user's ``zone``; None for a key the
+        calendar does not know."""
+        ...
+
+    def closes_between(self, key: str, start: datetime, end: datetime) -> int:
+        """How many sessions closed after ``start`` and by ``end``."""
         ...
 
 
@@ -214,6 +242,15 @@ class AgentPart:
     from: its templates and the modules whose text or variables reach it.
     The release digest hashes them after the agent's own, so a deploy that
     changes only a part's prompt still reads as a deploy to a pinned thread.
+
+    ``turn_calendar`` returns the calendar a turn's time rows are read
+    against. A gap in hours does not tell the model its prices are stale;
+    the sessions that closed in it do, so a turn row carries the calendar's
+    status line and the count of sessions closed since the last turn, and
+    the identity block's key is the one the calendar resolves for the user.
+    A turn row reports on one calendar, so one installed part at most may
+    give one. With none installed a turn row carries no status line and no
+    closed-session count.
     """
 
     name: str
@@ -230,6 +267,7 @@ class AgentPart:
     prompt_vars: Callable[[PromptBuild], Mapping[str, Any]] | None = None
     prompt_templates: Callable[[], Path] | None = None
     prompt_sources: Callable[[], Iterable[Path]] | None = None
+    turn_calendar: Callable[[], TurnCalendar] | None = None
 
 
 _installed: tuple[AgentPart, ...] = ()

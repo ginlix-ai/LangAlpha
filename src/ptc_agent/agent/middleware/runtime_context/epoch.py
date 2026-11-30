@@ -27,6 +27,7 @@ from ptc_agent.agent.middleware.runtime_context.changes import (
     render_diff,
     sha256_text,
 )
+from ptc_agent.agent.middleware.runtime_context.clock import calendar_default
 from ptc_agent.agent.middleware.runtime_context.durable import DurableUpdate
 from ptc_agent.agent.middleware.runtime_context.harness_blocks import (
     harness_block_for,
@@ -211,7 +212,7 @@ class Identity:
     name: str = "User"
     timezone: str = "UTC"
     locale: str = "en-US"
-    preferred_market: str = "US"
+    preferred_market: str = field(default_factory=calendar_default)
 
     @classmethod
     def from_state(cls, value: Any) -> Identity | None:
@@ -222,7 +223,7 @@ class Identity:
             name=str(data.get("name") or "User"),
             timezone=str(data.get("timezone") or "UTC"),
             locale=str(data.get("locale") or "en-US"),
-            preferred_market=str(data.get("preferred_market") or "US"),
+            preferred_market=str(data.get("preferred_market") or calendar_default()),
         )
 
     def to_state(self) -> dict[str, Any]:

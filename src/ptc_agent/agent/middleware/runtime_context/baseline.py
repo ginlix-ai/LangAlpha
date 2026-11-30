@@ -47,6 +47,7 @@ from ptc_agent.agent.middleware.provider_cache import (
     tag_last_text_block,
 )
 from ptc_agent.agent.middleware.runtime_context.changes import SourceRead
+from ptc_agent.agent.middleware.runtime_context.clock import calendar_default
 from ptc_agent.agent.middleware.runtime_context.durable import (
     build_update_message,
     messages_in_view,
@@ -326,7 +327,7 @@ class BaselineContextMiddleware(AgentMiddleware):
             name=profile.get("name") or "User",
             timezone=self._timezone or profile.get("timezone") or "UTC",
             locale=profile.get("locale") or "en-US",
-            preferred_market=self._preferred_market or "US",
+            preferred_market=self._preferred_market or calendar_default(),
         )
 
     def _profile_snapshot(self) -> ProfileSnapshot:
@@ -339,7 +340,7 @@ class BaselineContextMiddleware(AgentMiddleware):
         return ProfileSnapshot(
             user_profile=dict(self._user_profile),
             user_data_counts=dict(self._user_data_counts or {}),
-            preferred_market=self._preferred_market or "US",
+            preferred_market=self._preferred_market or calendar_default(),
         )
 
     # -- turn-boundary read -------------------------------------------------

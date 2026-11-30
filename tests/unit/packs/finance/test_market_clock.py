@@ -1,4 +1,4 @@
-"""Locks the market clock behind the runtime-context tail envelope.
+"""Locks finance's market clock, the calendar the turn row reads.
 
 Every case pins a literal instant. The module takes ``now`` from its caller
 precisely so the session math can be exercised without a clock, and a boundary
@@ -13,14 +13,16 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from ptc_agent.agent.middleware.runtime_context.clock import (
+    elapsed_summary,
+    format_elapsed,
+)
+from src.packs.finance.market_clock import (
     AFTER_HOURS,
     CLOSED,
     PRE_MARKET,
     REGULAR_HOURS,
     MarketClock,
     derive_preferred_market,
-    elapsed_summary,
-    format_elapsed,
     get_market_calendar,
     market_status_line,
     sessions_closed_between,
@@ -50,6 +52,7 @@ def et(year: int, month: int, day: int, hour: int, minute: int = 0) -> datetime:
 # ---------------------------------------------------------------------------
 # US session boundaries
 # ---------------------------------------------------------------------------
+
 
 # 2026-09-09 is a Wednesday and not an NYSE holiday.
 @pytest.mark.parametrize(
@@ -120,10 +123,19 @@ def test_us_early_close_shortens_the_session():
     assert after.name == AFTER_HOURS
     assert after.calendar_known is True
     noon = CLOCK.session_at("US", et(2026, 11, 27, 12, 0))
-    assert (noon.next_transition_at, noon.next_transition_name) == (et(2026, 11, 27, 13, 0), AFTER_HOURS)
+    assert (noon.next_transition_at, noon.next_transition_name) == (
+        et(2026, 11, 27, 13, 0),
+        AFTER_HOURS,
+    )
     late = CLOCK.session_at("US", et(2026, 11, 27, 16, 30))
-    assert (late.next_transition_at, late.next_transition_name) == (et(2026, 11, 27, 17, 0), CLOSED)
-    assert sessions_closed_between("US", et(2026, 11, 27, 12, 0), et(2026, 11, 27, 14, 0)) == 1
+    assert (late.next_transition_at, late.next_transition_name) == (
+        et(2026, 11, 27, 17, 0),
+        CLOSED,
+    )
+    assert (
+        sessions_closed_between("US", et(2026, 11, 27, 12, 0), et(2026, 11, 27, 14, 0))
+        == 1
+    )
     # An ordinary day is untouched.
     assert CLOCK.session_at("US", et(2026, 11, 30, 13, 30)).name == REGULAR_HOURS
 
@@ -184,46 +196,64 @@ def test_cn_national_day_break_is_a_holiday_closure():
     assert session.name == CLOSED
     assert session.is_trading_day is False
     assert session.calendar_known is True
-    assert CLOCK.next_open("CN", datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI)) == datetime(
-        2026, 10, 8, 9, 30, tzinfo=SHANGHAI
-    )
-    assert CLOCK.describe("CN", datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI)).startswith(
-        "CN: closed (holiday),"
-    )
+    assert CLOCK.next_open(
+        "CN", datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI)
+    ) == datetime(2026, 10, 8, 9, 30, tzinfo=SHANGHAI)
+    assert CLOCK.describe(
+        "CN", datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI)
+    ).startswith("CN: closed (holiday),")
     # Wednesday 09-30 and Thursday 10-08 close; nothing in between does.
-    assert sessions_closed_between(
-        "CN",
-        datetime(2026, 9, 30, 9, 0, tzinfo=SHANGHAI),
-        datetime(2026, 10, 9, 9, 0, tzinfo=SHANGHAI),
-    ) == 2
+    assert (
+        sessions_closed_between(
+            "CN",
+            datetime(2026, 9, 30, 9, 0, tzinfo=SHANGHAI),
+            datetime(2026, 10, 9, 9, 0, tzinfo=SHANGHAI),
+        )
+        == 2
+    )
 
 
 def test_hk_national_day_is_a_holiday_closure():
     session = CLOCK.session_at("HK", datetime(2026, 10, 1, 10, 0, tzinfo=HONG_KONG))
-    assert (session.name, session.is_trading_day, session.calendar_known) == (CLOSED, False, True)
-    assert CLOCK.next_open("HK", datetime(2026, 10, 1, 10, 0, tzinfo=HONG_KONG)) == datetime(
-        2026, 10, 2, 9, 30, tzinfo=HONG_KONG
+    assert (session.name, session.is_trading_day, session.calendar_known) == (
+        CLOSED,
+        False,
+        True,
     )
+    assert CLOCK.next_open(
+        "HK", datetime(2026, 10, 1, 10, 0, tzinfo=HONG_KONG)
+    ) == datetime(2026, 10, 2, 9, 30, tzinfo=HONG_KONG)
 
 
 def test_cn_day_past_the_calendar_horizon_is_unverified():
     day = monday_past_horizon("XSHG")
-    line = CLOCK.describe("CN", datetime(day.year, day.month, day.day, 10, 0, tzinfo=SHANGHAI))
-    assert line == "CN: regular hours, closes in 5h (Mon 15:00 CST), holidays unverified"
+    line = CLOCK.describe(
+        "CN", datetime(day.year, day.month, day.day, 10, 0, tzinfo=SHANGHAI)
+    )
+    assert (
+        line == "CN: regular hours, closes in 5h (Mon 15:00 CST), holidays unverified"
+    )
 
 
 def test_a_next_open_past_the_horizon_is_unverified(monkeypatch):
     # The last published session is verified, but the open it points at lands
     # on a day no holiday list covers (New Year's Day, at the real horizon).
-    from ptc_agent.agent.middleware.runtime_context import clock as clock_module
+    from src.packs.finance import market_clock as clock_module
 
     monkeypatch.setattr(
-        clock_module.exchange_calendars, "calendar_range",
+        clock_module.exchange_calendars,
+        "calendar_range",
         lambda calendar_id: (date(2016, 1, 4), date(2026, 9, 9)),
     )
     calendar = clock_module.ExchangeCalendar(
-        calendar_id="XSHG", market="CN", tz_name="Asia/Shanghai", tz_label="CST",
-        windows=((time(9, 30), time(11, 30), REGULAR_HOURS), (time(13, 0), time(15, 0), REGULAR_HOURS)),
+        calendar_id="XSHG",
+        market="CN",
+        tz_name="Asia/Shanghai",
+        tz_label="CST",
+        windows=(
+            (time(9, 30), time(11, 30), REGULAR_HOURS),
+            (time(13, 0), time(15, 0), REGULAR_HOURS),
+        ),
     )
     clock = MarketClock({"CN": calendar})
     last_close = datetime(2026, 9, 9, 16, 0, tzinfo=SHANGHAI)
@@ -238,15 +268,21 @@ def test_a_next_open_past_the_horizon_is_unverified(monkeypatch):
 
 
 def test_a_calendar_that_cannot_build_demotes_to_the_weekday_table(monkeypatch, caplog):
-    from ptc_agent.agent.middleware.runtime_context import clock as clock_module
+    from src.packs.finance import market_clock as clock_module
 
     def broken(calendar_id: str):
         raise RuntimeError("no calendar data")
 
     monkeypatch.setattr(clock_module.exchange_calendars, "calendar_range", broken)
     calendar = clock_module.ExchangeCalendar(
-        calendar_id="XSHG", market="CN", tz_name="Asia/Shanghai", tz_label="CST",
-        windows=((time(9, 30), time(11, 30), REGULAR_HOURS), (time(13, 0), time(15, 0), REGULAR_HOURS)),
+        calendar_id="XSHG",
+        market="CN",
+        tz_name="Asia/Shanghai",
+        tz_label="CST",
+        windows=(
+            (time(9, 30), time(11, 30), REGULAR_HOURS),
+            (time(13, 0), time(15, 0), REGULAR_HOURS),
+        ),
     )
     with caplog.at_level("WARNING"):
         holiday = calendar.session_at(datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI))
@@ -263,7 +299,9 @@ def test_unknown_market_yields_none_and_never_raises():
     assert get_market_calendar(None) is None
     assert CLOCK.session_at("JP", et(2026, 9, 9, 10, 0)) is None
     assert CLOCK.describe("JP", et(2026, 9, 9, 10, 0)) is None
-    assert sessions_closed_between("JP", et(2026, 9, 8, 10, 0), et(2026, 9, 9, 10, 0)) == 0
+    assert (
+        sessions_closed_between("JP", et(2026, 9, 8, 10, 0), et(2026, 9, 9, 10, 0)) == 0
+    )
 
 
 def test_market_code_is_case_and_space_insensitive():
@@ -351,12 +389,22 @@ def test_derive_preferred_market_by_listing(symbols, expected):
 
 def test_resolve_preferred_market_reads_the_per_turn_watchlist():
     """The server puts the symbols on the data counts, not the cached profile."""
-    from ptc_agent.agent.middleware.runtime_context.clock import resolve_preferred_market
+    from src.packs.finance.market_clock import resolve_preferred_market
 
     profile = {"name": "Li", "timezone": "Asia/Shanghai"}
     assert resolve_preferred_market(profile, None) == "US"
-    assert resolve_preferred_market(profile, {"watchlist_symbols": ["600519.SH", "AAPL", "000001.SZ"]}) == "CN"
-    assert resolve_preferred_market({**profile, "preferred_market": "hk"}, {"watchlist_symbols": ["AAPL"]}) == "HK"
+    assert (
+        resolve_preferred_market(
+            profile, {"watchlist_symbols": ["600519.SH", "AAPL", "000001.SZ"]}
+        )
+        == "CN"
+    )
+    assert (
+        resolve_preferred_market(
+            {**profile, "preferred_market": "hk"}, {"watchlist_symbols": ["AAPL"]}
+        )
+        == "HK"
+    )
 
 
 def test_explicit_preference_wins_over_the_symbols():
@@ -392,24 +440,38 @@ def test_format_elapsed(delta, expected):
 
 def test_sessions_closed_counts_only_closes_inside_the_window():
     # Wednesday 15:00 ET to Thursday 15:00 ET spans exactly one 16:00 close.
-    assert sessions_closed_between("US", et(2026, 9, 9, 15, 0), et(2026, 9, 10, 15, 0)) == 1
+    assert (
+        sessions_closed_between("US", et(2026, 9, 9, 15, 0), et(2026, 9, 10, 15, 0))
+        == 1
+    )
     # A window that ends exactly on the close counts it; one that starts there does not.
-    assert sessions_closed_between("US", et(2026, 9, 9, 15, 0), et(2026, 9, 9, 16, 0)) == 1
-    assert sessions_closed_between("US", et(2026, 9, 9, 16, 0), et(2026, 9, 9, 23, 0)) == 0
-    assert sessions_closed_between("US", et(2026, 9, 9, 10, 0), et(2026, 9, 9, 11, 0)) == 0
+    assert (
+        sessions_closed_between("US", et(2026, 9, 9, 15, 0), et(2026, 9, 9, 16, 0)) == 1
+    )
+    assert (
+        sessions_closed_between("US", et(2026, 9, 9, 16, 0), et(2026, 9, 9, 23, 0)) == 0
+    )
+    assert (
+        sessions_closed_between("US", et(2026, 9, 9, 10, 0), et(2026, 9, 9, 11, 0)) == 0
+    )
 
 
 def test_sessions_closed_skips_the_weekend():
     # Friday 2026-09-11 09:00 ET through Monday 2026-09-14 09:00 ET: only Friday closes.
-    assert sessions_closed_between("US", et(2026, 9, 11, 9, 0), et(2026, 9, 14, 9, 0)) == 1
+    assert (
+        sessions_closed_between("US", et(2026, 9, 11, 9, 0), et(2026, 9, 14, 9, 0)) == 1
+    )
     # Friday 09:00 through Tuesday 09:00 adds Monday's close.
-    assert sessions_closed_between("US", et(2026, 9, 11, 9, 0), et(2026, 9, 15, 9, 0)) == 2
+    assert (
+        sessions_closed_between("US", et(2026, 9, 11, 9, 0), et(2026, 9, 15, 9, 0)) == 2
+    )
 
 
 def test_sessions_closed_skips_a_listed_holiday():
     # Wed 2026-11-25 09:00 ET to Fri 2026-11-27 09:00 ET: Thanksgiving has no close.
     assert (
-        sessions_closed_between("US", et(2026, 11, 25, 9, 0), et(2026, 11, 27, 9, 0)) == 1
+        sessions_closed_between("US", et(2026, 11, 25, 9, 0), et(2026, 11, 27, 9, 0))
+        == 1
     )
 
 
@@ -422,14 +484,20 @@ def test_sessions_closed_uses_the_market_local_close():
 
 
 def test_sessions_closed_is_zero_for_a_reversed_window():
-    assert sessions_closed_between("US", et(2026, 9, 10, 9, 0), et(2026, 9, 9, 9, 0)) == 0
+    assert (
+        sessions_closed_between("US", et(2026, 9, 10, 9, 0), et(2026, 9, 9, 9, 0)) == 0
+    )
 
 
 def test_elapsed_summary_pairs_the_gap_with_the_session_count():
-    assert elapsed_summary(
-        "US", et(2026, 9, 11, 9, 0), et(2026, 9, 14, 9, 0)
-    ) == ("3d", 1)
-    assert elapsed_summary(None, et(2026, 9, 11, 9, 0), et(2026, 9, 14, 9, 0)) == ("3d", 0)
+    assert elapsed_summary("US", et(2026, 9, 11, 9, 0), et(2026, 9, 14, 9, 0)) == (
+        "3d",
+        1,
+    )
+    assert elapsed_summary(None, et(2026, 9, 11, 9, 0), et(2026, 9, 14, 9, 0)) == (
+        "3d",
+        0,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -460,8 +528,12 @@ def test_fall_back_weekend_is_an_hour_long():
 def test_sessions_are_counted_once_across_a_dst_change():
     # Friday 2026-10-30 09:00 ET to Tuesday 2026-11-03 09:00 ET: Fri and Mon close.
     assert (
-        sessions_closed_between("US", datetime(2026, 10, 30, 9, 0, tzinfo=ET),
-                                datetime(2026, 11, 3, 9, 0, tzinfo=ET)) == 2
+        sessions_closed_between(
+            "US",
+            datetime(2026, 10, 30, 9, 0, tzinfo=ET),
+            datetime(2026, 11, 3, 9, 0, tzinfo=ET),
+        )
+        == 2
     )
 
 

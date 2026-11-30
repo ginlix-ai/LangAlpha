@@ -39,7 +39,6 @@ from .changes import (
     render_diff,
     sha256_text,
 )
-from .clock import resolve_preferred_market
 from .durable import (
     RUNTIME_UPDATE_KEY,
     RUNTIME_UPDATE_SOURCE,
@@ -147,7 +146,6 @@ __all__ = [
     "render_stamp",
     "render_update_row",
     "resolve_carrier",
-    "resolve_preferred_market",
     "rows_in_view",
     "runtime_update_from_message",
     "sha256_text",
