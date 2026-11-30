@@ -80,7 +80,7 @@ from src.server.dependencies.principal import (
     refuse_rewrite,
     uuid_or_none,
 )
-from src.server.models.automation import AutomationCreate, AutomationUpdate
+from src.server.models.automation import SCHEDULE_FIELD, AutomationCreate, AutomationUpdate
 from src.server.models.chat import ChatRequest
 from src.server.models.computer import ComputerRemoveRequest
 from src.server.models.workflow import RetryRequest
@@ -97,6 +97,7 @@ from src.server.services.automations.lifecycle import (
     check_delivery,
     check_model,
     resume_refusal,
+    trigger_refusal,
 )
 from src.server.services.turn_runtime import ensure_home, named_workspace_id
 from src.tools.secretary.approvals import AUTO_APPROVE_WORKSPACE_CREATION, standing_approval
@@ -757,6 +758,15 @@ async def automation_runs(
         if kind == "trigger" and stored.get("status") not in TRIGGERABLE:
             return None
         if kind == "resume" and resume_refusal(stored) is not None:
+            return None
+        if isinstance(body, AutomationCreate) and trigger_refusal(body.trigger_type):
+            return None
+        stored_kind = stored.get("trigger_type")
+        if (
+            isinstance(body, AutomationUpdate)
+            and SCHEDULE_FIELD.get(stored_kind) in fields
+            and trigger_refusal(stored_kind)
+        ):
             return None
         # A model the route would refuse, checked as it checks one: only a new name.
         model = body.llm_model if body is not None else None

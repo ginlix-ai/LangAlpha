@@ -13,6 +13,7 @@ from __future__ import annotations
 import inspect
 import logging
 from dataclasses import asdict
+from functools import cache
 from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple
 
@@ -36,7 +37,7 @@ from src.tools.wakeups import price as price_wakeups
 from src.tools.wakeups.call import parse_call
 from src.tools.wakeups.clock import header
 from src.tools.wakeups.describe import pending_line, set_line, short_desc
-from src.tools.wakeups.models import ScheduleWakeupArgs, WakeupArtifact
+from src.tools.wakeups.models import WakeupArtifact, args_model
 from src.tools.wakeups.price import PricePlan
 from src.tools.wakeups.quiet import TOOL_NAME, changed_this_turn, quiet_refusal
 from src.tools.wakeups.schedule import (
@@ -47,13 +48,16 @@ from src.tools.wakeups.schedule import (
     Refused,
     WatchAsk,
     check_trigger,
+    kinds,
     refusal_lines,
 )
 from src.tools.wakeups.wording import (
+    ALL_KINDS,
     BUILD_TOOL_RESULTS,
     SCHEDULE_WAKEUP_DOC,
     TEMPLATES,
     TOOL_RESULTS,
+    schedule_wakeup_doc,
 )
 
 logger = logging.getLogger(__name__)
@@ -66,12 +70,16 @@ _QUIET_REFUSALS = {
 }
 
 
-class _ToolInput(ScheduleWakeupArgs):
+@cache
+def _tool_input(offered: Tuple[str, ...]) -> type[BaseModel]:
     """The model's arguments plus what the tool node injects, which
     ``tool_call_schema`` leaves out of what the model sees."""
 
-    state: Annotated[Optional[dict], InjectedState] = None
-    tool_call_id: Annotated[Optional[str], InjectedToolCallId] = None
+    class _ToolInput(args_model(offered)):  # type: ignore[misc]
+        state: Annotated[Optional[dict], InjectedState] = None
+        tool_call_id: Annotated[Optional[str], InjectedToolCallId] = None
+
+    return _ToolInput
 
 
 def _artifact(*, changed: bool = False) -> WakeupArtifact:
@@ -124,7 +132,7 @@ async def _flag_on(user_id: Optional[str]) -> bool:
 class ScheduleWakeupTool(BaseTool):
     name: str = TOOL_NAME
     description: str = inspect.cleandoc(SCHEDULE_WAKEUP_DOC)
-    args_schema: type[BaseModel] = _ToolInput
+    args_schema: type[BaseModel] = _tool_input(ALL_KINDS)
     response_format: Literal["content", "content_and_artifact"] = "content_and_artifact"
     # Watching an order placed elsewhere reads the user's own brokerage, which
     # a turn that may not use the sender's own data never reaches.
@@ -158,7 +166,14 @@ class ScheduleWakeupTool(BaseTool):
 
 
 def build_schedule_wakeup_tool(*, watch_elsewhere: bool = True) -> BaseTool:
-    return ScheduleWakeupTool(watch_elsewhere=watch_elsewhere)
+    """The tool for the kinds this deployment fires, read here so a caller
+    below the packs builds it without knowing them."""
+    offered = kinds()
+    return ScheduleWakeupTool(
+        watch_elsewhere=watch_elsewhere,
+        description=inspect.cleandoc(schedule_wakeup_doc(offered)),
+        args_schema=_tool_input(offered),
+    )
 
 
 # ---------------------------------------------------------------------------

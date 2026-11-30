@@ -13,6 +13,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from functools import cache
 from typing import Any, Dict, Final, Optional
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from src.config import settings
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import get_configured_llm_models
 from src.llms.preferences import custom_model_names
+from src.packs import PackError, automation_triggers
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database import conversation as conversation_db
@@ -39,6 +41,7 @@ from src.server.database.workspace import (
 from src.server.models.automation import (
     AutomationCreate,
     AutomationUpdate,
+    SCHEDULE_FIELD,
     DeliveryConfig,
     delivery_overflow,
     on_clock,
@@ -65,6 +68,44 @@ class AutomationRefusal(ValueError):
     def __init__(self, message: str, *, field: str | None = None) -> None:
         super().__init__(message)
         self.field = field
+
+
+#: The trigger types the automation scheduler fires itself; a pack adds the
+#: ones its own services fire.
+BASE_TRIGGER_TYPES: Final = ("cron", "once")
+
+
+@cache
+def trigger_types() -> tuple[str, ...]:
+    """The trigger types this deployment fires: the base ones, then the
+    loaded packs'. Read once, as the packs are; the server reads it at boot,
+    so a pack type nothing here can store stops the start."""
+    added = automation_triggers()
+    for kind in added:
+        if kind in BASE_TRIGGER_TYPES:
+            raise PackError(
+                f"a pack declares the automation trigger type {kind!r}, which is a base type"
+            )
+        if kind not in SCHEDULE_FIELD:
+            raise PackError(
+                f"a pack declares the automation trigger type {kind!r}, which automations have no "
+                "schedule field for"
+            )
+    return (*BASE_TRIGGER_TYPES, *added)
+
+
+def trigger_refusal(kind: str) -> AutomationRefusal | None:
+    """Why an automation cannot be set to fire on ``kind`` here, or None.
+
+    A row of a type nothing here fires is kept as it is and never runs on
+    its own, so only a write that would arm one is refused: a create, an
+    edit to its trigger, a resume.
+    """
+    if kind in trigger_types():
+        return None
+    return AutomationRefusal(
+        f"trigger_type '{kind}' is not available on this server", field="trigger_type"
+    )
 
 
 class DeliveryRefused(AutomationRefusal):
@@ -374,11 +415,14 @@ async def create_automation(
     ``delivery_checked``.
 
     Raises:
-        AutomationRefusal: no workspace, a pinned thread in another workspace,
-            or a model the user can't run
+        AutomationRefusal: a trigger type this server does not fire, no
+            workspace, a pinned thread in another workspace, or a model the
+            user can't run
         DeliveryRefused: a delivery chat that can't be used
         TargetRefused: a workspace or thread that isn't the user's
     """
+    if (refusal := trigger_refusal(data.trigger_type)) is not None:
+        raise refusal
     # A price trigger has no next_run_at: the price monitor fires it.
     next_run_at = (
         AutomationScheduler.calculate_first_run(data.cron_expression, data.timezone)
@@ -472,9 +516,10 @@ async def update_automation(
     Raises:
         ValidationError: A field AutomationUpdate refuses, such as a schedule
             field of another kind than the stored one
-        AutomationRefusal: A write naming no workspace, a new pin or a move
-            that leaves the pinned thread in another workspace, or a model
-            the user can't run
+        AutomationRefusal: An edit to a trigger of a type this server does
+            not fire, a write naming no workspace, a new pin or a move that
+            leaves the pinned thread in another workspace, or a model the
+            user can't run
         DeliveryRefused: a delivery chat not already saved that can't be used
         TargetRefused: a workspace or thread that isn't the user's
     """
@@ -482,9 +527,12 @@ async def update_automation(
     if not current:
         return None
 
-    update = AutomationUpdate.model_validate(
-        fields, context={"trigger_type": current["trigger_type"]}
-    )
+    kind = current["trigger_type"]
+    update = AutomationUpdate.model_validate(fields, context={"trigger_type": kind})
+    if SCHEDULE_FIELD.get(kind) in update.model_fields_set and (
+        refusal := trigger_refusal(kind)
+    ):
+        raise refusal
     update_kwargs = update.model_dump(exclude_unset=True, exclude={"trigger_type"})
     for field in ("workspace_id", "conversation_thread_id"):
         if update_kwargs.get(field) is not None:
@@ -608,13 +656,16 @@ async def pause_automation(
 
 def resume_refusal(current: Dict[str, Any]) -> AutomationRefusal | None:
     """Why ``current`` cannot be resumed, or None: only a paused or disabled
-    row, and a paused one-time row only while its time is still ahead."""
+    row of a type this server fires, and a paused one-time row only while
+    its time is still ahead."""
     if current["status"] not in ("paused", "disabled"):
         return AutomationRefusal(
             f"Cannot resume automation in '{current['status']}' status "
             f"(must be 'paused' or 'disabled')",
             field="status",
         )
+    if (refusal := trigger_refusal(current["trigger_type"])) is not None:
+        return refusal
     when = current.get("next_run_at")
     if (
         current["trigger_type"] == "once"

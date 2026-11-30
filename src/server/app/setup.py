@@ -55,6 +55,8 @@ from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientErr
 from ptc_agent.agent.parts import install as install_agent_parts
 from src.packs import HttpPart, ServerPart, absent_agent_parts, agent_parts, load_packs
 from src.server import runtime
+from src.server.services.automations.lifecycle import trigger_types as automation_trigger_types
+from src.tools.wakeups.schedule import kinds as wakeup_kinds
 from src.server.preview_proxy import install_preview_proxy
 from src.config.logging_config import configure_logging
 from src.config.settings import get_allowed_origins
@@ -1374,6 +1376,10 @@ _pack_parts: tuple[ServerPart, ...] = tuple(
 )
 # And to every agent this process builds.
 install_agent_parts(agent_parts(), absent=absent_agent_parts())
+# The kinds the packs add, read now so one that clashes with a base kind
+# stops the start rather than the first wakeup or automation.
+wakeup_kinds()
+automation_trigger_types()
 #: The prefixes the packs keep from GZip, set where their routers are included.
 _pack_gzip_exempt: tuple[str, ...] = ()
 

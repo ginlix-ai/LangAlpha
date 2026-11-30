@@ -287,5 +287,9 @@ PACK = Pack(
         # Price conditions fire automations and wakeups.
         turn_starters=(("PriceMonitorService", _stop_price_monitor),),
         turn_inputs=_turn_inputs,
+        # The price monitor fires price wakeups and price automations, the
+        # order reconciler order wakeups.
+        wakeup_kinds=("price", "order"),
+        automation_triggers=("price",),
     ),
 )

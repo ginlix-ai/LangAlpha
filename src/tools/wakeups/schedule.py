@@ -19,12 +19,21 @@ from zoneinfo import ZoneInfo, available_timezones
 from croniter import croniter
 from pydantic import ValidationError
 
+from src.packs import PackError, wakeup_kinds
 from src.server.database.wakeups.arm import WakeupSpec
 from src.server.models.automation import _refuse_misread_cron
 from src.tools.wakeups.clock import Zone, clock, user_zone_of, utc, zone_name
 from src.tools.wakeups.describe import quoted_line
-from src.tools.wakeups.models import LABEL_MAX, OrderTarget, WakeupTrigger
-from src.tools.wakeups.wording import BUILD_TOOL_RESULTS, TEMPLATES, TOOL_RESULTS
+from src.tools.wakeups.models import LABEL_MAX, OrderTarget, trigger_model
+from src.tools.wakeups.wording import (
+    ALL_KINDS,
+    BUILD_TOOL_RESULTS,
+    TEMPLATES,
+    TOOL_RESULTS,
+    refused_one_of,
+    trigger_not_object,
+    unknown_field_other,
+)
 
 MAX_PENDING = 20
 MIN_LEAD = timedelta(minutes=1)
@@ -33,7 +42,9 @@ MIN_CRON_GAP = timedelta(minutes=5)
 MAX_FIRES = 24
 MAX_CRON_CHARS = 120  # the column's width
 
-KINDS = ("at", "cron", "price", "order")
+#: The kinds the wakeup service fires itself; a pack adds the ones its own
+#: services fire.
+BASE_KINDS = ("at", "cron")
 PRICE_KINDS = ("above", "below", "pct_up", "pct_down")
 PCT_KINDS = ("pct_up", "pct_down")
 
@@ -66,6 +77,22 @@ class Refused(Exception):
         super().__init__(*lines)
         self.lines = list(lines)
         self.label = label
+
+
+@cache
+def kinds() -> tuple[str, ...]:
+    """The kinds of wakeup this deployment fires: the base kinds, then the
+    loaded packs'. Read once, as the packs are; the server reads it at boot,
+    so a pack kind nothing here can offer stops the start, not a turn."""
+    added = wakeup_kinds()
+    for kind in added:
+        if kind in BASE_KINDS:
+            raise PackError(f"a pack declares the wakeup kind {kind!r}, which is a base kind")
+        if kind not in ALL_KINDS:
+            raise PackError(
+                f"a pack declares the wakeup kind {kind!r}, which schedule_wakeup has no wording for"
+            )
+    return (*BASE_KINDS, *added)
 
 
 @cache
@@ -229,7 +256,7 @@ class WatchAsk:
     account: str
 
 
-def _error_lines(e: ValidationError) -> list[str]:
+def _error_lines(e: ValidationError, fields: Sequence[str]) -> list[str]:
     lines = []
     for err in e.errors():
         loc = ".".join(str(x) for x in err["loc"])
@@ -240,9 +267,7 @@ def _error_lines(e: ValidationError) -> list[str]:
                 if top in _NAME_LIKE:
                     lines.append(TEMPLATES["refused_unknown_field"].format(key=top))
                 else:
-                    lines.append(
-                        BUILD_TOOL_RESULTS["unknown_field_other"].format(key=top)
-                    )
+                    lines.append(unknown_field_other(fields).format(key=top))
             else:
                 lines.append(BUILD_TOOL_RESULTS["nested_unknown"].format(path=loc))
         elif typ == "string_too_long" and loc == "label":
@@ -271,7 +296,7 @@ def check_trigger(
     inside their own markup, and a blank one as none.
     """
     if not isinstance(raw, dict):
-        raise Refused(BUILD_TOOL_RESULTS["trigger_not_object"])
+        raise Refused(trigger_not_object(kinds()))
     label = raw.get("label")
     if isinstance(label, str):
         label = quoted_line(label) or None
@@ -289,14 +314,16 @@ def _check(
 ) -> WakeupSpec | PriceAsk | OrderAsk | WatchAsk:
     """The first group of problems (kind, until, timezone) is reported
     together; after that, the first failure of the entry's own kind is."""
+    offered = kinds()
+    model = trigger_model(offered)
     try:
-        t = WakeupTrigger.model_validate(raw)
+        t = model.model_validate(raw)
     except ValidationError as e:
-        raise Refused(*_error_lines(e)) from None
-    kinds = [k for k in KINDS if getattr(t, k) is not None]
+        raise Refused(*_error_lines(e, tuple(model.model_fields))) from None
+    named = [k for k in offered if getattr(t, k) is not None]
     problems: list[str] = []
-    if len(kinds) != 1:
-        problems.append(TOOL_RESULTS["refused_one_of"])
+    if len(named) != 1:
+        problems.append(refused_one_of(offered))
     if t.until is not None and t.cron is None:
         problems.append(BUILD_TOOL_RESULTS["until_needs_cron"])
     zone: Optional[ZoneInfo] = None
@@ -307,7 +334,7 @@ def _check(
     if problems:
         raise Refused(*problems)
     assert zone is not None
-    kind = kinds[0]
+    kind = named[0]
 
     if kind == "at":
         text = t.at.strip()

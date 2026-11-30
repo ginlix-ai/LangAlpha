@@ -62,8 +62,9 @@ class TurnIds:
 class ServerPart:
     """What a pack adds to the server process.
 
-    Every field holds functions, so reading one imports nothing: the drain
-    can ask for ``turn_starters`` without the pack's routes being built.
+    Every field holds functions or names, so reading one imports nothing:
+    the drain can ask for ``turn_starters`` without the pack's routes being
+    built.
 
     ``http`` returns the pack's routes; the server calls it once, where it
     includes its own.
@@ -92,6 +93,11 @@ class ServerPart:
     agent part of the same name as it is, which alone knows what it is; None
     means there is nothing to hand over for that turn. A pack's agent part
     carries the pack's name, so the value reaches it.
+
+    ``wakeup_kinds`` and ``automation_triggers`` name the kinds of wakeup and
+    the automation trigger types the pack's services fire, so a kind is
+    offered only where something will fire it. Two loaded packs never
+    declare one name.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -100,6 +106,8 @@ class ServerPart:
     services: tuple[Callable[[], AbstractAsyncContextManager[None]], ...] = ()
     turn_starters: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = ()
     turn_inputs: Callable[[TurnIds], Any] | None = None
+    wakeup_kinds: tuple[str, ...] = ()
+    automation_triggers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -170,7 +178,23 @@ def load_packs() -> tuple[Pack, ...]:
                 f"config.yaml lists the pack {name!r}, and there is no "
                 f"src/packs/{name}/pack.py"
             )
-    return tuple(on_disk[name] for name in names)
+    loaded = tuple(on_disk[name] for name in names)
+    # A kind's rows are fired by the one pack that declares it, so two
+    # declaring it would fire each row twice.
+    for field, what in (
+        ("wakeup_kinds", "wakeup kind"),
+        ("automation_triggers", "automation trigger type"),
+    ):
+        declared: dict[str, str] = {}
+        for pack in loaded:
+            for kind in getattr(pack.server, field, ()):
+                if kind in declared:
+                    raise PackError(
+                        f"the packs {declared[kind]!r} and {pack.name!r} both "
+                        f"declare the {what} {kind!r}"
+                    )
+                declared[kind] = pack.name
+    return loaded
 
 
 def agent_parts() -> tuple[AgentPart, ...]:
@@ -193,6 +217,26 @@ def absent_agent_parts() -> tuple[AgentPart, ...]:
         pack.agent
         for name, pack in available_packs().items()
         if name not in running and pack.agent is not None
+    )
+
+
+def wakeup_kinds() -> tuple[str, ...]:
+    """The kinds of wakeup the loaded packs fire, in pack order."""
+    return tuple(
+        kind
+        for pack in load_packs()
+        if pack.server is not None
+        for kind in pack.server.wakeup_kinds
+    )
+
+
+def automation_triggers() -> tuple[str, ...]:
+    """The automation trigger types the loaded packs fire, in pack order."""
+    return tuple(
+        kind
+        for pack in load_packs()
+        if pack.server is not None
+        for kind in pack.server.automation_triggers
     )
 
 
