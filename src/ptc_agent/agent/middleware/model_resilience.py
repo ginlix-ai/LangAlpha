@@ -39,7 +39,7 @@ from langchain.agents.middleware.types import (
 from langchain_core.messages import AIMessage, AnyMessage
 from langgraph.types import Command
 
-from ptc_agent.agent.middleware._utils import run_ids
+from ptc_agent.agent.middleware.utils import run_ids
 from ptc_agent.agent.middleware.thinking_binding import (
     UNSENT_THINKING_KEY,
     UnsentThinkingState,

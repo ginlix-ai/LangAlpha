@@ -46,7 +46,7 @@ from ptc_agent.agent.middleware.background_subagent.task import (
 from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
     _SubagentTokenForwarder,
 )
-from ptc_agent.agent.middleware._utils import append_to_system_message
+from ptc_agent.agent.middleware.utils import append_to_system_message
 from ptc_agent.agent.middleware.runtime_context.turn import (
     TURN_DEADLINE_KEY,
     TURN_TIME_LIMIT_KEY,

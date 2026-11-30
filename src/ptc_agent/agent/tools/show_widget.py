@@ -16,7 +16,7 @@ from src.tools.turn_tool import turn_tool
 from src.utils.storage import is_storage_enabled, upload_bytes
 
 from ..backends.sandbox import SandboxBackend
-from ..middleware._utils import configurable
+from ..middleware.utils import configurable
 
 if TYPE_CHECKING:
     from src.server.services.widget_render import WidgetRenderReport

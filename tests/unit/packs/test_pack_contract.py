@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -42,6 +43,21 @@ def test_a_pack_listed_twice_is_refused(listed):
 def test_an_empty_list_loads_nothing(listed):
     listed()
     assert load_packs() == ()
+
+
+def test_a_pack_whose_agent_part_has_another_name_is_refused(monkeypatch):
+    """The server hands a pack's turn inputs to the part by the pack's name."""
+    from ptc_agent.agent.parts import AgentPart
+
+    module = types.ModuleType("src.packs.probe.pack")
+    module.PACK = packs.Pack(name="probe", agent=AgentPart(name="other"))
+    monkeypatch.setitem(
+        sys.modules, "src.packs.probe", types.ModuleType("src.packs.probe")
+    )
+    monkeypatch.setitem(sys.modules, "src.packs.probe.pack", module)
+
+    with pytest.raises(PackError, match="'other'"):
+        packs._load_pack("probe")
 
 
 def test_reading_a_pack_imports_none_of_the_server():

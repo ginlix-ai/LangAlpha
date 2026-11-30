@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,18 +38,18 @@ from ptc_agent.agent.parts import (
     OutboxPublished,
     PlacedSkill,
     PromptBuild,
-    RowBuild,
-    ToolBuild,
     ToolSet,
 )
 from ptc_agent.agent.prompts import get_loader, part_prompt_vars
 from ptc_agent.agent.prompts.release import source_digest
 from ptc_agent.agent.subagents import SubagentRegistry, builtin_subagents
 from ptc_agent.agent.subagents.assembly import subagent_compiler
+from ptc_agent.agent.subagents.builtins import absent_subagents
 from ptc_agent.agent.subagents.definition import SubagentDefinition
 from ptc_agent.agent.subagents.tool_sets import tool_set_order, tool_word_sets
 from ptc_agent.agent.tools.command_handoff import _published
 from ptc_agent.core.sandbox.jobs.protocol import Outbox
+from src.packs import Pack, TurnIds, absent_agent_parts, agent_parts, turn_inputs
 from src.packs.finance.agent import AGENT as FINANCE
 from src.packs.finance.profile import TRADING_KEYS
 from tests.unit.llms.test_request_lock import _graph_build_of
@@ -62,26 +63,116 @@ MARKET_DATA = [
     "screen_stocks",
 ]
 
+# The default main agent's tools with finance installed, in the order the
+# model reads them.
+DEFAULT_TOOLS = [
+    "ExecuteCode",
+    "Bash",
+    "GetPreviewUrl",
+    "ShowWidget",
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "WebSearch",
+    "WebFetch",
+    "get_sec_filing",
+    "get_quote",
+    "get_daily_prices",
+    "get_company_overview",
+    "get_market_overview",
+    "get_options_chain",
+    "screen_stocks",
+    "TaskOutput",
+    "AskUserQuestion",
+    "RunWorkflow",
+    "manage_chart_layers",
+    "send_message",
+    "schedule_wakeup",
+    "UpdatePlan",
+    "reply_to_comment",
+    "ThreadStatus",
+]
+
+# The main agent's middleware in a build with an order tool, a ledger and
+# market watch on, in the order a call passes through it.
+ORDER_BUILD_MIDDLEWARE = [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "OrderGovernanceMiddleware",
+    "DirectMcpPolicyMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "MarketWatchMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware",
+]
+
 
 @pytest.fixture
 def installing():
     """Install the given parts for one test, then the session's again."""
-    before = parts.installed()
+    before = parts.installed(), parts.absent()
     yield parts.install
-    parts.install(before)
+    parts.install(before[0], absent=before[1])
+
+
+@pytest.fixture
+def deployed():
+    """Run the given packs as the deployment's for one test, loaded and
+    installed together as a process does where it starts, then the session's
+    again."""
+    before = parts.installed(), parts.absent()
+    with ExitStack() as stack:
+
+        def deploy(*running: Pack) -> None:
+            stack.enter_context(patch("src.packs.load_packs", return_value=running))
+            parts.install(agent_parts(), absent=absent_agent_parts())
+
+        yield deploy
+    parts.install(before[0], absent=before[1])
 
 
 def _tools() -> list[str]:
     return _graph_build_of("deepseek-flash", GenericFakeChatModel(messages=iter([])))[
         "tools"
     ]
-
-
-def _finance_sets(*, market_watch: bool) -> tuple[ToolSet, ...]:
-    config = SimpleNamespace(
-        feature_enabled=lambda key: market_watch and key == "market_watch"
-    )
-    return FINANCE.tool_sets(ToolBuild(config=config, filesystem_backend=MagicMock()))
 
 
 def test_an_agent_with_no_part_installed_has_none_of_finances_tools(installing):
@@ -96,30 +187,6 @@ def test_an_agent_with_no_part_installed_has_none_of_finances_tools(installing):
 def test_the_tests_build_the_agent_with_the_configured_packs():
     assert [part.name for part in parts.installed()] == ["finance"]
     assert {"get_sec_filing", *MARKET_DATA} <= set(_tools())
-
-
-def test_finances_tools_keep_the_order_the_model_has_cached():
-    tool_set, _ = _finance_sets(market_watch=True)
-
-    assert tool_set.name == "finance"
-    assert [tool.name for tool in tool_set.tools] == [
-        "get_sec_filing",
-        *MARKET_DATA,
-        "watch_market",
-    ]
-
-
-def test_market_watch_is_bound_only_where_the_feature_is_on():
-    off, _ = _finance_sets(market_watch=False)
-
-    assert "watch_market" not in [tool.name for tool in off.tools]
-
-
-def test_the_filing_tool_waits_for_the_computer_and_the_rest_do_not():
-    """It writes the filing's text into the workspace."""
-    tool_set, _ = _finance_sets(market_watch=False)
-
-    assert tool_set.free_of_computer == (*MARKET_DATA, "watch_market")
 
 
 def test_a_part_cannot_take_the_name_of_one_of_the_agents_own_tool_sets():
@@ -148,13 +215,14 @@ def test_a_part_cannot_take_the_name_of_one_of_the_agents_own_tool_sets():
         )
 
 
-def test_installing_replaces_what_was_installed(installing):
-    one, two = AgentPart(name="one"), AgentPart(name="two")
+def test_a_refused_install_leaves_the_parts_installed_before(installing):
+    clash = AgentPart(name="probe", forwarded_artifacts=lambda: {"chart_layer": ()})
 
-    installing((one,))
-    installing((two,))
+    with pytest.raises(ValueError, match="'probe'.*'chart_layer'.*'finance'"):
+        installing((FINANCE, clash))
 
-    assert parts.installed() == (two,)
+    assert parts.installed() == (FINANCE,)
+    assert set(forwarded_artifacts()) == {"file_operation", "chart_layer"}
 
 
 class _ProbeRows(AgentMiddleware):
@@ -182,20 +250,6 @@ def test_a_parts_row_writers_follow_every_row_writer_of_the_agents_own(installin
     assert max(own) < at < middleware.index("RowCarrierMiddleware")
 
 
-def test_market_watch_writes_rows_only_where_the_feature_is_on():
-    def writers(*, on: bool) -> list[str]:
-        config = SimpleNamespace(
-            feature_enabled=lambda key: on and key == "market_watch"
-        )
-        return [
-            type(w).__name__
-            for w in FINANCE.row_writers(RowBuild(config=config, guidance="detailed"))
-        ]
-
-    assert writers(on=False) == []
-    assert writers(on=True) == ["MarketWatchMiddleware"]
-
-
 def test_with_no_part_installed_provenance_reads_only_its_own_tools(installing):
     installing(())
 
@@ -207,8 +261,12 @@ def test_with_no_part_installed_provenance_reads_only_its_own_tools(installing):
     )
 
 
-def test_finance_reads_the_sources_of_exactly_its_data_tools():
-    assert set(FINANCE.provenance_extractors()) == {
+def test_finance_reads_the_sources_of_exactly_its_data_tools(installing):
+    installing(())
+    own = set(ProvenanceMiddleware()._extractors)
+    installing((FINANCE,))
+
+    assert set(ProvenanceMiddleware()._extractors) - own == {
         "get_sec_filing",
         *MARKET_DATA,
         "get_market_movers",
@@ -220,7 +278,7 @@ def test_a_part_cannot_replace_one_of_provenances_own_extractors(installing):
         (AgentPart(name="probe", provenance_extractors=lambda: {"Read": print}),)
     )
 
-    with pytest.raises(ValueError, match="'Read'"):
+    with pytest.raises(ValueError, match="'probe'.*'Read'.*the agent"):
         ProvenanceMiddleware()
 
 
@@ -266,7 +324,6 @@ def test_with_no_part_installed_the_subagents_are_the_agents_own(installing):
 def test_finances_subagents_are_the_ones_its_pack_defines():
     from src.packs.finance.subagents import SUBAGENTS
 
-    assert FINANCE.subagents() == SUBAGENTS
     assert [builtin_subagents()[d.name] for d in SUBAGENTS] == list(SUBAGENTS)
     # New analysis is the workspace's own, so the Chief of Staff never gets it.
     assert builtin_subagents()["equity-analyst"].roles == {"analyst"}
@@ -286,12 +343,10 @@ def _probe_subagent(name: str) -> SubagentDefinition:
     ],
 )
 def test_a_part_cannot_take_a_built_in_subagents_name(installing, taken, name):
-    installing(
-        (*taken, AgentPart(name="probe", subagents=lambda: (_probe_subagent(name),)))
-    )
+    probe = AgentPart(name="probe", subagents=lambda: (_probe_subagent(name),))
 
     with pytest.raises(ValueError, match=f"'probe'.*'{name}'"):
-        builtin_subagents()
+        installing((*taken, probe))
 
 
 @pytest.mark.parametrize(
@@ -307,10 +362,8 @@ def test_a_part_cannot_take_a_built_in_subagents_name(installing, taken, name):
 def test_a_part_cannot_take_a_tool_word_or_set_already_named(
     installing, taken, words, named
 ):
-    installing((*taken, AgentPart(name="probe", tool_words=lambda: words)))
-
     with pytest.raises(ValueError, match=f"'probe'.*{named}"):
-        tool_word_sets()
+        installing((*taken, AgentPart(name="probe", tool_words=lambda: words)))
 
 
 AGENTS_OWN_SKILLS = [
@@ -397,6 +450,26 @@ def test_a_parts_skills_follow_their_anchor_in_the_order_given(installing):
     assert names[names.index("pdf") :][:4] == ["pdf", "c", "d", "docx"]
 
 
+def test_a_skill_follows_everything_already_placed_on_its_anchor(installing):
+    """What one part places on a skill stays together, its chains with it."""
+    installing(
+        (
+            AgentPart(
+                name="probe",
+                skills=lambda: (
+                    _placed("a", "xlsx"),
+                    _placed("b", "a"),
+                    _placed("c", "xlsx"),
+                ),
+            ),
+        )
+    )
+
+    names = list(builtin_skills())
+
+    assert names[names.index("xlsx") :][:5] == ["xlsx", "a", "b", "c", "inline-widget"]
+
+
 @pytest.mark.parametrize(
     ("placed", "named"),
     [
@@ -408,10 +481,8 @@ def test_a_parts_skills_follow_their_anchor_in_the_order_given(installing):
 def test_a_part_cannot_take_a_skill_name_or_name_no_skills_place(
     installing, placed, named
 ):
-    installing((FINANCE, AgentPart(name="probe", skills=lambda: (placed,))))
-
     with pytest.raises(ValueError, match=f"'probe'.*{named}"):
-        builtin_skills()
+        installing((FINANCE, AgentPart(name="probe", skills=lambda: (placed,))))
 
 
 def _compiler_over(servers: dict[str, str | None]) -> Any:
@@ -467,21 +538,17 @@ def test_with_no_part_installed_every_server_follows_connectors(installing):
 
 
 def test_two_parts_cannot_give_one_server_class(installing):
-    from ptc_agent.agent.subagents.compiler import server_classes
-
     def probe(name: str) -> AgentPart:
         return AgentPart(name=name, server_classes=lambda: {"brokerages": bool})
 
-    installing((probe("one"), probe("two")))
-
-    with pytest.raises(ValueError, match="'two'.*'brokerages'"):
-        server_classes()
+    with pytest.raises(ValueError, match="'two'.*'brokerages'.*'one'"):
+        installing((probe("one"), probe("two")))
 
 
 def _build(**config: Any) -> SimpleNamespace:
-    """A main agent's build in order: its tools, each subagent's, and the
-    tools the asset gate lets past. Messaging is on, so the main-only place
-    has a neighbour after it."""
+    """A main agent's build in order: its tools, each subagent's, the tools
+    the asset gate lets past, and its middleware. Messaging is on, so the
+    main-only place has a neighbour after it."""
     from langchain_core.tools import tool
 
     from ptc_agent.agent.agent import PTCAgent
@@ -559,7 +626,41 @@ def _build(**config: Any) -> SimpleNamespace:
         tools=[t.name for t in built[0]["tools"]],
         subagent_tools=subagent_tools,
         exempt=exempt,
+        middleware=[type(m).__name__ for m in built[0]["middleware"]],
     )
+
+
+def test_the_main_agents_tools_keep_the_order_the_model_has_cached():
+    assert _build().tools == DEFAULT_TOOLS
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_market_watch_binds_its_tool_and_rows_only_where_the_feature_is_on(on):
+    build = _build(features={"market_watch": on})
+
+    assert ("watch_market" in build.tools) is on
+    assert ("MarketWatchMiddleware" in build.middleware) is on
+
+
+def test_the_filing_tool_waits_for_the_computer_and_the_rest_do_not():
+    """It writes the filing's text into the workspace."""
+    build = _build(features={"market_watch": True})
+
+    assert "get_sec_filing" in build.tools
+    assert "get_sec_filing" not in build.exempt
+    assert {*MARKET_DATA, "watch_market"} <= set(build.exempt)
+
+
+def test_two_parts_cannot_give_tool_sets_one_name(installing):
+    def probe(name: str) -> AgentPart:
+        return AgentPart(
+            name=name, tool_sets=lambda build: (ToolSet(name="probe", tools=()),)
+        )
+
+    installing((probe("one"), probe("two")))
+
+    with pytest.raises(ValueError, match="'two'.*'probe'.*'one'"):
+        _tools()
 
 
 def test_with_no_part_installed_no_build_has_the_chart_tool(installing):
@@ -613,12 +714,10 @@ def test_a_subagents_lane_forwards_finances_chart_layers_only_with_finance(
     ("taken", "kind"), [((), "file_operation"), ((FINANCE,), "chart_layer")]
 )
 def test_a_part_cannot_forward_a_type_already_forwarded(installing, taken, kind):
-    installing(
-        (*taken, AgentPart(name="probe", forwarded_artifacts=lambda: {kind: ()}))
-    )
+    probe = AgentPart(name="probe", forwarded_artifacts=lambda: {kind: ()})
 
     with pytest.raises(ValueError, match=f"'probe'.*'{kind}'"):
-        forwarded_artifacts()
+        installing((*taken, probe))
 
 
 _CALL = SimpleNamespace(config={"configurable": {"workspace_id": "ws-1"}})
@@ -654,15 +753,13 @@ async def test_finance_adds_the_layers_a_job_drew_to_its_result():
     assert artifact == {"mcp_trace": [], "chart_layers": layers}
 
 
-@pytest.mark.asyncio
-async def test_two_parts_cannot_both_take_a_jobs_outbox(installing):
+def test_two_parts_cannot_both_take_a_jobs_outbox(installing):
     probe = AgentPart(
         name="probe", job_outbox=AsyncMock(return_value=OutboxPublished())
     )
-    installing((FINANCE, probe))
 
     with pytest.raises(ValueError, match="'finance'.*'probe'"):
-        await _published(("ok", {}), _OUTBOX, _CALL)
+        installing((FINANCE, probe))
 
 
 def _direct_tool(name: str, *, order: bool) -> Any:
@@ -684,7 +781,9 @@ _ORDER = _direct_tool("place_order", order=True)
 _QUOTE = _direct_tool("get_quote", order=False)
 
 
-def _direct_build(tools: list[Any], **create: Any) -> SimpleNamespace:
+def _direct_build(
+    tools: list[Any], *, features: dict[str, bool] | None = None, **create: Any
+) -> SimpleNamespace:
     """The main agent's middleware, and the skills its registry ends with,
     in a build that binds ``tools`` directly."""
     from ptc_agent.agent.agent import PTCAgent
@@ -713,6 +812,7 @@ def _direct_build(tools: list[Any], **create: Any) -> SimpleNamespace:
         sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="lock")),
         mcp=MCPConfig(),
         filesystem=FilesystemConfig(),
+        features=features,
     )
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=client),
@@ -742,7 +842,12 @@ def _direct_build(tools: list[Any], **create: Any) -> SimpleNamespace:
     )
 
 
-def test_with_no_part_installed_a_direct_tool_has_only_its_consent_gate(installing):
+def test_the_agent_library_alone_puts_only_the_consent_gate_around_a_direct_tool(
+    installing,
+):
+    """The library with no part installed. Whether a deployment without the
+    pack is handed an order tool at all is the server's binding decision,
+    which this does not settle."""
     installing(())
 
     build = _direct_build([_ORDER], part_inputs={"finance": MagicMock()})
@@ -751,6 +856,24 @@ def test_with_no_part_installed_a_direct_tool_has_only_its_consent_gate(installi
     assert "OrderGovernanceMiddleware" not in build.names
     # The order guide is finance's skill, so the agent alone has none.
     assert "order-execution" not in build.skills
+
+
+def test_the_middleware_of_a_build_with_an_order_tool_keeps_its_order():
+    build = _direct_build(
+        [_ORDER], part_inputs={"finance": MagicMock()}, features={"market_watch": True}
+    )
+
+    assert build.names == ORDER_BUILD_MIDDLEWARE
+
+
+def test_a_guard_that_is_no_direct_tool_guard_is_refused(installing):
+    """A Claude Code turn reads its held tools and abandons through it."""
+    installing(
+        (AgentPart(name="probe", direct_tool_guards=lambda build: (_ProbeRows(),)),)
+    )
+
+    with pytest.raises(TypeError, match="'probe'.*_ProbeRows"):
+        _direct_build([_QUOTE])
 
 
 def test_finances_order_gate_sits_just_outside_the_consent_gate():
@@ -871,10 +994,8 @@ def test_finances_defaults_reach_a_component_rendered_on_its_own():
     ("taken", "key"), [((), "guidance"), ((FINANCE,), "finance_enabled")]
 )
 def test_a_part_cannot_set_a_default_already_set(installing, taken, key):
-    installing((*taken, _prompt_part("probe", prompt_defaults=lambda: {key: 1})))
-
     with pytest.raises(ValueError, match=f"'probe'.*'{key}'"):
-        get_loader().get_component("tool_guide")
+        installing((*taken, _prompt_part("probe", prompt_defaults=lambda: {key: 1})))
 
 
 def test_two_parts_cannot_set_one_prompt_variable(installing):
@@ -883,7 +1004,25 @@ def test_two_parts_cannot_set_one_prompt_variable(installing):
     )
 
     with pytest.raises(ValueError, match="'probe'.*'order_skill'.*'finance'"):
-        part_prompt_vars(PromptBuild(config=None, main_agent=True))
+        part_prompt_vars(
+            PromptBuild(feature_enabled=lambda key: False, main_agent=True)
+        )
+
+
+def test_a_part_cannot_set_a_variable_the_agent_passes_its_own_prompt(installing):
+    installing((_prompt_part("probe", prompt_vars=lambda build: {"role": 1}),))
+
+    with pytest.raises(ValueError, match="'probe'.*'role'.*the agent"):
+        _tools()
+
+
+def test_a_part_cannot_set_a_variable_the_compiler_passes_a_subagent(installing):
+    from ptc_agent.agent.subagents.compiler import subagent_template_vars
+
+    installing((_prompt_part("probe", prompt_vars=lambda build: {"thread_id": 1}),))
+
+    with pytest.raises(ValueError, match="'probe'.*'thread_id'.*the subagent compiler"):
+        subagent_template_vars(_probe_subagent("probe"), guidance="lean")
 
 
 def test_with_no_part_installed_the_guides_name_no_finance_and_still_render(
@@ -912,21 +1051,18 @@ def test_a_parts_template_is_found_after_the_agents_own(installing, tmp_path):
 
 def test_a_part_cannot_shadow_an_agent_template(installing, tmp_path):
     folder = _templates(tmp_path, {"components/tool_guide.md.j2": "mine"})
-    installing((_prompt_part("probe", folder),))
 
     with pytest.raises(
         ValueError, match="'probe'.*'components/tool_guide.md.j2'.*agent"
     ):
-        get_loader().get_component("tool_guide")
+        installing((_prompt_part("probe", folder),))
 
 
 def test_two_parts_cannot_provide_one_template(installing, tmp_path):
     one = _templates(tmp_path / "one", {"probe.md.j2": "one"})
     two = _templates(tmp_path / "two", {"probe.md.j2": "two"})
-    installing((_prompt_part("one", one), _prompt_part("two", two)))
-
     with pytest.raises(ValueError, match="'two'.*'probe.md.j2'.*'one'"):
-        get_loader().render("probe.md.j2")
+        installing((_prompt_part("one", one), _prompt_part("two", two)))
 
 
 def test_a_slot_renders_each_parts_file_in_part_order(installing, tmp_path):
@@ -943,6 +1079,14 @@ def test_a_slot_renders_each_parts_file_in_part_order(installing, tmp_path):
     visuals = get_loader().get_component("visualizations")
 
     assert visuals.endswith("SKILL.md`).\ntwo\none\n")
+
+
+def test_a_part_cannot_fill_a_slot_no_agent_template_names(installing, tmp_path):
+    """Its file would render nowhere."""
+    folder = _templates(tmp_path, {"slots/no.such.slot/probe.md.j2": "lost"})
+
+    with pytest.raises(ValueError, match="'probe'.*'no.such.slot'"):
+        installing((_prompt_part("probe", folder),))
 
 
 def test_the_digest_covers_a_parts_prompt_sources(installing):
@@ -1012,10 +1156,9 @@ async def test_finance_gives_the_turn_its_market_calendar():
 
 def test_two_parts_cannot_both_give_a_turns_calendar(installing):
     probe = AgentPart(name="probe", turn_calendar=FINANCE.turn_calendar)
-    installing((FINANCE, probe))
 
     with pytest.raises(ValueError, match="'finance'.*'probe'"):
-        turn_calendar()
+        installing((FINANCE, probe))
 
 
 _PROFILE = {
@@ -1123,3 +1266,18 @@ async def test_a_counts_read_that_fails_is_none(installing):
     )
 
     assert await fetch_user_data_counts("user-1") is None
+
+
+@pytest.mark.asyncio
+async def test_a_counts_read_that_answers_no_mapping_is_none(installing):
+    installing((_counting("one", AsyncMock(return_value=[("holdings", 1)])),))
+
+    assert await fetch_user_data_counts("user-1") is None
+
+
+def test_with_no_pack_running_a_turn_has_no_inputs_and_finance_is_absent(deployed):
+    deployed()
+
+    assert turn_inputs(TurnIds("user-1", "ws-1", "thread-1", "run-1", 0)) == {}
+    assert parts.installed() == ()
+    assert {"data-prep", "equity-analyst"} <= absent_subagents()

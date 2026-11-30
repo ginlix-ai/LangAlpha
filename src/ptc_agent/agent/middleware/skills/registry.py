@@ -12,7 +12,7 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Callable, Literal
 
-from ptc_agent.agent.parts import AgentPart, installed
+from ptc_agent.agent.parts import AgentPart, installed, merge_by_part
 from src.config.features import is_feature_enabled_system
 from src.config.settings import get_workflow_orchestration_config
 
@@ -207,42 +207,62 @@ def _builtins(parts: tuple[AgentPart, ...]) -> _Builtins:
     # Keyed on the parts, as the subagent roster is: every accessor and every
     # build reads this, a process that installs once works it out once, and a
     # test that swaps them sees it.
+    given = [
+        (part.name, placed)
+        for part in parts
+        if part.skills is not None
+        for placed in part.skills()
+    ]
+    merge_by_part(
+        "skill",
+        ((name, {placed.skill.name: placed}) for name, placed in given),
+        taken=dict.fromkeys(_OWN_SKILLS, "the agent"),
+    )
     skills = dict(_OWN_SKILLS)
-    order = list(_OWN_SKILLS)
+    order: list[str] = list(_OWN_SKILLS)
     withheld: set[str] = set()
-    # The last skill placed after each anchor, so the next one follows it.
-    last: dict[str | None, str] = {}
-    for part in parts:
-        if part.skills is None:
-            continue
-        for placed in part.skills():
-            name, anchor = placed.skill.name, placed.after
-            if name in skills:
-                raise ValueError(
-                    f"the {part.name!r} agent part defines the skill {name!r}, "
-                    "which is already built in"
-                )
-            if anchor is not None and anchor not in skills:
-                raise ValueError(
-                    f"the {part.name!r} agent part places the skill {name!r} "
-                    f"after {anchor!r}, which no skill has"
-                )
-            follows = last.get(anchor, anchor)
-            order.insert(0 if follows is None else order.index(follows) + 1, name)
-            skills[name] = placed.skill
-            last[anchor] = name
-            if not placed.subagents:
-                withheld.add(name)
+    # What was placed on each anchor, so a skill follows the whole of it,
+    # including what was placed on those in turn (``PlacedSkill.after``).
+    placed_on: dict[str | None, list[str]] = {}
+    for part_name, placed in given:
+        name, anchor = placed.skill.name, placed.after
+        # An anchor is the agent's own or placed before, so the order
+        # never depends on a skill still to come.
+        if anchor is not None and anchor not in skills:
+            raise ValueError(
+                f"the {part_name!r} agent part places the skill {name!r} "
+                f"after {anchor!r}, which no skill has"
+            )
+        order.insert(_after_all_placed_on(anchor, order, placed_on), name)
+        placed_on.setdefault(anchor, []).append(name)
+        skills[name] = placed.skill
+        if not placed.subagents:
+            withheld.add(name)
     return _Builtins(
         skills=MappingProxyType({name: skills[name] for name in order}),
         subagent_withheld=frozenset(withheld),
     )
 
 
-def builtin_skills() -> Mapping[str, SkillDefinition]:
+def _after_all_placed_on(
+    anchor: str | None, order: list[str], placed_on: Mapping[str | None, list[str]]
+) -> int:
+    """Where a skill placed on ``anchor`` goes in ``order``: after the anchor
+    and after every skill already placed on it, or on one of those."""
+    last = -1 if anchor is None else order.index(anchor)
+    stack = list(placed_on.get(anchor, ()))
+    while stack:
+        name = stack.pop()
+        last = max(last, order.index(name))
+        stack.extend(placed_on.get(name, ()))
+    return last + 1
+
+
+def builtin_skills(parts: tuple[AgentPart, ...] | None = None) -> Mapping[str, SkillDefinition]:
     """Every built-in skill by name, in the order the model reads them: the
-    agent's own and the installed parts', before any gate drops one."""
-    return _builtins(installed()).skills
+    agent's own and the parts' (the installed ones by default), before any
+    gate drops one."""
+    return _builtins(installed() if parts is None else parts).skills
 
 
 def subagent_withheld_skills() -> frozenset[str]:

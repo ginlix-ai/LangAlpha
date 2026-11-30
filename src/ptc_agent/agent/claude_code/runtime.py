@@ -109,7 +109,7 @@ from ptc_agent.agent.middleware.compaction.brief import (
     stored_brief,
 )
 from ptc_agent.agent.middleware.compaction.utils import count_tokens_claude, stamp_compaction_summary
-from ptc_agent.agent.middleware._utils import nostream
+from ptc_agent.agent.middleware.utils import nostream
 from ptc_agent.agent.pending_calls import pending_calls
 from ptc_agent.agent.middleware.comment_guidance import is_guidance_row
 from ptc_agent.agent.middleware.runtime_context.carrier import compose_request

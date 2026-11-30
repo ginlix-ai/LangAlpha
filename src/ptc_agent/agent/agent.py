@@ -11,7 +11,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -159,11 +158,13 @@ from ptc_agent.agent.tools.computer_reach import (
 )
 from ptc_agent.agent.parts import (
     DirectToolBuild,
+    DirectToolGuard,
     PromptBuild,
     RowBuild,
     SkillBuild,
     ToolBuild,
     ToolSet,
+    merge_by_part,
 )
 from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
@@ -201,6 +202,18 @@ logger = structlog.get_logger(__name__)
 DEFAULT_MAX_CONCURRENT_TASK_UNITS = 3
 
 
+def _direct_tool_guard(part: str, guard: Any) -> Any:
+    """``guard`` once it is known to be a ``DirectToolGuard``, which only a
+    Claude Code turn reads, so a part's guard missing a member is refused at
+    every build rather than on the first such turn."""
+    if not isinstance(guard, DirectToolGuard):
+        raise TypeError(
+            f"the {part!r} agent part gives the direct-tool guard "
+            f"{type(guard).__name__}, which is not a DirectToolGuard"
+        )
+    return guard
+
+
 class PTCAgent:
     """Agent that uses Programmatic Tool Calling (PTC) pattern for MCP tool execution.
 
@@ -236,7 +249,7 @@ class PTCAgent:
         channels_enabled: bool = False,
         claude_code: bool = False,
         langalpha_doc_enabled: bool = False,
-        part_vars: Mapping[str, Any] = MappingProxyType({}),
+        part_build: PromptBuild | None = None,
     ) -> str:
         """Build the static system prompt (excludes time/profile for cacheability).
 
@@ -255,11 +268,11 @@ class PTCAgent:
         at no memory tier or data of one member's, since none is there.
         ``langalpha_doc_enabled`` follows the user's switch for that skill:
         its section names files only a workspace with the skill holds.
-        ``part_vars`` are the installed parts' variables for this build
-        (``part_prompt_vars``), passed beside the agent's own.
+        ``part_build`` is what the installed parts read to set their
+        variables (``part_prompt_vars``), passed beside the agent's own; None
+        renders none of theirs.
         """
-        loader = get_loader()
-        return loader.get_system_prompt(
+        own = dict(
             **guidance_template_vars(guidance),
             **workspace_path_vars(
                 workspace,
@@ -276,7 +289,6 @@ class PTCAgent:
             user_memory_enabled=user_memory_enabled,
             user_data_enabled=user_data_enabled,
             drive_enabled=drive_enabled,
-            **part_vars,
             plan_enabled=plan_enabled,
             crawl_enabled=crawl_enabled,
             scratchpad_enabled=scratchpad_enabled,
@@ -288,6 +300,12 @@ class PTCAgent:
             claude_code=claude_code,
             langalpha_doc_enabled=langalpha_doc_enabled,
         )
+        part_vars = (
+            part_prompt_vars(part_build, taken=dict.fromkeys(own, "the agent"))
+            if part_build is not None
+            else {}
+        )
+        return get_loader().get_system_prompt(**own, **part_vars)
 
     def _get_tool_summary(self, mcp_registry: MCPRegistry) -> str:
         return build_tool_summary_from_registry(
@@ -693,16 +711,32 @@ class PTCAgent:
         # What the installed parts add to every agent of the build, after
         # the agent's own shared tools. A main-only set is bound further
         # down, after the subagent snapshot.
-        part_build = ToolBuild(config=self.config, filesystem_backend=filesystem_backend)
+        part_build = ToolBuild(
+            feature_enabled=self.config.feature_enabled,
+            filesystem_backend=filesystem_backend,
+        )
+        given_tool_sets = [
+            (part.name, part.tool_sets(part_build))
+            for part in installed_parts()
+            if part.tool_sets is not None
+        ]
+        # A subagent asks for a set by name, so two of one name would leave
+        # which one it binds to the order of the parts.
+        merge_by_part(
+            "tool set",
+            (
+                (name, {tool_set.name: tool_set})
+                for name, tool_sets in given_tool_sets
+                for tool_set in tool_sets
+            ),
+        )
         part_tool_sets: list[ToolSet] = []
         main_only_tool_sets: list[ToolSet] = []
-        for part in installed_parts():
-            if part.tool_sets is None:
-                continue
-            for tool_set in part.tool_sets(part_build):
+        for part_name, tool_sets in given_tool_sets:
+            for tool_set in tool_sets:
                 if tool_set.skill is not None and not tool_set.main_only:
                     raise ValueError(
-                        f"the {part.name!r} agent part gates the shared tool set "
+                        f"the {part_name!r} agent part gates the shared tool set "
                         f"{tool_set.name!r} on a skill, which only a main-only "
                         "set may be"
                     )
@@ -830,10 +864,10 @@ class PTCAgent:
                     skill_registry.pop(name, None)
         # What the installed parts render into the prompt, read off the
         # registry once their skills are withheld.
-        part_vars = part_prompt_vars(
-            PromptBuild(
-                config=self.config, main_agent=True, skills=frozenset(skill_registry)
-            )
+        part_build_prompt = PromptBuild(
+            feature_enabled=self.config.feature_enabled,
+            main_agent=True,
+            skills=frozenset(skill_registry),
         )
         # The chart-annotation skill no longer gates its tools, but its switch
         # still does: a user who turned it off, or the plugin that ships it,
@@ -909,7 +943,7 @@ class PTCAgent:
         direct_guards: tuple[Any, ...] = ()
         if direct_tools:
             direct_guards = tuple(
-                guard
+                _direct_tool_guard(part.name, guard)
                 for part in installed_parts()
                 if part.direct_tool_guards is not None
                 for guard in part.direct_tool_guards(
@@ -1101,7 +1135,7 @@ class PTCAgent:
             channels_enabled=gates.channels,
             claude_code=claude_code,
             langalpha_doc_enabled=langalpha_doc,
-            part_vars=part_vars,
+            part_build=part_build_prompt,
         )
         # Read once: the baseline freezes this value per epoch, and the
         # prompt is sent with the frozen one (FrozenPromptMiddleware).
@@ -1564,7 +1598,10 @@ class PTCAgent:
                     for part in installed_parts()
                     if part.row_writers is not None
                     for writer in part.row_writers(
-                        RowBuild(config=self.config, guidance=turn.guidance)
+                        RowBuild(
+                            feature_enabled=self.config.feature_enabled,
+                            guidance=turn.guidance,
+                        )
                     )
                 ),
                 # A shared workspace's member messages open with their

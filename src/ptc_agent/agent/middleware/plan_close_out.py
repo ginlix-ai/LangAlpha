@@ -45,7 +45,7 @@ from langchain_core.messages import AIMessage, RemoveMessage
 from langgraph.errors import GraphBubbleUp, NodeCancelledError, NodeTimeoutError
 from langgraph.types import Command
 
-from ptc_agent.agent.middleware._utils import run_ids, unstreamed
+from ptc_agent.agent.middleware.utils import run_ids, unstreamed
 from ptc_agent.agent.middleware.credit_gate import account_ends, credit_stops
 from ptc_agent.agent.middleware.repeat_guard import tool_rounds
 from ptc_agent.agent.middleware.runtime_context.changes import UPDATE_SCHEMA_VERSION

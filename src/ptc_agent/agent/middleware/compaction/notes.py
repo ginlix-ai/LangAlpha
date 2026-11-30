@@ -38,7 +38,7 @@ from langchain.agents.middleware.types import (
 from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from langgraph.types import Command
 
-from ptc_agent.agent.middleware._utils import run_ids
+from ptc_agent.agent.middleware.utils import run_ids
 from ptc_agent.agent.middleware.compaction.measure import context_tokens
 from ptc_agent.agent.middleware.compaction.utils import read_ahead
 from ptc_agent.agent.middleware.runtime_context.changes import UPDATE_SCHEMA_VERSION

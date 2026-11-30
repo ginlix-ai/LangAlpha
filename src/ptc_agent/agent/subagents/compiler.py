@@ -19,7 +19,13 @@ import structlog
 from ptc_agent.agent.middleware.runtime_context.profile import turn_keys
 from ptc_agent.agent.middleware.skills.content import load_skill_content
 from ptc_agent.agent.middleware.skills.registry import SkillDefinition
-from ptc_agent.agent.parts import AgentPart, PromptBuild, installed
+from ptc_agent.agent.parts import (
+    AgentPart,
+    FeatureEnabled,
+    PromptBuild,
+    installed,
+    merge_by_part,
+)
 from ptc_agent.agent.prompts import (
     RegistryTools,
     format_registry_tools,
@@ -61,18 +67,16 @@ def _server_classes(
     parts: tuple[AgentPart, ...],
 ) -> Mapping[str, Callable[[str | None], bool]]:
     # Keyed on the parts, as the tool words are: every subagent compile reads it.
-    out: dict[str, Callable[[str | None], bool]] = {}
-    for part in parts:
-        if part.server_classes is None:
-            continue
-        for name, belongs in part.server_classes().items():
-            if name in out:
-                raise ValueError(
-                    f"the {part.name!r} agent part names the server class "
-                    f"{name!r}, which another part already gives"
-                )
-            out[name] = belongs
-    return MappingProxyType(out)
+    return MappingProxyType(
+        merge_by_part(
+            "server class",
+            (
+                (part.name, part.server_classes())
+                for part in parts
+                if part.server_classes is not None
+            ),
+        )
+    )
 
 
 def server_classes() -> Mapping[str, Callable[[str | None], bool]]:
@@ -109,15 +113,15 @@ class _StandIn(str):
 _STAND_IN = _StandIn()
 
 
-class _StandInConfig:
-    """A turn's config where none exists: a turn always has one, and the
-    defaults a template reads have every feature on."""
-
-    def feature_enabled(self, key: str) -> bool:
-        return True
+def _every_feature_on(key: str) -> bool:
+    """A turn's features where there is no turn: the defaults a template
+    reads have every feature on."""
+    return True
 
 
-_STAND_IN_CONFIG: Any = _StandInConfig()
+def _no_feature_on(key: str) -> bool:
+    """The features of a compile with no config behind it, which has none."""
+    return False
 
 
 def subagent_template_vars(
@@ -127,7 +131,7 @@ def subagent_template_vars(
     current_time: str | None = _STAND_IN,
     thread_id: str = _STAND_IN,
     files_mounted: bool = True,
-    config: AgentConfig | None = _STAND_IN_CONFIG,
+    feature_enabled: FeatureEnabled = _every_feature_on,
     skills: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """What a subagent's templates read beside the loader's path table.
@@ -148,13 +152,14 @@ def subagent_template_vars(
         "files_mounted": files_mounted,
     }
     added = part_prompt_vars(
-        PromptBuild(config=config, main_agent=False, skills=skills, tool_sets=bound)
+        PromptBuild(
+            feature_enabled=feature_enabled,
+            main_agent=False,
+            skills=skills,
+            tool_sets=bound,
+        ),
+        taken=dict.fromkeys(own, "the subagent compiler"),
     )
-    if clash := sorted(own.keys() & added.keys()):
-        raise ValueError(
-            f"an agent part sets the subagent prompt variables {clash}, "
-            "which the compiler already sets"
-        )
     return {**own, **added}
 
 
@@ -361,7 +366,9 @@ class SubagentCompiler:
             current_time=self._current_time,
             thread_id=self._thread_id,
             files_mounted=self._files_mounted,
-            config=self._config,
+            feature_enabled=(
+                self._config.feature_enabled if self._config is not None else _no_feature_on
+            ),
             skills=frozenset(self._skill_registry or ()),
         )
         template_kwargs.update(self._prompt_vars)

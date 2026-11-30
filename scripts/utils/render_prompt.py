@@ -404,9 +404,9 @@ def main() -> None:
     # The prompts are the product's, so they carry what its packs add,
     # subagents among them.
     from ptc_agent.agent.parts import install
-    from src.packs import agent_parts
+    from src.packs import absent_agent_parts, agent_parts
 
-    install(agent_parts())
+    install(agent_parts(), absent=absent_agent_parts())
     parser = build_parser()
     args = parser.parse_args()
 

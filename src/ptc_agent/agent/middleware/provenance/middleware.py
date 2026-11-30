@@ -29,7 +29,7 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware
 from langgraph.config import get_stream_writer
 
-from ptc_agent.agent.middleware._utils import configurable
+from ptc_agent.agent.middleware.utils import configurable
 from ptc_agent.agent.middleware.provenance.body_store import (
     drain_body_writes,
     schedule_body_write,
@@ -46,7 +46,7 @@ from ptc_agent.agent.middleware.provenance.command_trace import (
     shown_commands,
 )
 from ptc_agent.agent.middleware.direct_mcp import direct_tool_meta
-from ptc_agent.agent.parts import ProvenanceExtractor
+from ptc_agent.agent.parts import ProvenanceExtractor, merge_by_part
 from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.computer_reach import ran_elsewhere
 from ptc_agent.core.project_context import current_project
@@ -311,16 +311,17 @@ class ProvenanceMiddleware(AgentMiddleware):
             # analysis.py`) writes the same mcp_trace, surfaced on the artifact.
             "Bash": self._extract_execute_code,
         }
-        for part in installed_parts():
-            if part.provenance_extractors is None:
-                continue
-            for tool_name, extractor in part.provenance_extractors().items():
-                if tool_name in self._extractors:
-                    raise ValueError(
-                        f"the {part.name!r} agent part names a provenance "
-                        f"extractor for {tool_name!r}, which already has one"
-                    )
-                self._extractors[tool_name] = extractor
+        self._extractors.update(
+            merge_by_part(
+                "provenance extractor for",
+                (
+                    (part.name, part.provenance_extractors())
+                    for part in installed_parts()
+                    if part.provenance_extractors is not None
+                ),
+                taken=dict.fromkeys(self._extractors, "the agent"),
+            )
+        )
 
     async def awrap_tool_call(
         self,

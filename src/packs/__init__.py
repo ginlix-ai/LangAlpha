@@ -13,10 +13,12 @@ what is running.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from functools import cache
+from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from src.config.settings import get_packs
@@ -88,7 +90,8 @@ class ServerPart:
     ``turn_inputs`` makes what the pack's agent part needs for one turn that
     only the server can make, from the turn's ids. The value is handed to the
     agent part of the same name as it is, which alone knows what it is; None
-    means there is nothing to hand over for that turn.
+    means there is nothing to hand over for that turn. A pack's agent part
+    carries the pack's name, so the value reaches it.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -113,6 +116,37 @@ class Pack:
     agent: AgentPart | None = None
 
 
+def _load_pack(name: str) -> Pack:
+    pack = getattr(importlib.import_module(f"{__name__}.{name}.pack"), "PACK", None)
+    if not isinstance(pack, Pack):
+        raise PackError(
+            f"src/packs/{name}/pack.py has no PACK that is a src.packs.Pack"
+        )
+    if pack.name != name:
+        raise PackError(f"src/packs/{name}/pack.py names its pack {pack.name!r}")
+    # The server hands a pack's turn inputs to the agent part by the pack's
+    # name, so a part named otherwise would be handed nothing.
+    if pack.agent is not None and pack.agent.name != name:
+        raise PackError(
+            f"src/packs/{name}/pack.py names its agent part {pack.agent.name!r}; "
+            f"a pack's agent part carries the pack's name"
+        )
+    return pack
+
+
+@cache
+def available_packs() -> Mapping[str, Pack]:
+    """Every pack on disk, by name: each folder under ``src/packs`` with a
+    ``pack.py``, whether or not this deployment runs it."""
+    here = Path(__file__).parent
+    names = sorted(
+        path.parent.name
+        for path in here.glob("*/pack.py")
+        if path.parent.name.isidentifier()
+    )
+    return MappingProxyType({name: _load_pack(name) for name in names})
+
+
 @cache
 def load_packs() -> tuple[Pack, ...]:
     """The packs this deployment runs, in the order ``config.yaml`` lists them.
@@ -121,7 +155,6 @@ def load_packs() -> tuple[Pack, ...]:
     since what the packs added is already wired in.
     """
     names = get_packs()
-    packs: list[Pack] = []
     for name in names:
         if not name.isidentifier():
             raise PackError(
@@ -130,27 +163,14 @@ def load_packs() -> tuple[Pack, ...]:
             )
         if names.count(name) > 1:
             raise PackError(f"config.yaml lists the pack {name!r} twice")
-        module_name = f"{__name__}.{name}.pack"
-        try:
-            module = importlib.import_module(module_name)
-        except ModuleNotFoundError as exc:
-            # Only the pack's own module being absent means a wrong name; a
-            # module the pack imports going missing is that pack's bug.
-            if exc.name not in (module_name, f"{__name__}.{name}"):
-                raise
+    on_disk = available_packs()
+    for name in names:
+        if name not in on_disk:
             raise PackError(
                 f"config.yaml lists the pack {name!r}, and there is no "
                 f"src/packs/{name}/pack.py"
-            ) from exc
-        pack = getattr(module, "PACK", None)
-        if not isinstance(pack, Pack):
-            raise PackError(
-                f"src/packs/{name}/pack.py has no PACK that is a src.packs.Pack"
             )
-        if pack.name != name:
-            raise PackError(f"src/packs/{name}/pack.py names its pack {pack.name!r}")
-        packs.append(pack)
-    return tuple(packs)
+    return tuple(on_disk[name] for name in names)
 
 
 def agent_parts() -> tuple[AgentPart, ...]:
@@ -161,6 +181,19 @@ def agent_parts() -> tuple[AgentPart, ...]:
     with no product area in it.
     """
     return tuple(pack.agent for pack in load_packs() if pack.agent is not None)
+
+
+def absent_agent_parts() -> tuple[AgentPart, ...]:
+    """What the packs on disk this deployment does not run would add to an
+    agent, which a process installs beside its own parts so the agent can
+    tell a name one of them defines from a name nothing defines
+    (``ptc_agent.agent.parts.install``)."""
+    running = {pack.name for pack in load_packs()}
+    return tuple(
+        pack.agent
+        for name, pack in available_packs().items()
+        if name not in running and pack.agent is not None
+    )
 
 
 def turn_inputs(ids: TurnIds) -> dict[str, Any]:

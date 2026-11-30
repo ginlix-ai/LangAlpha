@@ -12,6 +12,7 @@ from ptc_agent.agent.middleware.compaction.window import WindowCoverage
 from ptc_agent.agent.middleware.subagent_switch import SubagentSwitchReader
 from ptc_agent.agent.middleware.wakeups import CancelNotices
 from ptc_agent.agent.parts import installed as installed_parts
+from ptc_agent.agent.parts import merge_by_part
 from ptc_agent.agent.tools.computer_reach import ComputerReach
 from ptc_agent.config import AgentConfig
 from ptc_agent.core.project_context import ProjectContext
@@ -39,21 +40,20 @@ async def fetch_user_data_counts(user_id: str | None) -> dict[str, Any] | None:
     ]
     try:
         answers = await asyncio.gather(*(read(user_id) for _, read in readers))
+        for (name, _), answer in zip(readers, answers, strict=True):
+            if not isinstance(answer, Mapping):
+                raise TypeError(
+                    f"the {name!r} agent part's counts read answered with "
+                    f"{type(answer).__name__}, not a mapping"
+                )
     except Exception:
         logger.warning("user-data counts fetch failed; awareness block will omit counts", exc_info=True)
         return None
-    counts: dict[str, Any] = {}
-    owners: dict[str, str] = {}
-    for (name, _), answer in zip(readers, answers, strict=True):
-        for key, value in answer.items():
-            if key in owners:
-                raise ValueError(
-                    f"the {name!r} agent part counts {key!r}, "
-                    f"which the {owners[key]!r} agent part already counts"
-                )
-            owners[key] = name
-            counts[key] = value
-    return counts
+    # Outside the failure handling: two parts counting one key is wiring,
+    # not a read that did not answer.
+    return merge_by_part(
+        "count", ((name, answer) for (name, _), answer in zip(readers, answers, strict=True))
+    )
 
 
 @runtime_checkable

@@ -157,7 +157,6 @@ __all__ = [
     "SkillsMiddleware",
     # Large result eviction
     "LargeResultEvictionMiddleware",
-    # Market watch
     # Steering
     "SteeringMiddleware",
     # Subagent steering

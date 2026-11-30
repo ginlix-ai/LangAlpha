@@ -53,7 +53,7 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
         create_sec_filing_tool(build.filesystem_backend),
         *market_data,
     ]
-    if build.config.feature_enabled("market_watch"):
+    if build.feature_enabled("market_watch"):
         tools.append(watch_market)  # Market watch start/stop (live price injection)
     return (
         ToolSet(
@@ -76,7 +76,7 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
 def _row_writers(build: RowBuild) -> tuple[Any, ...]:
     """The live price stamp of a watched list, written while its venue is
     open and not again while the last one for the same list is in view."""
-    if not build.config.feature_enabled("market_watch"):
+    if not build.feature_enabled("market_watch"):
         return ()
     from src.packs.finance.market_watch import MarketWatchMiddleware
 
@@ -184,8 +184,7 @@ def _prompt_defaults() -> Mapping[str, Any]:
 
 
 def _prompt_vars(build: PromptBuild) -> Mapping[str, Any]:
-    config = build.config
-    market_watch = config is not None and config.feature_enabled("market_watch")
+    market_watch = build.feature_enabled("market_watch")
     if build.main_agent:
         # The skills are read after the parts withheld theirs: the order
         # guide's line goes with a build that binds an order tool. The

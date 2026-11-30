@@ -17,7 +17,7 @@ from typing import Any
 from ptc_agent.agent.middleware.runtime_context.changes import sha256_text
 from ptc_agent.agent.middleware.runtime_context.state import as_dict
 from ptc_agent.agent.middleware.runtime_context.templates import render_template
-from ptc_agent.agent.parts import AgentPart, ProfilePart, installed
+from ptc_agent.agent.parts import AgentPart, ProfilePart, installed, merge_by_part
 from src.server.models.profile_vocabulary import prompt_preferences, upgraded_agent_preference
 
 _PROFILE_LABELS = {
@@ -49,31 +49,13 @@ def _turn_keys_of(parts: tuple[AgentPart, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(keys))
 
 
-def _merged(
-    what: str, taken: Mapping[str, str], added: Iterable[tuple[str, Mapping[str, Any]]]
-) -> dict[str, Any]:
-    """The parts' ``added`` entries, refusing a key ``taken`` or another part
-    already has: which one held would depend on part order."""
-    owners = dict(taken)
-    merged: dict[str, Any] = {}
-    for name, values in added:
-        for key, value in values.items():
-            if key in owners:
-                raise ValueError(
-                    f"the {name!r} agent part adds the profile {what} {key!r}, "
-                    f"which {owners[key]} already has"
-                )
-            owners[key] = f"the {name!r} agent part"
-            merged[key] = value
-    return merged
-
-
 def profile_at_build(user_profile: Mapping[str, Any], skills: Iterable[str]) -> dict[str, Any]:
     """The keys the installed parts add to the profile from what a build
     bound, which replace any the profile already holds."""
     names = frozenset(skills)
-    return _merged(
-        "key", {}, ((name, profile.at_build(user_profile, names)) for name, profile in _profiles())
+    return merge_by_part(
+        "profile key",
+        ((name, profile.at_build(user_profile, names)) for name, profile in _profiles()),
     )
 
 
@@ -180,13 +162,13 @@ def render_user_profile(
         "wakeups_enabled": switches.wakeups,
         "role": role,
     }
-    added = _merged(
-        "template variable",
-        dict.fromkeys(own, "the profile renderer"),
+    added = merge_by_part(
+        "profile template variable",
         (
             (name, profile.template_vars(user_profile, user_data_counts))
             for name, profile in _profiles()
         ),
+        taken=dict.fromkeys(own, "the profile renderer"),
     )
     return render_template("components/user_profile.md.j2", **own, **added)
 
@@ -249,10 +231,10 @@ class ProfileSnapshot:
             if text is not None:
                 rendered[f"Preference {key}"] = text
         rendered.update(
-            _merged(
-                "field",
-                dict.fromkeys(rendered, "the profile"),
+            merge_by_part(
+                "profile field",
                 ((name, part.fields(self)) for name, part in _profiles()),
+                taken=dict.fromkeys(rendered, "the profile"),
             )
         )
         return rendered
@@ -261,7 +243,7 @@ class ProfileSnapshot:
         """Hash of what the block renders, so a field it never shows cannot move it."""
         return sha256_text(json.dumps(self.fields(), sort_keys=True, default=str))
 
-    def with_trading_of(self, other: ProfileSnapshot) -> ProfileSnapshot:
+    def with_turn_keys_of(self, other: ProfileSnapshot) -> ProfileSnapshot:
         """This snapshot with ``other``'s values of the turn's own keys in
         place of its own."""
         keys = turn_keys()

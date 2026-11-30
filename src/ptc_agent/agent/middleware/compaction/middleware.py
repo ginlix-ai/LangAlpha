@@ -68,7 +68,7 @@ from src.llms.provider_compaction import (
 )
 
 from ptc_agent.agent.state import ensure_message_ids
-from ptc_agent.agent.middleware._utils import run_ids, unstreamed
+from ptc_agent.agent.middleware.utils import run_ids, unstreamed
 from ptc_agent.agent.middleware.model_resilience import FALLBACK_KEY
 from ptc_agent.agent.middleware.compaction.between_turns import (
     Ask,

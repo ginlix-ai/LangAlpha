@@ -9,9 +9,9 @@ from types import MappingProxyType
 from typing import Any
 
 import yaml
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, nodes
 
-from ptc_agent.agent.parts import AgentPart, PromptBuild, installed
+from ptc_agent.agent.parts import AgentPart, PromptBuild, installed, merge_by_part
 from ptc_agent.agent.prompts.formatter import workspace_path_vars
 from ptc_agent.core.paths import DEFAULT_SANDBOX_ROOT
 from src.utils.timezone_utils import get_timezone_label, zone_or_none
@@ -31,26 +31,40 @@ def _template_names(folder: Path) -> list[str]:
     return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*.j2"))
 
 
-def part_prompt_vars(build: PromptBuild) -> dict[str, Any]:
-    """The installed parts' variables for one build's prompt.
+def _declared_slots(env: Environment, names: list[str]) -> frozenset[str]:
+    """The slots the templates ``names`` fill with ``slots('<name>')``."""
+    declared: set[str] = set()
+    for name in names:
+        source = env.loader.get_source(env, name)[0]
+        for call in env.parse(source).find_all(nodes.Call):
+            if (
+                isinstance(call.node, nodes.Name)
+                and call.node.name == "slots"
+                and call.args
+                and isinstance(call.args[0], nodes.Const)
+            ):
+                declared.add(call.args[0].value)
+    return frozenset(declared)
 
-    Two parts setting one variable would leave its value to their order, so
-    that is refused rather than settled.
+
+def part_prompt_vars(
+    build: PromptBuild, *, taken: Mapping[str, str] = MappingProxyType({})
+) -> dict[str, Any]:
+    """The installed parts' variables for one build's prompt, beside the
+    caller's own, which ``taken`` names with who sets them.
+
+    A variable two of them set would leave its value to the order they are
+    passed in, so that is refused rather than settled.
     """
-    merged: dict[str, Any] = {}
-    owners: dict[str, str] = {}
-    for part in installed():
-        if part.prompt_vars is None:
-            continue
-        for key, value in part.prompt_vars(build).items():
-            if key in owners:
-                raise ValueError(
-                    f"the {part.name!r} agent part sets the prompt variable "
-                    f"{key!r}, which the {owners[key]!r} agent part already sets"
-                )
-            owners[key] = part.name
-            merged[key] = value
-    return merged
+    return merge_by_part(
+        "prompt variable",
+        (
+            (part.name, part.prompt_vars(build))
+            for part in installed()
+            if part.prompt_vars is not None
+        ),
+        taken=taken,
+    )
 
 
 class PromptLoader:
@@ -100,54 +114,56 @@ class PromptLoader:
         """The environment and defaults of ``parts``, refusing a part that
         would replace a template or a default someone else provides: which one
         won would depend on the search order, not on what either meant."""
-        folders = [self.templates_dir]
-        owners = dict.fromkeys(_template_names(self.templates_dir), "the agent")
-        slots: dict[str, list[str]] = {}
-        for part in parts:
-            if part.prompt_templates is None:
-                continue
-            folder = part.prompt_templates()
-            for name in _template_names(folder):
-                if name in owners:
-                    raise ValueError(
-                        f"the {part.name!r} agent part provides the prompt "
-                        f"template {name!r}, which {owners[name]} already has"
-                    )
-                owners[name] = f"the {part.name!r} agent part"
-                head, _, rest = name.partition("/")
-                if head != _SLOTS:
-                    continue
-                slot, _, file = rest.rpartition("/")
-                if not slot or "/" in slot or file != f"{part.name}.md.j2":
-                    raise ValueError(
-                        f"the {part.name!r} agent part's template {name!r} fills "
-                        f"no slot: a slot's file is {_SLOTS}/<slot>/{part.name}.md.j2"
-                    )
-                slots.setdefault(slot, []).append(name)
-            folders.append(folder)
-        filled = {slot: tuple(names) for slot, names in slots.items()}
+        own = _template_names(self.templates_dir)
+        folders = {
+            part.name: part.prompt_templates()
+            for part in parts
+            if part.prompt_templates is not None
+        }
+        added = merge_by_part(
+            "prompt template",
+            ((name, dict.fromkeys(_template_names(folder), name)) for name, folder in folders.items()),
+            taken=dict.fromkeys(own, "the agent"),
+        )
         env = Environment(
-            loader=FileSystemLoader([str(folder) for folder in folders]),
+            loader=FileSystemLoader([str(self.templates_dir), *map(str, folders.values())]),
             trim_blocks=True,
             lstrip_blocks=True,
             keep_trailing_newline=True,
             auto_reload=self._auto_reload,
         )
+        # Only the agent's templates declare slots: a part's file for a slot
+        # none of them names would render nowhere and pass every check.
+        declared = _declared_slots(env, own)
+        slots: dict[str, list[str]] = {}
+        for name, part_name in added.items():
+            head, _, rest = name.partition("/")
+            if head != _SLOTS:
+                continue
+            slot, _, file = rest.rpartition("/")
+            if not slot or "/" in slot or file != f"{part_name}.md.j2":
+                raise ValueError(
+                    f"the {part_name!r} agent part's template {name!r} fills "
+                    f"no slot: a slot's file is {_SLOTS}/<slot>/{part_name}.md.j2"
+                )
+            if slot not in declared:
+                raise ValueError(
+                    f"the {part_name!r} agent part's template {name!r} fills the "
+                    f"slot {slot!r}, which no agent template names"
+                )
+            slots.setdefault(slot, []).append(name)
+        filled = {slot: tuple(names) for slot, names in slots.items()}
         env.globals["slots"] = lambda name: filled.get(name, ())
 
-        defaults: dict[str, Any] = {}
-        default_owners = dict.fromkeys(self._config.get("defaults", {}), "prompts.yaml")
-        for part in parts:
-            if part.prompt_defaults is None:
-                continue
-            for key, value in part.prompt_defaults().items():
-                if key in default_owners:
-                    raise ValueError(
-                        f"the {part.name!r} agent part sets the prompt default "
-                        f"{key!r}, which {default_owners[key]} already sets"
-                    )
-                default_owners[key] = f"the {part.name!r} agent part"
-                defaults[key] = value
+        defaults = merge_by_part(
+            "prompt default",
+            (
+                (part.name, part.prompt_defaults())
+                for part in parts
+                if part.prompt_defaults is not None
+            ),
+            taken=dict.fromkeys(self._config.get("defaults", {}), "prompts.yaml"),
+        )
         return _Rendering(env=env, defaults=MappingProxyType(defaults))
 
     @property

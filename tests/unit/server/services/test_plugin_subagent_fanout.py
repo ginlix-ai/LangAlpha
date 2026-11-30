@@ -338,8 +338,8 @@ async def test_a_bundles_subagents_reach_every_user_unless_their_account_switche
     monkeypatch.setattr(bundle_reader, "BUNDLES_DIR", root)
     monkeypatch.setattr(bundled, "BUNDLES_DIR", root)
     # Read once per process, so this tree is read fresh and forgotten after.
-    bundled.bundled_agent_plans.cache_clear()
-    request.addfinalizer(bundled.bundled_agent_plans.cache_clear)
+    bundled._bundled_agent_plans.cache_clear()
+    request.addfinalizer(bundled._bundled_agent_plans.cache_clear)
 
     # Named by the manifest, which is the name the API answers to; the
     # directory is only where the files sit.

@@ -33,7 +33,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 
 from langchain.agents.middleware.types import AgentMiddleware
 
-from ptc_agent.agent.middleware._utils import configurable as run_configurable
+from ptc_agent.agent.middleware.utils import configurable as run_configurable
 from ptc_agent.agent.middleware.provenance.body_store import (
     drain_body_writes,
     schedule_body_write,

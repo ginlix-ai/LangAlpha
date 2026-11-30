@@ -48,7 +48,7 @@ from langchain_core.messages import AIMessage, AnyMessage
 from src.llms.cache_markers import CacheScope, route_ttl_seconds, ttl_seconds, written_ttl_seconds
 from src.llms.model_identity import is_claude
 
-from ptc_agent.agent.middleware._utils import run_ids
+from ptc_agent.agent.middleware.utils import run_ids
 from ptc_agent.agent.middleware.compaction.between_turns import IdleSkipped
 from ptc_agent.agent.middleware.compaction.measure import measured_tokens
 from ptc_agent.agent.middleware.compaction.notes import summary_id

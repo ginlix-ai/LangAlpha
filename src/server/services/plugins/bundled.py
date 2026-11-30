@@ -20,6 +20,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
+from ptc_agent.agent.parts import AgentPart, installed
 from ptc_agent.config.plugins import BUNDLES_DIR, Bundle, bundles
 from src.server.models.plugin import PluginComponentRef, PluginInfo
 from src.server.services.plugins.agents import AGENTS_DIR, AgentPlan, collect_agents
@@ -137,7 +138,6 @@ def _agent_plans(bundle: Bundle) -> list[AgentPlan]:
     return plans
 
 
-@functools.lru_cache(maxsize=1)
 def bundled_agent_plans() -> tuple[tuple[str, AgentPlan], ...]:
     """Every bundle's subagents that read, as (bundle name, plan), in bundle order.
 
@@ -145,6 +145,13 @@ def bundled_agent_plans() -> tuple[tuple[str, AgentPlan], ...]:
     ``plugins/`` is an image layer nothing writes while the server runs, which
     is why the server set the bundles ship is composed once at startup too.
     """
+    return _bundled_agent_plans(installed())
+
+
+@functools.lru_cache(maxsize=8)
+def _bundled_agent_plans(parts: tuple[AgentPart, ...]) -> tuple[tuple[str, AgentPlan], ...]:
+    # Keyed on the installed parts, since a plan's tools are read with their
+    # tool words.
     if not any(BUNDLES_DIR.glob(f"*/{AGENTS_DIR}")):
         return ()  # no manifest needs reading without the folder
     out: list[tuple[str, AgentPlan]] = []

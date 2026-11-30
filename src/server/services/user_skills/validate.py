@@ -167,7 +167,7 @@ def _registered_skill_names() -> frozenset[str]:
 
 @functools.lru_cache(maxsize=8)
 def _registered_for(parts: tuple[AgentPart, ...]) -> frozenset[str]:
-    skills = builtin_skills()
+    skills = builtin_skills(parts)
     names: set[str] = set(skills)
     names.update(s.command for s in skills.values() if s.command)
     return frozenset(names | COMPOSER_COMMANDS)

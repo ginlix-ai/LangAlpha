@@ -41,7 +41,7 @@ from langchain.agents.middleware.types import (
 )
 from langchain_core.messages import SystemMessage
 
-from ptc_agent.agent.middleware._utils import append_to_system_message
+from ptc_agent.agent.middleware.utils import append_to_system_message
 from ptc_agent.agent.middleware.provider_cache import (
     breakpoint_marker,
     tag_last_text_block,
@@ -194,8 +194,8 @@ class BaselineContextMiddleware(AgentMiddleware):
             build does not have, which renders nothing and files no row.
         user_profile: Identity plus the steering it carries (locale language
             rule, agent preferences, output routing).
-        user_data_counts: Portfolio/watchlist/preference counts, snapshot at
-            agent build. Counts drift within a turn, so the snapshot is what
+        user_data_counts: The installed parts' counts about the user, snapshot
+            at agent build. Counts drift within a turn, so the snapshot is what
             renders rather than a live read.
         sandbox_enabled: Whether the agent can open files. False for a
             subagent without file tools: its memory index renders read-only,

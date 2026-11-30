@@ -84,7 +84,7 @@ def direct_tool_summary(tools: list[BaseTool]) -> str:
     return "\n".join(lines)
 
 
-def _stamped(result: ToolMessage | Command, stamp: dict[str, Any]) -> ToolMessage | Command:
+def stamp_result(result: ToolMessage | Command, stamp: dict[str, Any]) -> ToolMessage | Command:
     """Carry the vendor's own names out on the result.
 
     The tool name the model sees is derived from the pair and gives way to a
@@ -120,7 +120,7 @@ def refused_message(
         name=tool_call.get("name"),
         status="error",
     )
-    _stamped(message, dict(stamp))
+    stamp_result(message, dict(stamp))
     if receipt:
         artifact = message.artifact if isinstance(message.artifact, dict) else {}
         message.artifact = {**artifact, **receipt}
@@ -190,7 +190,7 @@ class DirectMcpPolicyMiddleware(AgentMiddleware):
             # relay timeout would then be the one result rendered without the
             # vendor's own names. Convert here instead, in the shape that
             # middleware would have used, and let it pass the message through.
-            return _stamped(  # type: ignore[return-value]
+            return stamp_result(  # type: ignore[return-value]
                 ToolMessage(
                     content=format_tool_error(e, request.tool_call.get("name")),
                     tool_call_id=request.tool_call["id"],
@@ -199,7 +199,7 @@ class DirectMcpPolicyMiddleware(AgentMiddleware):
                 ),
                 stamp,
             )
-        return _stamped(result, stamp)
+        return stamp_result(result, stamp)
 
 
 def direct_tool_middleware(

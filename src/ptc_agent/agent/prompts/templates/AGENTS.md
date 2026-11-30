@@ -24,8 +24,8 @@ uv run python scripts/utils/render_prompt.py --role chief_of_staff
 ## What an installed part adds
 
 A product area installed as an agent part (`../../parts.py`) adds to these
-templates without editing them, and the loader reads the installed parts on
-every render:
+templates without editing them. The parts' environment is built where the
+process installs them, so a fault below stops it there:
 
 - **Templates.** `AgentPart.prompt_templates` is a folder laid out like this
   one. A name is looked up here first and then in each part's folder in part
@@ -34,7 +34,9 @@ every render:
   templates and its trading rule live in `src/packs/finance/prompts/`.
 - **Slots.** A place in a template here that a part fills is a loop over
   `slots('<slot>')`, which lists, in part order, the parts' files at
-  `slots/<slot>/<part name>.md.j2`. Write it with block tags only, each on its
+  `slots/<slot>/<part name>.md.j2`. The slot names are read off the templates
+  here, so a part's file for a name none of them uses is refused rather than
+  rendered nowhere. Write it with block tags only, each on its
   own line, so `trim_blocks` and `lstrip_blocks` leave the bytes around it as
   they were:
 

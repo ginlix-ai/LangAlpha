@@ -13,7 +13,7 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
 from ptc_agent.agent.middleware.background_subagent.outcomes import Outcome
-from ptc_agent.agent.parts import AgentPart
+from ptc_agent.agent.parts import AgentPart, merge_by_part
 from ptc_agent.agent.parts import installed as installed_parts
 from src.llms.content_utils import ReasoningSpacer
 from src.server.utils.content_normalizer import normalize_text_content
@@ -41,18 +41,18 @@ _OWN_FORWARDED_ARTIFACTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 def _forwarded_artifacts(parts: tuple[AgentPart, ...]) -> Mapping[str, tuple[str, ...]]:
     # Keyed on the parts themselves: every forwarded event reads this, so a
     # process that installs once works it out once.
-    forwarded = dict(_OWN_FORWARDED_ARTIFACTS)
-    for part in parts:
-        if part.forwarded_artifacts is None:
-            continue
-        for kind, keys in part.forwarded_artifacts().items():
-            if kind in forwarded:
-                raise ValueError(
-                    f"the {part.name!r} agent part forwards the artifact type "
-                    f"{kind!r}, which is already forwarded"
-                )
-            forwarded[kind] = tuple(keys)
-    return MappingProxyType(forwarded)
+    added = merge_by_part(
+        "forwarded artifact type",
+        (
+            (part.name, part.forwarded_artifacts())
+            for part in parts
+            if part.forwarded_artifacts is not None
+        ),
+        taken=dict.fromkeys(_OWN_FORWARDED_ARTIFACTS, "the agent"),
+    )
+    return MappingProxyType(
+        {**_OWN_FORWARDED_ARTIFACTS, **{kind: tuple(keys) for kind, keys in added.items()}}
+    )
 
 
 def forwarded_artifacts() -> Mapping[str, tuple[str, ...]]:

@@ -14,7 +14,7 @@ from functools import lru_cache
 from ptc_agent.agent.parts import AgentPart, TurnCalendar, installed
 
 
-def _instant(moment: datetime) -> datetime:
+def as_instant(moment: datetime) -> datetime:
     """Absolute-time view of an aware datetime.
 
     Python skips the offset adjustment when two datetimes share a tzinfo
@@ -57,7 +57,7 @@ def format_elapsed(start: datetime, end: datetime) -> str:
 
     Two units at most: below a day the minutes matter, above one they are noise.
     """
-    seconds = int((_instant(end) - _instant(start)).total_seconds())
+    seconds = int((as_instant(end) - as_instant(start)).total_seconds())
     if seconds <= 0:
         return "0m"
     days, remainder = divmod(seconds, 86_400)
@@ -71,10 +71,11 @@ def format_elapsed(start: datetime, end: datetime) -> str:
 
 
 def elapsed_summary(
-    market: str | None, start: datetime, end: datetime
+    key: str | None, start: datetime, end: datetime
 ) -> tuple[str, int]:
-    """``(human gap, sessions closed)`` for the interval, for the turn row."""
+    """``(human gap, sessions closed)`` for the interval, for the turn row,
+    read on the calendar's ``key``."""
     calendar = turn_calendar()
-    if calendar is None or market is None:
+    if calendar is None or key is None:
         return format_elapsed(start, end), 0
-    return format_elapsed(start, end), calendar.closes_between(market, start, end)
+    return format_elapsed(start, end), calendar.closes_between(key, start, end)

@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 from market_protocol import calendars as exchange_calendars
 from market_protocol import market_of, to_canonical
 from market_protocol.enums import MarketPhase
-from ptc_agent.agent.middleware.runtime_context.clock import _instant, format_elapsed
+from ptc_agent.agent.middleware.runtime_context.clock import as_instant, format_elapsed
 from src.tools.market_data.utils import (
     US_AFTER_HOURS_CLOSE,
     US_MARKET_CLOSE,
@@ -166,11 +166,11 @@ class TableCalendar:
             return
         for mark in sorted({t for w in self.windows for t in (w[0], w[1])}):
             instant = datetime.combine(day, mark, tzinfo=self.tz)
-            if _instant(instant) > after:
+            if as_instant(instant) > after:
                 yield instant, self._phase_for_local_time(mark)
 
     def _edges_after(self, now: datetime) -> Iterator[tuple[datetime, str]]:
-        after = _instant(now)
+        after = as_instant(now)
         start_day = now.astimezone(self.tz).date()
         for offset in range(_LOOKAHEAD_DAYS):
             yield from self._day_edges(start_day + timedelta(days=offset), after)
@@ -268,7 +268,7 @@ class ExchangeCalendar(TableCalendar):
         # Just before the day starts, so an edge on its first instant counts.
         cursor = max(
             after,
-            _instant(datetime.combine(day, time(0), tzinfo=self.tz))
+            as_instant(datetime.combine(day, time(0), tzinfo=self.tz))
             - timedelta(milliseconds=1),
         )
         while (edge_ms := calendar.next_phase_change_ms(cursor)) is not None:
@@ -513,10 +513,10 @@ def sessions_closed_between(market: str | None, start: datetime, end: datetime) 
         or not isinstance(end, datetime)
     ):
         return 0
-    if _instant(end) <= _instant(start):
+    if as_instant(end) <= as_instant(start):
         return 0
 
-    first, last = _instant(start), _instant(end)
+    first, last = as_instant(start), as_instant(end)
     first_day = start.astimezone(calendar.tz).date()
     last_day = end.astimezone(calendar.tz).date()
     closed = 0
@@ -527,7 +527,7 @@ def sessions_closed_between(market: str | None, start: datetime, end: datetime) 
             closed += 1
             continue
         close = calendar.regular_close(day)
-        if close is not None and first < _instant(close) <= last:
+        if close is not None and first < as_instant(close) <= last:
             closed += 1
     return closed
 

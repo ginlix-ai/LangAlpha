@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 from types import MappingProxyType
 
-from ptc_agent.agent.parts import AgentPart, installed
+from ptc_agent.agent.parts import AgentPart, absent, installed, merge_by_part
 from ptc_agent.agent.subagents.definition import SubagentDefinition
 from ptc_agent.agent.subagents.tool_sets import tool_set_order
 
@@ -52,7 +52,7 @@ _REPORT_BUILDER = SubagentDefinition(
 )
 
 
-def _general_purpose() -> SubagentDefinition:
+def _general_purpose(tools: tuple[str, ...]) -> SubagentDefinition:
     return SubagentDefinition(
         name="general-purpose",
         description=(
@@ -63,8 +63,8 @@ def _general_purpose() -> SubagentDefinition:
             "processing, file manipulation, or any task requiring full tool access."
         ),
         role_prompt_template="roles/general.md.j2",
-        # Every set there is, so it is whatever the installed parts make it.
-        tools=list(tool_set_order()),
+        # Every set there is, so it is whatever the parts make it.
+        tools=list(tools),
         memory=True,
         sections={
             "workspace_paths": True,
@@ -78,22 +78,43 @@ def _general_purpose() -> SubagentDefinition:
 @lru_cache(maxsize=8)
 def _builtins(parts: tuple[AgentPart, ...]) -> Mapping[str, SubagentDefinition]:
     # Keyed on the parts, as the tool words are: every turn merges subagents.
-    own = {defn.name: defn for defn in (_RESEARCH, _general_purpose(), _REPORT_BUILDER)}
-    out = {name: own[name] for name in ("research", "general-purpose")}
-    for part in parts:
-        if part.subagents is None:
-            continue
-        for defn in part.subagents():
-            if defn.name in own or defn.name in out:
-                raise ValueError(
-                    f"the {part.name!r} agent part defines the subagent "
-                    f"{defn.name!r}, which is already built in"
-                )
-            out[defn.name] = defn
-    out["report-builder"] = own["report-builder"]
-    return MappingProxyType(out)
+    own = {
+        defn.name: defn
+        for defn in (_RESEARCH, _general_purpose(tool_set_order(parts)), _REPORT_BUILDER)
+    }
+    added = merge_by_part(
+        "subagent",
+        (
+            (part.name, {defn.name: defn})
+            for part in parts
+            if part.subagents is not None
+            for defn in part.subagents()
+        ),
+        taken=dict.fromkeys(own, "the agent"),
+    )
+    return MappingProxyType(
+        {
+            "research": own["research"],
+            "general-purpose": own["general-purpose"],
+            **added,
+            "report-builder": own["report-builder"],
+        }
+    )
 
 
 def builtin_subagents() -> Mapping[str, SubagentDefinition]:
     """The built-in subagents by name, in the order the roster lists them."""
     return _builtins(installed())
+
+
+@lru_cache(maxsize=8)
+def _names_of(parts: tuple[AgentPart, ...]) -> frozenset[str]:
+    return frozenset(
+        defn.name for part in parts if part.subagents is not None for defn in part.subagents()
+    )
+
+
+def absent_subagents() -> frozenset[str]:
+    """The names of the subagents the packs this process does not run would
+    define, which a config may enable and this deployment leaves out."""
+    return _names_of(absent())

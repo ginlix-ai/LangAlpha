@@ -42,7 +42,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
 from typing_extensions import NotRequired
 
-from ptc_agent.agent.middleware._utils import append_to_system_message
+from ptc_agent.agent.middleware.utils import append_to_system_message
 from ptc_agent.agent.middleware.skills.content import (
     SkillRequest,
     _message_id,

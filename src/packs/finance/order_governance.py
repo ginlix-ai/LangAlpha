@@ -38,9 +38,9 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.types import Command, interrupt
 
 from ptc_agent.agent.middleware.direct_mcp import (
-    _stamped,
     direct_tool_meta,
     refused_message,
+    stamp_result,
 )
 from ptc_agent.agent.middleware.tool.argument_parsing import parse_tool_args
 from ptc_agent.agent.middleware.tool.error_handling import format_tool_error
@@ -485,5 +485,5 @@ class OrderGovernanceMiddleware(AgentMiddleware):
             return result
         settled = await self._ledger.complete(attempt_id, result)
         return _with_receipt(
-            _stamped(_with_note(result, settled.note), dict(stamp)), settled.receipt
+            stamp_result(_with_note(result, settled.note), dict(stamp)), settled.receipt
         )

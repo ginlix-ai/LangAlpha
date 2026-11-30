@@ -312,9 +312,9 @@ class ObservationCursor:
     observed: dict[str, str] = field(default_factory=dict)
     drift_updates: int = 0
     # The profile behind ``observed["profile"]``. A turn whose profile reads
-    # did not answer still knows the trading rule, and a row stating it has
-    # to restate everything else as last seen, since a later profile row
-    # supersedes the earlier ones whole.
+    # did not answer still knows its own keys (``turn_keys``), and a row
+    # stating them has to restate everything else as last seen, since a later
+    # profile row supersedes the earlier ones whole.
     profile: ProfileSnapshot | None = None
 
 
@@ -481,9 +481,9 @@ class Observations:
     # False when the platform read behind ``profile`` or ``workspace`` did not
     # answer this turn. A failed read is not a cleared profile or an unnamed
     # workspace, so the change detector skips the source and a rebuild keeps
-    # the previous copy, the way ``_entry`` does for a file. The trading rule
-    # in ``profile`` is the exception: it comes off the binding plans, so it
-    # is measured either way.
+    # the previous copy, the way ``_entry`` does for a file. The turn's own
+    # keys in ``profile`` are the exception: the turn adds them rather than
+    # the read, so they are measured either way.
     profile_available: bool = True
     workspace_available: bool = True
     # False for a build with no workspace to read at all (a subagent). Such a
@@ -552,7 +552,7 @@ def advance_epoch(
     # An epoch stored before the cursor kept the profile has a hash that a row
     # since may have moved off the frozen copy. A read that answers says what
     # it names; kept, a later turn whose read does not answer can still
-    # measure the trading rule against it.
+    # measure its own keys against it.
     backfilled = (
         epoch.profile is not None
         and _seen_profile(epoch) is None
@@ -613,8 +613,8 @@ def _rebuild(
         still = sorted({kind for kind in obs.retained_rows if kind in carried})
         rows.append(_rebuilt_row(obs.now, folded, still))
     if not obs.profile_available:
-        # The rebuilt block states this turn's trading rule, but a profile
-        # row it leaves in force can still state the one before it.
+        # The rebuilt block states this turn's own keys, but a profile row
+        # it leaves in force can still state the ones before them.
         profile_row, seen = _profile_step(rebuilt, obs)
         if profile_row is not None and seen is not None:
             rows.append(profile_row)
@@ -758,7 +758,7 @@ def _freeze(
     identity = obs.identity
     profile_carried = not obs.profile_available and previous.profile is not None
     if profile_carried:
-        profile = previous.profile.with_trading_of(obs.profile)
+        profile = previous.profile.with_turn_keys_of(obs.profile)
         # The identity block is derived from the same read, so a read that
         # did not answer keeps both: the defaults it would render otherwise
         # are nobody's name, zone or market.
@@ -944,9 +944,10 @@ def _profile_step(
 ) -> tuple[DurableUpdate | None, ProfileSnapshot | None]:
     """The profile row this turn owes, if any, and the profile the cursor moves to.
 
-    A turn whose profile reads did not answer still stamps its order tools off
-    the binding plans the trading rule comes from, so the rule is measured
-    against the rest of the profile as last seen rather than skipped with it.
+    A turn whose profile reads did not answer still has its own keys, which
+    the turn adds from what it bound rather than from the read, so they are
+    measured against the rest of the profile as last seen rather than skipped
+    with it.
     """
     if obs.profile_available:
         current = obs.profile
@@ -954,7 +955,7 @@ def _profile_step(
         seen = _seen_profile(epoch)
         if seen is None:
             return None, None
-        current = seen.with_trading_of(obs.profile)
+        current = seen.with_turn_keys_of(obs.profile)
     return _profile_row(epoch, current, obs.now), current
 
 

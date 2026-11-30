@@ -16,7 +16,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from ptc_agent.agent.middleware.skills.registry import SkillDefinition
     from ptc_agent.agent.provenance import ProvenanceSource
     from ptc_agent.agent.subagents.definition import SubagentDefinition
-    from ptc_agent.config.agent import AgentConfig
     from ptc_agent.core.sandbox.jobs.protocol import Outbox
 
 # (request, result) of one finished tool call -> the sources it accessed.
@@ -44,20 +43,28 @@ class OutboxPublished:
 JobOutbox = Callable[["Outbox", "str | None"], Awaitable[OutboxPublished]]
 
 
+# A feature key -> whether the build has the feature on, as the build's own
+# config resolves it for its user.
+FeatureEnabled = Callable[[str], bool]
+
+
 @dataclass(frozen=True)
 class ToolBuild:
     """What a part may read to decide the tools of one build."""
 
-    config: AgentConfig
+    feature_enabled: FeatureEnabled
     filesystem_backend: Any
 
 
 @dataclass(frozen=True)
 class ToolSet:
-    """Tools the agents of a build get: the main agent and, unless the set is
-    ``main_only``, its subagents.
+    """Tools a build binds: on the main agent and, unless the set is
+    ``main_only``, on each subagent that asks for it.
 
-    ``name`` is the word a subagent's definition asks for the set by.
+    ``name`` is what a subagent's definition asks for the set by, directly
+    or through a tool word (``AgentPart.tool_words``); a subagent that names
+    neither never gets the set. Two sets with one name in a build are
+    refused.
     ``free_of_computer`` names the tools that reach only the server, which do
     not wait for the computer's synced files; a name that is not bound in
     this build is harmless.
@@ -83,7 +90,7 @@ class ToolSet:
 class RowBuild:
     """What a part may read to decide the main agent's row writers."""
 
-    config: AgentConfig
+    feature_enabled: FeatureEnabled
     guidance: str
 
 
@@ -99,6 +106,7 @@ class DirectToolBuild:
     inputs: Any = None
 
 
+@runtime_checkable
 class DirectToolGuard(Protocol):
     """What a Claude Code turn reads off a direct-tool guard beside its hooks.
 
@@ -118,7 +126,7 @@ class DirectToolGuard(Protocol):
 
 class TurnCalendar(Protocol):
     """The calendar a turn's time rows are read against, keyed by a string
-    the part chooses (finance's is a market code)."""
+    the part chooses."""
 
     #: The key a turn reports on when nothing states one.
     default: str
@@ -177,10 +185,11 @@ class PlacedSkill:
     """A part's built-in skill and its place in the registry.
 
     ``after`` names the skill this one follows: the agent's own, or one this
-    or an earlier part placed; None places it at the very start. Skills that
-    name one place come right after it in the order given, so a part writes
-    its skills in registry order and repeats the anchor rather than chaining
-    each to the last.
+    or an earlier part placed; None places it at the very start. A skill goes
+    after its anchor and after everything already placed on that anchor or on
+    a skill placed on it, so what one part places stays together: ``a`` after
+    ``xlsx``, ``b`` after ``a`` and ``c`` after ``xlsx`` read ``xlsx, a, b,
+    c``.
 
     ``subagents`` False keeps the skill from every subagent, for a guide to
     tools only the main agent binds: its manifest, its preloads and the
@@ -205,11 +214,11 @@ class PromptBuild:
 
     ``skills`` names the skills in the build's registry once the parts have
     withheld theirs. ``tool_sets`` names the sets a subagent binds, and is
-    empty for the main agent. ``config`` is None for a subagent compiled
-    with no build behind it.
+    empty for the main agent. A subagent compiled with no build behind it
+    has every feature off.
     """
 
-    config: AgentConfig | None
+    feature_enabled: FeatureEnabled
     main_agent: bool
     skills: frozenset[str] = frozenset()
     tool_sets: frozenset[str] = frozenset()
@@ -220,7 +229,8 @@ class AgentPart:
     """One product area's additions, named after the area.
 
     ``tool_sets`` is called once per build and its sets follow the agent's
-    own shared tools, in the order returned.
+    own shared tools, in the order returned. A set name another part's set
+    already has in the build is refused.
 
     ``row_writers`` returns middleware that writes rows into the main
     agent's history before a model call. They sit after every row writer of
@@ -275,7 +285,8 @@ class AgentPart:
     so a consent refusal is an answer a guard sees and records rather than
     a call that vanished under it, while consent still decides before any
     vendor is reached. Each one is a ``DirectToolGuard`` as well, which a
-    Claude Code turn reads to hold the calls it may put to the user.
+    Claude Code turn reads to hold the calls it may put to the user; one that
+    is not is refused when the build makes it.
 
     ``skills`` returns the part's built-in skills, each with its place. The
     registry's order is the order the model reads them in, in the manifest
@@ -296,7 +307,8 @@ class AgentPart:
 
     ``prompt_vars`` returns the variables one build's prompt is rendered
     with, which the main agent and the subagent compiler pass where they
-    pass their own. A variable another part sets is refused.
+    pass their own. A variable another part, the agent or the compiler sets
+    is refused.
 
     ``prompt_templates`` returns a folder laid out like the agent's own
     templates. A name is looked up in the agent's folder first and then in
@@ -304,7 +316,8 @@ class AgentPart:
     one name in two parts' folders, or in a part's and the agent's, is
     refused when the parts' environment is built. A file at
     ``slots/<slot>/<part name>.md.j2`` fills the slot an agent template
-    names with ``slots('<slot>')``.
+    names with ``slots('<slot>')``; a file for a slot no agent template
+    names would render nowhere, so it is refused.
 
     ``prompt_sources`` returns the part's files the static prompt is made
     from: its templates and the modules whose text or variables reach it.
@@ -312,13 +325,14 @@ class AgentPart:
     changes only a part's prompt still reads as a deploy to a pinned thread.
 
     ``turn_calendar`` returns the calendar a turn's time rows are read
-    against. A gap in hours does not tell the model its prices are stale;
-    the sessions that closed in it do, so a turn row carries the calendar's
-    status line and the count of sessions closed since the last turn, and
-    the identity block's key is the one the calendar resolves for the user.
-    A turn row reports on one calendar, so one installed part at most may
-    give one. With none installed a turn row carries no status line and no
-    closed-session count.
+    against, for a part whose work runs on a schedule of its own. A gap in
+    hours says how long it has been, not what happened on that schedule
+    meanwhile; the sessions that closed in it do, so a turn row carries the
+    calendar's status line and the count of sessions closed since the last
+    turn, and the identity block's key is the one the calendar resolves for
+    the user. A turn row reports on one calendar, so one installed part at
+    most may give one. With none installed a turn row carries no status line
+    and no closed-session count.
 
     ``profile`` returns what the part knows about the user, read wherever the
     profile is: its lines join the block's fields, which are hashed and
@@ -330,11 +344,12 @@ class AgentPart:
     not answer takes them from the turn. Several parts may give one.
 
     ``user_data_counts`` reads the part's per-turn counts about the user, by
-    user id. They are read every turn rather than cached with the profile,
-    since an edit they follow invalidates no cache. The readers run together
-    and their dicts merge, a key two parts both return being refused; a
-    reader that raises fails the whole read, which the agent treats as one
-    that did not answer.
+    user id, for what the user keeps in the part's own records. They are read
+    every turn rather than cached with the profile, since an edit to those
+    records invalidates no cache. The readers run together and their
+    mappings merge, a key two parts both return being refused; a reader that
+    raises or answers with something other than a mapping fails the whole
+    read, which the agent treats as one that did not answer.
     """
 
     name: str
@@ -348,7 +363,9 @@ class AgentPart:
     )
     forwarded_artifacts: Callable[[], Mapping[str, tuple[str, ...]]] | None = None
     job_outbox: JobOutbox | None = None
-    direct_tool_guards: Callable[[DirectToolBuild], tuple[Any, ...]] | None = None
+    direct_tool_guards: (
+        Callable[[DirectToolBuild], tuple[DirectToolGuard, ...]] | None
+    ) = None
     skills: Callable[[], tuple[PlacedSkill, ...]] | None = None
     withheld_skills: Callable[[SkillBuild], Iterable[str]] | None = None
     prompt_defaults: Callable[[], Mapping[str, Any]] | None = None
@@ -360,15 +377,104 @@ class AgentPart:
     user_data_counts: Callable[[str], Awaitable[Mapping[str, Any]]] | None = None
 
 
+V = TypeVar("V")
+
+
+def merge_by_part(
+    what: str,
+    given: Iterable[tuple[str, Mapping[str, V]]],
+    *,
+    taken: Mapping[str, str] = MappingProxyType({}),
+) -> dict[str, V]:
+    """What each part gives by name, merged in the order given, from
+    ``(part name, entries)`` pairs.
+
+    A name ``taken`` holds, or an earlier part gave, is refused rather than
+    settled: which entry held would depend on the order of the parts, not on
+    what either meant. ``taken`` maps each name held before any part to whoever
+    holds it, as the refusal names them.
+    """
+    owners = dict(taken)
+    merged: dict[str, V] = {}
+    for part, entries in given:
+        for name, value in entries.items():
+            if name in owners:
+                raise ValueError(
+                    f"the {part!r} agent part gives the {what} {name!r}, "
+                    f"which {owners[name]} already has"
+                )
+            owners[name] = f"the {part!r} agent part"
+            merged[name] = value
+    return merged
+
+
 _installed: tuple[AgentPart, ...] = ()
+_absent: tuple[AgentPart, ...] = ()
 
 
-def install(parts: Iterable[AgentPart]) -> None:
+def install(parts: Iterable[AgentPart], *, absent: Iterable[AgentPart] = ()) -> None:
     """Set the parts of every agent this process builds, replacing any set
-    before. Called where the process starts, before it builds an agent."""
-    global _installed
-    _installed = tuple(parts)
+    before. Called where the process starts, before it loads its config or
+    builds an agent.
+
+    Everything the parts give that no build decides is put together here, so
+    a wiring fault, such as two parts giving one name, stops the process
+    where it starts rather than failing its first turn. A set that is refused
+    leaves the one before it installed.
+
+    ``absent`` are the parts of the packs on disk this process does not run.
+    The agent reads from them only the names they would define, and for now
+    only their subagents' names: the config may enable a subagent a pack
+    defines whether or not the deployment runs that pack, so such a name is
+    left out, while a name nothing defines is a mistake and refused.
+    """
+    global _installed, _absent
+    before = _installed, _absent
+    _installed, _absent = tuple(parts), tuple(absent)
+    try:
+        _put_together()
+    except BaseException:
+        _installed, _absent = before
+        raise
+
+
+def _put_together() -> None:
+    """Build every registry read from the installed parts alone. Each is
+    cached on the parts, so a build later reads what was checked here; the
+    prompt environment is built again by the shared loader, from the same
+    parts."""
+    # Imported here: every one of them reads this module.
+    from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
+        forwarded_artifacts,
+    )
+    from ptc_agent.agent.middleware.runtime_context.clock import turn_calendar
+    from ptc_agent.agent.middleware.runtime_context.profile import turn_keys
+    from ptc_agent.agent.middleware.skills.registry import builtin_skills
+    from ptc_agent.agent.prompts.loader import PromptLoader
+    from ptc_agent.agent.subagents.builtins import absent_subagents, builtin_subagents
+    from ptc_agent.agent.subagents.compiler import server_classes
+    from ptc_agent.agent.subagents.tool_sets import tool_word_sets
+    from ptc_agent.agent.tools.command_handoff import job_outbox
+
+    tool_word_sets()
+    builtin_subagents()
+    absent_subagents()
+    server_classes()
+    forwarded_artifacts()
+    builtin_skills()
+    turn_calendar()
+    job_outbox()
+    turn_keys()
+    # A loader of its own: the shared one fixes its session date when first
+    # made, which is the first turn's to set.
+    PromptLoader().env
 
 
 def installed() -> tuple[AgentPart, ...]:
     return _installed
+
+
+def absent() -> tuple[AgentPart, ...]:
+    """The parts of the packs on disk this process does not run, whose names
+    alone the agent reads (see ``install``)."""
+    return _absent

@@ -14,7 +14,7 @@ import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from ptc_agent.agent.middleware import model_resilience
-from ptc_agent.agent.middleware._utils import append_to_system_message
+from ptc_agent.agent.middleware.utils import append_to_system_message
 from ptc_agent.agent.middleware.runtime_context.frozen_prompt import (
     STATE_SYSTEM_PIN,
     _pin,

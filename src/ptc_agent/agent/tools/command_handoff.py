@@ -278,11 +278,16 @@ async def _published(result: Result, outbox: Outbox, call: CommandCall) -> Resul
 
 async def _publish(outbox: Outbox, call: CommandCall) -> OutboxPublished:
     """Store and stream what a job published, for the workspace it ran for."""
-    take = _outbox_taker(installed_parts())
+    take = job_outbox()
     if take is None:
         return OutboxPublished()
     workspace_id = ((call.config or {}).get("configurable") or {}).get("workspace_id")
     return await take(outbox, str(workspace_id) if workspace_id else None)
+
+
+def job_outbox() -> JobOutbox | None:
+    """What takes an ended job's outbox among the installed parts, or None."""
+    return _outbox_taker(installed_parts())
 
 
 @lru_cache(maxsize=8)

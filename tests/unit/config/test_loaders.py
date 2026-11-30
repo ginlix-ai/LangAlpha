@@ -211,21 +211,33 @@ class TestLoadFromDictSubagents:
         config = load_from_dict(data)
         assert "general-purpose" in config.subagents.enabled
 
-    def test_an_unknown_subagent_is_left_out_and_named(self, caplog):
-        """The installed parts decide the built-ins, so a name only an absent
-        pack defines cannot be told from a misspelt one: both are left out,
-        and the log says which."""
+    def test_unknown_subagent_raises(self):
+        """Enabling an undefined subagent should raise."""
         data = _full_config_dict(subagents={
-            "enabled": ["general-purpose", "nonexistent-agent"],
+            "enabled": ["nonexistent-agent"],
         })
-        with caplog.at_level("WARNING", logger="ptc_agent.config.loaders"):
-            config = load_from_dict(data)
+        with pytest.raises(ValueError, match="not defined"):
+            load_from_dict(data)
+
+    def test_a_subagent_only_a_pack_not_running_defines_is_left_out(self, caplog):
+        """One config serves a deployment with or without the pack."""
+        from ptc_agent.agent import parts
+        from src.packs.finance.agent import AGENT as FINANCE
+
+        before = parts.installed(), parts.absent()
+        parts.install((), absent=(FINANCE,))
+        try:
+            data = _full_config_dict(subagents={
+                "enabled": ["general-purpose", "data-prep"],
+            })
+            with caplog.at_level("WARNING", logger="ptc_agent.config.loaders"):
+                config = load_from_dict(data)
+        finally:
+            parts.install(before[0], absent=before[1])
         assert config.subagents.enabled == ["general-purpose"]
-        assert [r.getMessage() for r in caplog.records if "nonexistent-agent" in r.getMessage()] == [
-            "Left out of subagents.enabled, since no subagent here has the "
-            "name: nonexistent-agent. Defined: [data-prep, equity-analyst, "
-            "general-purpose, report-builder, research]"
-        ]
+        assert [
+            r.levelname for r in caplog.records if "data-prep" in r.getMessage()
+        ] == ["WARNING"]
 
     def test_user_defined_subagent(self):
         """User can define and enable custom subagents."""
