@@ -15,12 +15,18 @@ from ptc_agent.agent import parts
 from langchain.agents.middleware import AgentMiddleware
 
 from ptc_agent.agent.context_stack import build_context_middleware
+from ptc_agent.agent.graph import fetch_user_data_counts
 from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
     forwarded_artifacts,
 )
 from ptc_agent.agent.middleware.provenance import ProvenanceMiddleware
 from ptc_agent.agent.middleware.runtime_context import TurnContext, render_template
 from ptc_agent.agent.middleware.runtime_context.clock import turn_calendar
+from ptc_agent.agent.middleware.runtime_context.profile import (
+    ProfileSnapshot,
+    render_user_profile,
+    turn_keys,
+)
 from ptc_agent.agent.parts import (
     AgentPart,
     OutboxPublished,
@@ -38,6 +44,7 @@ from ptc_agent.agent.subagents.tool_sets import tool_set_order, tool_word_sets
 from ptc_agent.agent.tools.command_handoff import _published
 from ptc_agent.core.sandbox.jobs.protocol import Outbox
 from src.packs.finance.agent import AGENT as FINANCE
+from src.packs.finance.profile import TRADING_KEYS
 from tests.unit.llms.test_request_lock import _graph_build_of
 
 MARKET_DATA = [
@@ -837,3 +844,110 @@ def test_two_parts_cannot_both_give_a_turns_calendar(installing):
 
     with pytest.raises(ValueError, match="'finance'.*'probe'"):
         turn_calendar()
+
+
+_PROFILE = {
+    "name": "Li",
+    "investment_profile": {"risk_level": "high"},
+    "trading_permission": "approve_each",
+}
+_COUNTS = {"portfolio_count": 2, "watchlist_summary": "1:3", "prefs_set": True}
+_FINANCE_SECTIONS = (
+    "## Investment Profile",
+    "## Financial Context",
+    "## Trading Permission",
+)
+
+
+def _profile_part(name: str, **profile: Any) -> AgentPart:
+    given = SimpleNamespace(
+        turn_keys=(),
+        fields=lambda snapshot: {},
+        template_vars=lambda user_profile, counts: {},
+        at_build=lambda user_profile, skills: {},
+    )
+    for key, value in profile.items():
+        setattr(given, key, value)
+    return AgentPart(name=name, profile=lambda: given)
+
+
+def test_with_no_part_installed_the_profile_is_the_agents_own(installing):
+    installing(())
+
+    block = render_user_profile(_PROFILE, _COUNTS, main_agent_steering=True)
+    snapshot = ProfileSnapshot(_PROFILE, _COUNTS, preferred_market="US")
+
+    assert block.startswith("# User Profile") and "## Automations" in block
+    assert not [heading for heading in _FINANCE_SECTIONS if heading in block]
+    assert snapshot.fields() == {"Name": "Li"}
+    assert turn_keys() == ()
+
+
+def test_finance_gives_the_profile_its_lines_and_its_turn_keys():
+    block = render_user_profile(_PROFILE, _COUNTS, main_agent_steering=True)
+    fields = ProfileSnapshot(_PROFILE, _COUNTS, preferred_market="US").fields()
+
+    assert all(heading in block for heading in _FINANCE_SECTIONS)
+    assert fields.keys() == {
+        "Name",
+        "Preferred market",
+        "Risk level",
+        "Trading permission",
+        "Portfolio holdings",
+        "Watchlists",
+        "Preferences set",
+    }
+    assert turn_keys() == TRADING_KEYS
+
+
+@pytest.mark.parametrize(("taken", "label"), [((), "Name"), ((FINANCE,), "Watchlists")])
+def test_a_profile_label_already_given_is_refused(installing, taken, label):
+    installing((*taken, _profile_part("probe", fields=lambda snapshot: {label: "x"})))
+
+    with pytest.raises(ValueError, match=f"'probe'.*'{label}'"):
+        ProfileSnapshot(_PROFILE, _COUNTS).fields()
+
+
+@pytest.mark.parametrize(
+    ("taken", "key"), [((), "role"), ((FINANCE,), "investment_lines")]
+)
+def test_a_profile_template_variable_already_set_is_refused(installing, taken, key):
+    installing(
+        (*taken, _profile_part("probe", template_vars=lambda profile, counts: {key: 1}))
+    )
+
+    with pytest.raises(ValueError, match=f"'probe'.*'{key}'"):
+        render_user_profile(_PROFILE, _COUNTS, main_agent_steering=True)
+
+
+def _counting(name: str, read: Any) -> AgentPart:
+    return AgentPart(name=name, user_data_counts=read)
+
+
+@pytest.mark.asyncio
+async def test_with_no_part_installed_a_users_counts_answer_with_nothing(installing):
+    installing(())
+
+    assert await fetch_user_data_counts("user-1") == {}
+    assert await fetch_user_data_counts(None) is None
+
+
+@pytest.mark.asyncio
+async def test_a_count_two_parts_both_return_is_refused(installing):
+    read = AsyncMock(return_value={"holdings": 1})
+    installing((_counting("one", read), _counting("two", read)))
+
+    with pytest.raises(ValueError, match="'two'.*'holdings'.*'one'"):
+        await fetch_user_data_counts("user-1")
+
+
+@pytest.mark.asyncio
+async def test_a_counts_read_that_fails_is_none(installing):
+    installing(
+        (
+            _counting("one", AsyncMock(return_value={"holdings": 1})),
+            _counting("two", AsyncMock(side_effect=RuntimeError("down"))),
+        )
+    )
+
+    assert await fetch_user_data_counts("user-1") is None

@@ -11,6 +11,7 @@ from ptc_agent.agent.middleware.runtime_context.epoch import Workspace
 from ptc_agent.agent.middleware.compaction.window import WindowCoverage
 from ptc_agent.agent.middleware.subagent_switch import SubagentSwitchReader
 from ptc_agent.agent.middleware.wakeups import CancelNotices
+from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.computer_reach import ComputerReach
 from ptc_agent.config import AgentConfig
 from ptc_agent.core.project_context import ProjectContext
@@ -20,34 +21,39 @@ logger = logging.getLogger(__name__)
 
 
 async def fetch_user_data_counts(user_id: str | None) -> dict[str, Any] | None:
-    """Lightweight counts for the static `<user_profile>` block, plus the
-    watchlist symbols the preferred-market vote reads.
+    """The installed parts' counts for the static `<user_profile>` block,
+    plus what the turn's calendar reads to resolve the user's key.
 
-    Four indexed queries in parallel, read per turn rather than through the
-    cached profile: a watchlist edit invalidates no cache, and the market it
-    implies has to follow the edit. Failure is non-fatal: returns None and
-    the awareness block omits the counts line.
+    Read per turn rather than through the cached profile: an edit they follow
+    invalidates no cache, and what the turn derives from them has to follow
+    the edit. Failure is non-fatal: returns None and the awareness block
+    omits the counts line. With no part to read, a user's answer is an empty
+    dict, which is a read that answered with nothing to count.
     """
     if not user_id:
         return None
+    readers = [
+        (part.name, part.user_data_counts)
+        for part in installed_parts()
+        if part.user_data_counts is not None
+    ]
     try:
-        from src.server.services import user_data_io as io
-        portfolio_count, watchlist_counts, prefs_set, symbols = await asyncio.gather(
-            io.count_portfolio_for_user(user_id),
-            io.count_watchlist_for_user(user_id),
-            io.exists_preferences_for_user(user_id),
-            io.list_watchlist_symbols_for_user(user_id),
-        )
-        wl_count, item_count = watchlist_counts
-        return {
-            "portfolio_count": int(portfolio_count),
-            "watchlist_summary": f"{wl_count}:{item_count}",
-            "prefs_set": bool(prefs_set),
-            "watchlist_symbols": list(symbols),
-        }
+        answers = await asyncio.gather(*(read(user_id) for _, read in readers))
     except Exception:
         logger.warning("user-data counts fetch failed; awareness block will omit counts", exc_info=True)
         return None
+    counts: dict[str, Any] = {}
+    owners: dict[str, str] = {}
+    for (name, _), answer in zip(readers, answers, strict=True):
+        for key, value in answer.items():
+            if key in owners:
+                raise ValueError(
+                    f"the {name!r} agent part counts {key!r}, "
+                    f"which the {owners[key]!r} agent part already counts"
+                )
+            owners[key] = name
+            counts[key] = value
+    return counts
 
 
 @runtime_checkable

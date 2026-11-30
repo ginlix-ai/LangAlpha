@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
     from ptc_agent.agent.parts import (
         DirectToolBuild,
+        ProfilePart,
         PromptBuild,
         ProvenanceExtractor,
         RowBuild,
@@ -204,6 +205,20 @@ def _turn_calendar() -> TurnCalendar:
     return TURN_CALENDAR
 
 
+def _profile() -> ProfilePart:
+    """The investment profile, the trading rule and the counts of the
+    user's portfolio, watchlists and preferences."""
+    from src.packs.finance.profile import PROFILE
+
+    return PROFILE
+
+
+async def _user_data_counts(user_id: str) -> Mapping[str, Any]:
+    from src.packs.finance.profile import read_user_data_counts
+
+    return await read_user_data_counts(user_id)
+
+
 AGENT = AgentPart(
     name="finance",
     tool_sets=_tool_sets,
@@ -220,4 +235,6 @@ AGENT = AgentPart(
     prompt_templates=_prompt_templates,
     prompt_sources=_prompt_sources,
     turn_calendar=_turn_calendar,
+    profile=_profile,
+    user_data_counts=_user_data_counts,
 )

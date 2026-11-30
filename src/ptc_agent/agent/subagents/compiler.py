@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
 
-from ptc_agent.agent.middleware.runtime_context.profile import TRADING_KEYS
+from ptc_agent.agent.middleware.runtime_context.profile import turn_keys
 from ptc_agent.agent.middleware.skills.content import load_skill_content
 from ptc_agent.agent.middleware.skills.registry import SkillDefinition
 from ptc_agent.agent.parts import PromptBuild
@@ -190,13 +190,14 @@ class SubagentCompiler:
         self._project = project
         self._mcp_registry = mcp_registry
         self._tool_sets: dict[str, list[Any]] = tool_sets or {}
-        # A subagent is bound no order tools, so the main agent's trading
-        # permission would describe calls it cannot make.
+        # The keys a part adds from this turn's binding describe the main
+        # agent's tools, which a subagent is not bound.
+        stripped = turn_keys()
         self._user_profile = (
             {
                 k: v
                 for k, v in user_profile.items()
-                if k not in TRADING_KEYS
+                if k not in stripped
             }
             if user_profile
             else user_profile

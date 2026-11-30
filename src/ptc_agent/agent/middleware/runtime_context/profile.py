@@ -9,48 +9,72 @@ so a field the block never shows cannot move the block.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any
 
 from ptc_agent.agent.middleware.runtime_context.changes import sha256_text
 from ptc_agent.agent.middleware.runtime_context.state import as_dict
 from ptc_agent.agent.middleware.runtime_context.templates import render_template
+from ptc_agent.agent.parts import AgentPart, ProfilePart, installed
 from src.server.models.profile_vocabulary import prompt_preferences, upgraded_agent_preference
 
 _PROFILE_LABELS = {
     "name": "Name",
     "timezone": "Timezone",
     "locale": "Locale",
-    "portfolio_count": "Portfolio holdings",
-    "prefs_set": "Preferences set",
 }
 
-#: The investment profile's structured keys, in the order the block lists them,
-#: each under the label its line and its row share.
-INVESTMENT_PROFILE_LABELS = {
-    "investor_type": "Investor type",
-    "experience": "Experience",
-    "help_with": "Wants help with",
-    "familiar_instruments": "Has traded",
-    "risk_level": "Risk level",
-    "horizon": "Holding horizon",
-    "markets": "Markets",
-    "asset_classes": "Wants to trade",
-    "approaches": "Analysis approaches",
-    "styles": "Investing styles",
-    "sectors": "Sectors",
-    "brokerages": "Brokerages",
-}
 
-#: The keys the turn runner adds from the binding plans that stamp this turn's
-#: order tools, not from the platform reads, so they answer when those do not.
-TRADING_KEYS = (
-    "trading_permission",
-    "trading_asks_on",
-    "trading_settings_url",
-    "trading_order_skill",
-)
+@lru_cache(maxsize=8)
+def _profiles_of(parts: tuple[AgentPart, ...]) -> tuple[tuple[str, ProfilePart], ...]:
+    return tuple((part.name, part.profile()) for part in parts if part.profile is not None)
+
+
+def _profiles() -> tuple[tuple[str, ProfilePart], ...]:
+    """The installed parts' profiles, by part name, in part order."""
+    return _profiles_of(installed())
+
+
+def turn_keys() -> tuple[str, ...]:
+    """The profile keys the turn runner adds for the installed parts, in part
+    order, rather than the profile read."""
+    return _turn_keys_of(installed())
+
+
+@lru_cache(maxsize=8)
+def _turn_keys_of(parts: tuple[AgentPart, ...]) -> tuple[str, ...]:
+    keys = (key for _, profile in _profiles_of(parts) for key in profile.turn_keys)
+    return tuple(dict.fromkeys(keys))
+
+
+def _merged(
+    what: str, taken: Mapping[str, str], added: Iterable[tuple[str, Mapping[str, Any]]]
+) -> dict[str, Any]:
+    """The parts' ``added`` entries, refusing a key ``taken`` or another part
+    already has: which one held would depend on part order."""
+    owners = dict(taken)
+    merged: dict[str, Any] = {}
+    for name, values in added:
+        for key, value in values.items():
+            if key in owners:
+                raise ValueError(
+                    f"the {name!r} agent part adds the profile {what} {key!r}, "
+                    f"which {owners[key]} already has"
+                )
+            owners[key] = f"the {name!r} agent part"
+            merged[key] = value
+    return merged
+
+
+def profile_at_build(user_profile: Mapping[str, Any], skills: Iterable[str]) -> dict[str, Any]:
+    """The keys the installed parts add to the profile from what a build
+    bound, which replace any the profile already holds."""
+    names = frozenset(skills)
+    return _merged(
+        "key", {}, ((name, profile.at_build(user_profile, names)) for name, profile in _profiles())
+    )
 
 
 def line_text(value: Any) -> str | None:
@@ -116,18 +140,6 @@ def answer_preferences(
     return AnswerPreferences(lines, guidance)
 
 
-def investment_lines(investment: Any) -> list[tuple[str, str]]:
-    """(label, text) for each investment-profile key that holds a value, in
-    the order the block lists them: the block's lines, and the fields its
-    change rows are named by."""
-    values = as_dict(investment)
-    return [
-        (label, text)
-        for key, label in INVESTMENT_PROFILE_LABELS.items()
-        if (text := line_text(values.get(key))) is not None
-    ]
-
-
 @dataclass(frozen=True, slots=True)
 class ProfileSwitches:
     """What the build has that the profile block's steering points to: the
@@ -151,34 +163,42 @@ def render_user_profile(
     The profile is shaped here, at render time, so the template only prints:
     ``agent_preference`` splits into the keys printed as the user wrote them
     and the structured keys whose value selects guidance
-    (:func:`answer_preferences`), and the investment profile into its
-    labelled lines. A snapshot keeps the profile as it was
+    (:func:`answer_preferences`), and each installed part shapes what its
+    slot reads. A snapshot keeps the profile as it was
     read, so an epoch frozen before any of this renders the same way.
     """
-    return render_template(
-        "components/user_profile.md.j2",
-        user_profile=user_profile,
+    own = {
+        "user_profile": user_profile,
         # Only the main agent gets the guidance: a subagent's result goes back
         # to the main agent, which decides how it reaches the user.
-        preferences=answer_preferences(
+        "preferences": answer_preferences(
             user_profile.get("agent_preference"), steering=main_agent_steering
         ),
-        investment_lines=investment_lines(user_profile.get("investment_profile")),
-        user_data_counts=user_data_counts,
-        main_agent_steering=main_agent_steering,
-        channels_enabled=bool(switches.channels),
-        wakeups_enabled=switches.wakeups,
-        role=role,
+        "user_data_counts": user_data_counts,
+        "main_agent_steering": main_agent_steering,
+        "channels_enabled": bool(switches.channels),
+        "wakeups_enabled": switches.wakeups,
+        "role": role,
+    }
+    added = _merged(
+        "template variable",
+        dict.fromkeys(own, "the profile renderer"),
+        (
+            (name, profile.template_vars(user_profile, user_data_counts))
+            for name, profile in _profiles()
+        ),
     )
+    return render_template("components/user_profile.md.j2", **own, **added)
 
 
 def profile_read_answered(user_profile: dict[str, Any] | None) -> bool:
     """Whether the platform read behind ``user_profile`` answered.
 
-    The trading rule is added either way, so a profile holding nothing else is
-    a read that did not answer rather than a profile the user cleared.
+    The turn's own keys are added either way, so a profile holding nothing
+    else is a read that did not answer rather than a profile the user cleared.
     """
-    return any(key not in TRADING_KEYS for key in user_profile or {})
+    added = turn_keys()
+    return any(key not in added for key in user_profile or {})
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,18 +232,14 @@ class ProfileSnapshot:
     def fields(self) -> dict[str, str]:
         """Label to rendered value, one entry per line the block shows.
 
-        Watchlist counts are split so a row can say what moved in words, and
-        each agent preference and investment-profile key is its own field so
-        one changed key names only itself.
+        Each agent preference is its own field so one changed key names only
+        itself, and each installed part adds its own lines.
         """
         rendered: dict[str, str] = {}
         profile = self.user_profile
-        counts = self.user_data_counts
         for key in ("name", "timezone", "locale"):
             if profile.get(key):
                 rendered[_PROFILE_LABELS[key]] = str(profile[key])
-        if self.preferred_market:
-            rendered["Preferred market"] = self.preferred_market
         agent_preference = upgraded_agent_preference(as_dict(profile.get("agent_preference")))
         for key, value in sorted(agent_preference.items()):
             # Every key, the ones that select guidance among them: a move in
@@ -232,28 +248,13 @@ class ProfileSnapshot:
             text = line_text(value)
             if text is not None:
                 rendered[f"Preference {key}"] = text
-        rendered.update(investment_lines(profile.get("investment_profile")))
-        if profile.get("trading_permission"):
-            # The whole rule rather than the level's name: a row is all the
-            # model gets until the block is rebuilt, and a name alone would
-            # move it to a level without the limits that come with it.
-            rendered["Trading permission"] = " ".join(
-                render_template(
-                    "components/trading_permission.md.j2",
-                    level=profile["trading_permission"],
-                    asks_on=profile.get("trading_asks_on"),
-                    trading_settings_url=profile.get("trading_settings_url"),
-                    order_skill=bool(profile.get("trading_order_skill")),
-                ).split()
+        rendered.update(
+            _merged(
+                "field",
+                dict.fromkeys(rendered, "the profile"),
+                ((name, part.fields(self)) for name, part in _profiles()),
             )
-        if counts.get("portfolio_count"):
-            rendered[_PROFILE_LABELS["portfolio_count"]] = str(counts["portfolio_count"])
-        summary = str(counts.get("watchlist_summary") or "")
-        if ":" in summary and summary != "0:0":
-            lists, symbols = summary.split(":", 1)
-            rendered["Watchlists"] = f"{lists} list(s) with {symbols} symbol(s)"
-        if counts.get("prefs_set"):
-            rendered[_PROFILE_LABELS["prefs_set"]] = "yes"
+        )
         return rendered
 
     def sha(self) -> str:
@@ -261,11 +262,11 @@ class ProfileSnapshot:
         return sha256_text(json.dumps(self.fields(), sort_keys=True, default=str))
 
     def with_trading_of(self, other: ProfileSnapshot) -> ProfileSnapshot:
-        """This snapshot with ``other``'s trading rule in place of its own."""
-        profile = {k: v for k, v in self.user_profile.items() if k not in TRADING_KEYS}
-        profile.update(
-            (k, other.user_profile[k]) for k in TRADING_KEYS if k in other.user_profile
-        )
+        """This snapshot with ``other``'s values of the turn's own keys in
+        place of its own."""
+        keys = turn_keys()
+        profile = {k: v for k, v in self.user_profile.items() if k not in keys}
+        profile.update((k, other.user_profile[k]) for k in keys if k in other.user_profile)
         return replace(self, user_profile=profile)
 
 

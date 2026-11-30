@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from ptc_agent.agent.middleware.runtime_context.profile import ProfileSnapshot
     from ptc_agent.agent.provenance import ProvenanceSource
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.config.agent import AgentConfig
@@ -140,6 +141,36 @@ class TurnCalendar(Protocol):
         ...
 
 
+class ProfilePart(Protocol):
+    """What a part knows about the user beyond their name, timezone, locale
+    and agent preferences."""
+
+    #: The profile keys the turn runner adds for this part rather than the
+    #: profile read, so they answer when that read does not.
+    turn_keys: tuple[str, ...]
+
+    def fields(self, snapshot: ProfileSnapshot) -> Mapping[str, str]:
+        """Label to text for each line the part adds to the profile block, as
+        ``snapshot`` has it."""
+        ...
+
+    def template_vars(
+        self,
+        user_profile: Mapping[str, Any],
+        user_data_counts: Mapping[str, Any] | None,
+    ) -> Mapping[str, Any]:
+        """What the part's slot in the profile template reads beyond the
+        profile and the counts."""
+        ...
+
+    def at_build(
+        self, user_profile: Mapping[str, Any], skills: Iterable[str]
+    ) -> Mapping[str, Any]:
+        """Keys the build adds to the profile from what it bound, read off
+        ``skills`` before any part withholds one."""
+        ...
+
+
 @dataclass(frozen=True)
 class SkillBuild:
     """What a part may read to decide the skills a build has no use for."""
@@ -251,6 +282,22 @@ class AgentPart:
     A turn row reports on one calendar, so one installed part at most may
     give one. With none installed a turn row carries no status line and no
     closed-session count.
+
+    ``profile`` returns what the part knows about the user, read wherever the
+    profile is: its lines join the block's fields, which are hashed and
+    diffed by label, so they need no place in an order, and a label the agent
+    or another part already uses is refused. Its slot in the profile template
+    reads its ``template_vars``, and a variable another part or the renderer
+    sets is refused. Its ``turn_keys`` describe this turn's binding, so a
+    subagent's profile drops them and a profile carried past a read that did
+    not answer takes them from the turn. Several parts may give one.
+
+    ``user_data_counts`` reads the part's per-turn counts about the user, by
+    user id. They are read every turn rather than cached with the profile,
+    since an edit they follow invalidates no cache. The readers run together
+    and their dicts merge, a key two parts both return being refused; a
+    reader that raises fails the whole read, which the agent treats as one
+    that did not answer.
     """
 
     name: str
@@ -268,6 +315,8 @@ class AgentPart:
     prompt_templates: Callable[[], Path] | None = None
     prompt_sources: Callable[[], Iterable[Path]] | None = None
     turn_calendar: Callable[[], TurnCalendar] | None = None
+    profile: Callable[[], ProfilePart] | None = None
+    user_data_counts: Callable[[str], Awaitable[Mapping[str, Any]]] | None = None
 
 
 _installed: tuple[AgentPart, ...] = ()

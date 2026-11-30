@@ -118,7 +118,7 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
     ("src/ptc_agent/agent/claude_code/compaction.py", "server"): 1,
     ("src/ptc_agent/agent/claude_code/launcher.py", "server"): 2,
     ("src/ptc_agent/agent/claude_code/runtime.py", "tools"): 1,
-    ("src/ptc_agent/agent/graph.py", "server"): 6,
+    ("src/ptc_agent/agent/graph.py", "server"): 5,
     ("src/ptc_agent/agent/graph.py", "tools"): 2,
     ("src/ptc_agent/agent/insight_graph.py", "tools"): 4,
     ("src/ptc_agent/agent/middleware/ask_user.py", "server"): 1,

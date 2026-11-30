@@ -112,7 +112,7 @@ from ptc_agent.agent.middleware.runtime_context import (
     TurnContextMiddleware,
 )
 from ptc_agent.agent.middleware.runtime_context.epoch import Workspace
-from ptc_agent.agent.middleware.runtime_context.profile import ProfileSwitches
+from ptc_agent.agent.middleware.runtime_context.profile import ProfileSwitches, profile_at_build
 from ptc_agent.agent.middleware.sender_naming import SenderNamingMiddleware
 from ptc_agent.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
@@ -815,14 +815,12 @@ class PTCAgent:
         if not gates.workflow_tool:
             skill_registry.pop("run-workflow", None)
         direct_tools = list(direct_mcp.tools) if direct_mcp is not None else []
-        if user_profile and user_profile.get("trading_permission"):
-            # The trading block names the skill once for every order tool, and
-            # moves with the user's switch, not with which tools this turn bound,
-            # so it is read before the parts withhold any skill below.
-            user_profile = {
-                **user_profile,
-                "trading_order_skill": "order-execution" in skill_registry,
-            }
+        if user_profile:
+            # Read before the parts withhold any skill below: what a part adds
+            # here follows the user's switches, not which tools this turn bound.
+            added = profile_at_build(user_profile, skill_registry)
+            if added:
+                user_profile = {**user_profile, **added}
         # The skills the installed parts have no use for in this build, such
         # as a guide to tools this turn did not bind.
         skill_build = SkillBuild(direct_tools=tuple(direct_tools))

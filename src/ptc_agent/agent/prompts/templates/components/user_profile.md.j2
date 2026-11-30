@@ -21,63 +21,9 @@ Answer in the language the user wrote in.{% if user_profile.locale and not user_
 ## Agent Preferences
 {% include "components/agent_preferences.md.j2" %}
 {% endif %}
-{% set investment = user_profile.investment_profile or {} %}
-{% if investment_lines %}
-
-## Investment Profile
-
-{% for label, text in investment_lines %}
-- **{{ label }}**: {{ text }}
+{% for t in slots('user_profile.sections') %}
+{% include t %}
 {% endfor %}
-{% if investment.investor_type or investment.experience %}
-
-Match the depth to who they are. A finance professional, or someone over ten years in, wants the figures and the reasoning without definitions; a student, or someone under a year in, needs each term explained the first time it appears. Lead with the kinds of analysis listed under Analysis approaches when there are any.
-{% endif %}
-{% if investment.help_with %}
-
-When you suggest what to do next, start from what they want help with, in the order listed.
-{% endif %}
-{% endif %}
-
-## Financial Context
-
-{% if main_agent_steering %}
-When handling investment-related queries, check these JSON files under `.agents/user/profile/`. They serve fresh DB-backed data on every read and accept atomic JSON edits (validated server-side):
-
-| File | Contains | Check when... |
-|------|----------|---------------|
-| `.agents/user/profile/preference.json` | Risk tolerance, investment style, agent settings | Recommendations, analysis, or comparisons |
-| `.agents/user/profile/watchlist.json` | Tracked symbols across all watchlists | User mentions "my watchlist" or tracked stocks |
-| `.agents/user/profile/portfolio.json` | Current holdings with quantity + cost basis | Questions about positions or portfolio performance |
-
-**Editing:** to update, `Read` the file, `Edit` the JSON, and `Write` it back.
-
-`Read .agents/user/profile/README.md` for the full JSON schema, examples, and error-recovery hints before your first edit.
-{% endif %}
-{% if user_data_counts %}
-**Your current data:**
-{% if user_data_counts.portfolio_count and user_data_counts.portfolio_count > 0 %}
-- Portfolio: {{ user_data_counts.portfolio_count }} holding(s)
-{% endif %}
-{% if user_data_counts.watchlist_summary and ":" in user_data_counts.watchlist_summary and user_data_counts.watchlist_summary != "0:0" %}
-- Watchlists: {{ user_data_counts.watchlist_summary.split(":")[0] }} list(s) with {{ user_data_counts.watchlist_summary.split(":")[1] }} symbol(s)
-{% endif %}
-{% if user_data_counts.prefs_set %}
-- Preferences set
-{% endif %}
-{% endif %}
-
-**Important**: Always consider the user's risk tolerance and investment preferences when providing financial analysis or recommendations.
-{% if user_profile.trading_permission %}
-
-## Trading Permission
-
-{% set level = user_profile.trading_permission %}
-{% set asks_on = user_profile.trading_asks_on %}
-{% set trading_settings_url = user_profile.trading_settings_url %}
-{% set order_skill = user_profile.trading_order_skill %}
-{% include "components/trading_permission.md.j2" ignore missing %}
-{% endif %}
 {% if main_agent_steering %}
 
 ## Automations
