@@ -738,6 +738,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
             exit={{ height: 0, paddingTop: 0, opacity: 0, transition: INDICATOR_EXIT }}
             aria-hidden={!quiet}
             data-testid="streaming-indicator"
+            data-turn-end=""
             // What the welcome flow's pending mark becomes in its hand-off
             // (welcome/handoff.css), named only while that runs.
             data-handoff="agent"

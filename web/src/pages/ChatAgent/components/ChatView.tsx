@@ -86,6 +86,7 @@ import Markdown from './Markdown';
 import ChatMinimap from './ChatMinimap';
 import { DispatchStatusProvider } from '../hooks/usePTCDispatchStatus';
 import JumpToLatestPill from './JumpToLatestPill';
+import { useTurnEndBelowView } from './chatView/useTurnEndBelowView';
 import ShareButton from './ShareButton';
 import { WorkspaceProvider } from '../contexts/WorkspaceContext';
 import { ChartComposerContext } from '@/components/chart/chartComposer';
@@ -579,6 +580,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // Older turns of a paged thread, asked for as the reader nears the top and
   // landed under a hold on what they are reading.
   const getMainScrollRoot = useCallback(() => getScrollContainer(scrollAreaRef), [getScrollContainer, scrollAreaRef]);
+  // The jump pill carries the running turn's mark while its end is out of sight.
+  const turnEndBelowView = useTurnEndBelowView(getMainScrollRoot, jumpPill.visible && isStreaming, messages[messages.length - 1]?.id);
   const loadOlderPage = useCallback(() => {
     void loadOlderHistory(holdPlace);
   }, [loadOlderHistory, holdPlace]);
@@ -1997,6 +2000,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   visible={jumpPill.visible}
                   hasNew={jumpPill.hasNew}
                   newCount={jumpPill.newCount}
+                  live={turnEndBelowView}
                   onJump={() => pinToBottom('smooth')}
                 />
               )}

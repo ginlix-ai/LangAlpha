@@ -1019,7 +1019,8 @@
     "reconnecting": "重新连接中…",
     "offlineHistoryLoad": "网络已断开，无法刷新此对话。恢复连接后会自动同步。",
     "jumpToLatest": {
-      "aria": "滚动到最新消息"
+      "aria": "滚动到最新消息",
+      "ariaLive": "滚动到最新消息，回复仍在生成"
     },
     "minimap": {
       "untitledTurn": "无文字消息",

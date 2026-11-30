@@ -115,7 +115,10 @@ page's own borders in either.
   steps' icon column: the agent at work with nothing yet to show for it. It
   fades in place and never travels. Reduced motion slows the glyph and the dot
   rather than stopping them: a mark that changes in place is not movement
-  across the screen.
+  across the screen. When the end of the turn is out of the reader's sight,
+  below the view or under the composer, the jump-to-latest arrow carries the
+  dot instead, so a view left above a reply still arriving does not read as a
+  finished one.
 - **A running label shimmers**, and it is the one looping text treatment:
   `TextShimmer` sweeps the title of a running tool call, the reasoning row's
   label while it streams, the reader's own message while it is still being

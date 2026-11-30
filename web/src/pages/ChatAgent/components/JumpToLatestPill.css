@@ -27,6 +27,7 @@
     bottom var(--motion-fold) var(--ease-out),
     opacity var(--motion-enter) var(--ease-out),
     transform var(--motion-enter) var(--ease-out),
+    padding var(--motion-enter) var(--ease-out),
     background-color var(--motion-quick) var(--ease-out),
     border-color var(--motion-quick) var(--ease-out),
     visibility 0s;
@@ -45,8 +46,27 @@
     visibility 0s linear var(--motion-exit);
 }
 
-.jump-to-latest-pill--count {
+.jump-to-latest-pill--count,
+.jump-to-latest-pill--live {
   padding: 0 12px;
+}
+
+/* The mark's place, closed until a turn runs out of sight: it takes no room,
+   its negative margin cancelling the pill's gap, so the arrow stays centred. */
+.jump-to-latest-pill__live {
+  display: flex;
+  justify-content: center;
+  width: 0;
+  margin-right: -4px;
+  overflow: hidden;
+  transition:
+    width var(--motion-enter) var(--ease-out),
+    margin-right var(--motion-enter) var(--ease-out);
+}
+
+.jump-to-latest-pill--live .jump-to-latest-pill__live {
+  width: 6px;
+  margin-right: 2px;
 }
 
 /* Touch targets keep the 44px comfort size (WCAG 2.5.5). */
@@ -75,7 +95,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .jump-to-latest-pill,
-  .jump-to-latest-pill[data-state='closed'] {
+  .jump-to-latest-pill[data-state='closed'],
+  .jump-to-latest-pill__live {
     transition: none;
   }
 }

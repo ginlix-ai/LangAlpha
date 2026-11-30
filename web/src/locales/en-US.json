@@ -1029,7 +1029,8 @@
     "reconnecting": "Reconnecting…",
     "offlineHistoryLoad": "You are offline, so this conversation could not be refreshed. It will catch up when your connection returns.",
     "jumpToLatest": {
-      "aria": "Scroll to latest message"
+      "aria": "Scroll to latest message",
+      "ariaLive": "Scroll to latest message, the reply is still arriving"
     },
     "minimap": {
       "untitledTurn": "Message without text",
