@@ -994,6 +994,14 @@ ticket comes from Apple as well. It notarizes the `.app` as the `afterSign` hook
 before any target is built from it, so the DMG and the updater's zip carry the
 stapled app.
 
+**So is the signer's retry.** Every codesign asks Apple's timestamp service to
+countersign, and that service stops answering for minutes at a time
+(`A timestamp was expected but was not found`). electron-builder's signer retries
+three times within about thirty seconds, so `scripts/sign-mac.mjs`, the signer of
+every build with the helper or a bundled backend (all of CI's Mac builds), calls
+`@electron/osx-sign` itself and retries each codesign that failed for a timestamp on
+notarization's schedule (`scripts/retrying.mjs`); any other failure is thrown at once.
+
 `CSC_NAME` takes the certificate's name **without** the `Developer ID
 Application:` prefix that `security find-identity` prints, which is the whole
 string a person naturally copies. electron-builder picks the type itself and
