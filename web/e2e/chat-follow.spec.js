@@ -224,7 +224,7 @@ async function interceptFollow(page, minMove, onFollow) {
   await page.waitForFunction(() => window.__intercepted, null, { timeout: 8000 });
 }
 
-// A reader who asked to be carried ("Follow the reply" in Settings).
+// A reader who asked to be carried ("Follow" in Settings).
 test.describe('streaming follow', () => {
   test.beforeEach(async ({ page }) => {
     await resetMockServer();
@@ -690,21 +690,5 @@ test.describe('a reply that outgrows the view, for a reader who stays put', () =
     expect(settled.top).toBe(parked.top);
     expect(Math.abs(settled.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
     await expect(pill(page)).toHaveAttribute('data-state', 'open');
-  });
-
-  // "Show the start of the reply" moves only a reader the follow was
-  // carrying. One left on their message already has the start in view.
-  test('is not moved at the end of the turn by the turn-end preference either', async ({ page }) => {
-    await openThread(page, { turnEnd: 'reply_start' });
-    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: longReply('outgrown'), delay: 20 });
-    await send(page, QUESTION);
-    await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
-    const parked = await view(page);
-    await releaseSSE('outgrown');
-    await expect(streaming(page)).toHaveCount(0, { timeout: 15000 });
-    await page.waitForTimeout(1200);
-    const settled = await view(page);
-    expect(settled.top).toBe(parked.top);
-    expect(Math.abs(settled.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
   });
 });
