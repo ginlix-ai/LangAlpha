@@ -24,6 +24,8 @@ from src.config.settings import get_packs
 if TYPE_CHECKING:
     from fastapi import APIRouter
 
+    from ptc_agent.agent.parts import AgentPart
+
 
 class PackError(RuntimeError):
     """A pack named in ``config.yaml`` cannot be loaded as written."""
@@ -91,6 +93,7 @@ class Pack:
 
     name: str
     server: ServerPart | None = None
+    agent: AgentPart | None = None
 
 
 @cache
@@ -131,3 +134,13 @@ def load_packs() -> tuple[Pack, ...]:
             raise PackError(f"src/packs/{name}/pack.py names its pack {pack.name!r}")
         packs.append(pack)
     return tuple(packs)
+
+
+def agent_parts() -> tuple[AgentPart, ...]:
+    """What the loaded packs add to an agent, in pack order.
+
+    A process that builds agents installs these where it starts
+    (``ptc_agent.agent.parts.install``); one that does not builds the agent
+    with no product area in it.
+    """
+    return tuple(pack.agent for pack in load_packs() if pack.agent is not None)

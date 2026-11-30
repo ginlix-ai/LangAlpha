@@ -34,6 +34,13 @@ if os.environ.get("LANGALPHA_TEST_TRACING") != "1":
 # the committed YAML: tests run on the configuration CI runs on.
 os.environ["APP_ENV"] = ""
 
+# Tests build the agent the server builds: with what the configured packs add
+# to it. A test of the agent alone installs nothing for its own duration.
+from ptc_agent.agent.parts import install as _install_agent_parts  # noqa: E402
+from src.packs import agent_parts as _agent_parts  # noqa: E402
+
+_install_agent_parts(_agent_parts())
+
 
 # ---------------------------------------------------------------------------
 # Database mocking

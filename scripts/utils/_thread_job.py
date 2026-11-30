@@ -67,6 +67,11 @@ async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
             from ptc_agent.config import ConfigContext, load_from_files
 
             runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
+            # A job that builds an agent builds the one the server would.
+            from ptc_agent.agent.parts import install
+            from src.packs import agent_parts
+
+            install(agent_parts())
         yield
 
 

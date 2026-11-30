@@ -157,21 +157,13 @@ from ptc_agent.agent.tools.computer_reach import (
     ComputerTarget,
     ComputerTools,
 )
+from ptc_agent.agent.parts import ToolBuild
+from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
 from src.llms.claude_code import ClaudeCodeTarget
 from src.tools.web.search import get_web_search_tool
 from src.tools.web.fetch import web_fetch_tool
 from src.tools.web.crawl import create_crawl_tools
-from src.tools.sec.tool import create_sec_filing_tool
-from src.tools.market_data.tool import (
-    get_daily_prices,
-    get_company_overview,
-    get_market_overview,
-    get_options_chain,
-    get_quote,
-    screen_stocks,
-)
-from src.tools.market_watch import watch_market
 from src.tools.chart_annotation import CHART_LAYER_TOOLS
 from src.tools.messaging import build_messaging_tools, messaging_enabled
 from src.tools.wakeups.tool import build_schedule_wakeup_tool
@@ -690,18 +682,17 @@ class PTCAgent:
             crawl_tools = create_crawl_tools(filesystem_backend)
             shared_tools.extend(crawl_tools)
 
-        finance_tools = [
-            create_sec_filing_tool(filesystem_backend),  # SEC filings; full text to data/sec/
-            get_quote,  # Real-time quotes (cheap — price freshness)
-            get_daily_prices,  # Stock OHLCV price data
-            get_company_overview,  # Company investment analysis (includes real-time quote)
-            get_market_overview,  # Single-day market snapshot (indices + US sectors)
-            get_options_chain,  # Options contracts chain with snapshot pricing
-            screen_stocks,  # Stock screener with filters
+        # What the installed parts add to every agent of the build, after
+        # the agent's own shared tools.
+        part_build = ToolBuild(config=self.config, filesystem_backend=filesystem_backend)
+        part_tool_sets = [
+            tool_set
+            for part in installed_parts()
+            if part.tool_sets is not None
+            for tool_set in part.tool_sets(part_build)
         ]
-        if self.config.feature_enabled("market_watch"):
-            finance_tools.append(watch_market)  # Market watch start/stop (live price injection)
-        shared_tools.extend(finance_tools)
+        for tool_set in part_tool_sets:
+            shared_tools.extend(tool_set.tools)
 
         # --- Build shared middleware (for both main agent and subagents) ---
         shared_middleware: list[Any] = []
@@ -711,20 +702,9 @@ class PTCAgent:
         # call does not wait for. The tools named here reach only the
         # server; the rest are named where they are built.
         asset_gate = AssetGateMiddleware(sandbox.assets, workspace_id=workspace_id or None)
-        asset_gate.free_of_computer(
-            tool.name
-            for tool in (
-                web_search_tool,
-                web_fetch_tool,
-                get_quote,
-                get_daily_prices,
-                get_company_overview,
-                get_market_overview,
-                get_options_chain,
-                screen_stocks,
-                watch_market,
-            )
-        )
+        asset_gate.free_of_computer(tool.name for tool in (web_search_tool, web_fetch_tool))
+        for tool_set in part_tool_sets:
+            asset_gate.free_of_computer(tool_set.free_of_computer)
 
         leak_detection = LeakDetectionMiddleware(
             mcp_servers=self.config.mcp.servers,
@@ -912,7 +892,7 @@ class PTCAgent:
                 bash=sub_bash_tool,
                 filesystem=subagent_filesystem_tools,
                 web=[web_search_tool, web_fetch_tool],
-                finance=finance_tools,
+                added={tool_set.name: list(tool_set.tools) for tool_set in part_tool_sets},
                 search_tool=search_tool,
                 sandbox_tools=lambda allowed, *, sets_aside: [
                     code_tool(allowed_servers=allowed, wake=task_wake if sets_aside else None),

@@ -52,7 +52,8 @@ from ptc_agent.core.sandbox.platform_secrets import PlatformSecretError
 from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.services.computer_errors import NeedsComputer
 from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
-from src.packs import HttpPart, ServerPart, load_packs
+from ptc_agent.agent.parts import install as install_agent_parts
+from src.packs import HttpPart, ServerPart, agent_parts, load_packs
 from src.server import runtime
 from src.server.preview_proxy import install_preview_proxy
 from src.config.logging_config import configure_logging
@@ -1371,6 +1372,8 @@ class MalformedIdDiagnosticMiddleware:
 _pack_parts: tuple[ServerPart, ...] = tuple(
     pack.server for pack in load_packs() if pack.server is not None
 )
+# And to every agent this process builds.
+install_agent_parts(agent_parts())
 #: The prefixes the packs keep from GZip, set where their routers are included.
 _pack_gzip_exempt: tuple[str, ...] = ()
 

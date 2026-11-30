@@ -105,7 +105,7 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
     ("src/observability/langsmith_feedback.py", "server"): 2,
     ("src/observability/redis_pool_callbacks.py", "server"): 1,
     ("src/observability/sentry.py", "server"): 3,
-    ("src/ptc_agent/agent/agent.py", "tools"): 12,
+    ("src/ptc_agent/agent/agent.py", "tools"): 9,
     ("src/ptc_agent/agent/backends/automations.py", "server"): 1,
     ("src/ptc_agent/agent/backends/channels.py", "server"): 1,
     ("src/ptc_agent/agent/backends/db_json_route.py", "server"): 1,
@@ -171,7 +171,7 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
 
 #: generic file -> imports of finance modules.
 FINANCE_CROSSINGS: Counter[str] = Counter({
-    "src/ptc_agent/agent/agent.py": 5,
+    "src/ptc_agent/agent/agent.py": 2,
     "src/ptc_agent/agent/claude_code/agent.py": 1,
     "src/ptc_agent/agent/middleware/__init__.py": 1,
     "src/ptc_agent/agent/middleware/background_subagent/token_forwarder.py": 1,

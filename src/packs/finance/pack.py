@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 from src.packs import HttpPart, Pack, ServerPart
+from src.packs.finance.agent import AGENT
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
@@ -256,6 +257,7 @@ async def _stop_price_monitor() -> None:
 
 PACK = Pack(
     name="finance",
+    agent=AGENT,
     server=ServerPart(
         http=_http,
         boot_checks=(_check_routing_ruleset,),

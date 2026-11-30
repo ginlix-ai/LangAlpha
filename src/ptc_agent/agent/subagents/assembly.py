@@ -39,7 +39,7 @@ def subagent_compiler(
     bash: Any,
     filesystem: list[Any],
     web: list[Any],
-    finance: list[Any],
+    added: Mapping[str, list[Any]],
     search_tool: Callable[..., Any],
     sandbox_tools: SandboxTools,
     turn_context: TurnContext | None,
@@ -63,6 +63,8 @@ def subagent_compiler(
 
     The tools are the main agent's own instances, which a subagent shares
     unless its settings call for a copy (``search_tool``, ``sandbox_tools``).
+    ``added`` is the installed parts' tool sets, by the word a definition
+    asks for each by.
     ``sources``, ``skills`` and ``scratchpad`` are the main agent's, which
     each subagent's baseline narrows to what its definition reaches.
     ``skill_registry`` is the build's, less the skills no subagent gets.
@@ -78,12 +80,14 @@ def subagent_compiler(
         "bash": [bash],
         "filesystem": list(filesystem),
         "web_search": web,
-        "finance": finance,
         "think": [think_tool],
         # Binds nothing: the plan is the main agent's, and the name stays so
         # an operator's subagent that still lists it is not an unknown set.
         "todo": [],
     }
+    if taken := tool_sets.keys() & added.keys():
+        raise ValueError(f"a part names its tool set like one of the agent's own: {sorted(taken)}")
+    tool_sets.update(added)
     return SubagentCompiler(
         sandbox=sandbox,
         mcp_registry=mcp_registry,
