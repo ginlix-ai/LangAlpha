@@ -46,7 +46,6 @@ from ptc_agent.agent.middleware import (
     SkillsMiddleware,
     CompactionMiddleware,
     LargeResultEvictionMiddleware,
-    MarketWatchMiddleware,
     SteeringMiddleware,
     SubagentSteeringMiddleware,
     ReasoningCompatibilityMiddleware,
@@ -157,7 +156,7 @@ from ptc_agent.agent.tools.computer_reach import (
     ComputerTarget,
     ComputerTools,
 )
-from ptc_agent.agent.parts import ToolBuild
+from ptc_agent.agent.parts import RowBuild, ToolBuild
 from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
 from src.llms.claude_code import ClaudeCodeTarget
@@ -1514,17 +1513,16 @@ class PTCAgent:
                     sandbox, files_mounted=files_mounted, waits_for_start=claude_code
                 ),
                 notes_rows,
-                # Market watch (main agent only): writes the <market-watch>
-                # price stamp into history as a row while a watched venue is
-                # open. Inside the refresh window nothing is written while the
-                # last stamp for the same watch list is in view; once a summary
-                # took it, the cached block is written again. Its before_model
-                # runs after every other row writer, so a turn's stamp follows
-                # its anchor.
+                # The installed parts' row writers (main agent only). Their
+                # before_model runs after every other row writer, so a row
+                # of theirs follows the turn's anchor.
                 *(
-                    [MarketWatchMiddleware(guidance=turn.guidance)]
-                    if self.config.feature_enabled("market_watch")
-                    else []
+                    writer
+                    for part in installed_parts()
+                    if part.row_writers is not None
+                    for writer in part.row_writers(
+                        RowBuild(config=self.config, guidance=turn.guidance)
+                    )
                 ),
                 # A shared workspace's member messages open with their
                 # writer's tag, outside the carrier so the request it

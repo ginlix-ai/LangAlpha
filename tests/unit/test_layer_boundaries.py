@@ -173,7 +173,6 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
 FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/ptc_agent/agent/agent.py": 2,
     "src/ptc_agent/agent/claude_code/agent.py": 1,
-    "src/ptc_agent/agent/middleware/__init__.py": 1,
     "src/ptc_agent/agent/middleware/background_subagent/token_forwarder.py": 1,
     "src/ptc_agent/agent/middleware/direct_mcp.py": 1,
     "src/ptc_agent/agent/middleware/runtime_context/clock.py": 1,

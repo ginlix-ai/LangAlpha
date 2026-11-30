@@ -78,16 +78,10 @@ from .large_result_eviction import (
 )
 
 # Runtime context: the per-thread baseline block plus the tail envelope carried
-# on every model call. Imported ahead of market_watch, which contributes its
-# price rows to the envelope.
+# on every model call.
 from .runtime_context import (
     BaselineContextMiddleware,
     RowCarrierMiddleware,
-)
-
-# Market watch middleware (live price injection for watched tickers)
-from .market_watch import (
-    MarketWatchMiddleware,
 )
 
 # Steering middleware
@@ -164,7 +158,6 @@ __all__ = [
     # Large result eviction
     "LargeResultEvictionMiddleware",
     # Market watch
-    "MarketWatchMiddleware",
     # Steering
     "SteeringMiddleware",
     # Subagent steering

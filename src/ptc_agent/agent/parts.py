@@ -44,15 +44,29 @@ class ToolSet:
 
 
 @dataclass(frozen=True)
+class RowBuild:
+    """What a part may read to decide the main agent's row writers."""
+
+    config: AgentConfig
+    guidance: str
+
+
+@dataclass(frozen=True)
 class AgentPart:
     """One product area's additions, named after the area.
 
     ``tool_sets`` is called once per build and its sets follow the agent's
     own shared tools, in the order returned.
+
+    ``row_writers`` returns middleware that writes rows into the main
+    agent's history before a model call. They sit after every row writer of
+    the agent's own, so a row of theirs follows the turn's anchor, and
+    before the carrier that composes the rows into the request.
     """
 
     name: str
     tool_sets: Callable[[ToolBuild], tuple[ToolSet, ...]] | None = None
+    row_writers: Callable[[RowBuild], tuple[Any, ...]] | None = None
 
 
 _installed: tuple[AgentPart, ...] = ()

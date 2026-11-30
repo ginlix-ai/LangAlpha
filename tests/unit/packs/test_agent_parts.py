@@ -9,7 +9,9 @@ import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
 from ptc_agent.agent import parts
-from ptc_agent.agent.parts import AgentPart, ToolBuild, ToolSet
+from langchain.agents.middleware import AgentMiddleware
+
+from ptc_agent.agent.parts import AgentPart, RowBuild, ToolBuild, ToolSet
 from ptc_agent.agent.subagents.assembly import subagent_compiler
 from src.packs.finance.agent import AGENT as FINANCE
 from tests.unit.llms.test_request_lock import _graph_build_of
@@ -116,3 +118,42 @@ def test_installing_replaces_what_was_installed(installing):
     installing((two,))
 
     assert parts.installed() == (two,)
+
+
+class _ProbeRows(AgentMiddleware):
+    """A row writer made up for the test."""
+
+
+def test_a_parts_row_writers_follow_every_row_writer_of_the_agents_own(installing):
+    """So a row of theirs lands after the turn's anchor, and before the
+    carrier composes the rows into the request."""
+    installing((AgentPart(name="probe", row_writers=lambda build: (_ProbeRows(),)),))
+
+    middleware = _graph_build_of(
+        "deepseek-flash", GenericFakeChatModel(messages=iter([]))
+    )["middleware"]
+
+    at = middleware.index("_ProbeRows")
+    own = [
+        middleware.index(name)
+        for name in (
+            "TurnContextMiddleware",
+            "BaselineContextMiddleware",
+            "FileMountNoticeMiddleware",
+        )
+    ]
+    assert max(own) < at < middleware.index("RowCarrierMiddleware")
+
+
+def test_market_watch_writes_rows_only_where_the_feature_is_on():
+    def writers(*, on: bool) -> list[str]:
+        config = SimpleNamespace(
+            feature_enabled=lambda key: on and key == "market_watch"
+        )
+        return [
+            type(w).__name__
+            for w in FINANCE.row_writers(RowBuild(config=config, guidance="detailed"))
+        ]
+
+    assert writers(on=False) == []
+    assert writers(on=True) == ["MarketWatchMiddleware"]

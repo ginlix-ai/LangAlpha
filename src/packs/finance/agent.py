@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ptc_agent.agent.parts import AgentPart, ToolSet
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.parts import ToolBuild
+    from ptc_agent.agent.parts import RowBuild, ToolBuild
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
@@ -46,4 +46,14 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
     )
 
 
-AGENT = AgentPart(name="finance", tool_sets=_tool_sets)
+def _row_writers(build: RowBuild) -> tuple[Any, ...]:
+    """The live price stamp of a watched list, written while its venue is
+    open and not again while the last one for the same list is in view."""
+    if not build.config.feature_enabled("market_watch"):
+        return ()
+    from ptc_agent.agent.middleware.market_watch import MarketWatchMiddleware
+
+    return (MarketWatchMiddleware(guidance=build.guidance),)
+
+
+AGENT = AgentPart(name="finance", tool_sets=_tool_sets, row_writers=_row_writers)
