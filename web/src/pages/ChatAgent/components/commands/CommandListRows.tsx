@@ -14,12 +14,18 @@ import { commandName, commandRunningFor } from './commandWords';
  * its command started from. The agent hears of each one when it ends, which
  * the list says, so nobody has to watch it.
  */
-export function CommandListRows({ rows, onOpen }: { rows: readonly CommandRun[]; onOpen: (toolCallId: string) => void }) {
+export function CommandListRows({ rows, limit, onOpen }: {
+  rows: readonly CommandRun[];
+  /** Draw only this many, the list being folded; the line under them still
+   *  speaks of every command. */
+  limit?: number;
+  onOpen: (toolCallId: string) => void;
+}) {
   const { t } = useTranslation();
   const now = useNow(COMMAND_TICK_MS);
   return (
     <>
-      {rows.map((row) => {
+      {rows.slice(0, limit).map((row) => {
         const name = commandName(row.description, row.tool, t);
         const toolCallId = row.tool_call_id;
         const body = (

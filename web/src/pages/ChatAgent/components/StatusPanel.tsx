@@ -1,5 +1,5 @@
-import { useEffect, useRef, type ReactElement, type ReactNode } from 'react';
-import { ArrowDown } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { ArrowDown, ChevronDown } from 'lucide-react';
 import { scrollMotion } from '@/lib/reducedMotion';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
@@ -18,6 +18,8 @@ import { AnalystRow, TaskRow, TRAY_ROW } from './chatView/statusRows';
 import { CommandListRows } from './commands/CommandListRows';
 import { useThreadStatus, type StatusSectionId, type ThreadStatus } from './chatView/threadStatus';
 import { useOpenDispatchedThread } from '../hooks/useOpenDispatchedThread';
+import { shareInOrder, shownCount } from './chatView/statusFold';
+import { cn } from '@/lib/utils';
 import type { RosterAnalyst } from './chatView/useAnalystRoster';
 
 const TERTIARY = { color: 'var(--color-text-tertiary)' as const };
@@ -103,12 +105,66 @@ function WatchQuoteRow({ symbol, quote }: { symbol: string; quote: ThreadQuote |
   );
 }
 
+/** One section's fold: how many of its rows show, and whether it can fold at
+ *  all. Each section keeps its own while the Status tab stays open; the file
+ *  panel draws only the tab in front, so coming back to it starts folded. */
+interface Fold {
+  shown: number;
+  hidden: number;
+  expanded: boolean;
+  foldable: boolean;
+  toggle: () => void;
+  expand: () => void;
+}
+
+function useFold(total: number): Fold {
+  const [expanded, setExpanded] = useState(false);
+  const shown = shownCount(total, expanded);
+  return {
+    shown,
+    hidden: total - shown,
+    expanded,
+    // It stays foldable while unfolded, to fold the list away again.
+    foldable: shownCount(total, false) < total,
+    toggle: () => setExpanded((was) => !was),
+    expand: () => setExpanded(true),
+  };
+}
+
+/** A folded list's last row: how many more there are, or a way to fold them
+ *  away again. Nothing for a list too short to fold. */
+function FoldToggle({ fold }: { fold: Fold }): ReactElement | null {
+  const { t } = useTranslation();
+  if (!fold.foldable) return null;
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={fold.expanded}
+        data-testid="status-fold-toggle"
+        // A finger's box, moved down off the row above onto the section's
+        // own spacing (or Cancel all's padding, under the wakeups).
+        className={cn(TRAY_ROW, 'tap-target py-1.5 text-xs [--tap-target-y:4px]')}
+        style={TERTIARY}
+        onClick={fold.toggle}
+      >
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+          <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', fold.expanded && 'rotate-180')} />
+        </span>
+        {fold.expanded ? t('chat.status.showLess') : t('chat.status.showMore', { count: fold.hidden })}
+      </button>
+    </li>
+  );
+}
+
 /**
  * The file panel's Status tab: what the thread is doing and whether it needs
  * the reader, in full where the tray above the composer only counts. What
  * waits on the reader comes first, then the plan, the work running now, the
  * market watch and wakeups, and the work that has ended. A section with
- * nothing in it is left out. Everything it shows is the chat view's
+ * nothing in it is left out. A long list folds after its first few rows
+ * (`statusFold.ts`), except what needs the reader, which is never hidden.
+ * Everything it shows is the chat view's
  * `ThreadStatus`, which the tray reads too; the tab opens only on a chat's
  * own thread, so there is always one.
  */
@@ -145,6 +201,16 @@ function StatusPanelBody({ status }: { status: ThreadStatus }): ReactElement {
   // The watch and wakeups say they are empty only when nothing else is here,
   // so a thread with work going on does not read as idle beside it.
   const hasOther = counts.needs + counts.working + counts.done > 0 || !!plan;
+
+  const workingFold = useFold(counts.working);
+  // A fold hides subagent tasks first, the oldest first: a command carries its
+  // Stop, and an Analyst's hand-off is fewer and the reader's own.
+  const [workingCommands, workingAnalysts, workingTasks] = shareInOrder(
+    [working.commands.length, working.analysts.length, working.tasks.length], workingFold.shown,
+  );
+  const doneFold = useFold(counts.done);
+  const [doneAnalysts, doneTasks] = shareInOrder([done.analysts.length, done.tasks.length], doneFold.shown);
+  const wakeupsFold = useFold(items.length);
 
   // A chip asked for a section: bring it to the top of the panel.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -202,13 +268,16 @@ function StatusPanelBody({ status }: { status: ThreadStatus }): ReactElement {
       {counts.working > 0 && (
         <StatusSection id="working" title={t('chat.status.workingNow')} caption={String(counts.working)} live={false}>
           <ul className="-mx-2.5 flex flex-col gap-0.5">
-            {working.tasks.map((row) => (
+            {working.tasks.slice(0, workingTasks).map((row) => (
               <li key={row.id}><TaskRow row={row} onOpen={status.onOpenTask} /></li>
             ))}
-            {working.analysts.map((thread) => (
+            {working.analysts.slice(0, workingAnalysts).map((thread) => (
               <li key={thread.threadId}><AnalystRow thread={thread} onOpen={() => openAnalyst(thread)} /></li>
             ))}
-            {working.commands.length > 0 && <CommandListRows rows={working.commands} onOpen={status.onOpenCommand} />}
+            {workingCommands > 0 && (
+              <CommandListRows rows={working.commands} limit={workingCommands} onOpen={status.onOpenCommand} />
+            )}
+            <FoldToggle fold={workingFold} />
           </ul>
         </StatusSection>
       )}
@@ -265,7 +334,15 @@ function StatusPanelBody({ status }: { status: ThreadStatus }): ReactElement {
             <p className="text-sm" style={TERTIARY}>{t('chat.wakeups.panelEmpty')}</p>
           ) : (
             <ul className="-mx-2.5 divide-y divide-(--color-border-muted)">
-              <WakeupListRows threadId={threadId} wakeups={items} now={now} userTimezone={wakeups.userTimezone} />
+              <WakeupListRows
+                threadId={threadId}
+                wakeups={items}
+                now={now}
+                userTimezone={wakeups.userTimezone}
+                limit={wakeupsFold.shown}
+                more={<FoldToggle fold={wakeupsFold} />}
+                onHiddenError={wakeupsFold.expand}
+              />
             </ul>
           )}
         </StatusSection>
@@ -273,12 +350,13 @@ function StatusPanelBody({ status }: { status: ThreadStatus }): ReactElement {
       {counts.done > 0 && (
         <StatusSection id="done" title={t('chat.status.done')} caption={String(counts.done)} live={false}>
           <ul className="-mx-2.5 flex flex-col gap-0.5">
-            {done.tasks.map((row) => (
+            {done.tasks.slice(0, doneTasks).map((row) => (
               <li key={row.id}><TaskRow row={row} onOpen={status.onOpenTask} /></li>
             ))}
-            {done.analysts.map((thread) => (
+            {done.analysts.slice(0, doneAnalysts).map((thread) => (
               <li key={thread.threadId}><AnalystRow thread={thread} onOpen={() => openAnalyst(thread)} /></li>
             ))}
+            <FoldToggle fold={doneFold} />
           </ul>
         </StatusSection>
       )}

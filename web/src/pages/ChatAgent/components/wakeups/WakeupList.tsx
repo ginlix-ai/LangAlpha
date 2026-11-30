@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { useLocale } from '@/hooks/useLocale';
@@ -15,7 +15,7 @@ type RowError = 'cancelFailed' | 'cancelTooLate';
  * with the reason; any other outcome is settled by the listing the answer
  * carries, so it needs no word here.
  */
-function useWakeupCancel(threadId: string | null) {
+function useWakeupCancel(threadId: string | null, onErrors?: (ids: readonly string[]) => void) {
   const { mutateAsync } = useCancelWakeups(threadId);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [errors, setErrors] = useState<Readonly<Record<string, RowError>>>({});
@@ -29,11 +29,15 @@ function useWakeupCancel(threadId: string | null) {
         const late = results.filter((r) => r.outcome === 'too_late').map((r) => r.wakeup_id);
         if (late.length > 0) {
           setErrors((prev) => ({ ...prev, ...Object.fromEntries(late.map((id) => [id, 'cancelTooLate' as const])) }));
+          onErrors?.(late);
         }
       },
-      () => setErrors((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, 'cancelFailed' as const])) })),
+      () => {
+        setErrors((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, 'cancelFailed' as const])) }));
+        onErrors?.(ids);
+      },
     ).finally(() => setBusy((prev) => new Set([...prev].filter((id) => !ids.includes(id)))));
-  }, [mutateAsync]);
+  }, [mutateAsync, onErrors]);
 
   return { busy, errors, cancel };
 }
@@ -133,16 +137,35 @@ interface WakeupListRowsProps {
   userTimezone: string | null;
   /** Offer Cancel all above this many cancellable rows. */
   cancelAllFrom?: number;
+  /** Draw only this many rows, the list being folded; Cancel all still
+   *  covers every wakeup, drawn or not. */
+  limit?: number;
+  /** A row after the wakeups and before Cancel all: the fold's toggle, so
+   *  Cancel all reads as the whole list's. */
+  more?: ReactNode;
+  /** A cancel failed for a wakeup past `limit`, whose error the folded list
+   *  would keep out of sight: the list should unfold. */
+  onHiddenError?: () => void;
 }
 
 /** The rows of a list of wakeups, each with its own Cancel, then Cancel all. */
-export function WakeupListRows({ threadId, wakeups, now, userTimezone, cancelAllFrom = 2 }: WakeupListRowsProps) {
+export function WakeupListRows({
+  threadId, wakeups, now, userTimezone, cancelAllFrom = 2, limit, more, onHiddenError,
+}: WakeupListRowsProps) {
   const { t } = useTranslation();
-  const { busy, errors, cancel } = useWakeupCancel(threadId);
+  // Read when a cancel settles, not when it starts: the reader may fold or
+  // unfold the list while it is on its way.
+  const hiddenRef = useRef<readonly string[]>([]);
+  useEffect(() => {
+    hiddenRef.current = limit === undefined ? [] : wakeups.slice(limit).map((w) => w.wakeup_id);
+  });
+  const { busy, errors, cancel } = useWakeupCancel(threadId, (ids) => {
+    if (ids.some((id) => hiddenRef.current.includes(id))) onHiddenError?.();
+  });
   const cancellable = wakeups.filter((w) => w.cancellable).map((w) => w.wakeup_id);
   return (
     <>
-      {wakeups.map((wakeup) => (
+      {wakeups.slice(0, limit).map((wakeup) => (
         <WakeupListItem
           key={wakeup.wakeup_id}
           wakeup={wakeup}
@@ -153,6 +176,7 @@ export function WakeupListRows({ threadId, wakeups, now, userTimezone, cancelAll
           onCancel={() => cancel([wakeup.wakeup_id], [wakeup.wakeup_id])}
         />
       ))}
+      {more}
       {cancellable.length >= cancelAllFrom && (
         <li className="flex justify-end px-2 pt-1 pb-0.5">
           <Button

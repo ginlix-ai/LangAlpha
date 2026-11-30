@@ -1836,7 +1836,10 @@
       "subagent": "子 Agent",
       "analyst": "分析师",
       "analystIn": "{{workspace}} 的分析师",
-      "subagentOfType": "{{type}} 子 Agent"
+      "subagentOfType": "{{type}} 子 Agent",
+      "showMore_one": "再显示 {{count}} 项",
+      "showMore_other": "再显示 {{count}} 项",
+      "showLess": "收起"
     },
     "plan": {
       "label": "计划",

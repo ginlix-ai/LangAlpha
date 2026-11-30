@@ -6,7 +6,11 @@ import { createContext, useContext, type ReactElement, type ReactNode } from 're
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, Folder } from 'lucide-react';
 import { PopoverClose } from '@/components/ui/popover';
-import { DispatchStatusIndicator } from '../dispatchStatusUi';
+import { cn } from '@/lib/utils';
+import type { RunModel } from '@/types/chat';
+import { RunModelPart } from '../messageList/RunModelPart';
+import { DispatchStatusBadge, DispatchStatusWords } from '../dispatchStatusUi';
+import { ElapsedClock, RunPart } from '../messageList/runCard';
 import { SubagentGlyph } from '../mcp/subagentGlyph';
 import type { PTCDispatchStatus } from '../../hooks/usePTCDispatchStatus';
 import { isTerminalStatus, sidebarAgentRowLabel, type SubagentTerminalStatus } from '../../session/subagents/subagentStatus';
@@ -52,6 +56,8 @@ interface WorkRowProps {
   tooltip?: string;
   /** What kind of work it is, before its status. */
   kind: string;
+  /** The model it runs on, between its kind and its status. */
+  model?: RunModel;
   status: PTCDispatchStatus | null;
   /** When the work started, for the status's clock; without it, no clock. */
   startedAt?: number;
@@ -59,18 +65,22 @@ interface WorkRowProps {
   onOpen: () => void;
 }
 
-/** A piece of handed-off work: its kind's glyph, its title, what it is and
- *  how it stands, opening it. */
-function WorkRow({ icon, title, tooltip, kind, status, startedAt, clock, onOpen }: WorkRowProps) {
+/** A piece of handed-off work: its kind's glyph badged with how it stands, its
+ *  title, then what it is and the model it runs on, opening it. The status is
+ *  a badge so the second line keeps its room for those, and the title its
+ *  whole width; in a narrow list (the tray's) the model keeps only its mark.
+ *  A run with a known start shows its clock while it runs. */
+function WorkRow({ icon, title, tooltip, kind, model, status, startedAt, clock, onOpen }: WorkRowProps) {
   return (
     <RowClose>
-      <button type="button" className={TRAY_ROW} onClick={onOpen}>
+      <button type="button" className={cn(TRAY_ROW, '@container')} onClick={onOpen}>
         <span
           aria-hidden="true"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+          className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
           style={{ background: 'var(--color-bg-hover)', color: 'var(--color-text-tertiary)' }}
         >
           {icon}
+          {status && <DispatchStatusBadge status={status} />}
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-[0.8125rem]" style={{ color: 'var(--color-text-primary)' }} title={tooltip ?? title}>
@@ -78,9 +88,14 @@ function WorkRow({ icon, title, tooltip, kind, status, startedAt, clock, onOpen 
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
             <span className="truncate">{kind}</span>
-            {status && <span aria-hidden="true">·</span>}
-            {status && <DispatchStatusIndicator status={status} startedAt={startedAt} clock={clock} />}
+            {model && <RunModelPart model={model} yields />}
+            {status === 'running' && clock && (
+              <RunPart>
+                <ElapsedClock startedAt={startedAt} className="shrink-0 text-[0.6875rem] text-(--color-text-quaternary)" />
+              </RunPart>
+            )}
           </span>
+          {status && <DispatchStatusWords status={status} />}
         </span>
         <ArrowUpRight aria-hidden="true" className="h-3 w-3 shrink-0" style={{ color: 'var(--color-text-quaternary)' }} />
       </button>
@@ -100,6 +115,7 @@ export function TaskRow({ row, onOpen }: { row: RosterTask; onOpen: (agentId: st
       // The agent's id only tells two tasks with the same description apart.
       tooltip={label !== row.name ? `${label} · ${row.name}` : label}
       kind={row.type ? t('chat.status.subagentOfType', { type: row.type }) : t('chat.status.subagent')}
+      model={row.model}
       status={taskDispatchStatus(row)}
       clock={false}
       onOpen={() => onOpen(row.id)}

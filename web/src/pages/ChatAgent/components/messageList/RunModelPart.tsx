@@ -1,13 +1,9 @@
 import React from 'react';
-import { useTranslation } from 'react-i18next';
 import { ModelMark } from '@/components/model/ModelMark';
-import { getModelDisplayName } from '@/components/ui/chat-input.helpers';
-import { useModelMetadata } from '@/hooks/useModelName';
-import { effortLabelFor } from '@/lib/effortLabels';
-import { llmProviderArt, nameBesideMark } from '@/lib/providerArt';
 import { cn } from '@/lib/utils';
 import type { RunModel } from '@/types/chat';
 import { RunPart } from './runCard';
+import { useRunModelLook } from './runModelLook';
 
 /**
  * What a run went out on, as a part of its second line: the provider's mark,
@@ -33,15 +29,7 @@ export function RunModelPart({
   id?: string;
   yields?: boolean;
 }): React.ReactElement {
-  const { t } = useTranslation();
-  const metadata = useModelMetadata();
-  const name = getModelDisplayName(model.id, metadata);
-  // The mark the model menu draws for this model: the catalog's own provider
-  // (a Claude Code row's is Claude Code's, not the API's), else the run's.
-  const provider = metadata?.[model.id]?.provider ?? model.provider;
-  const { shown } = nameBesideMark(name, provider);
-  const effort = effortLabelFor(t, model.effort ?? null);
-  const marked = !!llmProviderArt(provider);
+  const { provider, shown, effort, marked, spoken } = useRunModelLook(model);
   const cut = yields && !marked;
   return (
     <>
@@ -64,9 +52,7 @@ export function RunModelPart({
           </span>
         </span>
       </RunPart>
-      <span id={id} className="sr-only">
-        {effort ? t('chat.runModel.withEffort', { model: name, effort }) : name}
-      </span>
+      <span id={id} className="sr-only">{spoken}</span>
     </>
   );
 }
