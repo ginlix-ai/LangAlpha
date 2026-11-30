@@ -14,7 +14,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.tools import StructuredTool
 
 from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from ptc_agent.agent.middleware.order_governance import OrderGovernanceMiddleware
+from src.packs.finance.order_governance import OrderGovernanceMiddleware
 from ptc_agent.agent.middleware.plan_close_out import PlanCloseOutMiddleware
 from ptc_agent.agent.middleware.runtime_context.frozen_prompt import SystemPinMiddleware
 from ptc_agent.config.agent import AgentConfig, LLMConfig

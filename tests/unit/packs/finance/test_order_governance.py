@@ -15,9 +15,9 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
-from ptc_agent.agent.middleware import order_governance
+from src.packs.finance import order_governance
 from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from ptc_agent.agent.middleware.order_governance import (
+from src.packs.finance.order_governance import (
     INTERRUPT_KIND,
     RECEIPT_KEY,
     ExecutionGrant,
@@ -85,7 +85,9 @@ class _FakeLedger:
         self.note: str | None = None
         self._n = 0
 
-    async def propose(self, message_id, tool_call_id, tool_name, stamp, args) -> Proposed:
+    async def propose(
+        self, message_id, tool_call_id, tool_name, stamp, args
+    ) -> Proposed:
         self.proposed_args.append(dict(args))
         key = (message_id, tool_call_id)
         attempt_id = self.attempts.get(key)
@@ -127,9 +129,7 @@ class _FakeLedger:
 
     async def complete(self, attempt_id, result) -> Settled:
         self.completed.append((attempt_id, result))
-        self.status[attempt_id] = (
-            "failed" if result.status == "error" else "submitted"
-        )
+        self.status[attempt_id] = "failed" if result.status == "error" else "submitted"
         return Settled(self._receipt(attempt_id), self.note)
 
     async def refuse(self, attempt_id, reason) -> dict[str, Any] | None:
@@ -152,7 +152,9 @@ class _FakeLedger:
 class _Handler:
     """Records every call, and what the transport would have seen on it."""
 
-    def __init__(self, result: ToolMessage | None = None, raises: Exception | None = None):
+    def __init__(
+        self, result: ToolMessage | None = None, raises: Exception | None = None
+    ):
         self.calls: list[str] = []
         self.tokens: list[str | None] = []
         self._result = result
@@ -184,9 +186,7 @@ def _answer(monkeypatch, payload: dict[str, Any]) -> list[dict]:
 async def test_approved_order_runs_exactly_once(monkeypatch):
     ledger = _FakeLedger()
     mw = OrderGovernanceMiddleware(ledger, [_tool()])
-    raised = _answer(
-        monkeypatch, {"order_decisions": {"att-1": {"type": "approve"}}}
-    )
+    raised = _answer(monkeypatch, {"order_decisions": {"att-1": {"type": "approve"}}})
 
     state = _state()
     out = await mw.aafter_model(state, None)
@@ -411,7 +411,9 @@ async def test_a_tool_the_binder_did_not_stamp_as_an_order_passes_through():
     plain = _tool("mcp__moomoo__get_positions", stamp={"server": "moomoo", "tool": "x"})
     mw = OrderGovernanceMiddleware(ledger, [plain])
 
-    assert await mw.aafter_model(_state(name="mcp__moomoo__get_positions"), None) is None
+    assert (
+        await mw.aafter_model(_state(name="mcp__moomoo__get_positions"), None) is None
+    )
     handler = _Handler()
     out = await mw.awrap_tool_call(_Request(name="mcp__moomoo__get_positions"), handler)
 
@@ -426,10 +428,17 @@ async def test_an_order_call_already_answered_is_not_put_to_the_user(monkeypatch
     for the user before this runs."""
     seen = _answer(monkeypatch, {"decisions": [{"type": "approve"}]})
     mw = OrderGovernanceMiddleware(_FakeLedger(), [_tool()])
-    ai = AIMessage(content="", id="msg-1", tool_calls=[
-        {"id": call, "name": TOOL_NAME, "args": dict(ARGS), "type": "tool_call"} for call in ("call-1", "call-2")
-    ])
-    await mw.aafter_model({"messages": [ai, ToolMessage("Not run.", tool_call_id="call-2")]}, None)
+    ai = AIMessage(
+        content="",
+        id="msg-1",
+        tool_calls=[
+            {"id": call, "name": TOOL_NAME, "args": dict(ARGS), "type": "tool_call"}
+            for call in ("call-1", "call-2")
+        ],
+    )
+    await mw.aafter_model(
+        {"messages": [ai, ToolMessage("Not run.", tool_call_id="call-2")]}, None
+    )
     assert [r["tool_call_id"] for r in seen[0]["action_requests"]] == ["call-1"]
 
 

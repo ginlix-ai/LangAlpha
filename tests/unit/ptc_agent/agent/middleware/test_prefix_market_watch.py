@@ -20,7 +20,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
-from ptc_agent.agent.middleware.market_watch import MarketWatchMiddleware
+from src.packs.finance.market_watch import MarketWatchMiddleware
 from ptc_agent.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
 from ptc_agent.agent.middleware.runtime_context.tail import RowCarrierMiddleware
 from ptc_agent.agent.prompts import resolve_prompt_guidance
@@ -32,7 +32,7 @@ from tests.unit.ptc_agent.agent.prefix_stability import (
     thinking_count,
 )
 
-_MOD = "ptc_agent.agent.middleware.market_watch"
+_MOD = "src.packs.finance.market_watch"
 _ET = pytz.timezone("US/Eastern")
 
 

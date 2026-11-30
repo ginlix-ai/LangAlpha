@@ -8,10 +8,9 @@ durable attempt before the user is asked, the verdict is written against that
 attempt's id, an attempt nobody answered is refused, and execution takes a
 single grant the attempt can only hand out once.
 
-The ledger is a port. This module ships in the agent library and knows no
-vendor, no database and no HTTP, exactly the split ``DirectMcpPolicyMiddleware``
-and ``CreditGateMiddleware`` keep; the server hands it an object that knows all
-three.
+The ledger is a port. This module knows no vendor, no database and no HTTP,
+exactly the split ``DirectMcpPolicyMiddleware`` and ``CreditGateMiddleware``
+keep; the server hands it an object that knows all three.
 
 This gate wraps the consent gate rather than following it, and consent is read
 at execution time, so an order the connection stopped covering mid-turn is
@@ -200,8 +199,8 @@ def _with_receipt(
 ) -> ToolMessage | Command:
     """Carry the attempt's receipt out beside the vendor stamp.
 
-    Opaque here on purpose: the middleware ships in the agent library and the
-    fragment is the ledger's own shape, read only by the client.
+    Opaque here on purpose: the middleware knows the ledger only as a port,
+    and the fragment is the ledger's own shape, read only by the client.
     """
     if not receipt or not isinstance(result, ToolMessage):
         return result
@@ -253,7 +252,9 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         calls = [call for call in pending if call.get("name") in self._stamps]
         return (messages[at], calls) if calls else (None, [])
 
-    async def abandon(self, message: AIMessage, calls: Sequence[Mapping[str, Any]]) -> None:
+    async def abandon(
+        self, message: AIMessage, calls: Sequence[Mapping[str, Any]]
+    ) -> None:
         """Refuse the proposals of ``message``'s ``calls``, which a later run
         cut off with their cards unanswered."""
         if not message.id:
@@ -358,7 +359,9 @@ class OrderGovernanceMiddleware(AgentMiddleware):
                 ],
             }
         )
-        decisions = answer.get("order_decisions") if isinstance(answer, Mapping) else None
+        decisions = (
+            answer.get("order_decisions") if isinstance(answer, Mapping) else None
+        )
         if not isinstance(decisions, Mapping):
             decisions = {}
 
@@ -443,9 +446,9 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         if stamp is None:
             return await handler(request)
         tool_call_id = request.tool_call["id"]
-        attempt_id = self._attempts.get(
-            tool_call_id
-        ) or await self._recorded_attempt(request)
+        attempt_id = self._attempts.get(tool_call_id) or await self._recorded_attempt(
+            request
+        )
         if attempt_id is None:
             return self._blocked(
                 request.tool_call,

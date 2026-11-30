@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Mapping
 from langchain_core.tools import BaseTool
 
 from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from ptc_agent.agent.middleware.order_governance import execution_token
+from src.packs.finance.order_governance import execution_token
 from src.config.env import EGRESS_RELAY_SECRET, SERVER_LOOPBACK_URL
 from src.observability.langsmith_run import TOOL_PROVIDER
 from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus, get_connection

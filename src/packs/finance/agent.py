@@ -78,7 +78,7 @@ def _row_writers(build: RowBuild) -> tuple[Any, ...]:
     open and not again while the last one for the same list is in view."""
     if not build.config.feature_enabled("market_watch"):
         return ()
-    from ptc_agent.agent.middleware.market_watch import MarketWatchMiddleware
+    from src.packs.finance.market_watch import MarketWatchMiddleware
 
     return (MarketWatchMiddleware(guidance=build.guidance),)
 
@@ -140,7 +140,7 @@ def _direct_tool_guards(build: DirectToolBuild) -> tuple[Any, ...]:
     path."""
     if build.inputs is None:
         return ()
-    from ptc_agent.agent.middleware.order_governance import OrderGovernanceMiddleware
+    from src.packs.finance.order_governance import OrderGovernanceMiddleware
 
     return (OrderGovernanceMiddleware(build.inputs, build.tools),)
 
@@ -155,7 +155,7 @@ def _withheld_skills(build: SkillBuild) -> Iterable[str]:
     """The order guide is read before a brokerage tool is used, and only the
     direct path binds one, so a build without an order tool has no use for
     it."""
-    from ptc_agent.agent.middleware.order_governance import places_order
+    from src.packs.finance.order_governance import places_order
 
     if any(places_order(tool) for tool in build.direct_tools):
         return ()

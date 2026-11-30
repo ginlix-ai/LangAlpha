@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.order_governance import RECEIPT_KEY, Settled
+from src.packs.finance.order_governance import RECEIPT_KEY, Settled
 from src.server.database.order_attempts import CONFIRM_TOKEN_KEY
 from src.server.models.orders import attempt_row_to_response, receipt_from_attempt
 from src.server.services.brokerage_orders import BrokerOrder, OrderOutcome, adapter_for

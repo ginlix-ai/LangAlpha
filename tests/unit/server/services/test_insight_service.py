@@ -512,7 +512,7 @@ class TestResearch:
 
         with patch("src.server.runtime.agent_config", MagicMock()), \
              patch("src.server.services.llm.config.resolve_llm_config", AsyncMock(return_value=resolved)), \
-             patch("ptc_agent.agent.insight_graph.build_insight_graph", return_value=Graph()):
+             patch("src.packs.finance.insight_graph.build_insight_graph", return_value=Graph()):
             assert await _research("prompt", user_id="user-1", insight_type="personalized") == "brief"
 
         assert seen == {"model": "user-fetch-model", "client": client}
@@ -558,7 +558,7 @@ class TestResearch:
                  "src.server.services.account.policy_for",
                  AsyncMock(return_value=policies[policy]),
              ), \
-             patch("ptc_agent.agent.insight_graph.build_insight_graph", return_value=Graph()):
+             patch("src.packs.finance.insight_graph.build_insight_graph", return_value=Graph()):
             if falls_back:
                 assert await _research("p", user_id="u", insight_type="personalized") == "brief"
             else:

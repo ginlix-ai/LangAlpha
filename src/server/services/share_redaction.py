@@ -12,7 +12,7 @@ import re
 from typing import Any, Literal
 
 from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from ptc_agent.agent.middleware.order_governance import RECEIPT_KEY
+from src.packs.finance.order_governance import RECEIPT_KEY
 from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
 from src.tools.wakeups.quiet import TOOL_NAME as WAKEUP_TOOL_NAME

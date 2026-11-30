@@ -27,7 +27,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from PIL import Image
 
 from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from ptc_agent.agent.middleware.order_governance import (
+from src.packs.finance.order_governance import (
     ExecutionGrant,
     OrderGovernanceMiddleware,
     Proposed,

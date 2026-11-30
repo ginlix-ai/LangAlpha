@@ -68,7 +68,7 @@ from ptc_agent.agent.middleware.compaction.compact import Summarizer
 from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
 from ptc_agent.agent.middleware.compaction.notes import NotesOffMiddleware
 from ptc_agent.agent.middleware.file_operations.multimodal_strip import MultimodalStripMiddleware
-from ptc_agent.agent.middleware.market_watch import MarketWatchMiddleware
+from src.packs.finance.market_watch import MarketWatchMiddleware
 from ptc_agent.agent.middleware.model_resilience import ModelResilienceMiddleware
 from ptc_agent.agent.middleware.system_prompt_caching import SystemPromptCacheMiddleware
 from ptc_agent.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
@@ -525,7 +525,7 @@ def test_the_stack_keeps_the_main_agents_order():
 
 @contextlib.contextmanager
 def _market():
-    module = "ptc_agent.agent.middleware.market_watch"
+    module = "src.packs.finance.market_watch"
     prices = iter(range(200, 400))
 
     def snapshots(*_args, **_kwargs):

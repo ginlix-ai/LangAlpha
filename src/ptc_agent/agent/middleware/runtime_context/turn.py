@@ -126,8 +126,8 @@ TIME_UP_ROW_KIND = "turn_time_up"
 #: a new clock, which ``update_row.md.j2`` hardcodes the same way.
 TIME_UP_WITHDRAWN_ROW_KIND = "turn_time_up_withdrawn"
 
-#: Row kind of a live-price stamp (``middleware/market_watch.py``), which
-#: ``update_row.md.j2`` hardcodes the same way.
+#: Row kind of a live-price stamp (``src/packs/finance/market_watch.py``),
+#: which ``update_row.md.j2`` hardcodes the same way.
 MARKET_WATCH_ROW_KIND = "market_watch"
 
 #: The stamp ``schema_version`` from which a stamp is history. One written

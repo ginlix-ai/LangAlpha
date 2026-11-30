@@ -13,7 +13,7 @@ from typing import Any, Mapping
 
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.order_governance import (
+from src.packs.finance.order_governance import (
     ExecutionGrant,
     Proposed,
     Refusal,

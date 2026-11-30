@@ -46,7 +46,10 @@ from ptc_agent.agent.middleware.runtime_context import (
     render_stamp,
 )
 from ptc_agent.agent.middleware.runtime_context.durable import last_stated
-from ptc_agent.agent.middleware.runtime_context.turn import MARKET_WATCH_KEPT_SINCE, MARKET_WATCH_ROW_KIND
+from ptc_agent.agent.middleware.runtime_context.turn import (
+    MARKET_WATCH_KEPT_SINCE,
+    MARKET_WATCH_ROW_KIND,
+)
 from ptc_agent.agent.provenance.types import (
     ProvenanceSource,
     build_provenance_event,
@@ -196,7 +199,9 @@ class MarketWatchMiddleware(AgentMiddleware):
         # Sync fallback: the async agent won't call this but the protocol requires it.
         return None
 
-    async def abefore_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
+    async def abefore_model(
+        self, state: Any, runtime: Any = None
+    ) -> dict[str, Any] | None:
         row = await self._row_for(state, runtime)
         if row is None:
             return None
@@ -240,7 +245,9 @@ class MarketWatchMiddleware(AgentMiddleware):
 
             # Skip-if-already-quoted: the model just fetched a spot price for a
             # watched symbol, so don't fetch/write a second one.
-            batch = _trailing_tool_batch(messages) if isinstance(tail, ToolMessage) else []
+            batch = (
+                _trailing_tool_batch(messages) if isinstance(tail, ToolMessage) else []
+            )
             if batch and _batch_quotes_watched(messages, batch, symbols):
                 return None
 
@@ -259,7 +266,9 @@ class MarketWatchMiddleware(AgentMiddleware):
                 and watched == self._last_symbols
             ):
                 # The writer stores the uppercased list sorted.
-                if last_stated(state, MARKET_WATCH_ROW_KIND, "symbols") == sorted(watched):
+                if last_stated(state, MARKET_WATCH_ROW_KIND, "symbols") == sorted(
+                    watched
+                ):
                     return None
                 return await self._stamp(runtime, self._last_block)
 
@@ -281,7 +290,9 @@ class MarketWatchMiddleware(AgentMiddleware):
                     }
                 )
             except Exception:
-                logger.debug("[MarketWatch] stream_writer unavailable, skipping SSE event")
+                logger.debug(
+                    "[MarketWatch] stream_writer unavailable, skipping SSE event"
+                )
             return await self._stamp(runtime, block)
         except Exception:
             logger.warning("[MarketWatch] injection failed", exc_info=True)

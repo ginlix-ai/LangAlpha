@@ -264,7 +264,7 @@ async def _research(
     """
     from langchain_core.messages import HumanMessage
 
-    from ptc_agent.agent.insight_graph import build_insight_graph
+    from src.packs.finance.insight_graph import build_insight_graph
     from src.observability.langsmith_tracer import with_run_tracer
     from src.server import runtime
     from src.server.services.llm.config import apply_fetch_override

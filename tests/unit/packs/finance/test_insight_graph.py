@@ -11,7 +11,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.agent.insight_graph import background_client, insight_tools
+from src.packs.finance.insight_graph import background_client, insight_tools
 
 
 def _config(background: str | None = "background-model") -> AgentConfig:
@@ -32,7 +32,7 @@ def test_a_brief_binds_research_tools_and_nothing_on_the_account():
     search = MagicMock()
     search.name = "WebSearch"
     with patch(
-        "ptc_agent.agent.insight_graph.get_web_search_tool",
+        "src.packs.finance.insight_graph.get_web_search_tool",
         return_value=search,
     ):
         names = {tool.name for tool in insight_tools(_config())}

@@ -32,8 +32,8 @@ STEERING_MARKERS = (
     "[Follow-up Instructions from Orchestrator]\n",
 )
 
-# Written by middleware/market_watch.py: the lc_source tag and the content
-# stamp prefix that mark a live-price injection.
+# Written by src/packs/finance/market_watch.py: the lc_source tag and the
+# content stamp prefix that mark a live-price injection.
 _MARKET_WATCH_SOURCE = "market_watch"
 _MARKET_WATCH_STAMP_OPEN = "<market-watch>"
 

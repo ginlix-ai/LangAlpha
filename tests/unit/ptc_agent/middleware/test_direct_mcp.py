@@ -15,7 +15,7 @@ from ptc_agent.agent.middleware.direct_mcp import (
     direct_tool_summary,
     refused_message,
 )
-from ptc_agent.agent.middleware.order_governance import places_order
+from src.packs.finance.order_governance import places_order
 from ptc_agent.agent.middleware.tool.error_handling import format_tool_error
 
 

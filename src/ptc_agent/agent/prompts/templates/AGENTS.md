@@ -271,7 +271,7 @@ rather than included from a system template. Three lifetimes share the
 directory:
 
 - **The market-watch block** (`header`, `updates`) is rendered once, at the
-  turn's guidance level, when `middleware/market_watch.py` writes it into
+  turn's guidance level, when `src/packs/finance/market_watch.py` writes it into
   history as a `market_watch` row, and the model reads a stamp only until the
   next user message or tool result (`runtime_context/carrier.py`). Both
   fragments emit bare markdown lines, because the carrier picks the wrapper

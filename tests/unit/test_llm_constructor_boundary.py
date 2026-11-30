@@ -17,6 +17,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 
 # Dirs scanned for request-time constructor calls (relative to repo root).
 SCAN_ROOTS = (
+    "src/packs",
     "src/ptc_agent",
     "src/tools",
     "src/server/services",
@@ -79,7 +80,7 @@ ALLOWLIST: dict[tuple[str, str], int] = {
     ("src/ptc_agent/config/agent.py", "create_llm"): 1,
     # market-insight research graph, Background model by name (no client
     # resolved: the platform path, or a user with no BYOK/OAuth for it).
-    ("src/ptc_agent/agent/insight_graph.py", "create_llm"): 1,
+    ("src/packs/finance/insight_graph.py", "create_llm"): 1,
     # fallback-model name path (build_fallback_pairs, OSS standalone — server
     # runs pre-resolve fallback_llm_clients via resolve_llm_config first).
     ("src/ptc_agent/agent/middleware/model_resilience.py", "get_llm_by_type"): 1,
