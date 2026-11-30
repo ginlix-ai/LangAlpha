@@ -10,7 +10,8 @@ Neither holds yet. Each table below is today's crossings by file with exact
 counts, compared by equality in both directions: a new crossing fails until it
 is listed, and a repaired one fails until its row is deleted, so the tables
 only shrink. Before adding a row, look for the registration point that would
-let the finance code name itself to the generic code instead.
+let the finance code name itself to the generic code instead: ``src/packs``
+holds the contract, and ``src/packs/finance/pack.py`` what finance registers.
 """
 
 from __future__ import annotations
@@ -27,13 +28,14 @@ SRC = REPO_ROOT / "src"
 HARNESS_ROOTS = ("ptc_agent", "llms", "config", "utils", "observability")
 
 #: What the harness must not reach, by the first package under ``src``.
-ABOVE_HARNESS = ("server", "tools", "data_client")
+ABOVE_HARNESS = ("server", "tools", "data_client", "packs")
 
 #: Finance, as paths under ``src``; a directory ends in ``/``. A finance file
 #: found later is claimed by adding it here, which turns the generic files
 #: importing it into crossings to list below.
 FINANCE_PATHS = (
     "data_client/",
+    "packs/finance/",
     "ptc_agent/agent/insight_graph.py",
     "ptc_agent/agent/middleware/market_watch.py",
     "ptc_agent/agent/middleware/order_governance.py",
@@ -180,7 +182,7 @@ FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/app/artifacts/records.py": 1,
     "src/server/app/mcp_catalog.py": 3,
     "src/server/app/mcp_servers.py": 1,
-    "src/server/app/setup.py": 28,
+    "src/server/app/setup.py": 14,
     "src/server/app/threads/crud.py": 6,
     "src/server/database/egress_grants.py": 5,
     "src/server/database/runs/command_runs.py": 3,

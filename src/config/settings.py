@@ -164,6 +164,16 @@ def get_allowed_origins() -> List[str]:
 
 
 # =============================================================================
+# Packs
+# =============================================================================
+
+
+def get_packs() -> tuple[str, ...]:
+    """The product areas this deployment runs, as ``src/packs`` folder names."""
+    return tuple(get_infrastructure_config().packs)
+
+
+# =============================================================================
 # Locale and Timezone Configuration
 # =============================================================================
 

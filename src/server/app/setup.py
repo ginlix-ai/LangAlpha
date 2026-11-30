@@ -52,7 +52,7 @@ from ptc_agent.core.sandbox.platform_secrets import PlatformSecretError
 from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.services.computer_errors import NeedsComputer
 from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
-from src.server.app.logos import LOGOS_PREFIX, router as logos_router
+from src.packs import load_packs
 from src.server.preview_proxy import install_preview_proxy
 from src.config.logging_config import configure_logging
 from src.config.settings import (
@@ -1491,6 +1491,11 @@ class MalformedIdDiagnosticMiddleware:
         await self.app(scope, receive, send)
 
 
+#: The prefixes the loaded packs keep from GZip, set once where their routers
+#: are included.
+_pack_gzip_exempt: tuple[str, ...] = ()
+
+
 def _gzip_exempt(path: str) -> bool:
     """Whether GZip leaves the response at ``path`` as it is.
 
@@ -1504,17 +1509,16 @@ def _gzip_exempt(path: str) -> bool:
     for one) asks for gzip whatever its client asked, and decompressing for
     the daemon, which asks for no encoding, weakens or drops that tag.
 
-    A ticker logo is an already compressed image whose ETag a browser sends
-    back to revalidate it, for the same reason.
-
     The Drive's file content answers ranges, whose Content-Range counts the
     stored bytes: compressed, the bytes sent no longer match it.
+
+    A pack adds the prefixes of its own such responses.
     """
     return (
         path.endswith("/files/download")
         or (path.startswith("/api/v1/drive/") and path.endswith("/content"))
         or path.startswith(f"{LIVEFS_PREFIX}/")
-        or path.startswith(f"{LOGOS_PREFIX}/")
+        or path.startswith(_pack_gzip_exempt)
     )
 
 
@@ -1742,33 +1746,22 @@ from src.server.app.workspace_files import wsfiles_router
 from src.server.app.attachments import router as attachments_router
 from src.server.app.workspace_sandbox import router as workspace_sandbox_router
 from src.server.app.workspace_browser import router as workspace_browser_router
-from src.server.app.chart_annotations import router as chart_annotations_router
 from src.server.app.artifact_frames import frame_router as artifact_frame_router
 from src.server.app.artifacts import router as artifacts_router
 from src.server.app.artifacts import workspace_router as artifact_records_router
 from src.server.app.workspace_sandbox import preview_redirect_router
-from src.server.app.market_data import router as market_data_router
-from src.server.app.bars import router as bars_router
 from src.server.app.user_events import router as user_events_router
 from src.server.app.cli_approvals import router as cli_approvals_router
 from src.server.app.vendor_terms import router as vendor_terms_router
 from src.server.app.users import router as users_router
 from src.server.app.reports import router as reports_router
-from src.server.app.trading_permission import router as trading_permission_router
 from src.server.app.push_devices import router as push_devices_router
 from src.server.app.features import router as features_router
 from src.server.app.claude_code import router as claude_code_router
 from src.server.app.claude_code_computers import router as claude_code_computers_router
-from src.server.app.watchlist import router as watchlist_router
-from src.server.app.portfolio import router as portfolio_router
-from src.server.app.news import router as news_router
-from src.server.app.calendar import router as calendar_router
-from src.server.app.sec_proxy import router as sec_proxy_router
 from src.server.app.api_keys import router as api_keys_router
 from src.server.app.automations import router as automations_router
-from src.server.app.insights import router as insights_router
 from src.server.app.oauth import OAuthRefusal, router as oauth_router
-from src.server.app.orders import router as orders_router
 from src.server.app.activity import router as activity_router
 from src.server.app.org_library import router as org_library_router
 from src.server.app.drive import router as drive_router
@@ -1789,7 +1782,6 @@ from src.server.app.egress_relay import router as egress_relay_router
 from src.server.app.livefs import router as livefs_router
 from src.server.app.drive_mount import router as drive_mount_router
 from src.server.app.mcp_catalog import router as mcp_catalog_router
-from src.server.app.mcp_brokerages import router as mcp_brokerages_router
 from src.server.app.mcp_builtin import router as mcp_builtin_router
 from src.server.app.mcp_org_connectors import router as mcp_org_connectors_router
 from src.server.app.mcp_icons import router as mcp_icons_router
@@ -1800,26 +1792,6 @@ from src.server.app.user_vault import router as user_vault_router
 from src.server.app.mcp_servers import router as mcp_servers_router
 from src.server.app.search import router as search_router
 from src.server.app.web_dist import serve_web_dist
-
-# The LangAlpha Data WS proxy, only when LANGALPHA_DATA_URL is set
-from src.config.settings import LANGALPHA_DATA_ENABLED
-
-if LANGALPHA_DATA_ENABLED:
-    from src.server.app.market_data_ws import router as market_data_ws_router
-
-    logger.info("LangAlpha Data WS proxy enabled")
-else:
-    # Register a minimal status endpoint so the frontend preflight check
-    # gets a clean 200 instead of a noisy 404.
-    from fastapi import APIRouter as _APIRouter
-
-    market_data_ws_router = _APIRouter()
-
-    @market_data_ws_router.get("/ws/v1/market-data/status")
-    async def market_data_ws_status_disabled():
-        return {"enabled": False}
-
-    logger.info("LangAlpha Data WS proxy disabled (LANGALPHA_DATA_URL not set)")
 
 # The setup step exists only where the owner sets the server up in the app.
 from src.server.services.setup_settings import self_hosted
@@ -1859,26 +1831,15 @@ app.include_router(
     workspace_browser_router
 )  # /api/v1/workspaces/{id}/sandbox/browser-* - The computer's browser
 app.include_router(
-    chart_annotations_router
-)  # /api/v1/workspaces/{id}/chart-annotations - Agent-drawn chart annotations
-app.include_router(
     artifact_records_router
 )  # /api/v1/workspaces/{id}/artifacts - A workspace file's artifact record (owner)
 app.include_router(
     artifacts_router
 )  # /api/v1/artifacts/{id}/* - Versions, publishing and comments (owner)
-app.include_router(market_data_router)  # /api/v1/market-data/* - Market data proxy
-app.include_router(logos_router)  # /api/v1/market-data/logos/{symbol} - Public logo relay
-app.include_router(
-    bars_router
-)  # /api/v1/market-data/bars/* - Protocol-native progressive bars
 app.include_router(users_router)  # /api/v1/users/* - User management
 app.include_router(cli_approvals_router)  # /api/v1/cli/approvals - What la asks the user
 app.include_router(vendor_terms_router)  # /api/v1/vendor-terms - Terms the user accepts
 app.include_router(reports_router)  # /api/v1/reports - Reports forwarded to the platform
-app.include_router(
-    trading_permission_router
-)  # /api/v1/users/me/trading-permission - Order approval level
 app.include_router(
     user_events_router
 )  # /api/v1/users/me/thread-events - Thread lifecycle SSE feed
@@ -1889,23 +1850,11 @@ app.include_router(features_router)  # /api/v1/features/* - Feature flags (per-u
 app.include_router(claude_code_router)  # /api/v1/claude-code/* - Claude Code setup token and readiness
 app.include_router(claude_code_computers_router)  # /api/v1/claude-code/computers/* - Claude Code on own computers
 app.include_router(
-    watchlist_router
-)  # /api/v1/users/me/watchlist/* - Watchlist management
-app.include_router(
-    portfolio_router
-)  # /api/v1/users/me/portfolio/* - Portfolio management
-app.include_router(news_router)  # /api/v1/news - News feed (general + ticker-filtered)
-app.include_router(
-    calendar_router
-)  # /api/v1/calendar/* - Economic & earnings calendars
-app.include_router(sec_proxy_router)  # /api/v1/sec-proxy/* - SEC EDGAR document proxy
-app.include_router(
     api_keys_router
 )  # /api/v1/users/me/api-keys + /api/v1/models - BYOK & model config
 app.include_router(
     automations_router
 )  # /api/v1/automations/* - Scheduled automation triggers
-app.include_router(insights_router)  # /api/v1/insights/* - AI market insights
 app.include_router(oauth_router)  # /api/v1/oauth/* - OAuth provider connections (Codex)
 
 
@@ -1920,9 +1869,6 @@ async def _oauth_refusal_handler(request: Request, exc: OAuthRefusal) -> JSONRes
 
 app.add_exception_handler(OAuthRefusal, _oauth_refusal_handler)
 
-app.include_router(
-    orders_router
-)  # /api/v1/orders/* - Order attempt ledger (read-only, user-scoped)
 app.include_router(
     activity_router
 )  # /api/v1/activity - An organization's activity log (service token, no user)
@@ -1965,9 +1911,6 @@ app.include_router(
     mcp_org_connectors_router
 )  # /api/v1/mcp/org-connectors - The organization's connectors, as a member sees them
 app.include_router(
-    mcp_brokerages_router
-)  # /api/v1/mcp/brokerages - Shipped brokerage connectors
-app.include_router(
     mcp_icons_router
 )  # /api/v1/mcp/server-icons/{handle} - Marks MCP servers declare, proxied
 app.include_router(
@@ -2005,9 +1948,25 @@ app.include_router(
     artifact_frame_router
 )  # /api/v1/artifacts/g/{grant}/v/{seq}/{path} - A version's files, without a preview base
 
-app.include_router(
-    market_data_ws_router
-)  # /ws/v1/market-data/* - Real-time WS proxy (or just status endpoint when disabled)
+
+def _include_packs() -> tuple[str, ...]:
+    """Include each pack's routers and return its GZip exemptions.
+
+    After the server's own routes, so no pack's route answers a request one
+    of those matches.
+    """
+    prefixes: list[str] = []
+    for pack in load_packs():
+        if pack.server is None:
+            continue
+        part = pack.server()
+        for router in part.routers:
+            app.include_router(router)
+        prefixes.extend(part.gzip_exempt_prefixes)
+    return tuple(prefixes)
+
+
+_pack_gzip_exempt = _include_packs()
 
 # Last, and only ever reached by a request no route above matched.
 serve_web_dist(app)

@@ -813,6 +813,13 @@ class InfrastructureConfig(BaseModel):
         default_factory=lambda: ["*"], description="Allowed CORS origins"
     )
 
+    # Product areas (src/packs/<name>) this deployment runs, in load order.
+    # Finance by default, so a config.yaml written before the key runs as it did.
+    packs: List[str] = Field(
+        default_factory=lambda: ["finance"],
+        description="Packs this deployment runs",
+    )
+
     # Background Execution
     background_execution: BackgroundExecutionConfig = Field(
         default_factory=BackgroundExecutionConfig

@@ -212,6 +212,9 @@ extend-select = ["TID251"]
 "src.ptc_agent".msg = "import ptc_agent bare — src.ptc_agent creates a duplicate module identity"
 # market_protocol is the libs/market-protocol package; src/ no longer holds a copy.
 "src.market_protocol".msg = "import market_protocol, the libs/market-protocol package"
+# src/ is on the path, so a bare import would load a second Pack class and a
+# second pack list beside the one the server reads.
+"packs".msg = "import src.packs: a bare packs import is a second copy of the pack contract"
 
 [tool.ruff.lint.per-file-ignores]
 # Relative imports inside ptc_agent statically resolve to src.ptc_agent in

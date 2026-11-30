@@ -156,6 +156,11 @@ module_log_levels:
 allowed_origins:
   - "*"
 
+# Packs: the product areas this deployment runs, each a folder under
+# src/packs/, loaded in this order.
+packs:
+  - finance
+
 
 # =============================================================================
 # BACKGROUND EXECUTION CONFIGURATION
