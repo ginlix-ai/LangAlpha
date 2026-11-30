@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from fastapi import APIRouter
 
     from ptc_agent.agent.parts import AgentPart
+    from src.server.services.connector_families import ConnectorFamily
 
 
 class PackError(RuntimeError):
@@ -98,6 +99,13 @@ class ServerPart:
     the automation trigger types the pack's services fire, so a kind is
     offered only where something will fire it. Two loaded packs never
     declare one name.
+
+    ``connector_families`` returns the families of connector the pack
+    governs, each known by the hosts its members answer at
+    (``src.server.services.connector_families``). The server also calls it
+    for a pack on disk it does not run, only to recognise that pack's hosts
+    and refuse them, so the function imports nothing but what names the
+    hosts. No two packs on disk declare one family name.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -108,6 +116,7 @@ class ServerPart:
     turn_inputs: Callable[[TurnIds], Any] | None = None
     wakeup_kinds: tuple[str, ...] = ()
     automation_triggers: tuple[str, ...] = ()
+    connector_families: Callable[[], tuple[ConnectorFamily, ...]] | None = None
 
 
 @dataclass(frozen=True)

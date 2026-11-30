@@ -1,0 +1,162 @@
+"""Connector families: a pack names the hosts it governs, and a host whose
+pack does not run is still recognised, so it can be refused."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from urllib.parse import urlsplit, urlunsplit
+
+import pytest
+
+import src.packs as packs
+from src.packs import Pack, PackError, ServerPart
+from src.server.services import connector_families
+from src.server.services.brokerage_capabilities import vendor_for_url
+from src.server.services.brokerages import BROKERAGES
+from tests.unit.packs.nopack import packs_running, without_finance  # noqa: F401
+
+
+def _grid() -> list[str | None]:
+    urls: list[str | None] = []
+    for b in BROKERAGES:
+        parts = urlsplit(b.url)
+        host = parts.hostname or ""
+        urls += [
+            b.url,
+            urlunsplit(parts._replace(netloc=host.upper())),
+            urlunsplit(parts._replace(path="/elsewhere")),
+            urlunsplit(parts._replace(netloc=f"sub.{host}")),
+            urlunsplit(parts._replace(netloc=f"{host}:8443")),
+        ]
+    return urls + [
+        "https://example.com/mcp",
+        "https://robinhood.com/mcp",
+        "mcp.moomoo.com",
+        "not a url",
+        "http://[::1",
+        "",
+        None,
+    ]
+
+
+GRID = _grid()
+
+
+@pytest.fixture
+def finance_only():
+    with packs_running("finance"):
+        yield
+
+
+def _family(name: str, hosts: set[str]):
+    class Family:
+        def member_for_url(self, url):
+            host = urlsplit(url or "").hostname
+            return host if host in hosts else None
+
+    family = Family()
+    family.name = name
+    return family
+
+
+@pytest.fixture
+def made_up(monkeypatch):
+    """The given packs on disk, the first ``running`` of them listed."""
+
+    def _load(*made: Pack, running: int) -> None:
+        monkeypatch.setattr(packs, "available_packs", lambda: {p.name: p for p in made})
+        monkeypatch.setattr(
+            packs, "get_packs", lambda: tuple(p.name for p in made[:running])
+        )
+        packs.load_packs.cache_clear()
+        connector_families.registry.cache_clear()
+
+    yield _load
+    monkeypatch.undo()
+    packs.load_packs.cache_clear()
+    connector_families.registry.cache_clear()
+
+
+def _pack(name: str, *families) -> Pack:
+    return Pack(name=name, server=ServerPart(connector_families=lambda: families))
+
+
+def test_finance_declares_the_brokerage_family():
+    server = packs.available_packs()["finance"].server
+    assert [f.name for f in server.connector_families()] == ["brokerage"]
+
+
+@pytest.mark.parametrize("url", GRID)
+def test_a_brokerage_member_is_what_vendor_for_url_says(finance_only, url):
+    (family,) = packs.available_packs()["finance"].server.connector_families()
+    assert family.member_for_url(url) == vendor_for_url(url)
+    assert connector_families.member_for_url(url) == vendor_for_url(url)
+    assert connector_families.unserved(url) is None
+    assert connector_families.recognised(url) is (vendor_for_url(url) is not None)
+
+
+@pytest.mark.usefixtures("without_finance")
+@pytest.mark.parametrize("url", GRID)
+def test_without_finance_a_brokerage_host_is_unserved_not_a_member(url):
+    is_brokerage = vendor_for_url(url) is not None
+    assert connector_families.member_for_url(url) is None
+    assert connector_families.unserved(url) == ("finance" if is_brokerage else None)
+    assert connector_families.recognised(url) is is_brokerage
+
+
+def test_two_packs_declaring_one_family_are_refused(made_up):
+    made_up(
+        _pack("one", _family("x", {"a.test"})),
+        _pack("two", _family("x", {"b.test"})),
+        running=2,
+    )
+    with pytest.raises(PackError, match="'one' and 'two' both declare the connector family 'x'"):
+        connector_families.registry()
+
+
+def test_a_clash_with_a_pack_that_does_not_run_is_refused_too(made_up):
+    made_up(
+        _pack("one", _family("x", {"a.test"})),
+        _pack("two", _family("x", {"b.test"})),
+        running=1,
+    )
+    with pytest.raises(PackError, match="connector family 'x'"):
+        connector_families.registry()
+
+
+def test_a_running_family_answers_and_an_absent_one_names_its_pack(made_up):
+    made_up(
+        _pack("here", _family("x", {"a.test"})),
+        Pack(name="bare"),
+        _pack("away", _family("y", {"b.test"})),
+        running=2,
+    )
+    assert connector_families.member_for_url("https://a.test/mcp") == "a.test"
+    assert connector_families.unserved("https://a.test/mcp") is None
+    assert connector_families.member_for_url("https://b.test/mcp") is None
+    assert connector_families.unserved("https://b.test/mcp") == "away"
+    assert connector_families.recognised("https://c.test/mcp") is False
+
+
+def test_reading_finance_families_imports_only_the_hosts():
+    # A server without finance calls the factory, so it must not drag in what
+    # governs the hosts.
+    probe = (
+        "import sys\n"
+        "import src.packs.finance.pack as fp\n"
+        "mine = sorted(m for m in sys.modules if m.startswith('src.packs.finance'))\n"
+        "assert mine == ['src.packs.finance', 'src.packs.finance.agent', "
+        "'src.packs.finance.pack'], mine\n"
+        "before = set(sys.modules)\n"
+        "fp.PACK.server.connector_families()\n"
+        "new = sorted(m for m in set(sys.modules) - before if m.startswith('src'))\n"
+        "assert new == ['src.server', 'src.server.services', "
+        "'src.server.services.brokerages'], new\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "APP_ENV"}
+    done = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, timeout=120, env=env
+    )
+    assert done.returncode == 0, done.stderr

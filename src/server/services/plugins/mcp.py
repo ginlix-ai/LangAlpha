@@ -46,6 +46,10 @@ _PLUGIN_VARS = ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")
 MAX_DOCUMENT_BYTES = 1024 * 1024
 MAX_ENTRIES = 100
 
+#: The skip code of a server at a host a pack this deployment does not run
+#: claims: nothing here keeps that pack's rules for it.
+UNSERVED_CONNECTOR = "connector_unavailable"
+
 
 @dataclass
 class McpEntryPlan:
@@ -126,10 +130,19 @@ async def withhold_own_connectors(user_id: str, plans: list[McpEntryPlan]) -> No
     plugin (its skills, its subagents) still lands. A brokerage is the
     ``trading`` rule's; nothing is read when no plan is governed, or with no
     policy configured and the ``teams`` flag off. An unknown policy withholds.
+    A server at a host whose pack does not run here is skipped first, whatever
+    the policy.
     """
     from src.server.services.policy import governed_by_user_connectors
     from src.server.services.account import policy_for
+    from src.server.services.connector_families import unserved
 
+    for plan in plans:
+        if plan.skip_code is None and unserved(plan.config.get("url")):
+            _skip(
+                plan, UNSERVED_CONNECTOR,
+                "this connector is not available on this server",
+            )
     governed = [
         p for p in plans
         if p.skip_code is None and governed_by_user_connectors(p.config.get("url"))

@@ -23,7 +23,12 @@ from src.server.database import mcp_config_version
 from src.server.database import api_keys, oauth_tokens
 from src.server.database import shared_workspaces as shared_db
 from src.server.database.shared_workspaces import is_holder
-from src.server.services import account_suspension, membership, platform_client
+from src.server.services import (
+    account_suspension,
+    connector_families,
+    membership,
+    platform_client,
+)
 from src.server.services.account_contract import (
     NO_ORG,
     Account,
@@ -58,6 +63,9 @@ class AccountUnknown(HTTPException):
 
 #: The ``type`` of the refusal a suspended account gets.
 ACCOUNT_SUSPENDED = "account_suspended"
+
+#: The ``type`` of the refusal of a server no running pack can serve.
+CONNECTOR_UNAVAILABLE = "connector_unavailable"
 
 
 class AccountSuspended(Refusal):
@@ -383,6 +391,20 @@ async def refuse_machine_use(kind: str | None, owner_id: str | None) -> None:
     )
 
 
+def refuse_unserved_connector(url: str | None) -> None:
+    """Refuse a server at a host a pack this deployment does not run claims
+    (403): nothing here keeps that pack's rules, so it cannot run as an
+    ordinary connector. Asked wherever an address is saved or put in use."""
+    if connector_families.unserved(url) is not None:
+        raise Refusal(
+            status_code=403,
+            detail={
+                "message": "This connector is not available on this server.",
+                "type": CONNECTOR_UNAVAILABLE,
+            },
+        )
+
+
 async def refuse_user_connector(
     user_id: str, what: str, *, url: str | None, policy: Policy | None = None
 ) -> None:
@@ -393,7 +415,9 @@ async def refuse_user_connector(
     brokerage. Asked where a server is added or turned on, never where one
     is turned off, edited or deleted, so leaving one is always possible.
     Nothing is read for a brokerage, or with no policy configured and the
-    ``teams`` flag off.
+    ``teams`` flag off. A host whose pack does not run here is refused
+    first, whatever the policy.
     """
+    refuse_unserved_connector(url)
     if governed_by_user_connectors(url):
         (policy or await require_policy(user_id)).require(USER_CONNECTORS, what)

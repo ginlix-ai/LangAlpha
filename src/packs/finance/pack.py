@@ -14,6 +14,8 @@ from src.packs.finance.agent import AGENT
 if TYPE_CHECKING:
     from fastapi import APIRouter
 
+    from src.server.services.connector_families import ConnectorFamily
+
 logger = logging.getLogger(__name__)
 
 
@@ -262,6 +264,27 @@ def _turn_inputs(ids: TurnIds) -> Any:
     )
 
 
+class _Brokerages:
+    """Brokerages: connectors whose orders finance authorises, known by host."""
+
+    name = "brokerage"
+
+    def __init__(self) -> None:
+        from src.server.services.brokerages import brokerage_for_url
+
+        self._for_url = brokerage_for_url
+
+    def member_for_url(self, url: str | None) -> str | None:
+        brokerage = self._for_url(url)
+        return brokerage.name if brokerage is not None else None
+
+
+def _connector_families() -> tuple[ConnectorFamily, ...]:
+    # A server without finance calls this too, to refuse a brokerage's host,
+    # so it reads the hosts and nothing that governs them.
+    return (_Brokerages(),)
+
+
 async def _stop_price_monitor() -> None:
     from src.server.services.price_monitor import PriceMonitorService
 
@@ -291,5 +314,6 @@ PACK = Pack(
         # order reconciler order wakeups.
         wakeup_kinds=("price", "order"),
         automation_triggers=("price",),
+        connector_families=_connector_families,
     ),
 )

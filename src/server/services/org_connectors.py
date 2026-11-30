@@ -18,8 +18,7 @@ import re
 from src.config.features import is_feature_enabled_system
 from src.server.services.account_contract import OrgConnector
 from src.server.services.account import account_for
-from src.server.services.brokerages import brokerage_for_url
-from src.server.services import features, platform_client
+from src.server.services import connector_families, features, platform_client
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +35,9 @@ async def org_connectors_for(user_id: str) -> tuple[OrgConnector, ...] | None:
     """The organization connectors the user may use, or None when their
     account is unknown, which no caller may read as none.
 
-    A connector at a known brokerage is left out: a live order is placed only
-    through a connection the member made and consented to themselves.
+    A connector at a host a pack's connector family claims is left out,
+    whether or not that pack runs here: a brokerage's live order is placed
+    only through a connection the member made and consented to themselves.
     """
     if not org_connectors_enabled():
         return ()
@@ -50,10 +50,10 @@ async def org_connectors_for(user_id: str) -> tuple[OrgConnector, ...] | None:
         return ()
     kept = []
     for connector in account.connectors:
-        if brokerage_for_url(connector.url) is not None:
+        if connector_families.recognised(connector.url):
             logger.warning(
-                "[org_connectors] connector id=%s for user_id=%s is a brokerage "
-                "and is left out",
+                "[org_connectors] connector id=%s for user_id=%s is at a host a "
+                "pack governs and is left out",
                 connector.id, user_id,
             )
             continue

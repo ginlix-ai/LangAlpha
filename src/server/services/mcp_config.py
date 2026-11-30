@@ -61,7 +61,7 @@ from src.server.services.mcp_descriptions.prompt_text import (
     effective_description,
     profiles_by_server,
 )
-from src.server.services import org_connectors, platform_client
+from src.server.services import connector_families, org_connectors, platform_client
 
 if TYPE_CHECKING:
     from src.server.models.mcp_server import OrgConnectorEntry
@@ -124,7 +124,9 @@ class State(StrEnum):
     """How a server participates in one workspace's effective set.
 
     Only ``ACTIVE`` servers run. The other two are carried so the API can
-    render a re-enable affordance.
+    render a re-enable affordance, except a user server at a host whose pack
+    does not run here: ``DISABLED`` and carried only so its owner can delete
+    it, since turning it on is refused.
     """
 
     ACTIVE = "active"
@@ -535,6 +537,7 @@ async def resolve_mcp_config(
 
     inherited_servers: list[MCPServerConfig] = []
     tombstoned_inherited: list[MCPServerConfig] = []
+    unserved_servers: list[MCPServerConfig] = []
     user_row_by_name = {row["name"]: row for row in user_rows}
     profiles = await profiles_by_server(user_id, user_rows, connection_by_server)
     for row in user_rows:
@@ -594,13 +597,18 @@ async def resolve_mcp_config(
                 name, user_id, exc_info=True,
             )
             continue
-        if name in tombstoned_user_names:
+        if connector_families.unserved(cfg.url) is not None:
+            # Nothing here keeps the rules its host's pack has for it, so it
+            # runs nowhere; still listed, so its owner can delete it.
+            unserved_servers.append(cfg)
+        elif name in tombstoned_user_names:
             tombstoned_inherited.append(cfg)
         else:
             inherited_servers.append(cfg)
 
     inherited_servers.sort(key=lambda s: s.name)
     tombstoned_inherited.sort(key=lambda s: s.name)
+    unserved_servers.sort(key=lambda s: s.name)
 
     plugin_name_by_server = {
         row["name"]: row["plugin_name"]
@@ -719,6 +727,17 @@ async def resolve_mcp_config(
         ),
         *(e for e in org_entries if e.state is not State.ACTIVE),
         *(_user_entry(s, State.TOMBSTONED) for s in tombstoned_inherited),
+        # No plan and no consent filter: nothing of it is bound either way.
+        *(
+            ResolvedServer(
+                config=s,
+                origin=Origin.USER,
+                state=State.DISABLED,
+                oauth_status=oauth_status_by_name.get(s.name),
+                plugin_name=plugin_name_by_server.get(s.name),
+            )
+            for s in unserved_servers
+        ),
     ]
     return ResolvedMCP(
         entries=tuple(entries),

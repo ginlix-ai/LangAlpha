@@ -33,6 +33,7 @@ from src.server.database.egress_grants import (
     fetch_grant_for_relay,
 )
 from src.server.database.order_attempts import claim_dispatch, fetch_attempt_status
+from src.server.services import connector_families
 from src.server.services.activity import host_of
 from src.server.services.brokerage_capabilities import order_tool
 from src.server.services.brokerage_orders import AttemptStatus
@@ -398,6 +399,14 @@ async def prepare_relay(
         or grant["user_id"] != claims.user_id
     ):
         raise RelayRejection(404, RelayError.NOT_FOUND)
+    # A host whose pack does not run here would otherwise pass as an ordinary
+    # server, with none of the checks that pack keeps for it below.
+    if connector_families.unserved(grant.get("destination_url")) is not None:
+        raise RelayRejection(
+            403,
+            RelayError.POLICY_WITHHELD,
+            "this connector is not available on this server",
+        )
 
     # Read on every frame, so a sandbox left running from before a
     # suspension or a policy reaches nothing either now withholds.
