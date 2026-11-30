@@ -87,6 +87,14 @@ class IdleCompactConfig(BaseModel):
     #: a minute past the five a firing is given up at, so a sweep or two can
     #: claim it, and under the hour.
     lead_seconds: int = Field(default=900, ge=360, lt=3600)
+    #: Start a computer the idle sweep stopped (a Daytona or E2B one, not
+    #: always-on) to run the summary; the sweep stops it again an idle
+    #: timeout later unless it is used. Off, a thread
+    #: there is not summarized: the sweep stops it within twenty minutes,
+    #: well before any firing. A machine the user brings is never started,
+    #: and a Claude Code thread whose CLI runs off the workspace's computer
+    #: needs none of it.
+    start_computer: bool = True
 
 
 class CompactionConfig(BaseModel):
