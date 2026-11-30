@@ -316,6 +316,8 @@ SKILLS: tuple[PlacedSkill, ...] = (
             command="dashboard",
         ),
         after="interactive-dashboard",
+        # Its apps read the LangAlpha kit from this skill's references.
+        needed_by=("interactive-dashboard",),
     ),
     PlacedSkill(
         SkillDefinition(

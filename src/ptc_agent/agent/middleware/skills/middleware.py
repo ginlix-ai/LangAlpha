@@ -55,6 +55,7 @@ from ptc_agent.agent.middleware.skills.discovery import (
 )
 from ptc_agent.agent.middleware.skills.registry import (
     SkillDefinition,
+    absent_skills,
     builtin_skills,
     get_skill_registry,
 )
@@ -273,9 +274,13 @@ class SkillsMiddleware(AgentMiddleware):
             # The catalog, not this build's copy: a skill gated off for this build
             # must not return through the filesystem door as a user-installed one.
             # Disabled names ride along because a disabled user-tier skill is in
-            # neither set, while its directory may still be on a stale sandbox.
+            # neither set, while its directory may still be on a stale sandbox,
+            # as a skill of a pack this deployment does not run may be.
             registry_owned = (
-                set(self.skill_registry) | set(builtin_skills()) | self._disabled_skills
+                set(self.skill_registry)
+                | set(builtin_skills())
+                | absent_skills()
+                | self._disabled_skills
             )
             update["discovered_skills"] = [
                 s for name, s in all_skills.items() if name not in registry_owned

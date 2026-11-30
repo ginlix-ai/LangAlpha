@@ -21,6 +21,11 @@ and the skills it owns are the directories under its `skills/` -- the same
 layout an uploaded package arrives in, so nothing about reading one depends on
 whether it shipped in the image.
 
+A bundle belongs to the base unless a pack's agent part names it
+(`src/packs/<name>/agent.py`). A deployment that does not run a pack loads
+none of its bundles and none of its skills, wherever their folders sit, so no
+server, skill or Plugins page row of it appears.
+
 ## What goes where
 
 `mcp.json` is the portable half and it is closed: `additionalProperties: false`

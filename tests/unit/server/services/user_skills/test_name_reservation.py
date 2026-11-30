@@ -23,7 +23,7 @@ def drop_in(tmp_path, monkeypatch):
     root.mkdir()
     monkeypatch.setattr(
         "src.server.services.user_skills.validate.host_skill_dirs",
-        lambda *a: [root],
+        lambda *a, **k: [root],
     )
     return root
 

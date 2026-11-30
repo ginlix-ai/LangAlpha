@@ -239,6 +239,12 @@ async def _user_data_counts(user_id: str) -> Mapping[str, Any]:
     return await read_user_data_counts(user_id)
 
 
+def _bundles() -> tuple[str, ...]:
+    """The market-data servers and the research skills. Finance's skills in
+    the deliverables and service bundles are named by ``_skills``."""
+    return ("langalpha-market-data", "yfinance", "langalpha-research")
+
+
 AGENT = AgentPart(
     name="finance",
     tool_sets=_tool_sets,
@@ -259,4 +265,5 @@ AGENT = AgentPart(
     turn_calendar=_turn_calendar,
     profile=_profile,
     user_data_counts=_user_data_counts,
+    bundles=_bundles,
 )

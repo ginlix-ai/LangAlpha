@@ -1281,3 +1281,106 @@ def test_with_no_pack_running_a_turn_has_no_inputs_and_finance_is_absent(deploye
     assert turn_inputs(TurnIds("user-1", "ws-1", "thread-1", "run-1", 0)) == {}
     assert parts.installed() == ()
     assert {"data-prep", "equity-analyst"} <= absent_subagents()
+
+
+BASE_BUNDLES = ["alternative_data", "firecrawl", "langalpha_deliverables", "langalpha_service"]
+SHIPPED_BUNDLES = {
+    "alternative-data",
+    "firecrawl",
+    "langalpha-deliverables",
+    "langalpha-market-data",
+    "langalpha-research",
+    "langalpha-service",
+    "yfinance",
+}
+
+
+def test_with_no_pack_running_only_the_bases_bundles_load(deployed):
+    from ptc_agent.config.plugins import bundled_mcp_servers, bundled_skill_dirs, bundles
+
+    deployed()
+
+    assert [bundle.name for bundle in bundles()] == BASE_BUNDLES
+    assert [server.name for server in bundled_mcp_servers()] == [
+        "x_api",
+        "scrape",
+        "firecrawl",
+    ]
+    assert [d.parent.name for d in bundled_skill_dirs()] == BASE_BUNDLES
+
+
+def test_with_no_pack_running_no_finance_skill_reaches_a_computer_or_a_listing(
+    deployed,
+):
+    from ptc_agent.agent.middleware.skills.registry import skills_outside_sandbox
+    from src.server.services.plugins.bundled import component_owners
+
+    finance = {placed.skill.name for placed in FINANCE.skills()}
+    deployed()
+
+    assert finance <= skills_outside_sandbox()
+    owners = component_owners()
+    assert not finance & set(owners.skills)
+    assert {"price_data", "yf_price"}.isdisjoint(owners.servers)
+
+
+def test_an_absent_packs_bundles_and_skills_stay_reserved(deployed):
+    from src.server.services.plugins.bundled import bundled_names
+    from src.server.services.user_skills.validate import (
+        _reserved_skill_names,
+        reserved_for_a_command_only,
+    )
+
+    deployed()
+
+    assert bundled_names() == SHIPPED_BUNDLES
+    reserved = _reserved_skill_names(None)
+    for placed in FINANCE.skills():
+        assert placed.skill.name in reserved
+        assert reserved_for_a_command_only(placed.skill.name)
+        if placed.skill.command:
+            assert placed.skill.command in reserved
+
+
+def test_with_finance_running_every_bundle_loads(deployed):
+    from ptc_agent.config.plugins import bundles, bundles_on_disk
+    from src.packs import available_packs
+
+    deployed(available_packs()["finance"])
+
+    assert [b.name for b in bundles()] == [b.name for b in bundles_on_disk()]
+
+
+def test_the_web_app_skill_needs_the_dashboard_skill_only_with_finance(installing):
+    installing(())
+    assert builtin_skills()["interactive-dashboard"].requires == ()
+
+    installing((FINANCE,))
+    assert builtin_skills()["interactive-dashboard"].requires == ("dashboard-page",)
+    # The agent's own definition is left as it is for a build without finance.
+    assert builtin_skills(())["interactive-dashboard"].requires == ()
+
+
+def test_a_skill_needed_by_no_skill_in_the_registry_is_refused(installing):
+    placed = PlacedSkill(
+        SkillDefinition(name="probe-skill", description="x"),
+        after=None,
+        needed_by=("no-such-skill",),
+    )
+
+    with pytest.raises(ValueError, match="'probe'.*'no-such-skill'"):
+        installing((AgentPart(name="probe", skills=lambda: (placed,)),))
+
+
+def test_a_bundle_two_parts_name_is_refused_even_when_one_is_absent(installing):
+    probe = AgentPart(name="probe", bundles=lambda: ("yfinance",))
+
+    with pytest.raises(ValueError, match="'finance'.*'yfinance'.*'probe'"):
+        installing((probe,), absent=(FINANCE,))
+
+
+def test_a_bundle_no_bundle_on_disk_has_is_refused(installing):
+    probe = AgentPart(name="probe", bundles=lambda: ("no-such-bundle",))
+
+    with pytest.raises(ValueError, match="'probe'.*'no-such-bundle'"):
+        installing((probe,))

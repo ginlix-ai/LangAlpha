@@ -194,11 +194,17 @@ class PlacedSkill:
     ``subagents`` False keeps the skill from every subagent, for a guide to
     tools only the main agent binds: its manifest, its preloads and the
     names a subagent setting may prefer all leave it out.
+
+    ``needed_by`` names registry skills that read this one at runtime, which
+    gain it in their ``requires`` while this part is installed, so a skill of
+    the agent's own can depend on a part's without naming it. A name no skill
+    in the registry has is refused.
     """
 
     skill: SkillDefinition
     after: str | None
     subagents: bool = True
+    needed_by: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -350,6 +356,13 @@ class AgentPart:
     mappings merge, a key two parts both return being refused; a reader that
     raises or answers with something other than a mapping fails the whole
     read, which the agent treats as one that did not answer.
+
+    ``bundles`` returns the manifest names of the plugin bundles under
+    ``plugins/`` that the part ships whole. A bundle no part names is the
+    base's. While the part is absent its bundles are not loaded: no server,
+    skill or listing of theirs reaches the deployment, though their names
+    stay reserved. A bundle two parts name, or one no bundle on disk has, is
+    refused.
     """
 
     name: str
@@ -375,6 +388,7 @@ class AgentPart:
     turn_calendar: Callable[[], TurnCalendar] | None = None
     profile: Callable[[], ProfilePart] | None = None
     user_data_counts: Callable[[str], Awaitable[Mapping[str, Any]]] | None = None
+    bundles: Callable[[], Sequence[str]] | None = None
 
 
 V = TypeVar("V")
@@ -423,10 +437,11 @@ def install(parts: Iterable[AgentPart], *, absent: Iterable[AgentPart] = ()) -> 
     leaves the one before it installed.
 
     ``absent`` are the parts of the packs on disk this process does not run.
-    The agent reads from them only the names they would define, and for now
-    only their subagents' names: the config may enable a subagent a pack
-    defines whether or not the deployment runs that pack, so such a name is
-    left out, while a name nothing defines is a mistake and refused.
+    The agent reads from them only the names they would define: their
+    subagents' names, since the config may enable a subagent a pack defines
+    whether or not the deployment runs that pack, so such a name is left out
+    while a name nothing defines is a mistake and refused; and their skills
+    and bundles, which stay off the deployment wherever their files sit.
     """
     global _installed, _absent
     before = _installed, _absent
@@ -449,7 +464,7 @@ def _put_together() -> None:
     )
     from ptc_agent.agent.middleware.runtime_context.clock import turn_calendar
     from ptc_agent.agent.middleware.runtime_context.profile import turn_keys
-    from ptc_agent.agent.middleware.skills.registry import builtin_skills
+    from ptc_agent.agent.middleware.skills.registry import absent_skills, builtin_skills
     from ptc_agent.agent.prompts.loader import PromptLoader
     from ptc_agent.agent.subagents.builtins import absent_subagents, builtin_subagents
     from ptc_agent.agent.subagents.compiler import server_classes
@@ -462,12 +477,42 @@ def _put_together() -> None:
     server_classes()
     forwarded_artifacts()
     builtin_skills()
+    absent_skills()
+    _check_bundles()
     turn_calendar()
     job_outbox()
     turn_keys()
     # A loader of its own: the shared one fixes its session date when first
     # made, which is the first turn's to set.
     PromptLoader().env
+
+
+def _check_bundles() -> None:
+    """Refuse a bundle two parts name, whether either runs: turning a pack
+    on or off would otherwise decide who owns it. A name no bundle on disk
+    has would leave nothing off."""
+    from ptc_agent.config.plugins import bundles_on_disk
+
+    named = [
+        (part.name, tuple(part.bundles()))
+        for part in (*_installed, *_absent)
+        if part.bundles is not None
+    ]
+    merge_by_part(
+        "plugin bundle", ((part, dict.fromkeys(names)) for part, names in named)
+    )
+    on_disk = {bundle.package for bundle in bundles_on_disk()}
+    # A missing plugins/ or a bundle with no readable name is logged where it
+    # is read, and a process starts without it; either could be the one named.
+    if not on_disk or None in on_disk:
+        return
+    for part, names in named:
+        for name in names:
+            if name not in on_disk:
+                raise ValueError(
+                    f"the {part!r} agent part ships the plugin bundle {name!r}, "
+                    f"which no bundle under plugins/ is named"
+                )
 
 
 def installed() -> tuple[AgentPart, ...]:

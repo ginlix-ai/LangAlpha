@@ -190,16 +190,20 @@ COMPACTION_PROFILES: dict[str, dict[str, int]] = {
 DEFAULT_USER_SKILLS_DIR = "~/.ptc-agent/skills"
 
 
-def host_skill_dirs(user_skills_dir: str = DEFAULT_USER_SKILLS_DIR) -> list[Path]:
+def host_skill_dirs(
+    user_skills_dir: str = DEFAULT_USER_SKILLS_DIR, *, on_disk: bool = False
+) -> list[Path]:
     """Every host-side skill source, in the order that resolves them.
 
     Last wins, so the operator's directory comes after the bundles. Two
     readers that never build a config -- skill-name reservation and the
     content route -- have to name the same sources in the same order as
     delivery does, because both answer questions about the file the agent will
-    actually load.
+    actually load. Reservation passes ``on_disk`` to read the bundles of the
+    packs this deployment does not run as well, since running one later must
+    not collide with a name taken meanwhile.
     """
-    return [*bundled_skill_dirs(), Path(user_skills_dir).expanduser()]
+    return [*bundled_skill_dirs(on_disk=on_disk), Path(user_skills_dir).expanduser()]
 
 
 class SkillsConfig(BaseModel):

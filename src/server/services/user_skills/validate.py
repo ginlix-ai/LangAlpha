@@ -32,8 +32,8 @@ from ptc_agent.agent.middleware.skills.discovery import (
     parse_skill_metadata,
     validate_skill_name,
 )
-from ptc_agent.agent.middleware.skills.registry import builtin_skills
-from ptc_agent.agent.parts import AgentPart, installed
+from ptc_agent.agent.middleware.skills.registry import SkillDefinition, builtin_skills
+from ptc_agent.agent.parts import AgentPart, absent, installed
 from ptc_agent.config.agent import host_skill_dirs
 from src.server.services.os_litter import is_os_litter
 from src.server.services.user_skills.limits import (
@@ -160,25 +160,42 @@ def _registered_skill_names() -> frozenset[str]:
     ``dashboard-page``'s slash command; composer commands are the same
     collision one layer up, in the client. All three are Python and the parts
     the process installed where it started, so reading them once per set of
-    parts is safe.
+    parts is safe. The skills of the packs this deployment does not run are
+    reserved too, so running one later cannot collide with a name taken
+    meanwhile.
     """
-    return _registered_for(installed())
+    return _registered_for(installed(), absent())
 
 
 @functools.lru_cache(maxsize=8)
-def _registered_for(parts: tuple[AgentPart, ...]) -> frozenset[str]:
-    skills = builtin_skills(parts)
-    names: set[str] = set(skills)
-    names.update(s.command for s in skills.values() if s.command)
+def _registered_for(
+    parts: tuple[AgentPart, ...], absent_parts: tuple[AgentPart, ...] = ()
+) -> frozenset[str]:
+    skills = [*builtin_skills(parts).values(), *_skills_of(absent_parts)]
+    names: set[str] = {s.name for s in skills}
+    names.update(s.command for s in skills if s.command)
     return frozenset(names | COMPOSER_COMMANDS)
 
 
+def _skills_of(parts: tuple[AgentPart, ...]) -> list[SkillDefinition]:
+    return [
+        placed.skill
+        for part in parts
+        if part.skills is not None
+        for placed in part.skills()
+    ]
+
+
 def reserved_for_a_command_only(name: str) -> bool:
-    """True for a reserved name no skill folder stands behind: a skill's slash
-    command or one of the composer's, so there is nothing to copy or link."""
+    """True for a reserved name no skill folder on the computer stands
+    behind: a skill's slash command, one of the composer's, or a skill of a
+    pack this deployment does not run, so there is nothing to copy or link."""
     skills = builtin_skills()
-    commands = {s.command for s in skills.values() if s.command} | COMPOSER_COMMANDS
-    return name in commands and name not in skills
+    if name in skills:
+        return False
+    return name in _registered_for((), absent()) or any(
+        s.command == name for s in skills.values()
+    )
 
 
 def _reserved_skill_names(user_skills_dir: str | None) -> frozenset[str]:
@@ -199,9 +216,9 @@ def _reserved_skill_names(user_skills_dir: str | None) -> frozenset[str]:
     """
     names = set(_registered_skill_names())
     dirs = (
-        host_skill_dirs()
+        host_skill_dirs(on_disk=True)
         if user_skills_dir is None
-        else host_skill_dirs(user_skills_dir)
+        else host_skill_dirs(user_skills_dir, on_disk=True)
     )
     for skills_dir in dirs:
         if not skills_dir.is_dir():

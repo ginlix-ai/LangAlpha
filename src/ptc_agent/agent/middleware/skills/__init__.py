@@ -23,6 +23,7 @@ from ptc_agent.agent.middleware.skills.lock import (
 )
 from ptc_agent.agent.middleware.skills.registry import (
     SkillDefinition,
+    absent_skills,
     build_effective_skill_registry,
     builtin_skills,
     get_command_to_skill_map,
@@ -45,6 +46,7 @@ __all__ = [
     "SkillPrefixResult",
     "SkillRequest",
     "SkillsMiddleware",
+    "absent_skills",
     "build_effective_skill_registry",
     "builtin_skills",
     "build_skill_content",

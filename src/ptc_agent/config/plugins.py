@@ -156,9 +156,42 @@ class Bundle:
     #: incomplete answer and "owns nothing" look the same to the caller.
     readable: bool = True
 
+    @property
+    def package(self) -> str | None:
+        """The name the manifest gives, which a pack and the API know the
+        bundle by; None when it gives none."""
+        name = self.manifest.get("name")
+        return name if isinstance(name, str) and name else None
+
+
+def absent_bundles() -> frozenset[str]:
+    """The bundles the packs this process does not run would ship, by
+    manifest name."""
+    # Lazy: the agent package imports this module while it loads.
+    from ptc_agent.agent.parts import absent
+
+    return frozenset(
+        name for part in absent() if part.bundles is not None for name in part.bundles()
+    )
+
 
 def bundles() -> list[Bundle]:
-    """Every bundle under ``plugins/``, name-ordered. Never raises.
+    """The bundles this deployment loads, name-ordered: every one on disk
+    but those an absent pack ships. Never raises.
+
+    Every reader of servers, skills and listings comes through here, so an
+    absent pack's bundle reaches none of them.
+    """
+    absent = absent_bundles()
+    return [bundle for bundle in bundles_on_disk() if bundle.package not in absent]
+
+
+def bundles_on_disk() -> list[Bundle]:
+    """Every bundle under ``plugins/``, name-ordered, whichever pack ships
+    it. Never raises.
+
+    What a name stays reserved against, so a pack turned on later cannot
+    collide with something a user made meanwhile.
 
     Re-read on each call rather than memoized. The cost is a handful of small
     files, and the alternative is module-level state that a request path
@@ -330,28 +363,38 @@ def bundled_mcp_servers() -> list[MCPServerConfig]:
     return servers
 
 
-def bundled_skill_dirs() -> list[Path]:
-    """Each bundle's ``skills/`` directory, in bundle order.
+def bundled_skill_dirs(*, on_disk: bool = False) -> list[Path]:
+    """Each loaded bundle's ``skills/`` directory, in bundle order, or with
+    ``on_disk`` every bundle's.
 
     A bundle carries its skills as directories rather than as a list, so a
     package that ships one is read the same way whether it arrived in the
     image or as an upload. The manifest's ``skills`` key never says which
     skills there are; it only describes ones the bundle carries.
     """
-    return [d for p in _bundle_dirs() if (d := p / "skills").is_dir()]
+    if on_disk:
+        return [d for p in _bundle_dirs() if (d := p / "skills").is_dir()]
+    return [d for b in bundles() if (d := b.path / "skills").is_dir()]
 
 
-@functools.lru_cache(maxsize=1)
 def skills_needing_own_data() -> frozenset[str]:
     """Shipped skills whose work is the sender's own data (their profile,
     portfolio, dashboard or vault), declared in the bundle's namespace block
     as ``"skills": {"<name>": {"needs_own_data": true}}``.
 
     A turn that may not use that data, as in a shared workspace, cannot do
-    what these skills are for, so it is not offered them. Read once per
-    process: ``plugins/`` is not written while the server runs, and every
-    turn asks.
+    what these skills are for, so it is not offered them. Read once per set
+    of absent parts, which decides the bundles: ``plugins/`` is not written
+    while the server runs, and every turn asks.
     """
+    from ptc_agent.agent.parts import absent
+
+    return _skills_needing_own_data(absent())
+
+
+@functools.lru_cache(maxsize=8)
+def _skills_needing_own_data(absent: tuple[Any, ...]) -> frozenset[str]:
+    # Keyed on the absent parts, which decide what ``bundles`` reads.
     names: set[str] = set()
     for bundle in bundles():
         declared = bundle.namespace.get("skills")

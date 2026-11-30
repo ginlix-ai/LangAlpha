@@ -7,12 +7,12 @@ pre-registered but hidden until then.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Callable, Literal
 
-from ptc_agent.agent.parts import AgentPart, installed, merge_by_part
+from ptc_agent.agent.parts import AgentPart, absent, installed, merge_by_part
 from src.config.features import is_feature_enabled_system
 from src.config.settings import get_workflow_orchestration_config
 
@@ -166,8 +166,6 @@ _OWN_SKILLS: dict[str, SkillDefinition] = {
         description="Interactive web apps served from the computer via preview URL: dashboards, trackers, screeners, monitors, tools, multi-page or React apps, anything that needs a running server",
         skill_md_path="skills/interactive-dashboard/SKILL.md",
         command="web-app",
-        # Its apps read the LangAlpha kit from dashboard-page's references.
-        requires=("dashboard-page",),
     ),
     "web-scraping": SkillDefinition(
         name="web-scraping",
@@ -238,6 +236,20 @@ def _builtins(parts: tuple[AgentPart, ...]) -> _Builtins:
         skills[name] = placed.skill
         if not placed.subagents:
             withheld.add(name)
+    for part_name, placed in given:
+        for dependent in placed.needed_by:
+            if dependent not in skills:
+                raise ValueError(
+                    f"the {part_name!r} agent part says the skill "
+                    f"{placed.skill.name!r} is needed by {dependent!r}, which no "
+                    f"skill has"
+                )
+            # A copy: the agent's own definition stays as it is for a build
+            # without this part.
+            skills[dependent] = replace(
+                skills[dependent],
+                requires=(*skills[dependent].requires, placed.skill.name),
+            )
     return _Builtins(
         skills=MappingProxyType({name: skills[name] for name in order}),
         subagent_withheld=frozenset(withheld),
@@ -268,6 +280,23 @@ def builtin_skills(parts: tuple[AgentPart, ...] | None = None) -> Mapping[str, S
 def subagent_withheld_skills() -> frozenset[str]:
     """Skills no subagent gets, as the installed parts place them."""
     return _builtins(installed()).subagent_withheld
+
+
+@lru_cache(maxsize=8)
+def _skills_of(parts: tuple[AgentPart, ...]) -> frozenset[str]:
+    return frozenset(
+        placed.skill.name
+        for part in parts
+        if part.skills is not None
+        for placed in part.skills()
+    )
+
+
+def absent_skills() -> frozenset[str]:
+    """The skills the packs this process does not run would add. Their
+    folders may sit in a bundle the deployment loads, so every reader of a
+    skill folder leaves these out."""
+    return _skills_of(absent())
 
 
 # Built-ins only the retired Flash agent loaded. Threads it started still name
@@ -394,11 +423,12 @@ def skills_outside_sandbox() -> frozenset[str]:
     is on disk.
 
     One gated off (``_is_enabled``) has nothing to offer there, and a hidden
-    one reaches the agent only as a body injected from the host. The sandbox
-    sync leaves these out and a summary does not send the agent back to them.
-    A name the registry does not know (a user's skill) is never in it.
+    one reaches the agent only as a body injected from the host. A skill of a
+    pack this process does not run is in it too (``absent_skills``). The
+    sandbox sync leaves these out and a summary does not send the agent back
+    to them. A user's skill is never in it.
     """
-    return frozenset(
+    return absent_skills() | frozenset(
         name
         for name, skill in builtin_skills().items()
         if skill.hidden or not _is_enabled(skill)
