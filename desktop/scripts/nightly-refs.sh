@@ -7,6 +7,8 @@
 #   nightly-refs.sh stable        the newest stable version, empty when there is none
 #   nightly-refs.sh commit TAG    the commit TAG names, empty when the tag does not exist
 #   nightly-refs.sh nightly       the commit the nightly names, empty when there never was one
+#   nightly-refs.sh version       the version the nightly release is titled with, empty when
+#                                 there is no release or its title names none
 #
 #   env  GH_TOKEN, REPO
 #        FEED   the update feed's address, empty when none is configured
@@ -77,8 +79,19 @@ case "$1" in
       esac
     done
     ;;
+  version)
+    # desktop-nightly.yml titles each release with the version it built, and an
+    # empty answer reads as a nightly to replace, so an odd title costs a build.
+    name=$(gh api "repos/$REPO/releases/tags/$NIGHTLY_TAG" --jq '.name' 2>"$err") || {
+      grep -q 'HTTP 404' "$err" && exit 0
+      cat "$err" >&2
+      echo "::error::could not read the nightly release" >&2
+      exit 1
+    }
+    printf '%s\n' "$name" | { grep -oE '[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+' || true; } | head -n1
+    ;;
   *)
-    echo "usage: nightly-refs.sh stable | commit TAG | nightly" >&2
+    echo "usage: nightly-refs.sh stable | commit TAG | nightly | version" >&2
     exit 2
     ;;
 esac

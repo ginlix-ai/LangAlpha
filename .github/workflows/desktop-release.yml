@@ -90,6 +90,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      # To start the nightly that goes above this release, its last step.
+      actions: write
     env:
       VERSION: ${{ needs.build.outputs.version }}
       CHANNEL: ${{ needs.build.outputs.channel }}
@@ -341,3 +343,27 @@ jobs:
       - name: Check the feed's manifests from outside
         if: vars.DESKTOP_UPDATE_FEED != ''
         run: bash desktop/scripts/feed-check.sh
+
+      # This release now outranks the nightly, and an install on the nightly
+      # channel reads only the nightly's manifests, so until the next nightly it
+      # is offered nothing newer than a build behind this one. A nightly started
+      # here builds above this release as soon as main's newest tested commit is
+      # at or past it, and publishes once this job lets go of the feed. Nothing
+      # starts where there never was a nightly.
+      - name: Start a nightly above this release
+        if: needs.build.outputs.channel == 'latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          # The release is out either way, so a nightly that could not start
+          # warns rather than failing the run; the next scheduled one catches up.
+          behind () { echo "::warning::could not start a nightly above $VERSION ($1); the next scheduled nightly builds above it"; }
+          nightly=$(bash desktop/scripts/nightly-refs.sh nightly) || { behind 'no answer on where the nightly is'; exit 0; }
+          if [ -z "$nightly" ]; then
+            echo "  no nightly to bring above $VERSION"
+            exit 0
+          fi
+          gh workflow run desktop-nightly.yml --repo "$REPO" --ref "$MAIN" \
+            || behind 'the dispatch was refused'

@@ -17,6 +17,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { retrying } from './retrying.mjs'
+
 const env = (name) => (process.env[name] || '').trim()
 
 /**
@@ -76,19 +78,6 @@ function answer(stdout) {
   return parse(stdout.trim()) ?? (line ? parse(line) : null)
 }
 
-async function retrying(what, step, { attempts, delayMs, log }) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await step()
-    } catch (err) {
-      if (attempt >= attempts) throw new Error(`${what} failed ${attempts} times; the last:\n${err.message}`)
-      const wait = delayMs * 2 ** (attempt - 1)
-      log(`[notarize] ${what} failed (attempt ${attempt} of ${attempts}); trying again in ${Math.round(wait / 1000)}s:\n${err.message}`)
-      await new Promise((resolve) => setTimeout(resolve, wait))
-    }
-  }
-}
-
 const DONE = new Set(['Accepted', 'Invalid', 'Rejected'])
 
 /**
@@ -97,7 +86,7 @@ const DONE = new Set(['Accepted', 'Invalid', 'Rejected'])
  */
 export async function notarize(file, { attempts = 5, delayMs = 30_000, log = console.log } = {}) {
   const name = path.basename(file)
-  const options = { attempts, delayMs, log }
+  const options = { attempts, delayMs, log, tag: 'notarize' }
   const id = await retrying(`submitting ${name}`, async () => {
     const r = await run('xcrun', ['notarytool', 'submit', file, '--output-format', 'json', ...notarytoolAuth()])
     const submitted = answer(r.stdout)?.id
@@ -126,7 +115,7 @@ export async function staple(file, { attempts = 5, delayMs = 30_000, log = conso
   await retrying(`stapling ${path.basename(file)}`, async () => {
     const r = await run('xcrun', ['stapler', 'staple', file])
     if (r.code !== 0) throw new Error(r.output || `stapler exited ${r.code}`)
-  }, { attempts, delayMs, log })
+  }, { attempts, delayMs, log, tag: 'notarize' })
 }
 
 /**

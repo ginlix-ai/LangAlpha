@@ -1,7 +1,7 @@
 /**
- * electron-builder's own macOS signing, with two things signed first and on their
- * own terms: the remote-control helper, and the bundled backend tree where a build
- * carries one.
+ * electron-builder's own macOS signing, retried for long enough to outlast Apple's
+ * timestamp service, with two things signed first and on their own terms: the
+ * remote-control helper, and the bundled backend tree where a build carries one.
  *
  * First, because @electron/osx-sign signs the deepest files first and leaves
  * files of one depth in directory order, which reaches the app's main
@@ -34,6 +34,7 @@ import { promisify } from 'node:util'
 
 import { HELPER_BINARY } from './launch-agent.mjs'
 import { MH_EXECUTE, MH_OBJECT, nativeFiles } from './native-files.mjs'
+import { retrying } from './retrying.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -97,14 +98,14 @@ export function backendSignArgs(opts, { file, entitlements }) {
 const isUnderBackend = (opts, file) => path.resolve(file).startsWith(path.resolve(opts.app, BACKEND_IN_BUNDLE) + path.sep)
 
 /** Two thousand codesigns, each a timestamp round trip to Apple, a few at a time. */
-async function signBackendTree(opts, retry) {
+async function signBackendTree(opts) {
   const plan = backendSignPlan(opts.app)
   const run = promisify(execFile)
   let next = 0
   const worker = async () => {
     while (next < plan.length) {
       const item = plan[next++]
-      await retry(() => run('codesign', backendSignArgs(opts, item)), SIGN_RETRY)
+      await stamping(`signing ${path.basename(item.file)}`, () => run('codesign', backendSignArgs(opts, item)))
     }
   }
   await Promise.all(Array.from({ length: 8 }, worker))
@@ -138,22 +139,36 @@ export function withoutHelper(opts) {
   }
 }
 
-/** How electron-builder retries its signer, whose timestamp requests to Apple fail now and then. */
-const SIGN_RETRY = { retries: 3, interval: 5000, backoff: 5000 }
+// codesign's words, never the bare word: every command line here carries
+// --timestamp, and an execFile error's message starts with the command line.
+const TIMESTAMP_MISSING = /A timestamp was expected but was not found|The timestamp service is not available/
+
+/**
+ * Every codesign here asks Apple's timestamp service to countersign, and that
+ * service stops answering for minutes at a time, which codesign reports as a
+ * timestamp it expected and did not get. Those failures wait and try again on
+ * notarization's schedule, about seven minutes in all. Any other codesign
+ * failure repeats however long it waits, so it is thrown at once.
+ */
+export const STAMP_RETRY = { attempts: 5, delayMs: 30_000, tag: 'sign', when: (err) => TIMESTAMP_MISSING.test(err?.message ?? '') }
+
+const stamping = (what, step) => retrying(what, step, STAMP_RETRY)
 
 /**
  * What electron-builder calls in place of its signer. Signs the helper and the
- * backend tree, whichever this bundle has, then delegates the rest to that signer,
- * loaded through electron-builder's own dependency so the two cannot drift apart in
- * version. Each codesign asks Apple for the same timestamp, so it is retried the
- * same way.
+ * backend tree, whichever this bundle has, then the rest with @electron/osx-sign,
+ * loaded through electron-builder's own dependency so the two cannot drift apart
+ * in version. electron-builder's signer is that call wrapped in three retries
+ * five to fifteen seconds apart, too short to outlast the timestamp service; the
+ * walk is retried here instead, and from the start, since it signs with --force.
  */
 export async function sign(opts) {
   const builder = createRequire(import.meta.url).resolve('electron-builder')
   const signer = createRequire(builder).resolve('app-builder-lib/out/codeSign/macCodeSign')
-  const { sign: signWithDefaults } = createRequire(signer)(signer)
-  const { retry } = createRequire(signer)('builder-util')
-  if (existsSync(helperIn(opts))) await retry(() => promisify(execFile)('codesign', helperSignArgs(opts)), SIGN_RETRY)
-  await signBackendTree(opts, retry)
-  return signWithDefaults(withoutHelper(opts))
+  const { signAsync } = createRequire(signer)('@electron/osx-sign')
+  if (existsSync(helperIn(opts))) {
+    await stamping('signing the remote control helper', () => promisify(execFile)('codesign', helperSignArgs(opts)))
+  }
+  await signBackendTree(opts)
+  await stamping(`signing ${path.basename(opts.app)}`, () => signAsync(withoutHelper(opts)))
 }

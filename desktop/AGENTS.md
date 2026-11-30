@@ -924,7 +924,11 @@ never in notify mode.
 A nightly is `<stable patch + 1>-nightly.<UTC yyyymmddHHMM>`, above the release it follows
 and below the next. Version order has to be commit order too, so a nightly builds only a
 commit at or past the last stable release and the last nightly, and a stable release
-publishes only from one at or past the nightly. An install follows the channel its running version came from until
+publishes only from one at or past the nightly. A stable release outranks the nightly
+before it, and an install on the nightly channel reads only the nightly's manifests, so
+a nightly run builds even the commit the nightly already has when the version it was
+titled with (`nightly-refs.sh version`) is below stable, and the release starts a
+nightly run as it finishes. An install follows the channel its running version came from until
 the person picks the other under Update Channel in the menu (`updater.pickChannel`,
 stored as `updateChannel`). **No channel move ever downgrades**: electron-updater's
 `channel` setter turns `allowDowngrade` on, and `applyChannel` turns it back off, because
@@ -993,6 +997,14 @@ wait waits on the same submission again; stapling is retried too, since the
 ticket comes from Apple as well. It notarizes the `.app` as the `afterSign` hook,
 before any target is built from it, so the DMG and the updater's zip carry the
 stapled app.
+
+**So is the signer's retry.** Every codesign asks Apple's timestamp service to
+countersign, and that service stops answering for minutes at a time
+(`A timestamp was expected but was not found`). electron-builder's signer retries
+three times within about thirty seconds, so `scripts/sign-mac.mjs`, the signer of
+every build with the helper or a bundled backend (all of CI's Mac builds), calls
+`@electron/osx-sign` itself and retries each codesign that failed for a timestamp on
+notarization's schedule (`scripts/retrying.mjs`); any other failure is thrown at once.
 
 `CSC_NAME` takes the certificate's name **without** the `Developer ID
 Application:` prefix that `security find-identity` prints, which is the whole
