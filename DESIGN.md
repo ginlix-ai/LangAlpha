@@ -248,8 +248,10 @@ the top of the transcript and the reply fills the room under it. Once the
 reply outgrows that room the view stays where it is, since a reply arrives
 faster than anyone reads it and following would move the line being read, and
 the jump-to-latest arrow is offered instead. A reader who takes the jump, or
-who chose "Follow the reply" in Settings, is carried from there: the view
-glides after the reply's tail
+who chose to follow the reply in Settings, is carried from there: the view
+glides after the reply's tail. One setting holds the three ways a view can
+go, staying put, following, and following then returning to the start of the
+finished reply
 (`web/src/pages/ChatAgent/components/chatView/useChatScroll.ts`).
 
 ## Illustrations

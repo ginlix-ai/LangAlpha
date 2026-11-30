@@ -1,4 +1,4 @@
-import type { TurnEndScroll } from '@/lib/turnEndScroll';
+import type { ReplyScroll } from '@/lib/replyScroll';
 import type { useChatMessages } from '../../hooks/useChatMessages';
 import type { StreamFollowControls, TurnStart } from './streamFollow';
 import { findTurnReply, useTurnEnd } from './turnEnd';
@@ -19,7 +19,8 @@ export function isTurnOpen({ isLoading, pendingInterrupt }: TurnState): boolean 
  * turn the reader starts (a send or steer, an edit, a regenerate or retry)
  * takes them to it wherever they had scrolled, since their message and the
  * reply land there; a message sent into a turn still running is a steer. A
- * finished turn lands where the "When a reply finishes" preference says.
+ * finished turn the view followed returns to the start of its reply for a
+ * reader who chose 'follow_start'.
  * Returns the chat's turn starters with the rejoin built in, so a new send
  * site cannot leave it out. A turn that resumes on its own (an answered
  * approval, a reconnect) is not the reader's to follow.
@@ -28,11 +29,11 @@ export function useTranscriptFollow(
   chat: TurnStarters & TurnState,
   follow: StreamFollowControls,
   getScroller: () => HTMLElement | null,
-  turnEndScroll: TurnEndScroll,
+  replyScroll: ReplyScroll,
 ): TurnStarters {
   const { messages } = chat;
   useTurnEnd(messages, isTurnOpen(chat), () => {
-    if (turnEndScroll !== 'reply_start') return;
+    if (replyScroll !== 'follow_start') return;
     const c = getScroller();
     const id = c && findTurnReply(c, messages);
     if (id) follow.landOnReply(id);

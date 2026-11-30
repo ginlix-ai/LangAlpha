@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next';
 import { usePreferences } from '@/hooks/usePreferences';
-import { turnEndScrollPatch, readTurnEndScroll } from '@/lib/turnEndScroll';
 import { replyScrollPatch, readReplyScroll } from '@/lib/replyScroll';
 import { composerTrayPatch, readComposerTray } from '@/lib/composerTray';
 import {
@@ -17,8 +16,8 @@ import { SETTINGS } from '../sections';
 import { usePreferenceWrite } from './usePreferenceWrite';
 import type { Preferences } from './types';
 
-/** Chat: how a reply streams in and what the transcript shows while it runs,
- *  where the view lands once it ends, and the composer's voice input. */
+/** Chat: how a reply streams in, what the transcript shows while it runs and
+ *  where the view goes meanwhile, and the composer's voice input. */
 export function ChatPanel() {
   const { t } = useTranslation();
   const copy = useSettingCopy();
@@ -28,7 +27,6 @@ export function ChatPanel() {
   const turnDisplay = readTurnDisplay(prefsData);
   const streamingMode = readStreamingMode(prefsData);
   const toolCallLayout = readToolCallLayout(prefsData);
-  const turnEndScroll = readTurnEndScroll(prefsData);
   const replyScroll = readReplyScroll(prefsData);
   const composerTray = readComposerTray(prefsData);
   const voiceInput = (prefsData as Preferences | null)?.other_preference?.voice_input_enabled === true;
@@ -70,15 +68,7 @@ export function ChatPanel() {
           options={[
             { value: 'stay', label: t('settings:replyScrollStay') },
             { value: 'follow', label: t('settings:replyScrollFollow') },
-          ]}
-        />
-        <SegmentedRow
-          {...copy(SETTINGS.turnEndScroll)}
-          value={turnEndScroll}
-          onChange={(v) => { if (v !== turnEndScroll) void write(turnEndScrollPatch(v)); }}
-          options={[
-            { value: 'bottom', label: t('settings:turnEndScrollBottom') },
-            { value: 'reply_start', label: t('settings:turnEndScrollReplyStart') },
+            { value: 'follow_start', label: t('settings:replyScrollFollowStart') },
           ]}
         />
       </SettingsGroup>

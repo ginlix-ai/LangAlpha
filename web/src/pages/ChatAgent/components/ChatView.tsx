@@ -16,7 +16,6 @@ import { ScrollArea } from '../../../components/ui/scroll-area';
 import { usePreferences } from '@/hooks/usePreferences';
 import { usePlanReader } from '@/hooks/useClaudeCodePlan';
 import { planActionText } from '@/lib/claudeCodePlan';
-import { readTurnEndScroll } from '@/lib/turnEndScroll';
 import { readReplyScroll } from '@/lib/replyScroll';
 import {
   readStreamingMode,
@@ -575,7 +574,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     { ...chat, ...summarized },
     scroll.follow,
     () => getScrollContainer(scrollAreaRef),
-    readTurnEndScroll(preferences),
+    readReplyScroll(preferences),
   );
   // Older turns of a paged thread, asked for as the reader nears the top and
   // landed under a hold on what they are reading.
