@@ -162,6 +162,7 @@ class TestBuildGraphConfig:
 
         from ptc_agent.agent.tools.command_handoff import JOB_ENV_KEY
         from chartkit.protocol import CHART_VIEWS_ENV
+        from src.server.handlers.chat import pack_context
         from src.server.models.chat import ChatRequest
 
         view = {
@@ -178,7 +179,8 @@ class TestBuildGraphConfig:
             messages=[{"role": "user", "content": "hi"}],
             chart_views=[view],
         )
-        job_env = self._build(request=request)["configurable"][JOB_ENV_KEY]
+        added = pack_context.read(request)
+        job_env = self._build(request=request, job_env=added.job_env)["configurable"][JOB_ENV_KEY]
         assert json.loads(job_env[CHART_VIEWS_ENV]) == [view]
 
     def test_no_chart_views_no_key(self):

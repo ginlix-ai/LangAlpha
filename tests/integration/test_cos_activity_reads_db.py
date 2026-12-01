@@ -274,7 +274,6 @@ class TestRecentThreadsForUser:
             workspace_total=0,
             threads=rows,
             runs=[],
-            holdings=[],
             home_id="",
             zone=ZoneInfo("UTC"),
             today=datetime.now(timezone.utc).date(),

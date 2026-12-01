@@ -25,10 +25,13 @@ if TYPE_CHECKING:
         Level,
         Preset,
     )
+    from src.server.handlers.chat.pack_context import ChatTurnContext
     from src.server.models.automation import PriceTriggerConfig
+    from src.server.services.artifacts.anchors import AnchorRenderer
     from src.server.services.commands.outbox import CommandOutboxTaker
     from src.server.services.egress.order_ledger import OrderAttemptLedger
     from src.server.services.mcp_config import ResolvedMCP
+    from src.server.services.user_data_parts import UserData
     from src.tools.wakeups.kinds import WakeupKind
 
 logger = logging.getLogger(__name__)
@@ -527,6 +530,27 @@ def _command_outbox() -> CommandOutboxTaker:
     return ChartLayerOutbox()
 
 
+def _comment_anchors() -> Mapping[str, AnchorRenderer]:
+    """A comment on a chart, by the marks it picked."""
+    from src.packs.finance.comment_anchors import RENDERERS
+
+    return RENDERERS
+
+
+def _chat_context(request: Any) -> ChatTurnContext | None:
+    """The chart selections a message carries, and the charts on screen."""
+    from src.packs.finance.chat_context import read
+
+    return read(request)
+
+
+def _user_data() -> UserData:
+    """Watchlists and holdings."""
+    from src.packs.finance.user_data import FinanceUserData
+
+    return FinanceUserData()
+
+
 async def _stop_price_monitor() -> None:
     from src.server.services.price_monitor import PriceMonitorService
 
@@ -567,5 +591,11 @@ PACK = Pack(
         automation_text=_automation_text,
         thread_cache_keys=_thread_cache_keys,
         command_outbox=_command_outbox,
+        comment_anchors=_comment_anchors,
+        chat_context=_chat_context,
+        # The query row's ``chart_selections`` and chartkit's
+        # ``CHART_VIEWS_ENV``, spelled out so the pack loads without them.
+        chat_context_keys=("chart_selections", "PTC_CHART_VIEWS"),
+        user_data=_user_data,
     ),
 )

@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.packs.finance import user_data as finance_user_data
 from src.server.services import onboarding
 
 USER = "user-1"
@@ -30,15 +31,15 @@ def _account(prefs, *, completed=False, watchlist_items=0, holdings=0):
         patch.object(onboarding.user_db, "get_user_preferences", new=AsyncMock(return_value=prefs)),
         patch.object(onboarding.user_db, "update_user", new=AsyncMock()) as update,
         patch.object(
-            onboarding.watchlist_db, "get_user_watchlists", new=AsyncMock(return_value=watchlists)
+            finance_user_data.watchlist_db, "get_user_watchlists", new=AsyncMock(return_value=watchlists)
         ),
         patch.object(
-            onboarding.watchlist_db,
+            finance_user_data.watchlist_db,
             "get_watchlist_items",
             new=AsyncMock(return_value=[{}] * watchlist_items),
         ),
         patch.object(
-            onboarding.portfolio_db, "get_user_portfolio", new=AsyncMock(return_value=[{}] * holdings)
+            finance_user_data.portfolio_db, "get_user_portfolio", new=AsyncMock(return_value=[{}] * holdings)
         ),
     ):
         yield update

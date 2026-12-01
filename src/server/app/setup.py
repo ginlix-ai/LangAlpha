@@ -56,6 +56,7 @@ from ptc_agent.agent.parts import install as install_agent_parts
 from src.packs import HttpPart, ServerPart, absent_agent_parts, agent_parts, load_packs
 from src.server import runtime
 from src.server.services.automations.lifecycle import trigger_types as automation_trigger_types
+from src.server.services.artifacts.anchors import registry as comment_anchor_registry
 from src.server.services.connector_families import registry as connector_family_registry
 from src.tools.wakeups.kinds import registry as wakeup_registry
 from src.tools.wakeups.schedule import kinds as wakeup_kinds
@@ -1382,11 +1383,12 @@ install_agent_parts(agent_parts(), absent=absent_agent_parts())
 # stops the start rather than the first wakeup or automation, and a pack whose
 # wakeup handlers do not match its kinds stops it before the first sweep; the
 # connector families likewise, so two packs claiming one stops it before the
-# first save.
+# first save, and the comment anchor kinds before the first comment sent.
 wakeup_kinds()
 wakeup_registry()
 automation_trigger_types()
 connector_family_registry()
+comment_anchor_registry()
 #: The prefixes the packs keep from GZip, set where their routers are included.
 _pack_gzip_exempt: tuple[str, ...] = ()
 

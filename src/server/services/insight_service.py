@@ -574,7 +574,7 @@ class InsightService:
     async def _build_user_context(self, user_id: str) -> str:
         """Build symbols context from user's watchlists and portfolio, capped."""
         from src.server.database.portfolio import get_user_portfolio
-        from src.tools.secretary.activity import holding_position
+        from src.packs.finance.activity import holding_position
         from src.server.database.watchlist import (
             get_user_watchlists,
             get_watchlist_items,

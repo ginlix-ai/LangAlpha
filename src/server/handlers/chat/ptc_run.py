@@ -66,12 +66,8 @@ from src.server.utils.widget_context import (
     parse_widget_contexts,
     serialize_widget_contexts_for_metadata,
 )
-from src.server.utils.chart_selection_context import (
-    build_chart_selection_reminder,
-    parse_chart_selection_contexts,
-    serialize_chart_selections_for_metadata,
-)
 from src.server.utils.credit_resume_context import build_credit_resume_update
+from src.server.handlers.chat import pack_context
 from src.server.models.chat_attachment import TurnAttachments
 from src.server.services.chat_attachment_turns import (
     mark_sent as mark_attachments_sent,
@@ -522,9 +518,7 @@ async def astream_ptc_workflow(
             # The history's entries and the files they were built from.
             attachment_history: tuple[list, list] | None = None
             widget_ctxs = parse_widget_contexts(request.additional_context)
-            chart_selections = parse_chart_selection_contexts(
-                request.additional_context
-            )
+            pack_added = pack_context.read(request)
             if request.additional_context and not request.hitl_response:
                 # Resolved once, for this user, before anything reads them; a
                 # retry resolves the same uploaded ids again.
@@ -546,10 +540,7 @@ async def astream_ptc_workflow(
                     query_metadata["widget_contexts"] = (
                         serialize_widget_contexts_for_metadata(widget_ctxs)
                     )
-                if chart_selections:
-                    query_metadata["chart_selections"] = (
-                        serialize_chart_selections_for_metadata(chart_selections)
-                    )
+                query_metadata.update(pack_added.metadata)
 
             # Persist lightweight additional_context + slash command fallback
             # (serialize_context_metadata's slash-command branch already guards
@@ -984,11 +975,10 @@ async def astream_ptc_workflow(
             input_state = {"messages": [], **(resumed or {})}
 
         # =====================================================================
-        # Inline Context Injection (directive + widget + chart selection)
+        # Inline Context Injection (directive + widget + the packs')
         # =====================================================================
         # Each appends a <system-reminder> to the last user message, in order.
-        # Widget image bytes ride MultimodalContext(type='image') above; chart
-        # selections carry structured bounds + OHLCV bars (no screenshot). The
+        # Widget image bytes ride MultimodalContext(type='image') above. The
         # target is None on HITL-resume / checkpoint-replay (input_state is a
         # Command / None there), so injection is skipped on those turns.
         directives = parse_directive_contexts(request.additional_context)
@@ -1002,7 +992,7 @@ async def astream_ptc_workflow(
             [
                 build_directive_reminder(directives),
                 build_widget_context_reminder(widget_ctxs),
-                build_chart_selection_reminder(chart_selections),
+                *pack_added.reminders,
             ],
         )
 
@@ -1053,6 +1043,7 @@ async def astream_ptc_workflow(
             extra_configurable=extra_configurable,
             base_checkpoint_id=base_checkpoint_id,
             from_server=from_server,
+            job_env=pack_added.job_env,
         )
         # Propagate run_id to LangGraph via the top-level config key; it
         # lands on ExecutionInfo.run_id and CheckpointMetadata.run_id so

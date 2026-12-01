@@ -163,15 +163,10 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
 FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/app/artifacts/records.py": 1,
     "src/server/database/runs/outbox.py": 2,
-    "src/server/handlers/chat/ptc_run.py": 1,
-    "src/server/handlers/chat/request_prep.py": 1,
     "src/server/models/chat.py": 2,
     "src/server/models/workflow.py": 1,
-    "src/server/services/artifacts/comments.py": 1,
-    "src/server/services/onboarding.py": 2,
     "src/server/services/report_back/steer.py": 1,
     "src/server/services/user_data_io.py": 2,
-    "src/tools/secretary/activity.py": 1,
 })
 
 

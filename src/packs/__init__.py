@@ -28,10 +28,13 @@ if TYPE_CHECKING:
     from fastapi import APIRouter
 
     from ptc_agent.agent.parts import AgentPart
+    from src.server.handlers.chat.pack_context import ChatTurnContext
+    from src.server.services.artifacts.anchors import AnchorRenderer
     from src.server.services.commands.outbox import CommandOutboxTaker
     from src.server.services.connector_families import ConnectorFamily
     from src.server.services.mcp_config import ResolvedMCP
     from src.server.services.pending_work import PendingWork
+    from src.server.services.user_data_parts import UserData
     from src.tools.wakeups.kinds import WakeupKind
 
 
@@ -155,6 +158,25 @@ class ServerPart:
     outbox, which the command's finalize stores with its end
     (``src.server.services.commands.outbox``). The outbox's lines carry no
     type to route them by, so one running pack at most may set it.
+
+    ``comment_anchors`` returns how the pack words a comment's anchor of
+    each kind it owns, by kind (``src.server.services.artifacts.anchors``).
+    It is called for a pack on disk that does not run too, since its
+    comments keep their anchors, so the function imports nothing but the
+    renderers. No pack words a base kind, and no two packs on disk one kind.
+
+    ``chat_context`` reads what the pack adds to a chat turn from its request
+    (``src.server.handlers.chat.pack_context``): the query row's metadata, a
+    reminder on the user's message, and the environment of the turn's
+    sandbox jobs; None for nothing. It raises where the request carries
+    something of the pack's that does not hold. ``chat_context_keys`` names
+    every metadata key and environment name it may add, and a key it adds
+    without naming is dropped; no two packs on disk name one key.
+
+    ``user_data`` answers for what the pack keeps of a user
+    (``src.server.services.user_data_parts``): whether they keep anything
+    yet, which completes onboarding, and the pack's section of the Chief of
+    Staff's ``<activity>`` block.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -174,6 +196,10 @@ class ServerPart:
     automation_text: Callable[[str, Any], str | None] | None = None
     thread_cache_keys: Callable[[str], tuple[str, ...]] | None = None
     command_outbox: Callable[[], CommandOutboxTaker] | None = None
+    comment_anchors: Callable[[], Mapping[str, AnchorRenderer]] | None = None
+    chat_context: Callable[[Any], ChatTurnContext | None] | None = None
+    chat_context_keys: tuple[str, ...] = ()
+    user_data: Callable[[], UserData] | None = None
 
 
 @dataclass(frozen=True)
@@ -249,11 +275,13 @@ def load_packs() -> tuple[Pack, ...]:
     # declaring it would fire each row twice. Packs that do not run count
     # too, so turning one on never decides who owns a kind.
     # An artifact key is one pack's stamp, so two declaring it would each
-    # read the other's stamps as their own.
+    # read the other's stamps as their own. A chat context key would carry
+    # whichever pack wrote it last.
     for field, what in (
         ("wakeup_kinds", "wakeup kind"),
         ("automation_triggers", "automation trigger type"),
         ("private_artifact_keys", "private artifact key"),
+        ("chat_context_keys", "chat context key"),
     ):
         owner: dict[str, str] = {}
         for pack_name, kinds in _declared(field, loaded).all:

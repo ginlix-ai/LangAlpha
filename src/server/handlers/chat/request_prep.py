@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -47,7 +48,6 @@ from src.server.services.runs.pending_input import (
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs.hook_jobs import SURFACE_META
 from src.server.models.chat import CommandReport, Device, summarize_hitl_response_map
-from src.server.utils.chart_view_context import chart_views_env
 from src.server.utils.skill_context import (
     detect_slash_commands,
     parse_skill_contexts,
@@ -971,6 +971,7 @@ def build_graph_config(
     surface: str | None = None,
     base_checkpoint_id: str | None = None,
     from_server: bool = False,
+    job_env: Mapping[str, str] | None = None,
 ) -> dict:
     """Build the LangGraph ``config`` dict for a PTC turn.
 
@@ -985,7 +986,9 @@ def build_graph_config(
     reads which run and which conversation it is acting in.
     ``base_checkpoint_id`` is where a turn that names no checkpoint starts
     (``turn_start_checkpoint_id``). ``from_server`` says the server sent the
-    request, so the trace believes the origin it names.
+    request, so the trace believes the origin it names. ``job_env`` is what
+    the packs read off the request for the turn's sandbox jobs
+    (``pack_context.read``).
     """
     langsmith_tags = get_langsmith_tags(locale=request.locale)
     langsmith_metadata = get_langsmith_metadata(
@@ -1021,11 +1024,10 @@ def build_graph_config(
     report = request.report_source
     if isinstance(report, CommandReport):
         configurable[REPORT_COMMAND_KEY] = report.command_id
-    # The user's chart views reach the turn's sandbox jobs from here, never
-    # the prompt; a turn with no user message of its own has none.
-    job_env = chart_views_env(request.chart_views)
+    # Every tool call of the turn, a subagent's included, inherits this, so
+    # the jobs get it and the prompt never does.
     if job_env:
-        configurable[JOB_ENV_KEY] = job_env
+        configurable[JOB_ENV_KEY] = dict(job_env)
     if extra_configurable:
         configurable.update(extra_configurable)
     if skill_contexts:
