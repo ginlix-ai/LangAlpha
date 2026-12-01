@@ -33,6 +33,10 @@ const BASE_CALLS = {
   'GET /automations': { automations: [], total: 0 },
 };
 
+/** How long the page must go without starting or ending a request to count as settled. */
+const SETTLE_MS = 1000;
+const SETTLE_LIMIT_MS = 15_000;
+
 /**
  * Mocks the app's API and records what the page asks for that the build should
  * not: anything of a pack's, and any of its own files that is missing (a chunk
@@ -44,18 +48,40 @@ async function watchAPI(page, overrides = {}) {
   await mockAPI(page, { ...BASE_CALLS, ...overrides });
   const missing = [];
   const packCalls = [];
+  const traffic = { last: Date.now(), featuresRead: false };
+  const stir = () => {
+    traffic.last = Date.now();
+  };
+  page.on('request', stir);
+  page.on('requestfinished', stir);
+  page.on('requestfailed', stir);
   page.on('response', (response) => {
     const url = new URL(response.url());
+    if (url.pathname === '/api/v1/features') traffic.featuresRead = true;
     const ownFile = url.origin === new URL(page.url() || response.url()).origin && !url.pathname.startsWith('/api/');
     if (response.status() === 404 && ownFile) missing.push(`${response.request().method()} ${response.url()}`);
   });
   page.on('request', (request) => {
     if (PACK_ENDPOINTS.test(new URL(request.url()).pathname)) packCalls.push(`${request.method()} ${request.url()}`);
   });
-  return { missing, packCalls };
+  return { traffic, missing, packCalls };
 }
 
-async function expectQuiet({ missing, packCalls }) {
+/**
+ * What a pack asks for once the features read answers (a gate's query, a
+ * provider's first poll) starts after the page looks ready, so the checks wait
+ * for that answer and then for the requests it set off to end. A request that
+ * stays open, such as a stream, does not hold the wait: only one starting or
+ * ending does.
+ */
+async function expectQuiet({ traffic, missing, packCalls }) {
+  await expect
+    .poll(() => traffic.featuresRead && Date.now() - traffic.last >= SETTLE_MS, {
+      message: 'the page settles after the features read answers',
+      timeout: SETTLE_LIMIT_MS,
+      intervals: [250],
+    })
+    .toBe(true);
   expect(missing, 'files of the app answered 404').toEqual([]);
   expect(packCalls, 'requests for a pack’s data').toEqual([]);
 }

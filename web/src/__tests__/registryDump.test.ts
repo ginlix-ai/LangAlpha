@@ -3792,7 +3792,8 @@ async function automationTables() {
         await autoSettle();
         const drawn = autoHtml(view.container.querySelector('.automation-form-pane')?.innerHTML ?? '');
         let sent: unknown = '<not submitted>';
-        // A type nothing claims is saved through the function below: its submit used to throw.
+        // A type nothing claims is drawn here but not submitted: what a save sends for it is
+        // held by `createBodies` below, which records a throw instead of stopping the dump.
         if (row.trigger_type !== 'zz_probe' && pane) {
           const name = byLabel(view.container, t('common.name')) ?? view.container.querySelector<HTMLInputElement>('form input');
           if (name) fireEvent.change(name, { target: { value: `${row.name} (renamed)` } });

@@ -25,6 +25,11 @@ describe('packFileChange', () => {
     }
   });
 
+  it('reads base’s list of copy sites as the copy, since the defines come from it', () => {
+    expect(change('slots/copySites.d.ts')).toEqual({ kind: 'locales' });
+    expect(change('slots/copySites.d.ts', [])).toEqual({ kind: 'locales' });
+  });
+
   it('ignores a pack the build does not select, base’s side of the seam, and the pack’s other files', () => {
     expect(change('finance/slots/chatStatus.ts', [])).toBeNull();
     expect(change('slots/chatStatus.ts')).toBeNull();

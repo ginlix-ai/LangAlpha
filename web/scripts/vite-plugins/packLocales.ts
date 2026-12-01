@@ -25,7 +25,11 @@ const isTree = (value: unknown): value is Tree => typeof value === 'object' && v
 export interface PackLocales {
   /** Each owned namespace, its locales and their files, in pack order. */
   namespaces: Map<string, Map<string, string>>;
-  /** Each base catalog file a selected pack adds to or rewords, and the fragments, in pack order. */
+  /**
+   * Each base catalog file a selected pack adds to or rewords, and the
+   * fragments, in pack order. Both are in Vite's spelling of a path (forward
+   * slashes), which is how the module id and a watcher's file name reach them.
+   */
   fragments: Map<string, string[]>;
   /** The fragments among them that reword base's strings rather than add keys. */
   rewords: Set<string>;
@@ -35,13 +39,25 @@ export interface PackLocales {
   dirs: string[];
 }
 
+/**
+ * A path as Vite spells a module id and a watched file: forward slashes, on
+ * every platform. Vite's own `normalizePath` turns backslashes only on Windows,
+ * and importing `vite` here would load the bundler into every test of this file.
+ */
+export function vitePath(file: string): string {
+  return path.posix.normalize(file.replaceAll('\\', '/'));
+}
+
+// A dotfile is the file system's or an editor's (`.DS_Store`), never copy.
+const hidden = (name: string) => name.startsWith('.');
+
 function folders(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !hidden(e.name)).map((e) => e.name).sort();
 }
 
 function jsonFiles(dir: string): string[] {
-  return fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.json') && !hidden(f)).sort();
 }
 
 /**
@@ -93,7 +109,7 @@ export function packLocales(srcDir: string, names: readonly string[]): PackLocal
     const dir = path.join(src, 'packs', pack, 'locales');
     if (!fs.existsSync(dir)) continue;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory() || entry.name === 'copy.json') continue;
+      if (entry.isDirectory() || entry.name === 'copy.json' || hidden(entry.name)) continue;
       throw new Error(`[packs] ${shown(path.join(dir, entry.name))}: a pack's locales/ holds namespace folders, +fragments, =rewordings and copy.json`);
     }
     const owned = new Set<string>();
@@ -109,8 +125,8 @@ export function packLocales(srcDir: string, names: readonly string[]): PackLocal
         for (const file of files) {
           const into = path.join(targetDir, file);
           if (!fs.existsSync(into)) throw new Error(`[packs] ${shown(path.join(dir, ns, file))} ${verb} ${shown(into)}, which does not exist`);
-          const key = fs.realpathSync(into);
-          const fragment = path.join(dir, ns, file);
+          const key = vitePath(fs.realpathSync(into));
+          const fragment = vitePath(path.join(dir, ns, file));
           result.fragments.set(key, [...(result.fragments.get(key) ?? []), fragment]);
           if (ns.startsWith('=')) result.rewords.add(fragment);
         }

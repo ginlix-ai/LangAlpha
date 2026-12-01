@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Plugin, Rollup } from 'vite';
-import { mergeCatalog, mergedCatalog, packLocales, rewordCatalog } from '../../../scripts/vite-plugins/packLocales';
+import { mergeCatalog, mergedCatalog, packLocales, rewordCatalog, vitePath } from '../../../scripts/vite-plugins/packLocales';
 import { packs } from '../../../scripts/vite-plugins/packs';
 
 /**
@@ -33,7 +33,7 @@ function loadLocales(plugin: Plugin): string {
 function transform(plugin: Plugin, file: string): { code: string; watched: string[] } | null {
   const watched: string[] = [];
   const run = hook(plugin, 'transform') as (this: unknown, code: string, id: string) => Rollup.TransformResult;
-  const out = run.call({ addWatchFile: (f: string) => watched.push(f) }, fs.readFileSync(file, 'utf8'), file);
+  const out = run.call({ addWatchFile: (f: string) => watched.push(f) }, fs.readFileSync(file.replace(/\?.*$/, ''), 'utf8'), file);
   return out && typeof out === 'object' && typeof out.code === 'string' ? { code: out.code, watched } : null;
 }
 
@@ -197,7 +197,7 @@ describe('a pack’s locales folder', () => {
     const main = path.join(src, 'locales/en-US.json');
     const merge = (names: string[]) => {
       const locales = packLocales(src, names);
-      const fragments = locales.fragments.get(fs.realpathSync(main)) ?? [];
+      const fragments = locales.fragments.get(vitePath(fs.realpathSync(main))) ?? [];
       return mergedCatalog(src, main, fs.readFileSync(main, 'utf8'), fragments, locales.rewords);
     };
     expect(merge(['p'])).toBe('{"a":"one"}');
@@ -208,6 +208,35 @@ describe('a pack’s locales folder', () => {
   it('adds only to a base namespace', () => {
     const src = tree({ 'src/packs/p/locales/+nope/en-US.json': '{}' });
     expect(() => packs(src, ['p'])).toThrow('adds to "nope", which is no base namespace');
+  });
+
+  it('passes over a dotfile in locales/ and in its folders', () => {
+    const src = tree({
+      'src/packs/p/locales/.DS_Store': '',
+      'src/packs/p/locales/.hidden/en-US.json': '{}',
+      'src/packs/p/locales/x/en-US.json': '{}',
+      'src/packs/p/locales/x/.DS_Store': '',
+      'src/packs/p/locales/x/.en-US.json.swp': '',
+      'src/packs/p/locales/+translation/.DS_Store': '',
+    });
+    const locales = packLocales(src, ['p']);
+    expect([...locales.namespaces.keys()]).toEqual(['x']);
+    expect([...(locales.namespaces.get('x')?.keys() ?? [])]).toEqual(['en-US']);
+    expect(locales.fragments.size).toBe(0);
+  });
+
+  it('spells a Windows path as Vite does', () => {
+    expect(vitePath('C:\\web\\src\\locales\\en-US.json')).toBe('C:/web/src/locales/en-US.json');
+    expect(vitePath('/web/src/locales/en-US.json')).toBe('/web/src/locales/en-US.json');
+  });
+
+  it('keys each fragment by the base file in Vite’s spelling of a path, which a module id uses', () => {
+    const src = tree({ 'src/packs/p/locales/+translation/en-US.json': '{"z":"added"}' });
+    const locales = packLocales(src, ['p']);
+    const main = vitePath(fs.realpathSync(path.join(src, 'locales/en-US.json')));
+    expect([...locales.fragments.keys()]).toEqual([main]);
+    for (const fragments of locales.fragments.values()) for (const fragment of fragments) expect(fragment).toBe(vitePath(fragment));
+    expect(transform(packs(src, ['p']), `${main}?import`)?.code).toBe('{"a":"1","z":"added"}');
   });
 
   it('lists only its own namespaces at a copy site base declares', () => {

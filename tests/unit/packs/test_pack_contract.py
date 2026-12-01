@@ -21,6 +21,31 @@ def test_a_name_that_is_no_pack_folder_is_refused(deploy, name):
         deploy(name)
 
 
+@pytest.mark.parametrize(
+    "name", ["Finance", "fin-ance", "_finance", "1finance", "café", "base"]
+)
+def test_a_name_the_web_build_would_not_take_is_refused(deploy, name):
+    """The web plugin names packs by ``^[a-z][a-z0-9_]*$`` and reserves ``base``."""
+    with pytest.raises(PackError, match="is named after its folder"):
+        deploy(name)
+
+
+@pytest.mark.parametrize(
+    ("name", "ok"),
+    [
+        ("finance", True),
+        ("market_data2", True),
+        ("Finance", False),
+        ("fin-ance", False),
+        ("café", False),
+        ("base", False),
+        ("__pycache__", False),
+    ],
+)
+def test_a_folder_on_disk_is_a_pack_only_by_the_same_rule(name, ok):
+    assert packs._is_pack_name(name) is ok
+
+
 def test_a_pack_listed_twice_is_refused(deploy):
     with pytest.raises(PackError, match="twice"):
         deploy("finance", "finance")

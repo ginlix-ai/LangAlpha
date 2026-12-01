@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Plugin, ViteDevServer } from 'vite';
-import { mergedCatalog, namespacesCode, packLocales, type PackLocales } from './packLocales.ts';
+import { mergedCatalog, namespacesCode, packLocales, vitePath, type PackLocales } from './packLocales.ts';
 
 // A pack adds to a table the app already has by putting a file at
 // `src/packs/<name>/slots/<slot>.ts(x)`. The base module that holds the table
@@ -14,11 +14,18 @@ const PREFIX = 'virtual:packs/';
 const RESOLVED = `\0${PREFIX}`;
 /** Not a slot: the selected packs' own namespaces, generated from their locales folders. */
 const LOCALES = 'locales';
-const NAME = /^[a-z][a-z0-9-]*$/;
+/**
+ * The server loads a pack by the same rule (`src/packs/__init__.py`), so a
+ * name runs on both sides or on neither. `base` is the owner merge errors give
+ * the app's own entries.
+ */
+const NAME = /^[a-z][a-z0-9_]*$/;
+const RESERVED = new Set(['base']);
 /** A slot is named like the part it fills (`settingsMeta`). */
 const SLOT = /^[a-z][a-zA-Z0-9]*$/;
 /** Folders under src/packs/ that hold base's side of the seam, not a pack. */
 const NOT_PACKS = new Set(['slots']);
+const DECLARED = /declare module ['"]virtual:packs\/([^'"]+)['"]/g;
 
 /** The packs a build carries, in order: `VITE_PACKS` as a comma list, finance when unset, none when empty. */
 export function selectedPacks(value: string | undefined): string[] {
@@ -27,6 +34,45 @@ export function selectedPacks(value: string | undefined): string[] {
     .split(',')
     .map((name) => name.trim())
     .filter(Boolean);
+}
+
+/** Whether `name` can name a pack, by the rule the server holds too. */
+export function isPackName(name: string): boolean {
+  return NAME.test(name) && !RESERVED.has(name) && !NOT_PACKS.has(name);
+}
+
+/** The slots base declares: every `virtual:packs/<slot>` module in `src/packs/slots/*.virtual.d.ts`. */
+export function declaredSlots(srcDir: string): Set<string> {
+  const dir = path.join(path.resolve(srcDir), 'packs', 'slots');
+  const slots = new Set<string>();
+  for (const file of fs.readdirSync(dir).filter((name) => name.endsWith('.virtual.d.ts'))) {
+    for (const match of fs.readFileSync(path.join(dir, file), 'utf8').matchAll(DECLARED)) slots.add(match[1]);
+  }
+  slots.delete(LOCALES);
+  return slots;
+}
+
+/**
+ * The files in a pack's `slots/` that fill no declared slot. Only a declared
+ * slot's file is ever imported, so a misspelled one would otherwise be left
+ * out without a word. A test beside them is not a slot file.
+ */
+export function straySlotFiles(srcDir: string, pack: string, declared: ReadonlySet<string>): string[] {
+  const dir = path.join(path.resolve(srcDir), 'packs', pack, 'slots');
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => !entry.name.startsWith('.') && entry.name !== '__tests__' && !/\.test\.tsx?$/.test(entry.name))
+    .filter((entry) => {
+      const slot = entry.isFile() ? /^(.+)\.tsx?$/.exec(entry.name)?.[1] : undefined;
+      return !(slot && declared.has(slot));
+    })
+    .map((entry) => `src/packs/${pack}/slots/${entry.name}`)
+    .sort();
+}
+
+function strayError(stray: readonly string[]): string {
+  return `[packs] ${stray.join(', ')} fill${stray.length === 1 ? 's' : ''} no slot: a pack's slots/ holds <slot>.ts(x) for a slot src/packs/slots/*.virtual.d.ts declares`;
 }
 
 function slotFile(packDir: string, slot: string): string | null {
@@ -64,13 +110,17 @@ function definesOf(names: readonly string[], locales: PackLocales): Record<strin
 /** What adding or removing a file under `src/packs/` changes in a dev server already running. */
 export type PackFileChange = { kind: 'slot'; slot: string } | { kind: 'locales' } | null;
 
+/** The file base declares its copy sites in, which the defines are read from. */
+const COPY_SITES = ['slots', 'copySites.d.ts'];
+
 /**
  * What `file` is to the selected packs: a slot file (`<pack>/slots/<slot>.ts(x)`),
  * part of their copy (a namespace folder or a catalog in it, a `+<ns>` fragment,
- * `copy.json`), or nothing the plugin reads.
+ * `copy.json`, or base's list of copy sites), or nothing the plugin reads.
  */
 export function packFileChange(srcDir: string, names: readonly string[], file: string): PackFileChange {
   const parts = path.relative(path.join(path.resolve(srcDir), 'packs'), path.resolve(file)).split(path.sep);
+  if (parts.join('/') === COPY_SITES.join('/')) return { kind: 'locales' };
   const [pack, area, ...rest] = parts;
   if (!names.includes(pack) || rest.length === 0 || rest.length > 2) return null;
   if (area === 'slots') {
@@ -118,7 +168,9 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
   const root = path.join(path.resolve(srcDir), 'packs');
   const seen = new Set<string>();
   for (const name of names) {
-    if (!NAME.test(name) || NOT_PACKS.has(name)) throw new Error(`[packs] VITE_PACKS names "${name}", which is not a pack name`);
+    if (!isPackName(name)) {
+      throw new Error(`[packs] VITE_PACKS names "${name}", which is not a pack name: lower-case letters, digits and underscores, starting with a letter, and not "base"`);
+    }
     if (seen.has(name)) throw new Error(`[packs] VITE_PACKS names "${name}" twice`);
     seen.add(name);
     const dir = path.join(root, name);
@@ -126,6 +178,9 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
       throw new Error(`[packs] VITE_PACKS names "${name}", but there is no src/packs/${name}/ folder`);
     }
   }
+  const strays = (declared: ReadonlySet<string>) => names.flatMap((name) => straySlotFiles(srcDir, name, declared));
+  const stray = strays(declaredSlots(srcDir));
+  if (stray.length) throw new Error(strayError(stray));
 
   let locales = packLocales(srcDir, names);
   /** Each slot's files as its virtual module last listed them, for the dev server to notice one added or removed. */
@@ -151,7 +206,7 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
       return id.startsWith(PREFIX) ? `\0${id}` : null;
     },
     transform(code, id) {
-      const file = id.replace(/\?.*$/, '');
+      const file = vitePath(id.replace(/\?.*$/, ''));
       const fragments = file.endsWith('.json') ? locales.fragments.get(file) : undefined;
       if (!fragments) return null;
       for (const fragment of fragments) this.addWatchFile(fragment);
@@ -159,12 +214,18 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
     },
     // A file added or removed under a selected pack changes what the plugin
     // read at start: a slot's list of parts, or the packs' copy. A copy site's
-    // list is a define, which only a restart applies. The watcher may report a
-    // new file as changed, so every event compares what is on disk now with
-    // what was read; an edit that changes neither is the usual hot update.
+    // list is a define, which only a restart applies, and so is a site base
+    // declares. The watcher may report a new file as changed, so every event
+    // compares what is on disk now with what was read; an edit that changes
+    // neither is the usual hot update. A stray slot file stops the next start,
+    // so the running server only says so.
     configureServer(server) {
-      server.watcher.on('all', (_event, file) => {
+      server.watcher.on('all', (event, file) => {
         const change = packFileChange(srcDir, names, file);
+        if (event === 'add' && path.basename(path.dirname(file)) === 'slots') {
+          const stray = strays(declaredSlots(srcDir));
+          if (stray.length) server.config.logger.error(strayError(stray));
+        }
         if (!change) return;
         if (change.kind === 'slot') {
           const read = slotListing.get(change.slot);
@@ -192,7 +253,7 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
     // The dev server records no import for a JSON module, so a fragment's edit
     // reaches the catalog it merges into only through here.
     hotUpdate({ file, modules }) {
-      const targets = mergedInto.get(file);
+      const targets = mergedInto.get(vitePath(file));
       if (!targets) return;
       const graph = this.environment.moduleGraph;
       return [...modules, ...targets.flatMap((target) => [...(graph.getModulesByFile(target) ?? [])])];

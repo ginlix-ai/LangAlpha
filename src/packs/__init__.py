@@ -47,6 +47,16 @@ class PackError(RuntimeError):
 _STORED_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 
+def _is_pack_name(name: str) -> bool:
+    """Whether ``name`` can name a pack.
+
+    The web build selects packs by the same rule, so a name loads on both
+    sides or on neither; ``base`` is the owner the web's merge errors give
+    the app's own entries.
+    """
+    return bool(_STORED_NAME.fullmatch(name)) and name != "base"
+
+
 def stored_name_problem(name: str, width: int) -> str | None:
     """Why a kind a pack declares cannot be stored, or None.
 
@@ -282,7 +292,7 @@ def available_packs() -> Mapping[str, Pack]:
     names = sorted(
         path.parent.name
         for path in here.glob("*/pack.py")
-        if path.parent.name.isidentifier()
+        if _is_pack_name(path.parent.name)
     )
     return MappingProxyType({name: _load_pack(name) for name in names})
 
@@ -296,10 +306,11 @@ def load_packs() -> tuple[Pack, ...]:
     """
     names = get_packs()
     for name in names:
-        if not name.isidentifier():
+        if not _is_pack_name(name):
             raise PackError(
                 f"config.yaml lists the pack {name!r}; a pack is named after "
-                f"its folder under src/packs"
+                f"its folder under src/packs, in lower-case letters, digits and "
+                f"underscores, starting with a letter, and is not 'base'"
             )
         if names.count(name) > 1:
             raise PackError(f"config.yaml lists the pack {name!r} twice")

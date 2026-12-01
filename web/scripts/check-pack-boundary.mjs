@@ -10,15 +10,18 @@
 // run this with the build's own `VITE_PACKS`. For each one the build must hold:
 //
 //  - no module from its folder (`src/packs/<name>/`), and for finance none on
-//    the lists the import ratchet keeps (src/__tests__/financeBoundary.test.ts),
+//    the lists the import ratchet keeps (src/__tests__/packBoundary.test.ts),
 //    which are read from that file so the two never disagree;
-//  - no read of a namespace it owns (`"<ns>:` in any emitted file);
+//  - no read of a namespace it owns in any emitted file: a key with it, its
+//    `ns` option, a `useTranslation` or i18next call given it, or a list of
+//    namespaces holding it (scripts/packNamespaceReads.ts);
 //  - none of its strings: a sample of every catalog it ships (its namespaces,
 //    the keys it adds to base's, the base strings it rewords), each one that
 //    base's own catalogs and code do not also hold.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { namespaceReads } from './packNamespaceReads.ts'
 
 const WEB = join(import.meta.dirname, '..')
 const SRC = join(WEB, 'src')
@@ -41,11 +44,11 @@ const selected = process.env.VITE_PACKS === undefined
 const onDisk = readdirSync(PACKS_DIR).filter((name) => !NOT_PACKS.has(name) && statSync(join(PACKS_DIR, name)).isDirectory())
 const absent = onDisk.filter((name) => !selected.includes(name))
 
-const ratchet = readFileSync(join(SRC, '__tests__/financeBoundary.test.ts'), 'utf8')
+const ratchet = readFileSync(join(SRC, '__tests__/packBoundary.test.ts'), 'utf8')
 /** @param {string} name */
 function listed(name) {
   const body = new RegExp(`const ${name} = \\[([^\\]]*)\\]`).exec(ratchet)?.[1]
-  if (!body) throw new Error(`no ${name} list in financeBoundary.test.ts`)
+  if (!body) throw new Error(`no ${name} list in packBoundary.test.ts`)
   return [...body.matchAll(/'([^']+)'/g)].map((m) => m[1])
 }
 const financeLists = { dirs: listed('FINANCE_DIRS'), files: listed('FINANCE_FILES') }
@@ -109,6 +112,21 @@ const baseSource = readdirSync(SRC, { recursive: true, withFileTypes: true })
 const plain = (/** @type {string} */ value) => !/["'`\\\n]/.test(value)
 const telling = (/** @type {string} */ value) => /[\u4e00-\u9fff]{6}/.test(value) || (value.length >= 16 && value.includes(' '))
 
+/** A pack's own namespaces: the folders in its locales/ that are no fragment or rewording. */
+function ownedNamespaces(/** @type {string} */ pack) {
+  const locales = join(PACKS_DIR, pack, 'locales')
+  if (!existsSync(locales)) return []
+  return readdirSync(locales, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^[^+=.]/.test(entry.name))
+    .map((entry) => entry.name)
+}
+const knownNamespaces = new Set([
+  'translation',
+  ...readdirSync(join(SRC, 'locales'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+  ...onDisk.flatMap(ownedNamespaces),
+])
+const absentNamespaces = absent.map((pack) => ({ pack, namespaces: ownedNamespaces(pack) }))
+
 /** @type {{ pack: string; probe: string; from: string }[]} */
 const probes = []
 for (const pack of absent) {
@@ -116,10 +134,6 @@ for (const pack of absent) {
   if (!existsSync(locales)) continue
   for (const entry of readdirSync(locales, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
-    const owned = !/^[+=]/.test(entry.name)
-    if (owned) {
-      for (const quote of ['"', "'", '`']) probes.push({ pack, probe: `${quote}${entry.name}:`, from: `${entry.name}/` })
-    }
     for (const file of jsonFiles(join(locales, entry.name))) {
       const sample = [...new Set(leaves(JSON.parse(readFileSync(file, 'utf8'))))]
         .filter((value) => plain(value) && telling(value) && !baseStrings.has(value) && !baseSource.includes(value))
@@ -134,15 +148,23 @@ for (const pack of absent) {
 const emitted = readdirSync(outDir, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile() && /\.(js|mjs|html|json)$/.test(entry.name))
   .map((entry) => join(entry.parentPath, entry.name))
+let reads = 0
 for (const file of emitted) {
   const text = readFileSync(file, 'utf8')
+  for (const { pack, namespaces } of absentNamespaces) {
+    for (const { ns, shape, excerpt } of namespaceReads(text, namespaces, knownNamespaces)) {
+      reads += 1
+      failures.push(`${pack} namespace "${ns}" read (${shape}) in ${relative(outDir, file)}: ${JSON.stringify(excerpt)}`)
+    }
+  }
   for (const { pack, probe, from } of probes) {
     if (text.includes(probe)) failures.push(`${pack} string from ${from} in ${relative(outDir, file)}: ${JSON.stringify(probe)}`)
   }
 }
 
 const left = absent.length ? absent.join(', ') : 'none'
-console.log(`packs left out: ${left}; ${modules.size} of their modules, ${probes.length} probe strings over ${emitted.length} files`)
+const namespaceCount = absentNamespaces.reduce((sum, { namespaces }) => sum + namespaces.length, 0)
+console.log(`packs left out: ${left}; ${modules.size} of their modules, ${reads} reads of their ${namespaceCount} namespaces, ${probes.length} probe strings over ${emitted.length} files`)
 if (failures.length) {
   console.error(`✗ the build carries ${failures.length} piece(s) of a pack it was built without:`)
   for (const line of failures.slice(0, 50)) console.error(`  ${line}`)
