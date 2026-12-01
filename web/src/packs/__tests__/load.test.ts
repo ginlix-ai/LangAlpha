@@ -5,6 +5,9 @@ import { PackClash } from '../types';
 import type { ShellPart } from '../slots/shell';
 import type { PackSection, PackSetting, SettingsMetaPart, SettingsPart } from '../slots/settings';
 import type { PluginsPart } from '../slots/plugins';
+import type { OnboardingPart, PackWelcome } from '../slots/onboarding';
+import type { IntroScenesPart } from '../slots/introScenes';
+import type { WelcomeOfferPart } from '../slots/welcomeOffer';
 
 /**
  * Every table a pack joins is merged when its module loads, so importing them
@@ -12,7 +15,7 @@ import type { PluginsPart } from '../slots/plugins';
  * rather than in front of a user.
  */
 
-const SLOTS = ['shell', 'settingsMeta', 'settings', 'plugins'] as const;
+const SLOTS = ['shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer'] as const;
 
 afterEach(() => {
   for (const slot of SLOTS) vi.doUnmock(`virtual:packs/${slot}`);
@@ -30,8 +33,20 @@ describe('the selected packs', () => {
         import('@/pages/Settings/sections'),
         import('@/pages/Settings/Settings'),
         import('@/pages/Plugins/packParts'),
+        import('@/pages/Onboarding/registry'),
+        import('@/pages/Onboarding/registry/welcome'),
+        import('@/pages/Onboarding/engine/introScenes'),
+        import('@/pages/Onboarding/welcome/useWelcomeOffer'),
       ]),
-    ).resolves.toHaveLength(7);
+    ).resolves.toHaveLength(11);
+  });
+
+  it('register a scene for every intro step', async () => {
+    const { PAGE_INTROS } = await import('@/pages/Onboarding/registry');
+    const { INTRO_VISUALS } = await import('@/pages/Onboarding/engine/introScenes');
+    const unscened = PAGE_INTROS.flatMap((intro) => intro.steps.map((step) => `${intro.id}.${step.id}: ${step.visual}`))
+      .filter((line) => !INTRO_VISUALS.includes(line.split(': ')[1]));
+    expect(unscened).toEqual([]);
   });
 });
 
@@ -206,3 +221,67 @@ describe('a pack that clashes on the Plugins page', () => {
     await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('server switches: "s" is claimed by p and by q');
   });
 });
+
+describe('a pack that clashes in onboarding', () => {
+  function packs(parts: [string, OnboardingPart][], scenes: [string, IntroScenesPart][] = [], offers: [string, WelcomeOfferPart][] = []) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/onboarding', () => ({ default: parts.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/introScenes', () => ({ default: scenes.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/welcomeOffer', () => ({ default: offers.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const welcome: PackWelcome = { load: () => Promise.resolve({ default: () => null }), autoOpen: () => false, holdsBanner: () => false };
+  const intro = { id: 'mine', matchRoute: () => false, steps: [{ id: 'a', visual: 'mine' }] as [{ id: string; visual: string }] };
+  const task = { id: 'mine', titleKey: 'x', descKey: 'y', to: '/mine' };
+
+  it('fails the intros on an id base holds, or an anchor that names nothing', async () => {
+    packs([['p', { intros: [{ ...intro, id: 'chat', place: 'end' }] }]]);
+    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('page intros: "chat" is claimed by base and by p');
+    packs([['p', { intros: [{ ...intro, place: { after: 'nowhere' } }] }]]);
+    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('page intros: p places "mine" next to "nowhere"');
+  });
+
+  it('fails the intros on an id another pack holds', async () => {
+    packs([['p', { intros: [{ ...intro, place: 'end' }] }], ['q', { intros: [{ ...intro, place: 'end' }] }]]);
+    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('page intros: "mine" is claimed by p and by q');
+  });
+
+  it('fails a step on an id its intro holds, an intro nothing holds, or a platform-only opening', async () => {
+    packs([['p', { introSteps: [{ intro: 'thread', place: 'end', step: { id: 'memo', visual: 'mine' } }] }]]);
+    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('steps of the thread intro: "memo" is claimed by base and by p');
+    packs([['p', { introSteps: [{ intro: 'nowhere', place: 'end', step: { id: 'a', visual: 'mine' } }] }]]);
+    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('p adds "a" to the nowhere intro, which nothing holds');
+    packs([['p', { introSteps: [{ intro: 'thread', place: { after: 'nowhere' }, step: { id: 'a', visual: 'mine' } }] }]]);
+    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('steps of the thread intro: p places "a" next to "nowhere"');
+    packs([['p', { introSteps: [{ intro: 'thread', place: 'start', step: { id: 'a', visual: 'mine', platformOnly: true } }] }]]);
+    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('the thread intro opens on "a", which only the hosted platform shows');
+  });
+
+  it('fails the tasks on an id base holds, or an anchor that names nothing', async () => {
+    packs([['p', { tasks: [{ ...task, id: 'models', place: 'end' }] }]]);
+    await expect(import('@/pages/Onboarding/registry/gettingStarted')).rejects.toThrow('getting-started tasks: "models" is claimed by base and by p');
+    packs([['p', { tasks: [{ ...task, place: { before: 'nowhere' } }] }]]);
+    await expect(import('@/pages/Onboarding/registry/gettingStarted')).rejects.toThrow('getting-started tasks: p places "mine" next to "nowhere"');
+  });
+
+  it('fails the announcements on a key two packs use', async () => {
+    const a = { key: 'k', releaseVersion: '2026.01.01', modalTitleKey: 'x', modalBodyKey: 'y' };
+    packs([['p', { announcements: [a] }], ['q', { announcements: [a] }]]);
+    await expect(import('@/pages/Onboarding/registry/announcements')).rejects.toThrow('announcements: "k" is claimed by p and by q');
+  });
+
+  it('refuses two welcome flows, or two offers of one', async () => {
+    packs([['p', { welcome }], ['q', { welcome }]]);
+    await expect(import('@/pages/Onboarding/registry/welcome')).rejects.toThrow('welcome flow: "welcome" is claimed by p and by q');
+    packs([], [], [['p', { useOffer: () => null }], ['q', { useOffer: () => null }]]);
+    await expect(import('@/pages/Onboarding/welcome/useWelcomeOffer')).rejects.toThrow('welcome offer: "offer" is claimed by p and by q');
+  });
+
+  it('fails the scenes on a visual base or another pack holds', async () => {
+    const load = () => Promise.resolve({});
+    packs([], [['p', { scenes: { memo: load } }]]);
+    await expect(import('@/pages/Onboarding/engine/introScenes')).rejects.toThrow('intro scenes: "memo" is claimed by base and by p');
+    packs([], [['p', { scenes: { mine: load } }], ['q', { scenes: { mine: load } }]]);
+    await expect(import('@/pages/Onboarding/engine/introScenes')).rejects.toThrow('intro scenes: "mine" is claimed by p and by q');
+  });
+});
+

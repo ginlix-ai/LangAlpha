@@ -25,8 +25,9 @@ import {
 import { useOnboardingPrefs } from './useOnboardingPrefs';
 import { useFirstTurnThread } from './useFirstTurnThread';
 import { useThisMacTask } from './useThisMacTask';
-import { shouldAutoOpenWelcome } from './welcome/autoOpen';
+import { OPENING_PATH } from '@/lib/appRoutes';
 import { WELCOME_PATH, isLegacyOnboardingSearch, legacyOnboardingTarget } from './welcome/paths';
+import { WELCOME } from './registry/welcome';
 import { readMirror, type OnboardingMirror } from './mirror';
 import { ANNOUNCEMENTS, DEPLOYED_INTROS, DEPLOYED_TASKS, GETTING_STARTED_TASKS } from './registry';
 import { unseenReleases, latestReleaseVersion } from './engine/whatsNew';
@@ -185,9 +186,9 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   }
   const firstRun = firstRunRead?.userId === userId ? firstRunRead.firstRun : null;
 
-  // A new account's first visit opens the welcome flow over the dashboard,
-  // once. Any visit to the flow this session counts as that once, so leaving
-  // it for the dashboard before the user row catches up cannot reopen it.
+  // A new account's first visit opens the welcome flow, once, where the pack
+  // that adds it says. Any visit to the flow this session counts as that once,
+  // so leaving it before the user row catches up cannot reopen it.
   // The guard holds the account it was set for, for the same in-place switch
   // as `firstRun`: another account signing in gets a first visit of its own.
   const welcomeOpenedForRef = useRef<string | null>(null);
@@ -199,8 +200,8 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       welcomeOpenedForRef.current = user.user_id;
       return;
     }
-    if (welcomeOpenedForRef.current === user.user_id || firstRun === null) return;
-    const open = shouldAutoOpenWelcome({
+    if (!WELCOME || welcomeOpenedForRef.current === user.user_id || firstRun === null) return;
+    const open = WELCOME.autoOpen({
       pathname,
       firstRun,
       onboardingCompleted: user.onboarding_completed === true,
@@ -213,10 +214,12 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     navigate(WELCOME_PATH, { replace: true });
   }, [pathname, firstRun, user, prefs.welcomeSkippedAt, navigate]);
 
-  // The brokerage sheet this flow replaced opened on `?onboarding=connect`;
-  // a link or a sign-in from an older build still lands there.
+  // The brokerage sheet the welcome flow replaced opened on
+  // `?onboarding=connect`; a link or a sign-in from an older build still lands
+  // there. Without the flow it goes to the opening page.
   useEffect(() => {
-    if (isLegacyOnboardingSearch(search)) navigate(legacyOnboardingTarget(search), { replace: true });
+    if (!isLegacyOnboardingSearch(search)) return;
+    navigate(WELCOME ? legacyOnboardingTarget(search) : OPENING_PATH, { replace: true });
   }, [search, navigate]);
 
   // First intro for the current route that nothing (server, mirror, session)
@@ -321,25 +324,25 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   // conversation, which the getting-started list stays out of too.
   const { firstTurn, welcome: inWelcomeChat } = useFirstTurnThread(pathname, state);
 
-  // Reactive snooze: snoozing the dashboard banner fires an event; without it
-  // the provider wouldn't re-render and the dashboard intro would stay
-  // suppressed until some unrelated navigation.
+  // Reactive snooze: snoozing the welcome banner fires an event; without it
+  // the provider wouldn't re-render and the intro of the page holding the
+  // banner would stay suppressed until some unrelated navigation.
   const personalizationSnoozed = useSyncExternalStore(
     subscribePersonalizationSnooze,
     isPersonalizationSnoozed
   );
 
   // Suppress while onboarding owns the screen: the welcome flow, a new chat's
-  // first turn (the welcome flow's among them), and the dashboard while its
-  // banner offers the flow (unless snoozed). Read off `onboarding_completed`
-  // alone, as the banner is: `personalization_completed` means the user has a
-  // key of their own.
+  // first turn (the welcome flow's among them), and a page while its banner
+  // offers the flow (unless snoozed). Read off `onboarding_completed` alone, as
+  // the banner is: `personalization_completed` means the user has a key of
+  // their own.
   const onboardingCompleted = user?.onboarding_completed === true;
   const suppress =
     firstTurn ||
     pathname === WELCOME_PATH ||
     isLegacyOnboardingSearch(search) ||
-    (!onboardingCompleted && pathname === '/dashboard' && !personalizationSnoozed);
+    (!onboardingCompleted && WELCOME !== null && WELCOME.holdsBanner(pathname) && !personalizationSnoozed);
 
   // Getting-started: auto-complete route-visit tasks. markTaskDone owns the
   // once-per-task guard, so a refused write is not re-sent on the prefs

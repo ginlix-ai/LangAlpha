@@ -1,11 +1,17 @@
-import type { PageIntroDef } from './types';
+import packParts from 'virtual:packs/onboarding';
+import { mergeSlot, type Placed } from '@/packs/merge';
+import { PackClash } from '@/packs/types';
+import type { BaseIntroVisualId, PageIntroDef, PageIntroStepDef } from './types';
+
+type BaseIntroId = 'chat' | 'thread' | 'automations';
+type BaseStep = PageIntroStepDef & { visual: BaseIntroVisualId };
 
 /**
- * One contextual intro per page area, shown the first time the user lands
- * there (not all at once). Order matters only when several match one route —
- * the first unseen match wins.
+ * Base's intros, one per page area, shown the first time the user lands there
+ * (not all at once). Order matters only when several match one route: the
+ * first unseen match wins.
  */
-export const PAGE_INTROS: PageIntroDef[] = [
+const BASE_INTROS = [
   {
     id: 'chat',
     // Workspace gallery + a workspace's thread gallery.
@@ -29,27 +35,9 @@ export const PAGE_INTROS: PageIntroDef[] = [
     matchRoute: (p) => /^\/chat\/t\/(?!__default__)/.test(p),
     steps: [
       { id: 'filePanel', visual: 'filePanel' },
-      { id: 'chart', visual: 'chartPanel' },
       { id: 'memory', visual: 'memory' },
       { id: 'memo', visual: 'memo' },
       { id: 'share', visual: 'shareThread' },
-    ],
-  },
-  {
-    id: 'dashboard',
-    matchRoute: (p) => p === '/dashboard',
-    steps: [
-      { id: 'overview', visual: 'dashboardGrid' },
-      { id: 'customize', visual: 'dashboardCustomize' },
-      { id: 'attach', visual: 'dashboardAttach' },
-    ],
-  },
-  {
-    id: 'market',
-    matchRoute: (p) => p === '/market',
-    steps: [
-      { id: 'ask', visual: 'marketAsk' },
-      { id: 'draw', visual: 'marketDraw' },
     ],
   },
   {
@@ -67,4 +55,39 @@ export const PAGE_INTROS: PageIntroDef[] = [
       },
     ],
   },
-];
+] satisfies (PageIntroDef & { id: BaseIntroId; steps: [BaseStep & { platformOnly?: false }, ...BaseStep[]] })[];
+
+function shownEverywhere(step: PageIntroStepDef): step is PageIntroStepDef & { platformOnly?: false } {
+  return !step.platformOnly;
+}
+
+function withSteps(intro: PageIntroDef, placed: readonly Placed<PageIntroStepDef>[]): PageIntroDef {
+  if (!placed.length) return intro;
+  const [first, ...rest] = mergeSlot(`steps of the ${intro.id} intro`, intro.steps, placed, (step) => step.id);
+  if (!shownEverywhere(first)) {
+    throw new PackClash(`the ${intro.id} intro opens on "${first.id}", which only the hosted platform shows`);
+  }
+  return { ...intro, steps: [first, ...rest] };
+}
+
+function pageIntros(): PageIntroDef[] {
+  const intros = mergeSlot<PageIntroDef>(
+    'page intros',
+    BASE_INTROS,
+    packParts.flatMap(({ pack, part }) => (part.intros ?? []).map(({ place, ...entry }) => ({ pack, place, entry }))),
+    (intro) => intro.id,
+  );
+  const steps = new Map<string, Placed<PageIntroStepDef>[]>();
+  for (const { pack, part } of packParts) {
+    for (const { intro, place, step } of part.introSteps ?? []) {
+      if (!intros.some((held) => held.id === intro)) {
+        throw new PackClash(`page intros: ${pack} adds "${step.id}" to the ${intro} intro, which nothing holds`);
+      }
+      steps.set(intro, [...(steps.get(intro) ?? []), { pack, place, entry: step }]);
+    }
+  }
+  return intros.map((intro) => withSteps(intro, steps.get(intro.id) ?? []));
+}
+
+/** Base's intros and the packs', with each step a pack adds in its intro. */
+export const PAGE_INTROS: PageIntroDef[] = pageIntros();

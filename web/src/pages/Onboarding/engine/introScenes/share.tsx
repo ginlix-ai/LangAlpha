@@ -2,7 +2,7 @@ import { Camera, CLOSE, REST, type Shot, VIEW, shot, wide } from './camera';
 import { Finished, PAST, ease, useSceneTime } from './clock';
 import { pointerScript } from './kit';
 import type { IntroScene } from './types';
-import type { IntroVisualId } from '../../registry';
+import type { BaseIntroVisualId } from '../../registry';
 import { Dashboard } from './chatDashboard';
 import { HEADER_H } from './transcriptParts';
 import { CapexThread, PTC_CHAT } from './capexThread';
@@ -124,4 +124,4 @@ function ShareThread() {
 
 export const shareScenes = {
   shareThread: { Scene: ShareThread, length: SHARE.length, anchor: 'right' },
-} satisfies Partial<Record<IntroVisualId, IntroScene>>;
+} satisfies Partial<Record<BaseIntroVisualId, IntroScene>>;

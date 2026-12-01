@@ -6,7 +6,275 @@
   },
   "onboarding": {
     "welcome": {
-      "edit": "Edit investing profile"
+      "edit": "Edit investing profile",
+      "skip": "Skip",
+      "cancel": "Cancel",
+      "continue": "Continue",
+      "save": "Save",
+      "optional": "Optional",
+      "saveFailed": "Couldn't save your investing profile. Try again.",
+      "loadFailed": "Couldn't load your investing profile.",
+      "chat": {
+        "greeting": "Hi {{name}}.",
+        "greetingNoName": "Hi there.",
+        "intro": "I'm your LangAlpha Chief of Staff. I help you coordinate your AI analysts and manage your workspaces.",
+        "introNext": "First, a few questions about your portfolio and how you invest.",
+        "editIntro": "Here's your investing profile. Change any answer, then save.",
+        "lead": {
+          "brokerage": "Connect a brokerage account so I can work from your actual holdings, or continue without one for now.",
+          "elsewhere": "Which brokerages do you use? Then choose how you'd like to add your holdings.",
+          "experience": "Which best describes you? It helps me explain things at the right level.",
+          "risk": "How much risk are you comfortable with? It guides how I balance potential gains against losses.",
+          "markets": "Which markets do you invest in? I'll focus my research there.",
+          "style": "What do you base your decisions on? I'll lead with that kind of analysis.",
+          "agent": "Last, how should I answer your questions by default? Quickly, with research when a question needs it, or with full research every time?"
+        },
+        "composer": {
+          "waiting": "You can message me once we're set up",
+          "start": "Add a question or context to start with (optional)"
+        },
+        "edit": "Change answer",
+        "summary": {
+          "connected": "Connected {{brokerage}}",
+          "screenshots_one": "{{count}} screenshot",
+          "screenshots_other": "{{count}} screenshots",
+          "search": "I'll add them by search",
+          "skipped": "Skipped"
+        }
+      },
+      "banner": {
+        "title": "Set up your investing profile",
+        "desc": "Answer a few questions so the agent's research fits how you invest.",
+        "start": "Set up",
+        "resume": "Resume"
+      },
+      "brokerage": {
+        "none": "No brokerage can be connected here yet.",
+        "failed": "Couldn't connect {{brokerage}}. Try again, or continue without connecting.",
+        "desktopOnly": "{{brokerages}} can only be connected from the desktop app. <download>Download the desktop app</download>",
+        "desktopOutdated": "Update the desktop app to connect a brokerage. <download>Download the latest version</download>",
+        "permissionHelper": "How the agent handles orders at your connected brokerages. You can change this later in Settings.",
+        "elsewhereTitle": "Don't see your brokerage?",
+        "elsewhereBody": "You can still add your holdings from screenshots or by search.",
+        "elsewhereAction": "Continue without connecting"
+      },
+      "elsewhere": {
+        "brokerages": {
+          "fidelity": "Fidelity",
+          "schwab": "Charles Schwab",
+          "vanguard": "Vanguard",
+          "etrade": "E*TRADE",
+          "robinhood": "Robinhood",
+          "ibkr": "Interactive Brokers",
+          "webull": "Webull",
+          "moomoo": "moomoo",
+          "futu": "Futu",
+          "tiger": "Tiger Brokers",
+          "longbridge": "Longbridge",
+          "tastytrade": "tastytrade",
+          "other": "Other",
+          "none": "No account yet"
+        },
+        "otherLabel": "Your brokerage's name",
+        "otherPlaceholder": "Brokerage name",
+        "connectable": "You can connect {{brokerages}} so the agent can read your holdings directly. <connect>Connect instead</connect>",
+        "holdingsTitle": "Add your holdings",
+        "methods": {
+          "screenshot": {
+            "title": "Upload screenshots",
+            "desc": "Capture your positions and watchlist in your brokerage app. The agent checks with you before adding anything."
+          },
+          "search": {
+            "title": "Search and add",
+            "desc": "Find each holding by name or ticker."
+          }
+        }
+      },
+      "experience": {
+        "types": {
+          "individual": {
+            "title": "Individual investor",
+            "desc": "Investing or trading my own money."
+          },
+          "professional": {
+            "title": "Finance professional",
+            "desc": "Analyst, trader, portfolio manager or advisor."
+          },
+          "student": {
+            "title": "Student",
+            "desc": "Learning how markets work."
+          }
+        },
+        "yearsTitle": "How long have you been investing or trading?",
+        "years": {
+          "under_1y": "Under 1 year",
+          "1_3y": "1–3 years",
+          "3_10y": "3–10 years",
+          "over_10y": "Over 10 years"
+        },
+        "instrumentsTitle": "Which types of investments are you interested in?"
+      },
+      "risk": {
+        "levels": {
+          "conservative": {
+            "title": "Conservative",
+            "desc": "Protect capital first and aim for modest returns."
+          },
+          "moderate": {
+            "title": "Moderate",
+            "desc": "Accept some ups and downs in pursuit of long-term growth."
+          },
+          "growth": {
+            "title": "Growth",
+            "desc": "Accept larger swings in pursuit of higher returns."
+          },
+          "aggressive": {
+            "title": "Aggressive",
+            "desc": "Take concentrated positions and accept deep drawdowns."
+          }
+        },
+        "horizonTitle": "How long do you usually hold a position?",
+        "horizons": {
+          "intraday": "Intraday",
+          "days": "Days to weeks",
+          "months": "Months",
+          "years": "Years"
+        }
+      },
+      "instruments": {
+        "stock": "Stocks",
+        "etf": "ETFs",
+        "index": "Indices",
+        "option": "Options",
+        "future": "Futures",
+        "bond": "Bonds",
+        "fund": "Mutual funds",
+        "forex": "Forex",
+        "crypto": "Crypto",
+        "commodity": "Commodities"
+      },
+      "markets": {
+        "names": {
+          "us": "United States",
+          "hk": "Hong Kong",
+          "cn": "China A-shares",
+          "jp": "Japan",
+          "eu": "Europe"
+        },
+        "helpTitle": "What would you like help with?",
+        "help": {
+          "ideas": "Finding investment ideas",
+          "research": "Researching companies",
+          "portfolio": "Tracking my portfolio",
+          "news": "Keeping up with markets",
+          "trading": "Planning trades",
+          "learning": "Learning the basics"
+        }
+      },
+      "style": {
+        "approaches": {
+          "fundamental": "Fundamental analysis",
+          "macro": "Macro trends",
+          "quantitative": "Systematic and quant signals",
+          "technical": "Technical analysis",
+          "event_driven": "Earnings and events"
+        },
+        "stylesTitle": "Which investing styles fit you?",
+        "styles": {
+          "growth": "Growth",
+          "value": "Value",
+          "income": "Dividends and income",
+          "trading": "Active trading",
+          "index": "Passive and index"
+        },
+        "sectorsTitle": "Which sectors do you follow?",
+        "sectors": {
+          "technology": "Technology",
+          "semiconductors": "Semiconductors",
+          "healthcare": "Healthcare",
+          "financials": "Financials",
+          "energy": "Energy",
+          "consumer": "Consumer",
+          "industrials": "Industrials",
+          "real_estate": "Real estate",
+          "utilities": "Utilities",
+          "materials": "Materials"
+        }
+      },
+      "start": {
+        "submit": "Start",
+        "waiting": "Loading {{brokerage}}…",
+        "failed": "Couldn't open the chat. Try again."
+      },
+      "holdings": {
+        "ticker": "Ticker",
+        "quantity": "Quantity",
+        "currency": "Currency",
+        "currencyPlaceholder": "e.g. BRL",
+        "remove": "Remove {{symbol}}",
+        "failed": "Couldn't add {{symbol}}.",
+        "search": "Search by name or ticker",
+        "noResults": "No matches for “{{query}}”",
+        "toHoldings": "Add to holdings",
+        "toWatchlist": "Add to watchlist",
+        "holdingsTitle": "Holdings",
+        "watchlistTitle": "Watchlist",
+        "watchlistRemove": "Remove {{symbol}} from the watchlist",
+        "watchlistFailed": "Couldn't add {{symbol}} to the watchlist."
+      },
+      "shots": {
+        "prompt": "Add screenshots of your positions or watchlist",
+        "hint": "Drop, paste or choose up to {{max}} images",
+        "add": "Add a screenshot",
+        "remove": "Remove {{name}}",
+        "tooMany": "Up to {{max}} screenshots; the rest were left out.",
+        "notImage": "{{name}} isn't a PNG, JPEG, WebP or GIF image.",
+        "unreadable": "{{name}} couldn't be read.",
+        "uploadFailed": "{{name}} couldn't be uploaded. Try adding it again."
+      },
+      "agent": {
+        "deliverableTitle": "What should an answer usually look like?",
+        "deliverable": {
+          "text": {
+            "title": "Text in the chat",
+            "desc": "A written answer, with tables where they help."
+          },
+          "markdown": {
+            "title": "Summary with a file",
+            "desc": "The full findings in a Markdown file, with the highlights in the reply."
+          },
+          "visual": {
+            "title": "Charts and reports",
+            "desc": "Interactive charts in the chat for a quick look, or a styled HTML report for long research. Takes longer and uses more credits."
+          }
+        },
+        "proactivityTitle": "When should I reach out to you?"
+      }
+    },
+    "kickoff": {
+      "threadTitle": "Getting started"
+    },
+    "gettingStarted": {
+      "tasks": {
+        "dashboard": {
+          "title": "Explore the dashboard",
+          "desc": "Watchlist, portfolio, and news on one live page."
+        },
+        "market": {
+          "title": "Check live markets",
+          "desc": "Streaming charts for any symbol."
+        },
+        "profile": {
+          "title": "Set up your investing profile",
+          "desc": "Risk, markets, style, and how the agent works with you."
+        }
+      }
+    },
+    "announce": {
+      "dashCustom": {
+        "modalTitle": "Customizable dashboard",
+        "modalBody": "Click the pencil on your dashboard to rearrange, resize, and add widgets, then attach any of them to chat."
+      }
     }
   },
   "organization": {

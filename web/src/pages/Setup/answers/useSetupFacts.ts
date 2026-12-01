@@ -24,6 +24,7 @@ import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
 import { isPlatformMode } from '@/config/hostMode';
 import type { SetupStatus } from '@/api/setup';
 import { useSetupStatus } from '@/hooks/useServerSetup';
+import { AFTER_SETUP_PATH } from './afterSetup';
 import { nextSetupPath, nextSetupStep, readAnswers, setupRail, type ServerStepState, type SetupFacts } from './setupSteps';
 
 /**
@@ -146,7 +147,7 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
     tokenTarget,
     rail: answers ? setupRail(answers, server) : [],
     next,
-    /** Where setup goes from here, /welcome once it is done; null while unknown. */
-    nextPath: next ? nextSetupPath(next) : null,
+    /** Where setup goes from here, what follows it once it is done; null while unknown. */
+    nextPath: next === null ? null : next === 'done' ? AFTER_SETUP_PATH : nextSetupPath(next),
   };
 }

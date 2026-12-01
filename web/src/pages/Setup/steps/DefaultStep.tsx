@@ -32,7 +32,7 @@ import { defaultChoices, type DefaultChoices } from '../answers/defaultChoices';
 import { AnswersStrip, PickCard, StepError, StepLoadFailed, StepLoading } from '../answers/parts';
 import { SETUP_STEP_PATHS } from '../answers/setupSteps';
 import { ProgressList, ProgressStep } from '../answers/ProgressSteps';
-import { withCopy } from '@/i18n';
+import { WELCOME } from '@/pages/Onboarding/registry/welcome';
 
 /**
  * The models every conversation and its Background work run on, from what the
@@ -204,7 +204,7 @@ function DefaultForm({ flow, choices, saved, all }: { flow: Flow; choices: Defau
   // Every step checks the form is still up: leaving setup mid-way (Back,
   // Exit) ends the run, and no later write or navigation lands for it.
   const setUp = async () => {
-    void withCopy(() => import('@/pages/Onboarding/welcome/Welcome'), ['filePanel', 'mcp', 'plugins', ...__PACK_COPY_WELCOME__])();
+    void WELCOME?.load();
     setPhase('models');
     if (primary) {
       const auto = background === BACKGROUND_AUTO;

@@ -176,8 +176,12 @@ vi.mock('@/components/CommandPalette/useVerbs', () => ({
   usePlace: () => ({ pending: false, workspaceId: undefined }),
   useNewThread: () => () => {},
 }));
-vi.mock('@/lib/desktop', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/desktop')>()),
+const onboardingProbe = vi.hoisted(() => ({ desktop: undefined as boolean | undefined }));
+vi.mock('@/lib/desktop', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/desktop')>();
+  return {
+  ...original,
+  isDesktopShell: () => onboardingProbe.desktop ?? original.isDesktopShell(),
   canDesktopSettings: () => false,
   setMenuCommands: (commands: string[]) => {
     probe.declared = [...commands];
@@ -186,7 +190,8 @@ vi.mock('@/lib/desktop', async (importOriginal) => ({
     probe.onCommand = callback;
     return () => {};
   },
-}));
+  };
+});
 
 const ALL_FEATURES = ['org_library', 'drive'].map((key) => ({ key, enabled: true }));
 
@@ -452,13 +457,173 @@ describe.skipIf(!DUMP)('registry dump', () => {
     const settings = await settingsTables();
     const plugins = await pluginsTables();
     const i18nCatalogs = await catalogsAsLoaded();
-    const dump = { ...shellDump, settings, plugins, i18n: i18nCatalogs };
-    writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
+    Object.assign(laterDump, { settings, plugins, i18n: i18nCatalogs });
     expect(Object.keys(shellDump)).toHaveLength(10);
+  });
+
+  // Last, since reading the deployments' filters loads the registry afresh per host mode.
+  it('writes the onboarding tables', async () => {
+    const onboarding = await onboardingTables();
+    const dump = { ...shellDump, ...laterDump, onboarding };
+    writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
+    expect(Object.keys(laterDump)).toHaveLength(3);
   });
 });
 
 const shellDump: Record<string, unknown> = {};
+const laterDump: Record<string, unknown> = {};
+
+const ONBOARDING_PATHS = [
+  '/chat', '/chat/t/x', '/chat/t/__default__', '/chat/w1', '/dashboard', '/dashboard/x', '/market', '/automations',
+  '/settings', '/drive', '/welcome', '/',
+];
+const TASK_VISITS: [string, string][] = [
+  ['/dashboard', ''], ['/market', ''], ['/chat', ''], ['/chat/t/x', ''], ['/chat/t/__default__', ''],
+  ['/settings', '?tab=model'], ['/settings', '?tab=account'], ['/welcome', ''],
+];
+
+/**
+ * Where this commit keeps the onboarding tables. The one part of the
+ * onboarding dump that follows the code from commit to commit; everything
+ * below reads through it.
+ */
+async function onboardingSources() {
+  const registry = await import('@/pages/Onboarding/registry');
+  const scenes = await import('@/pages/Onboarding/engine/introScenes');
+  const paths = await import('@/pages/Onboarding/welcome/paths');
+  const flowPaths = await import('@/packs/finance/welcome/paths');
+  const { WELCOME } = await import('@/pages/Onboarding/registry/welcome');
+  const { AFTER_SETUP_PATH } = await import('@/pages/Setup/answers/afterSetup');
+  if (!WELCOME) throw new Error('no welcome flow registered');
+  const load = WELCOME.load as typeof WELCOME.load & { copy?: string[] };
+  return {
+    registry,
+    scenes,
+    welcome: {
+      steps: { all: [...flowPaths.WELCOME_STEPS], new: flowPaths.welcomeSteps('new'), edit: flowPaths.welcomeSteps('edit') },
+      autoOpen: WELCOME.autoOpen,
+      holdsBanner: WELCOME.holdsBanner,
+      loaderCopy: load.copy ?? [],
+      loadPage: async () => (await WELCOME.load()).default.name,
+      legacyTarget: paths.legacyOnboardingTarget,
+      afterSetup: AFTER_SETUP_PATH,
+    },
+  };
+}
+
+async function onboardingTables() {
+  const { registry, scenes, welcome } = await onboardingSources();
+  const { renderHook } = await import('@testing-library/react');
+
+  const stepOf = (s: { id: string; visual: string; platformOnly?: boolean }) => ({
+    id: s.id, visual: s.visual, platformOnly: s.platformOnly ?? false,
+  });
+  const introsOf = (intros: readonly { id: string; matchRoute: (p: string) => boolean; steps: readonly { id: string; visual: string; platformOnly?: boolean }[] }[]) =>
+    intros.map((intro) => ({
+      id: intro.id,
+      matches: ONBOARDING_PATHS.filter((p) => intro.matchRoute(p)),
+      steps: intro.steps.map(stepOf),
+    }));
+  const intros = introsOf(registry.PAGE_INTROS);
+  const firstIntroAt = Object.fromEntries(
+    ONBOARDING_PATHS.map((p) => [p, registry.PAGE_INTROS.find((intro) => intro.matchRoute(p))?.id ?? null]),
+  );
+
+  // By id: which order the registry lists them in decides nothing.
+  const visuals = [...scenes.INTRO_VISUALS].sort();
+  await scenes.loadIntroScenes(visuals);
+  const hook = renderHook(() => scenes.useIntroScenes(visuals));
+  const sceneOf = Object.fromEntries(visuals.map((v, i) => {
+    const s = hook.result.current[i];
+    return [v, s ? { Scene: s.Scene.name, length: s.length, anchor: s.anchor } : null];
+  }));
+  hook.unmount();
+
+  const taskOf = (task: (typeof registry.GETTING_STARTED_TASKS)[number]) => ({
+    id: task.id,
+    titleKey: task.titleKey,
+    descKey: task.descKey,
+    to: task.to,
+    external: task.external ?? false,
+    platformOnly: task.platformOnly ?? false,
+    offeredOn: task.offeredOn ?? null,
+    doneWhen: task.doneWhen ?? null,
+    opens: typeof task.open === 'function',
+    visits: task.visitRoute ? TASK_VISITS.filter(([p, s]) => task.visitRoute!(p, s)).map(([p, s]) => p + s) : null,
+  });
+  const tasks = registry.GETTING_STARTED_TASKS.map(taskOf);
+
+  const announcements = registry.ANNOUNCEMENTS.map((a) => ({ ...a }));
+
+  const NOW = Date.parse('2026-06-01T00:00:00Z');
+  const DAY = 24 * 60 * 60 * 1000;
+  const created: Record<string, unknown> = {
+    day: new Date(NOW - DAY).toISOString(),
+    almostWeek: new Date(NOW - 7 * DAY + 60_000).toISOString(),
+    week: new Date(NOW - 7 * DAY).toISOString(),
+    month: new Date(NOW - 30 * DAY).toISOString(),
+    garbage: 'not a date',
+    none: null,
+  };
+  const autoOpen: Record<string, boolean> = {};
+  for (const pathname of ['/dashboard', '/chat', '/welcome', '/market', '/']) {
+    for (const firstRun of [true, false]) {
+      for (const onboardingCompleted of [false, true]) {
+        for (const welcomeSkippedAt of [null, 5]) {
+          for (const [age, createdAt] of Object.entries(created)) {
+            autoOpen[`${pathname} firstRun=${firstRun} completed=${onboardingCompleted} skipped=${welcomeSkippedAt} created=${age}`] =
+              welcome.autoOpen({ pathname, firstRun, onboardingCompleted, welcomeSkippedAt, createdAt, now: NOW });
+          }
+        }
+      }
+    }
+  }
+  const holdsBanner = Object.fromEntries(ONBOARDING_PATHS.map((p) => [p, welcome.holdsBanner(p)]));
+
+  // Each deployment's filters, read from the registry as each host mode and app loads it.
+  const deployed: Record<string, unknown> = {};
+  try {
+    for (const platform of [false, true]) {
+      for (const desktop of [false, true]) {
+        vi.resetModules();
+        vi.doMock('@/config/hostMode', async (importOriginal) => ({
+          ...(await importOriginal<typeof import('@/config/hostMode')>()),
+          isPlatformMode: platform,
+          HOST_MODE: platform ? 'platform' : 'oss',
+        }));
+        onboardingProbe.desktop = desktop;
+        const { registry: fresh } = await onboardingSources();
+        deployed[`platform=${platform} desktop=${desktop}`] = {
+          intros: introsOf(fresh.DEPLOYED_INTROS),
+          tasksWithThisMac: fresh.DEPLOYED_TASKS.map((task) => task.id),
+          tasksWithoutThisMac: fresh.DEPLOYED_TASKS.filter((task) => task.offeredOn !== 'thisMac').map((task) => task.id),
+        };
+      }
+    }
+  } finally {
+    onboardingProbe.desktop = undefined;
+    vi.doUnmock('@/config/hostMode');
+    vi.resetModules();
+  }
+
+  return {
+    intros,
+    firstIntroAt,
+    scenes: sceneOf,
+    tasks,
+    announcements,
+    latestRelease: (await import('@/pages/Onboarding/engine/whatsNew')).latestReleaseVersion(registry.ANNOUNCEMENTS),
+    deployed,
+    welcome: {
+      steps: welcome.steps,
+      autoOpen,
+      holdsBanner,
+      loader: { page: await welcome.loadPage(), copy: [...welcome.loaderCopy].sort() },
+      legacyTarget: welcome.legacyTarget('?onboarding=connect&code=c1&state=s1'),
+      afterSetup: welcome.afterSetup,
+    },
+  };
+}
 
 /** React's generated ids, numbered by first use, since their count depends on what rendered before. */
 function stableIds(html: string): string {

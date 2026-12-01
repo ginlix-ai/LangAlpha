@@ -26,10 +26,6 @@
       "title": "Every file lands in the file panel",
       "body": "Word docs, Excel models, PDFs, charts: whatever the agent makes is saved to the workspace. Open the panel from the button at the top right to browse, preview, and download."
     },
-    "chart": {
-      "title": "Charts open beside the chat",
-      "body": "Open a live chart in the file panel, or click one the agent made. Turn on Comment and drag across bars to ask about them: the agent answers under your comment and marks the events behind the move right on the chart."
-    },
     "memory": {
       "title": "The agent remembers how you work",
       "body": "It keeps a long-term memory across threads: how you like reports written, your risk limits, the conventions you work by. Say “remember this” to add to it."
@@ -41,30 +37,6 @@
     "share": {
       "title": "Share a conversation or one file",
       "body": "Share a conversation as a read-only link, and choose whether visitors can browse and download its files. Or share one file, such as a report or a dashboard, on its own link: the conversation stays private."
-    }
-  },
-  "dashboard": {
-    "overview": {
-      "title": "Your market homepage",
-      "body": "Watchlist, portfolio, news, and live charts in one place, up to date before you ask anything."
-    },
-    "customize": {
-      "title": "Make it yours",
-      "body": "Click the pencil to add, remove, resize, and rearrange widgets."
-    },
-    "attach": {
-      "title": "Clip any widget into chat",
-      "body": "See something worth digging into? Click the paperclip on a row to attach it to the chat, and the agent sees exactly what you're looking at."
-    }
-  },
-  "market": {
-    "ask": {
-      "title": "Comment on what you see",
-      "body": "Turn on Comment in the chart's toolbar, then drag across bars, click a point, or click a shape the agent drew. Your comment gets a numbered pin and waits in the chat until you send it, so the agent reads exactly what you marked."
-    },
-    "draw": {
-      "title": "The agent answers on the chart",
-      "body": "It replies under your comment and often draws its answer too: a layer that labels each event behind a move at the bar where it hit. Click the pin to read the reply beside what you marked. The layer stays with the workspace, so its chart tab shows it too."
     }
   },
   "automations": {

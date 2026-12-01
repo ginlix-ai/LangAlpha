@@ -15,7 +15,7 @@ import {
 import { HomeRowIcon } from '@/hooks/useHomeWorkspace';
 import { messagingAppName } from '@/pages/ChatAgent/components/messaging/messageDelivery';
 import { useAgentNames } from '../introAgents';
-import type { IntroVisualId } from '../../registry';
+import type { BaseIntroVisualId } from '../../registry';
 import { BarChart, StockPriceCard, type Bar } from './charts';
 import { PAST, useSceneTime } from './clock';
 import { CLOSE, Camera, REST, type Shot, VIEW, shot, wide } from './camera';
@@ -490,4 +490,4 @@ export const chatScenes = {
   twoModes: { Scene: TwoModes, length: MODES.length, anchor: 'center' },
   chiefOfStaffAnswer: { Scene: ChiefOfStaffAnswer, length: COS.length, anchor: 'center' },
   ptcSandbox: { Scene: PtcSandbox, length: PTC.length, anchor: 'center' },
-} satisfies Partial<Record<IntroVisualId, IntroScene>>;
+} satisfies Partial<Record<BaseIntroVisualId, IntroScene>>;

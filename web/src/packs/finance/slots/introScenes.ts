@@ -1,0 +1,24 @@
+import { withCopy } from '@/i18n';
+import type { IntroScenesPart, SceneMap } from '@/packs/slots/introScenes';
+import type { FinanceIntroVisualId } from '../introScenes/visuals';
+
+const threadChart = withCopy(() => import('../introScenes/threadChart').then((m): SceneMap => m.threadChartScenes), [
+  'pageViewer', 'toolArtifact', 'marketView',
+]);
+const dashboard = withCopy(() => import('../introScenes/dashboard').then((m): SceneMap => m.dashboardScenes), ['dashboard']);
+const market = withCopy(() => import('../introScenes/market').then((m): SceneMap => m.marketScenes), [
+  'pageViewer', 'toolArtifact', 'marketView',
+]);
+
+const introScenes: IntroScenesPart = {
+  scenes: {
+    chartPanel: threadChart,
+    dashboardGrid: dashboard,
+    dashboardCustomize: dashboard,
+    dashboardAttach: dashboard,
+    marketAsk: market,
+    marketDraw: market,
+  } satisfies Record<FinanceIntroVisualId, () => Promise<SceneMap>>,
+};
+
+export default introScenes;

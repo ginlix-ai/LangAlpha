@@ -36,6 +36,7 @@ import { inAppPath } from './lib/inAppPath';
 import { clearSetupReturn } from './lib/setupReturn';
 import { OnboardingProvider, OnboardingHostGate } from './pages/Onboarding';
 import { WELCOME_PATH } from './pages/Onboarding/welcome/paths';
+import { WELCOME } from './pages/Onboarding/registry/welcome';
 import { StaleBuildBoundary } from './components/StaleBuildBoundary';
 import { ConnectConsentHost } from './pages/Plugins/components/ConnectConsentHost';
 import { ConnectLandingHost } from './pages/Plugins/components/ConnectLandingHost';
@@ -68,11 +69,10 @@ const LoginPage = React.lazy(() => import('./pages/Login/LoginPage'));
 // — into the entry chunk that every visitor loads before login.
 const SharePage = lazyWithMotion(withCopy(() => import('./pages/SharedChat/SharePage'), [...__PACK_COPY_SHARE_PAGE__]));
 const SetupWizard = lazyWithMotion(withCopy(() => import('./pages/Setup/SetupWizard'), ['setup']));
-// The welcome flow renders in place of the whole app layout, so it is the
-// shell's to load rather than one of Main's routes.
-const Welcome = lazyWithMotion(withCopy(() => import('./pages/Onboarding/welcome/Welcome'), [
-  'filePanel', 'mcp', 'plugins', 'settings', ...__PACK_COPY_WELCOME__,
-]));
+// A pack's welcome flow renders in place of the whole app layout, so it is
+// the shell's to load rather than one of Main's routes. Without one,
+// `/welcome` is an address no route takes and goes to the opening page.
+const Welcome = WELCOME ? lazyWithMotion(WELCOME.load) : null;
 const Legal = React.lazy(() => import('./pages/Legal/Legal'));
 // The desktop shell's menu bar panel, loaded only in that window.
 const DesktopMenubar = React.lazy(withCopy(() => import('./pages/DesktopMenubar/MenubarPage'), [
@@ -304,7 +304,7 @@ function AuthenticatedShell() {
   // this is free when the gate is already settled. Mount-only: later
   // navigations mount their lazy component directly.
   useEffect(() => {
-    if (window.location.pathname === WELCOME_PATH) void Welcome.preload();
+    if (Welcome && window.location.pathname === WELCOME_PATH) void Welcome.preload();
     else preloadRouteChunk(window.location.pathname, queryClient);
   }, [queryClient]);
 
@@ -422,7 +422,7 @@ function AuthenticatedShell() {
       {/* One prompt at a time: the agent's command requests first, then vendor terms. */}
       <CliApprovalHost fallback={(held) => <VendorTermsHost held={held} />} />
       <WarmHome />
-      {onWelcome ? (
+      {onWelcome && Welcome ? (
         // Full screen and none of the app's chrome: the flow is the page.
         // The hosts below stay, since a brokerage connect it starts asks for
         // consent and comes back through them.

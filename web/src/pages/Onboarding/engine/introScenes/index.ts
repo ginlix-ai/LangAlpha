@@ -1,16 +1,21 @@
 import { use } from 'react';
-import type { IntroVisualId } from '../../registry';
+import packScenes from 'virtual:packs/introScenes';
+import type { BaseIntroVisualId, IntroVisualId, PageIntroDef } from '../../registry';
 import type { IntroScene } from './types';
 import { withCopy } from '@/i18n';
+import { KeyOwners } from '@/packs/merge';
+import { BASE_OWNER } from '@/packs/types';
+import type { SceneMap } from '@/packs/slots/introScenes';
 
 export type { IntroScene } from './types';
 
-type SceneMap = Partial<Record<IntroVisualId, IntroScene>>;
+type SceneLoader = () => Promise<SceneMap>;
 
 // Each loader is a lazy chunk. An intro fetches the chunks its steps map to
 // and no others, so it downloads only the scenes it plays, and a What's New
 // downloads none. Most intros take one module; the chat intro takes two and
-// the thread intro four, one for each part of the app they show.
+// the thread intro three, one for each part of the app they show, and more
+// where a pack adds a step with a module of its own.
 const chat = withCopy(() => import('./chat').then((m): SceneMap => m.chatScenes), ['filePanel', 'toolArtifact']);
 const share = withCopy(() => import('./share').then((m): SceneMap => m.shareScenes), [
   'filePanel', 'publish', 'toolArtifact',
@@ -19,21 +24,14 @@ const workspaces = () => import('./workspaces').then((m): SceneMap => m.workspac
 const threadFiles = withCopy(() => import('./threadFiles').then((m): SceneMap => m.threadFileScenes), [
   'filePanel', 'toolArtifact',
 ]);
-const threadChart = withCopy(() => import('./threadChart').then((m): SceneMap => m.threadChartScenes), [
-  'pageViewer', 'toolArtifact', ...__PACK_COPY_INTRO_THREAD_CHART__,
-]);
 const thread = withCopy(() => import('./thread').then((m): SceneMap => m.threadScenes), [
   'filePanel', 'memoPanel', 'toolArtifact',
-]);
-const dashboard = withCopy(() => import('./dashboard').then((m): SceneMap => m.dashboardScenes), [...__PACK_COPY_INTRO_DASHBOARD__]);
-const market = withCopy(() => import('./market').then((m): SceneMap => m.marketScenes), [
-  'pageViewer', 'toolArtifact', ...__PACK_COPY_INTRO_MARKET__,
 ]);
 const automations = withCopy(() => import('./automations').then((m): SceneMap => m.automationScenes), [
   'automation', 'toolArtifact',
 ]);
 
-const MODULES: Record<IntroVisualId, () => Promise<SceneMap>> = {
+const BASE_MODULES = {
   twoModes: chat,
   chiefOfStaffAnswer: chat,
   ptcSandbox: chat,
@@ -41,28 +39,53 @@ const MODULES: Record<IntroVisualId, () => Promise<SceneMap>> = {
   workspaceGrid: workspaces,
   createWorkspace: workspaces,
   filePanel: threadFiles,
-  chartPanel: threadChart,
   memory: thread,
   memo: thread,
-  dashboardGrid: dashboard,
-  dashboardCustomize: dashboard,
-  dashboardAttach: dashboard,
-  marketAsk: market,
-  marketDraw: market,
   automationTrigger: automations,
   automationAsk: automations,
   automationFeed: automations,
   automationDelivery: automations,
-};
+} satisfies Record<BaseIntroVisualId, SceneLoader>;
 
-export const INTRO_VISUALS = Object.keys(MODULES) as IntroVisualId[];
+function sceneModules(): ReadonlyMap<IntroVisualId, SceneLoader> {
+  const owners = new KeyOwners('intro scenes');
+  const modules = new Map<IntroVisualId, SceneLoader>();
+  for (const [visual, load] of Object.entries(BASE_MODULES)) {
+    owners.claim(visual, BASE_OWNER);
+    modules.set(visual, load);
+  }
+  for (const { pack, part } of packScenes) {
+    for (const [visual, load] of Object.entries(part.scenes)) {
+      owners.claim(visual, pack);
+      modules.set(visual, load);
+    }
+  }
+  return modules;
+}
+
+const MODULES = sceneModules();
+
+export const INTRO_VISUALS: IntroVisualId[] = [...MODULES.keys()];
+
+/**
+ * The intro without the steps whose visual no scene is registered for, or
+ * null when that leaves none: a step is only ever shown with its scene.
+ */
+export function playableIntro(intro: PageIntroDef): PageIntroDef | null {
+  const [first, ...rest] = intro.steps.filter((step) => MODULES.has(step.visual));
+  if (!first) return null;
+  if (first === intro.steps[0] && rest.length === intro.steps.length - 1) return intro;
+  return { ...intro, steps: [{ ...first, platformOnly: false }, ...rest] };
+}
 
 const loaded = new Map<IntroVisualId, IntroScene>();
 const loads = new Map<string, Promise<void>>();
 
 async function loadScene(visual: IntroVisualId): Promise<void> {
+  const load = MODULES.get(visual);
+  if (!load) return;
   try {
-    const scene = (await MODULES[visual]())[visual];
+    const scene = (await load())[visual];
     if (scene) loaded.set(visual, scene);
   } catch {
     // Left out rather than thrown: the intro still opens, with its copy and an

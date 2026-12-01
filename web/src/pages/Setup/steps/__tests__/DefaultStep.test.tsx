@@ -36,7 +36,7 @@ const h = vi.hoisted(() => ({
   nextListeners: new Set<() => void>(),
   codex: ['gpt-astra', 'gpt-sol', 'gpt-luna'],
 }));
-vi.mock('@/pages/Onboarding/welcome/Welcome', () => ({ default: () => null }));
+vi.mock('@/packs/finance/welcome/Welcome', () => ({ default: () => null }));
 vi.mock('@/hooks/useHomeWorkspace', () => ({
   homeWorkspaceQuery: () => ({ queryKey: ['home'], queryFn: h.home }),
 }));

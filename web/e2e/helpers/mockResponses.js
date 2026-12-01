@@ -22,9 +22,10 @@ export const defaultResponses = {
     // pop over the UI under test and intercept clicks. Without this, every
     // page intro is eligible (empty pageIntrosSeen) and its [role="dialog"]
     // overlay blocks Playwright clicks -> 30s timeouts. Page-intro ids come
-    // from src/pages/Onboarding/registry/pageIntros.ts -- add new ids here
-    // when intros are added. lastSeenReleaseVersion stays null because
-    // unseenReleases() returns [] for null (no What's-New backlog); firstRunAt
+    // from src/pages/Onboarding/registry/pageIntros.ts and the packs'
+    // onboarding slots (`intros`) -- add new ids here when intros are added.
+    // lastSeenReleaseVersion stays null because unseenReleases() returns []
+    // for null (no What's-New backlog); firstRunAt
     // is stamped so the provider treats this as an established user.
     // Tests that exercise onboarding (e.g. the personalization banner) override
     // the relevant fields locally.

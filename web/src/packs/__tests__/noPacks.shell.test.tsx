@@ -86,7 +86,7 @@ describe('a build with no pack', () => {
     expect(to).toBe('/chat');
   });
 
-  it.each(['/nonexistent', '/dashboard', '/market', '/orders', '/news/n1'])(
+  it.each(['/nonexistent', '/dashboard', '/market', '/orders', '/news/n1', '/welcome'])(
     'sends %s where every unknown address goes',
     async (at) => {
       render(shell(<Main />, at));
@@ -116,5 +116,6 @@ describe('a build with no pack', () => {
     expect(() => preloadRouteChunk('/', new QueryClient())).not.toThrow();
     const pages = await Promise.all(probe.preloaded.map(async (id) => (await probe.stubs[id]()).default.name));
     expect(pages).toEqual(['ChatAgent', 'ChatAgent']);
-  });
+    // Resolving the stub imports the whole chat page, several seconds cold.
+  }, 30_000);
 });

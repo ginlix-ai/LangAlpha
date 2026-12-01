@@ -48,14 +48,14 @@ export interface LocationState {
   draftAppend?: boolean;
   /**
    * The first send opens its turn with no message of its own, its
-   * `initialMessage` empty (`SendOptions.hiddenOpener`): the welcome flow
-   * asking the agent where to start (pages/Onboarding/welcome/kickoff.ts).
+   * `initialMessage` empty (`SendOptions.hiddenOpener`): a welcome flow
+   * asking the agent where to start.
    */
   hiddenOpener?: boolean;
   /** The title of the thread the first send creates (`SendOptions.threadTitle`). */
   threadTitle?: string;
   /**
-   * Opened by the welcome flow's hand-off, a view transition that holds the
+   * Opened by a welcome flow's hand-off, a view transition that holds the
    * page until this view draws the first send (pages/Onboarding/welcome/
    * handoff.ts). The send goes out at once, and no empty chat is drawn while
    * it does.

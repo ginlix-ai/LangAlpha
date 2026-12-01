@@ -22,7 +22,8 @@
       "agree": "同意并开启",
       "changed": "此页面加载后，协议内容已更新，请重新加载以查看最新版本。",
       "reload": "重新加载"
-    }
+    },
+    "title": "交易权限"
   },
   "preferencesDesc": "也可以在任意对话中让 Agent 修改这些设置。",
   "riskTolerance": "风险偏好",

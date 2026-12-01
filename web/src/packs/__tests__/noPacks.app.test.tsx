@@ -4,9 +4,13 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { APP_ENTRY_PATH } from '@/config/hostMode';
 
-/** With no pack, a signed-in arrival at the app's entry opens the chat. */
+/**
+ * With no pack, a signed-in arrival at the app's entry opens the chat, and
+ * `/welcome` is an address like any other the app's routes do not take.
+ */
 
 vi.mock('virtual:packs/shell', () => ({ default: [], usePackGates: () => ({}) }));
+vi.mock('virtual:packs/onboarding', () => ({ default: [] }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ isLoggedIn: true, isInitialized: true }),
 }));
@@ -43,5 +47,18 @@ describe('the root redirect with no pack', () => {
       </QueryClientProvider>,
     );
     expect((await screen.findByTestId('main')).textContent).toBe('/chat');
+  });
+});
+
+describe('/welcome with no pack', () => {
+  it('draws the app, whose routes send it to the opening page', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/welcome']}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect((await screen.findByTestId('main')).textContent).toBe('/welcome');
   });
 });

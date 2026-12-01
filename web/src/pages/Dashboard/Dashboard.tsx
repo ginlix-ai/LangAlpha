@@ -34,7 +34,7 @@ import { usePreferences } from '@/hooks/usePreferences';
 import { queryKeys } from '@/lib/queryKeys';
 import { isMinorUnitListingInMajor } from './utils/portfolioSummary';
 import { useOnboarding, snoozePersonalization } from '@/pages/Onboarding/personalizationBanner';
-import { WelcomeBanner } from '../Onboarding/welcome/WelcomeBanner';
+import { WelcomeBanner } from '@/packs/finance/welcome/WelcomeBanner';
 import { getPreferences } from '@/api/user';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import { scrollMotion } from '@/lib/reducedMotion';

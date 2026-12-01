@@ -94,9 +94,6 @@
   "toolCallLayoutDesc": "Show one line that names the current step, or each step as a row.",
   "toolCallLayoutRows": "Rows",
   "toolCallLayoutStatus": "Status line",
-  "tradingPermission": {
-    "title": "Trading permission"
-  },
   "emailCannotBeChanged": "Email cannot be changed",
   "changeAvatar": "Change photo",
   "uploading": "Uploading...",

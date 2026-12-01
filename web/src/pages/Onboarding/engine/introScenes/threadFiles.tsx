@@ -22,7 +22,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { IntroVisualId } from '../../registry';
+import type { BaseIntroVisualId } from '../../registry';
 import { BarChart, type Bar } from './charts';
 import { CLOSE, Camera, REST, shot, type Shot } from './camera';
 import { PAST, ease, useSceneTime } from './clock';
@@ -470,4 +470,4 @@ function FilePanel() {
 
 export const threadFileScenes = {
   filePanel: { Scene: FilePanel, length: FILES.length, anchor: 'right' },
-} satisfies Partial<Record<IntroVisualId, IntroScene>>;
+} satisfies Partial<Record<BaseIntroVisualId, IntroScene>>;

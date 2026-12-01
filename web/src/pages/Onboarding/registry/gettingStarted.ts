@@ -1,40 +1,20 @@
+import packParts from 'virtual:packs/onboarding';
 import { DESKTOP_DOWNLOAD_URL, PLATFORM_URL } from '@/config/supportLinks';
 import { COMPUTERS_SETTINGS_URL, openComputersPanel } from '@/pages/ChatAgent/hooks/computerPanelStore';
-import { WELCOME_PATH } from '../welcome/paths';
+import { mergeSlot } from '@/packs/merge';
 import type { GettingStartedTaskDef } from './types';
 
+type BaseTaskId = 'createWorkspace' | 'firstChat' | 'models' | 'desktopApp' | 'remoteControl' | 'integrations';
+
 /**
- * The getting-started checklist, in presentation order: tour the pages first,
- * then the investing profile, then create a PTC workspace and run a first
- * research in it, then model configuration, then the desktop app (from the
- * browser) or remote control of this Mac (in the app), then channel
- * integrations. Tasks
- * complete via a route visit (stamped into prefs), a derived signal
- * (`doneWhen`), or, for an external destination with neither, the click
- * itself; clicking a pending task navigates to `to`.
+ * Base's getting-started checklist, in presentation order: create a PTC
+ * workspace and run a first research in it, then model configuration, then
+ * the desktop app (from the browser) or remote control of this Mac (in the
+ * app), then channel integrations. Tasks complete via a route visit (stamped
+ * into prefs), a derived signal (`doneWhen`), or, for an external destination
+ * with neither, the click itself; clicking a pending task navigates to `to`.
  */
-export const GETTING_STARTED_TASKS: GettingStartedTaskDef[] = [
-  {
-    id: 'dashboard',
-    titleKey: 'onboarding.gettingStarted.tasks.dashboard.title',
-    descKey: 'onboarding.gettingStarted.tasks.dashboard.desc',
-    to: '/dashboard',
-    visitRoute: (p) => p === '/dashboard',
-  },
-  {
-    id: 'market',
-    titleKey: 'onboarding.gettingStarted.tasks.market.title',
-    descKey: 'onboarding.gettingStarted.tasks.market.desc',
-    to: '/market',
-    visitRoute: (p) => p === '/market',
-  },
-  {
-    id: 'profile',
-    titleKey: 'onboarding.gettingStarted.tasks.profile.title',
-    descKey: 'onboarding.gettingStarted.tasks.profile.desc',
-    to: WELCOME_PATH,
-    doneWhen: 'onboardingCompleted',
-  },
+const BASE_TASKS = [
   {
     id: 'createWorkspace',
     titleKey: 'onboarding.gettingStarted.tasks.createWorkspace.title',
@@ -86,4 +66,12 @@ export const GETTING_STARTED_TASKS: GettingStartedTaskDef[] = [
     external: true,
     platformOnly: true,
   },
-];
+] satisfies (GettingStartedTaskDef & { id: BaseTaskId })[];
+
+/** Base's tasks with each pack's where it places them (a pack's pages to tour come first). */
+export const GETTING_STARTED_TASKS: GettingStartedTaskDef[] = mergeSlot<GettingStartedTaskDef>(
+  'getting-started tasks',
+  BASE_TASKS,
+  packParts.flatMap(({ pack, part }) => (part.tasks ?? []).map(({ place, ...entry }) => ({ pack, place, entry }))),
+  (task) => task.id,
+);

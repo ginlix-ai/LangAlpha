@@ -188,9 +188,6 @@
   "toolCallLayoutDesc": "只用一行显示当前步骤，或把每个步骤显示为一行。",
   "toolCallLayoutRows": "逐行",
   "toolCallLayoutStatus": "状态行",
-  "tradingPermission": {
-    "title": "交易权限"
-  },
   "emailCannotBeChanged": "邮箱不可更改",
   "changeAvatar": "更换头像",
   "uploading": "上传中...",

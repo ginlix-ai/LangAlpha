@@ -22,7 +22,8 @@
       "agree": "Agree and turn on",
       "changed": "This agreement has changed since the page loaded. Reload to read the current version.",
       "reload": "Reload"
-    }
+    },
+    "title": "Trading permission"
   },
   "preferencesDesc": "You can also ask the agent to change these in any chat.",
   "riskTolerance": "Risk tolerance",
