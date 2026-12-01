@@ -220,8 +220,8 @@ class _Harness:
                 return None
             ended = {**judged, "status": outcome.status}
             # The finalize stores the outbox's layers; its row keeps their entries.
-            if (outbox := kw.get("outbox")) and outbox.layers:
-                ended["outbox_layers"] = list(outbox.layers)
+            if (outbox := kw.get("outbox")) and outbox.entries:
+                ended["outbox_layers"] = list(outbox.entries)
             return ended
 
         async def discard(exec_fn, refs):
@@ -376,12 +376,12 @@ async def test_an_ended_jobs_layers_are_stored_by_its_finalize_then_streamed(wri
     # Never stored apart from the finalize.
     add.assert_not_awaited()
     outbox = h.calls.finalize.call_args.kwargs["outbox"]
-    [(ref, body)] = outbox.rows
+    [(ref, body)] = outbox.command_outbox.rows
     assert (ref.workspace_id, ref.chart_id, ref.layer_id) == (
         row["workspace_id"], "SPY:5min", body["id"],
     )
     assert outbox.report.startswith(f"Published chart layer {body['id']} ")
-    assert [e["layer_id"] for e in outbox.layers] == [body["id"]]
+    assert [e["layer_id"] for e in outbox.entries] == [body["id"]]
     assert outbox.unsaved_report.startswith(f"Chart layer {body['id']!r} NOT published")
     assert [c for c in h.order() if c in ("finalize", "event", "discard")] == [
         "finalize", "event", "discard",
@@ -399,7 +399,7 @@ async def test_a_settle_that_loses_its_finalize_stores_and_streams_nothing(write
         h.finalize_wins = False
         h.outbox = Outbox((_layer_line(),))
         await _pass(h, [row])
-    assert h.calls.finalize.call_args.kwargs["outbox"].rows
+    assert h.calls.finalize.call_args.kwargs["outbox"].command_outbox.rows
     writer.assert_not_called()
 
 
@@ -431,7 +431,7 @@ async def test_staging_is_total_so_a_broken_outbox_still_ends_the_command(writer
         "Chart layers NOT published: they could not be processed. "
         "Publish them again in a moment."
     )
-    assert not outbox.rows and outbox.layers is None
+    assert not outbox.command_outbox.rows and outbox.entries is None
     writer.assert_not_called()
 
 

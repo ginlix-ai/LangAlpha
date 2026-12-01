@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from fastapi import APIRouter
 
     from ptc_agent.agent.parts import AgentPart
+    from src.server.services.commands.outbox import CommandOutboxTaker
     from src.server.services.connector_families import ConnectorFamily
     from src.server.services.mcp_config import ResolvedMCP
     from src.server.services.pending_work import PendingWork
@@ -137,6 +138,15 @@ class ServerPart:
     called with the type and the stored trigger config, it returns the text,
     ``""`` for nothing to say, or None to leave the type to the server. Only
     the pack that declares a type is asked about it.
+
+    ``thread_cache_keys`` names the cache keys the pack keeps for one
+    thread, which the server deletes with its own once the thread's delete
+    has committed, so a thread id made again never finds them.
+
+    ``command_outbox`` takes what a handed-off command's job left in its
+    outbox, which the command's finalize stores with its end
+    (``src.server.services.commands.outbox``). The outbox's lines carry no
+    type to route them by, so one running pack at most may set it.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -153,6 +163,8 @@ class ServerPart:
     private_artifact_keys: tuple[str, ...] = ()
     settings_changed: Callable[[frozenset[str]], Awaitable[None]] | None = None
     automation_text: Callable[[str, Any], str | None] | None = None
+    thread_cache_keys: Callable[[str], tuple[str, ...]] | None = None
+    command_outbox: Callable[[], CommandOutboxTaker] | None = None
 
 
 @dataclass(frozen=True)
@@ -243,6 +255,13 @@ def load_packs() -> tuple[Pack, ...]:
                         f"declare the {what} {kind!r}"
                     )
                 owner[kind] = pack_name
+    # A job's outbox lines name no pack, so a second taker could only guess
+    # which lines are its own.
+    takers = [name for name, _ in _declared("command_outbox", loaded).running]
+    if len(takers) > 1:
+        raise PackError(
+            f"the packs {takers[0]!r} and {takers[1]!r} both take a command's outbox"
+        )
     return loaded
 
 
@@ -348,6 +367,13 @@ def automation_text(trigger_type: str, trigger_config: Any) -> str | None:
         word = pack.server.automation_text
         return None if word is None else word(trigger_type, trigger_config)
     return None
+
+
+def thread_cache_keys(thread_id: str) -> tuple[str, ...]:
+    """The cache keys the running packs keep for the thread, in pack order."""
+    return tuple(
+        key for _, keys_of in declared("thread_cache_keys").running for key in keys_of(thread_id)
+    )
 
 
 def turn_inputs(ids: TurnIds) -> dict[str, Any]:

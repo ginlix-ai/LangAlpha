@@ -48,6 +48,7 @@ FINANCE_PATHS = (
     "server/app/orders.py",
     "server/app/portfolio.py",
     "server/app/sec_proxy.py",
+    "server/app/thread_market_watch.py",
     "server/app/trading_permission.py",
     "server/app/watchlist.py",
     "server/database/chart_annotation.py",
@@ -161,8 +162,6 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
 #: generic file -> imports of finance modules.
 FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/app/artifacts/records.py": 1,
-    "src/server/app/threads/crud.py": 5,
-    "src/server/database/runs/command_runs.py": 3,
     "src/server/database/runs/outbox.py": 2,
     "src/server/database/wakeups/fire.py": 1,
     "src/server/handlers/chat/ptc_run.py": 1,
@@ -170,7 +169,6 @@ FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/models/chat.py": 2,
     "src/server/models/workflow.py": 1,
     "src/server/services/artifacts/comments.py": 1,
-    "src/server/services/commands/settle.py": 1,
     "src/server/services/onboarding.py": 2,
     "src/server/services/report_back/steer.py": 1,
     "src/server/services/user_data_io.py": 2,

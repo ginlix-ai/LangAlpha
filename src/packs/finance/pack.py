@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         Preset,
     )
     from src.server.models.automation import PriceTriggerConfig
+    from src.server.services.commands.outbox import CommandOutboxTaker
     from src.server.services.egress.order_ledger import OrderAttemptLedger
     from src.server.services.mcp_config import ResolvedMCP
 
@@ -237,6 +238,7 @@ def _http() -> HttpPart:
     from src.server.app.orders import router as orders_router
     from src.server.app.portfolio import router as portfolio_router
     from src.server.app.sec_proxy import router as sec_proxy_router
+    from src.server.app.thread_market_watch import router as thread_market_watch_router
     from src.server.app.trading_permission import router as trading_permission_router
     from src.server.app.watchlist import router as watchlist_router
 
@@ -248,6 +250,7 @@ def _http() -> HttpPart:
             bars_router,  # /api/v1/market-data/bars/* - Protocol-native progressive bars
             trading_permission_router,  # /api/v1/users/me/trading-permission - Order approval level
             watchlist_router,  # /api/v1/users/me/watchlist/* - Watchlist management
+            thread_market_watch_router,  # /api/v1/threads/{id}/market-watch* - A thread's market watch
             portfolio_router,  # /api/v1/users/me/portfolio/* - Portfolio management
             news_router,  # /api/v1/news - News feed (general + ticker-filtered)
             calendar_router,  # /api/v1/calendar/* - Economic & earnings calendars
@@ -501,6 +504,20 @@ def _watched_as(config: PriceTriggerConfig) -> str:
     return f"{'an' if label[0] in 'AEFHILMNORSX' else 'a'} {label} {kind}"
 
 
+def _thread_cache_keys(thread_id: str) -> tuple[str, ...]:
+    """The thread's market-watch list."""
+    from src.utils.market_watch import watch_key
+
+    return (watch_key(thread_id),)
+
+
+def _command_outbox() -> CommandOutboxTaker:
+    """The chart layers a handed-off command's code drew, stored with its end."""
+    from src.packs.finance.command_outbox import ChartLayerOutbox
+
+    return ChartLayerOutbox()
+
+
 async def _stop_price_monitor() -> None:
     from src.server.services.price_monitor import PriceMonitorService
 
@@ -538,5 +555,7 @@ PACK = Pack(
         private_artifact_keys=("order_receipt",),
         settings_changed=_settings_changed,
         automation_text=_automation_text,
+        thread_cache_keys=_thread_cache_keys,
+        command_outbox=_command_outbox,
     ),
 )
