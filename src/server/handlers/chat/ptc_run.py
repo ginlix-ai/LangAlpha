@@ -540,7 +540,17 @@ async def astream_ptc_workflow(
                     query_metadata["widget_contexts"] = (
                         serialize_widget_contexts_for_metadata(widget_ctxs)
                     )
-                query_metadata.update(pack_added.metadata)
+                # The server's own keys win: a reader of the row takes each
+                # one as the server wrote it.
+                for key, value in pack_added.metadata.items():
+                    if key in query_metadata:
+                        logger.warning(
+                            "Dropped a pack's chat context value for %r: the "
+                            "query row already holds that key",
+                            key,
+                        )
+                    else:
+                        query_metadata[key] = value
 
             # Persist lightweight additional_context + slash command fallback
             # (serialize_context_metadata's slash-command branch already guards

@@ -504,6 +504,20 @@ def _registry(declared: packs.Declared) -> _Registry:
             families[name] = family
             if family in running:
                 presets[name] = preset
+    everyone = (*running, *(family for _, family in absent))
+    for family in everyone:
+        for name, preset in family.presets().items():
+            # A row saved from the preset would be governed by the family
+            # its address answers to, not the one that offered it.
+            for other in everyone:
+                if other is family:
+                    continue
+                if (claimed := other.member_for_url(preset.url)) is not None:
+                    raise PackError(
+                        f"the connector family {family.name!r} offers {name!r} at "
+                        f"{preset.url!r}, which the family {other.name!r} claims as "
+                        f"its member {claimed!r}"
+                    )
     approvals: ApprovalScheme | None = None
     approving: str | None = None
     for family in running:
@@ -536,11 +550,15 @@ def member_for_url(url: str | None) -> str | None:
 
 
 def unserved(url: str | None) -> str | None:
-    """The pack this deployment does not run whose family claims ``url``.
+    """The pack this deployment does not run whose family claims ``url``,
+    None where a running family claims it too.
 
     Such a server is refused at every door, since nothing here applies the
-    rules that pack keeps for it.
+    rules that pack keeps for it. One a running family serves is that
+    family's to govern, so it is not refused for another pack's claim.
     """
+    if member_for_url(url) is not None:
+        return None
     for pack_name, family in registry().absent:
         if family.member_for_url(url) is not None:
             return pack_name

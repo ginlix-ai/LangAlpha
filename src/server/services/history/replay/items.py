@@ -32,9 +32,9 @@ def _user_message_item(
         "timestamp": query.get("created_at"),
         "metadata": query.get("metadata"),
     }
-    # Turns nobody typed: a system notification, or the wake a market
-    # target's notice or a wakeup started. The client draws them apart from
-    # user bubbles.
+    # Turns nobody typed: a report-back, a wake, or a type this server does
+    # not know (a pack's that no longer runs). The client draws them apart
+    # from user bubbles.
     if is_notification_type(query.get("type")):
         payload["query_type"] = query["type"]
     if query.get("type") == "system":

@@ -41,7 +41,8 @@ def is_notification_type(query_type: Optional[str]) -> bool:
 
 def posted_by_server(query_type: Optional[str], platform: Optional[str]) -> bool:
     """Whether the server posted the turn itself, to report finished
-    background work, a market target's notice or a wakeup that fired.
+    background work, a market target's notice or a wakeup that fired, or as
+    a type this server does not know, which only the server could have written.
 
     A report-back arrives as a system query with no surface of its own, and a
     wake as a ``market_target`` or ``wakeup`` query. Nobody sent any of them,

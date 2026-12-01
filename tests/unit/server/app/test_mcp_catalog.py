@@ -2826,6 +2826,21 @@ async def test_binding_refuses_a_live_order_override_off_the_direct_path(client,
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("without_finance")
+async def test_binding_refuses_a_row_at_a_host_a_pack_that_does_not_run_claims(client):
+    row = _row("moomoo", url=MOOMOO_URL, tool_binding={})
+    async with _binding_patches(row=row) as update:
+        resp = await client.patch(
+            "/api/v1/mcp/servers/moomoo/binding",
+            json={"tool_binding_set": {"quote_stock_quote": "direct"}},
+        )
+    assert resp.status_code == 403, resp.json()
+    assert resp.json()["detail"]["type"] == "connector_unavailable"
+    update.assert_not_awaited()
+
+
+@finance
+@pytest.mark.asyncio
 async def test_binding_accepts_a_live_order_override_that_says_direct(client):
     row = _row("moomoo", url=MOOMOO_URL, tool_binding={})
     async with _binding_patches(row=row) as update:
@@ -2879,6 +2894,7 @@ async def test_binding_an_edit_heals_a_retained_entry_it_never_mentions(client):
     assert _written(update)["tool_binding"] == {"quote_stock_quote": "both"}
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_an_edit_keeps_another_tool_a_concurrent_write_added(client):
     """Two tabs, two tools. The second write is judged against the row as it
@@ -2952,6 +2968,7 @@ async def test_binding_still_lets_an_oversized_row_be_edited_down(client):
     assert len(written) == MAX_TOOLS_PER_SERVER + 4
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_unset_clears_one_tool_and_leaves_the_rest(client):
     row = _row(
@@ -2968,6 +2985,7 @@ async def test_binding_unset_clears_one_tool_and_leaves_the_rest(client):
     assert _written(update)["tool_binding"] == {"quote_cur_kline": "both"}
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_a_clean_row_is_not_rewritten_for_an_unrelated_edit(client):
     row = _row("moomoo", url=MOOMOO_URL, tool_binding={"quote_stock_quote": "direct"})
@@ -2995,6 +3013,7 @@ async def test_binding_refuses_the_retired_order_direct_preset(client):
     assert not update.await_count
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_heals_from_the_row_read_under_the_lock(client):
     """Two workers, one row. A reads the row for a preset-only edit and stalls;
@@ -3284,6 +3303,7 @@ async def test_binding_refuses_a_mode_nothing_declares(client):
     update.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_binding_write_that_says_nothing_about_approval_leaves_it_alone(client):
     """Absent is not False. The body omitting the switches must not rewrite the

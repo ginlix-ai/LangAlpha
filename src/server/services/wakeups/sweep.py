@@ -101,7 +101,12 @@ class WakeupSweeper:
         except Exception:
             logger.error(f"{_LOG} timer slots failed", exc_info=True)
         swept: dict[str, int] = {}
-        for kind, sweep in kinds.sweeps():
+        try:
+            sweeps = kinds.sweeps()
+        except Exception:
+            logger.error(f"{_LOG} pack wakeup kinds failed", exc_info=True)
+            sweeps = ()
+        for kind, sweep in sweeps:
             try:
                 swept.update(await sweep())
             except Exception:

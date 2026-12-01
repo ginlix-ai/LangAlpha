@@ -307,6 +307,16 @@ def test_a_new_name(name, custom_count, refused):
     assert [e.field for e in errors] == (["name"] if refused else [])
 
 
+@pytest.mark.usefixtures("without_finance")
+@pytest.mark.parametrize("name", ["equity-analyst", "data-prep"])
+def test_a_built_in_of_a_pack_that_does_not_run_is_still_refused(name):
+    errors = validate_new_name(name, base_names={"research"}, custom_count=0)
+
+    assert [e.as_dict() for e in errors] == [
+        {"field": "name", "message": f"{name} is a built-in subagent. Pick another name."}
+    ]
+
+
 @pytest.mark.parametrize("field", ["description", "instructions"])
 @pytest.mark.parametrize(
     ("text", "message"),

@@ -18,7 +18,9 @@ from src.server.services.market_targets.listing import PCT_FROM_TOOL, shown_symb
 from src.server.services.wakeups.listing import ENDED_WINDOW
 from src.server.services.wakeups.price_reading import PriceReading
 
-logger = logging.getLogger(__name__)
+# The listing's logger: this line is its read's, so its filters and error
+# grouping keep matching it.
+logger = logging.getLogger("src.server.services.wakeups.listing")
 
 
 def price_out(row: Mapping[str, Any], reading: Optional[PriceReading]) -> Dict[str, Any]:

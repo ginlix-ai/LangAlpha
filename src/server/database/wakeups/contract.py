@@ -12,7 +12,7 @@ so a claimed fire can never lose its notice to a crash and two claims of one
 slot can never send two. Whoever puts a notice in front of the model, the
 running turn or a wake turn, stamps it delivered on the row, and a job whose
 notice is delivered, or whose wakeup a forced cancel ended, is not owed
-(``WAKEUP_OWED_SQL``).
+(``owed_sql``).
 
 Lock order, everywhere a statement takes more than one: wakeup rows in id
 order, then their notice jobs, heads before riders and each in id order
@@ -27,6 +27,7 @@ opens no connection and reaches no service.
 
 import uuid
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, get_args
 
 from src.server.database.runs.hook_jobs import HookJob
@@ -78,13 +79,8 @@ def _seq_sql(o: str) -> str:
     )
 
 
-# Whether the notice of the job ``o`` is still owed: a fire until its slot is
-# delivered, unless a forced cancel ended its wakeup; a lapse reminder while
-# its price can still hit. Any other cancel closes every notice job it can
-# still reach, so a fire job left behind one is past recall and arrives as the
-# cancel promised. The casts are guarded so a malformed payload reads as not
-# owed rather than failing the statement it sits in.
-WAKEUP_OWED_SQL = f"""EXISTS (
+def _owed_sql(lapse_extra: str) -> str:
+    return f"""EXISTS (
     SELECT 1 FROM wakeups wk
     WHERE wk.wakeup_id = CASE
             WHEN o.payload->>'wakeup_id' ~* '{_UUID_PATTERN}'
@@ -96,10 +92,44 @@ WAKEUP_OWED_SQL = f"""EXISTS (
                      OR wk.cancelled_by NOT IN ({_FORCED_SQL}))
             WHEN 'lapse' THEN wk.status = 'armed'
                 AND wk.lapse_delivered_at IS NULL
-                AND wk.expires_at > NOW()
+                AND wk.expires_at > NOW(){lapse_extra}
             ELSE false
         END
 )"""
+
+
+# Whether the notice of the job ``o`` is still owed: a fire until its slot is
+# delivered, unless a forced cancel ended its wakeup; a lapse reminder while
+# its price can still hit. Any other cancel closes every notice job it can
+# still reach, so a fire job left behind one is past recall and arrives as the
+# cancel promised. The casts are guarded so a malformed payload reads as not
+# owed rather than failing the statement it sits in.
+WAKEUP_OWED_SQL = _owed_sql("")
+
+
+def owed_sql() -> str:
+    """``WAKEUP_OWED_SQL`` as this deployment reads it, which every statement
+    on notice jobs splices in.
+
+    A lapse reminder of a kind whose pack does not run is not owed: it asks
+    the agent to set again a kind it can no longer set, so its job closes
+    unread wherever it is next looked at, rather than wake a thread or wait
+    on its turns. A fire of such a kind is still owed, said in the base's
+    plain words.
+    """
+    from src.tools.wakeups import kinds
+
+    return _owed_for(tuple(k for k in kinds.pack_kinds() if not kinds.runs(k)))
+
+
+@lru_cache(maxsize=8)
+def _owed_for(idle: tuple[str, ...]) -> str:
+    # Keyed on the kinds, which the registry checked are plain stored names.
+    if not idle:
+        return WAKEUP_OWED_SQL
+    names = ", ".join(f"'{kind}'" for kind in idle)
+    return _owed_sql(f"\n                AND wk.kind NOT IN ({names})")
+
 
 # A notice job past recall: claimed by an executor, held by a running turn
 # that is about to show it, riding a wake turn already dispatched, or carried

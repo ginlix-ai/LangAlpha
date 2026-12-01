@@ -40,6 +40,14 @@ def _iso(at: Optional[datetime]) -> Optional[str]:
     return at.isoformat() if at else None
 
 
+def _running_handler(kind: Any) -> Optional[kinds.WakeupKind]:
+    """The handler of a pack kind whose pack runs here. A notice of a kind
+    whose pack does not run runs none of the pack's code, its quote read
+    included: the base's own words say what fired and when."""
+    kind = str(kind or "")
+    return kinds.handler(kind) if kinds.runs(kind) else None
+
+
 @dataclass(frozen=True)
 class WakeNotice:
     wakeup_id: str
@@ -116,7 +124,7 @@ def notice_payload(row: Mapping[str, Any], notice: str, seq: int) -> WakeNotice:
         skipped = max(0, int(row.get("fires_done") or 0) - seq - (1 if later_fire else 0))
     zone = row.get("timezone")
     detail = None
-    handler = kinds.handler(str(kind or ""))
+    handler = _running_handler(kind)
     if handler is not None and handler.notice is not None:
         detail = handler.notice(row, notice)
         if not zone and detail.timezone:
@@ -183,10 +191,10 @@ def wake_line(notice: WakeNotice, *, prefetched: Any = None, user_tz: str = "UTC
             line += templates[key].format(skipped=notice.skipped)
         return line
 
-    handler = kinds.handler(str(notice.kind or ""))
+    handler = _running_handler(notice.kind)
     if handler is not None and handler.wake_line is not None and notice.detail is not None:
         return prefix + handler.wake_line(notice, prefetched, user_tz)
-    # A kind no pack on disk words: say what fired and when, and no more.
+    # A kind no running pack words: say what fired and when, and no more.
     what = "fired" if notice.notice == "fire" else f"sent a {notice.notice} notice"
     return prefix + f"Your {notice.kind} wakeup {what} at {fire_time}."
 
@@ -220,7 +228,7 @@ async def render_notice(
         user_tz = await user_timezone(user_id)
     wake = notice_payload(row, notice, seq)
     prefetched = None
-    handler = kinds.handler(str(row.get("kind") or ""))
+    handler = _running_handler(row.get("kind"))
     if handler is not None and handler.prefetch is not None:
         prefetched = await handler.prefetch(row, notice, user_id, timeout=quote_timeout)
     line = wake_line(wake, prefetched=prefetched, user_tz=user_tz)
@@ -255,7 +263,7 @@ def plan_waited_line(
     if (reset := as_datetime(plan_hold.get("reset_at"))) is not None and now < reset:
         return None
     due = notice.fired_at or now
-    handler = kinds.handler(str(notice.kind or ""))
+    handler = _running_handler(notice.kind)
     zone = handler.zone(row, due) if handler is not None and handler.zone is not None else None
     if zone is None:
         zone = zone_of(notice.timezone, user_tz)

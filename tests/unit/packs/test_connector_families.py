@@ -385,3 +385,27 @@ def test_with_no_pack_running_a_brokerage_is_an_uncurated_server(brokerage):
         assert connector_families.is_always_denied(brokerage, tool) is False
     tools = [{"name": "sim_trade_input_order", "input_schema": {"properties": {"order_side": {}}}}]
     assert connector_families.overlay_tool_schemas(brokerage, tools) is tools
+
+
+def test_a_host_a_running_family_serves_is_not_refused_for_an_absent_ones_claim(made_up):
+    made_up(
+        _pack("here", _family("x", {"a.test"})),
+        _pack("away", _family("y", {"a.test", "b.test"})),
+        running=1,
+    )
+    assert connector_families.member_for_url("https://a.test/mcp") == "a.test"
+    assert connector_families.unserved("https://a.test/mcp") is None
+    assert connector_families.unserved("https://b.test/mcp") == "away"
+
+
+@pytest.mark.parametrize("running", [1, 2])
+def test_a_preset_at_a_host_another_family_claims_is_refused(made_up, running):
+    made_up(
+        _pack("one", _family("x", {"a.test"}, ("acme",))),
+        _pack("two", _family("y", {"acme.test"})),
+        running=running,
+    )
+    with pytest.raises(
+        PackError, match="family 'x' offers 'acme' at 'https://acme.test', which the family 'y' claims"
+    ):
+        connector_families.registry()

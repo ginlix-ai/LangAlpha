@@ -12,6 +12,7 @@ import pytest
 
 from src.packs import Pack, PackError, ServerPart
 from src.server.database.wakeups import fire as fire_db
+from src.server.database.wakeups.contract import WAKEUP_OWED_SQL, owed_sql
 from src.server.services.wakeups import changes, listing, message
 from src.tools.wakeups import describe, kinds
 from src.tools.wakeups.kinds import WakeupKind
@@ -190,6 +191,39 @@ async def test_a_kind_reads_what_its_line_needs_before_it(made_up):
     row = base_row(kind="tide", label="Harbour", last_fired_at=NOW)
     line, _ = await message.render_notice(row, "fire", 1, user_tz="UTC")
     assert line == "Harbour: The tide reached 2.5m with the gauge read."
+
+
+@pytest.mark.asyncio
+async def test_a_notice_of_a_kind_whose_pack_does_not_run_runs_none_of_its_code(made_up):
+    async def _no_read(*_, **__):
+        raise AssertionError("no pack code should run")
+
+    def _no_code(*_):
+        raise AssertionError("no pack code should run")
+
+    tide = WakeupKind(notice=_no_code, prefetch=_no_read, wake_line=_no_code, zone=_no_code)
+    made_up(_pack("here", {}), _pack("sea", {"tide": tide}, "tide"), running=1)
+    row = base_row(kind="tide", label="Harbour", last_fired_at=NOW)
+    line, sent = await message.render_notice(row, "fire", 1, user_tz="UTC")
+    assert line == "Harbour: Your tide wakeup fired at 14:00 UTC."
+    assert sent["tide"] is None
+
+
+def test_a_lapse_reminder_is_owed_only_for_a_kind_that_runs(made_up):
+    made_up(_pack("here", {"ebb": WakeupKind()}, "ebb"), _pack("sea", {"tide": WakeupKind()}, "tide"), running=1)
+    owed = owed_sql()
+    assert "AND wk.expires_at > NOW()\n                AND wk.kind NOT IN ('tide')\n" in owed
+    # Only the reminder: a fire of the kind is still delivered.
+    assert owed == WAKEUP_OWED_SQL.replace(
+        "AND wk.expires_at > NOW()", "AND wk.expires_at > NOW()\n                AND wk.kind NOT IN ('tide')"
+    )
+    made_up(_pack("here", {"ebb": WakeupKind()}, "ebb"), _pack("sea", {"tide": WakeupKind()}, "tide"))
+    assert owed_sql() == WAKEUP_OWED_SQL
+
+
+@pytest.mark.usefixtures("without_finance")
+def test_without_finance_its_lapse_reminders_are_not_owed():
+    assert "AND wk.kind NOT IN ('price', 'order')" in owed_sql()
 
 
 def test_a_kind_with_no_handler_is_worded_plainly_and_never_raises(made_up):

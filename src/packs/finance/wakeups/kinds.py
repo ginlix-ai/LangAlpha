@@ -20,7 +20,9 @@ if TYPE_CHECKING:
     from src.server.models.wakeup import WakeupOut
     from src.server.services.wakeups.message import WakeNotice
 
-logger = logging.getLogger(__name__)
+# The sweeper's logger: these lines are its pass's, so its filters and error
+# grouping keep matching them.
+logger = logging.getLogger("src.server.services.wakeups.sweep")
 
 _LOG = "[WakeupSweeper]"
 _LAPSE_BATCH = 50

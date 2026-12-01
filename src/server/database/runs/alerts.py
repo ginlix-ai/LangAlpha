@@ -11,14 +11,14 @@ the alerts its own watchers raise (``ServerPart.outbox_alerts``).
 Every statement on alerts reads its types and their owed predicates from
 ``table()`` when it runs. A pack on disk that does not run keeps its alerts
 in the lifecycle (held, parked, closed and swept as alerts, never read as an
-unknown job), but nothing makes one due or offers it to a live turn: no
-executor here could deliver it.
+unknown job), but nothing claims one, makes one due or offers it to a live
+turn: no executor here could deliver it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from types import MappingProxyType
 from typing import Any
@@ -30,7 +30,7 @@ from src.server.database.runs.command_runs import HOOK_TYPE as COMMAND_REPORT_HO
 from src.server.database.runs.command_runs import NOTICE_HOOK_TYPE as COMMAND_NOTICE_HOOK
 from src.server.database.runs.command_runs import notice_ordering_key
 from src.server.database.runs.hook_jobs import RESTART_RESUME_HOOK
-from src.server.database.wakeups.contract import WAKEUP_OWED_SQL
+from src.server.database.wakeups.contract import WAKEUP_OWED_SQL, owed_sql
 from src.server.database.wakeups.contract import ordering_key as wakeup_key
 
 #: The report-backs that are not alerts: a task's, an analyst's, a command's.
@@ -174,13 +174,14 @@ class AlertTable:
 def table() -> AlertTable:
     """The alerts on disk; the server reads it at boot, so a pack's alert that
     clashes stops the start rather than the first statement."""
-    return _table(packs.declared("outbox_alerts"))
+    return _table(packs.declared("outbox_alerts"), owed_sql())
 
 
 @lru_cache(maxsize=8)
-def _table(declared: packs.Declared) -> AlertTable:
+def _table(declared: packs.Declared, wakeup_owed: str) -> AlertTable:
     # Keyed on what the packs declare, running and not, as the wakeup kinds
-    # are, so a test that runs other packs reads its own table.
+    # are, so a test that runs other packs reads its own table; and on the
+    # wakeup notice's owed predicate, which reads the kinds that run.
     running_packs = {name for name, _ in declared.running}
     owner: dict[str, str] = {}
     alerts: dict[str, OutboxAlert] = {}
@@ -208,6 +209,7 @@ def _table(declared: packs.Declared) -> AlertTable:
             if pack_name in running_packs:
                 running.add(hook_type)
     alerts.update(BASE_ALERTS)
+    alerts["wakeup"] = replace(alerts["wakeup"], owed_sql=wakeup_owed)
     # A thread's alerts of two types on one key would run as one chain, and
     # one on the thread's own key would hold up its report-backs.
     keys: dict[str, str] = {"probe": "the thread's own chain"}

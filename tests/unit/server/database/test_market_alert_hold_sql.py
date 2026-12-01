@@ -14,6 +14,7 @@ import pytest
 
 from src.server.database.runs import outbox
 from src.server.database.runs.alerts import table as alert_table
+from src.server.database.wakeups.contract import owed_sql
 
 _JOB = "00000000-0000-0000-0000-00000000000b"
 
@@ -81,6 +82,27 @@ async def test_the_executors_hold_is_fenced_to_its_lease(
         " AND o.attempts = %(attempts)s"
     ) in sql
     assert mock_cursor.execute.call_args.args[1] == {"job_id": _JOB, "attempts": 2}
+
+
+@pytest.mark.asyncio
+async def test_the_claim_leaves_an_alert_of_a_pack_that_does_not_run_as_it_is(
+    without_finance, mock_db_connection, mock_cursor
+):
+    await outbox.claim_outbox_jobs(limit=3, excluded_hook_types=["steer"])
+
+    excluded = [c.args[1][0] for c in mock_cursor.execute.call_args_list]
+    assert excluded == [["steer", "market_target"], ["steer", "market_target"]]
+
+
+@pytest.mark.pack("finance")
+@pytest.mark.asyncio
+async def test_where_every_pack_runs_the_claim_excludes_only_what_it_is_asked_to(
+    mock_db_connection, mock_cursor
+):
+    await outbox.claim_outbox_jobs(limit=3)
+
+    excluded = [c.args[1][0] for c in mock_cursor.execute.call_args_list]
+    assert excluded == [[], []]
 
 
 def test_a_waiting_alert_blocks_no_later_job_in_either_claim_phase():
@@ -182,7 +204,7 @@ async def test_the_close_sweep_ends_unheld_alerts_no_turn_will_take(
     assert f"(o.hook_type <> 'wakeup' OR NOT {_flat(alert_table().owed_sql)})" in sql
     due = _statements(mock_cursor)[-2]
     assert "SET next_retry_at = NOW()" in due
-    assert f"AND {_flat(outbox.NO_TURN_SQL)} AND {_flat(outbox.WAKEUP_OWED_SQL)}" in due
+    assert f"AND {_flat(outbox.NO_TURN_SQL)} AND {_flat(owed_sql())}" in due
     assert "ORDER BY (o.payload ? 'rides'), o.hook_outbox_id FOR UPDATE SKIP LOCKED" in due
 
 

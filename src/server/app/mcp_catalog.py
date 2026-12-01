@@ -408,7 +408,11 @@ async def set_binding(
         lock_user_egress_state,
     )
     from src.server.services import pending_work
-    from src.server.services.connector_families import approval_scheme, member_for_url
+    from src.server.services.connector_families import (
+        approval_scheme,
+        member_for_url,
+        refuse_unserved,
+    )
     from src.server.services.mcp_discovery import MAX_TOOLS_PER_SERVER
     from src.server.services.tool_binding import (
         merge_overrides,
@@ -442,6 +446,7 @@ async def set_binding(
         row = await get_catalog_server(user_id, name, conn=db)
         if not row:
             raise HTTPException(status_code=404, detail="MCP server not found")
+        refuse_unserved(row.get("url"))
         stored = row.get("tool_binding") or {}
         # Merged under the same lock as the map, and for the same reason: the
         # body names the modes it changes, so a page flipping live cannot put

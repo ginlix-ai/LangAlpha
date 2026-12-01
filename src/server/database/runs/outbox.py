@@ -48,7 +48,7 @@ from src.server.database.ssh_tunnels import (
     awaited_computer_back_sql,
     computer_tunnel_lost_sql,
 )
-from src.server.database.wakeups.contract import WAKEUP_OWED_SQL
+from src.server.database.wakeups.contract import owed_sql as wakeup_owed_sql
 from src.server.utils.pg_sanitize import SafeJson
 
 # Advisory-lock class (int32) for per-ordering-key claim serialization.
@@ -252,9 +252,15 @@ async def claim_outbox_jobs(
 
     A waiting alert (``waiting_alert_sql``) blocks nothing behind it: it is
     not claimable, and a later notice's wake is the turn that would take it
-    in.
+    in. An alert of a pack that does not run is never claimed: no executor
+    here could deliver it, so it waits as it is for a deployment that runs
+    the pack.
     """
     excluded = list(excluded_hook_types or [])
+    alerts = alert_table()
+    excluded += [
+        t for t in alerts.types if t not in alerts.running and t not in excluded
+    ]
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
@@ -804,7 +810,7 @@ async def close_unowed_waiting_alerts() -> List[Dict[str, Any]]:
                       AND (o.next_retry_at = 'infinity'::timestamptz
                            OR o.payload ? 'plan_hold')
                       AND NOT (o.payload ? 'steered_run_id')
-                      AND {NO_TURN_SQL} AND {WAKEUP_OWED_SQL}
+                      AND {NO_TURN_SQL} AND {wakeup_owed_sql()}
                     ORDER BY (o.payload ? 'rides'), o.hook_outbox_id
                     FOR UPDATE SKIP LOCKED
                 )

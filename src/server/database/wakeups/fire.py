@@ -10,12 +10,12 @@ from src.server.database.pool import get_db_connection
 from src.server.database.runs.outbox import enqueue_hooks
 from src.server.database.wakeups.contract import (
     HOOK_TYPE,
-    WAKEUP_OWED_SQL,
     Notice,
     cols,
     is_uuid,
     normalize,
     notice_job,
+    owed_sql,
 )
 
 
@@ -142,7 +142,7 @@ async def job_owed(job_id: str) -> bool:
         async with conn.cursor() as cur:
             await cur.execute(
                 f"""
-                SELECT {WAKEUP_OWED_SQL} FROM hook_outbox o
+                SELECT {owed_sql()} FROM hook_outbox o
                 WHERE o.hook_outbox_id = %s AND o.hook_type = %s
                 """,
                 (str(job_id), HOOK_TYPE),

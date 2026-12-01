@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from ptc_agent.agent.roles import ALL_ROLES
+from ptc_agent.agent.subagents.builtins import absent_subagents
 from ptc_agent.agent.subagents.merge import BROKERAGE_ACCESS
 from ptc_agent.agent.subagents.tool_sets import tool_word_sets
 from ptc_agent.core.paths import SUBAGENT_NAME
@@ -182,7 +183,12 @@ def normalize_value(key: str, value: Any) -> Any:
 def validate_new_name(
     name: str, *, base_names: Iterable[str], custom_count: int
 ) -> list[FieldError]:
-    """Why ``name`` can't be a new custom subagent, if it can't."""
+    """Why ``name`` can't be a new custom subagent, if it can't.
+
+    A built-in of a pack this deployment does not run is refused as any
+    built-in is: running the pack later would put the user's subagent under
+    the same name as its own.
+    """
     errors: list[FieldError] = []
     if not NAME_RE.fullmatch(name):
         errors.append(FieldError(
@@ -191,7 +197,7 @@ def validate_new_name(
         ))
     elif name in RESERVED_NAMES:
         errors.append(FieldError("name", f"{name} is reserved for the agent itself."))
-    elif name in set(base_names):
+    elif name in set(base_names) or name in absent_subagents():
         errors.append(FieldError("name", f"{name} is a built-in subagent. Pick another name."))
     if custom_count >= MAX_CUSTOM:
         errors.append(FieldError(

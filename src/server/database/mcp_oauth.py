@@ -17,7 +17,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Sequence
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
@@ -520,22 +520,29 @@ async def mark_needs_reauth(connection_id: str, *, expected_generation: int) -> 
             return cur.rowcount == 1
 
 
-async def list_due_refresh(margin_seconds: int, limit: int = 25) -> list[dict[str, Any]]:
-    """Sweeper scan: connected rows whose access token expires within the margin."""
+async def list_due_refresh(
+    margin_seconds: int, limit: int = 25, *, passing: Sequence[str] = ()
+) -> list[dict[str, Any]]:
+    """Sweeper scan: connected rows whose access token expires within the
+    margin, less the ``passing`` connections, which the sweep leaves due."""
+    skip = "\n                  AND connection_id <> ALL(%s::uuid[])" if passing else ""
+    params: tuple[Any, ...] = (ConnectionStatus.CONNECTED.value, margin_seconds)
+    if passing:
+        params += (list(passing),)
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 SELECT connection_id, user_id, server_name, token_generation, expires_at
                 FROM user_mcp_oauth_connections
                 WHERE status = %s
                   AND refresh_token IS NOT NULL
                   AND expires_at IS NOT NULL
-                  AND expires_at < NOW() + make_interval(secs => %s)
+                  AND expires_at < NOW() + make_interval(secs => %s){skip}
                 ORDER BY expires_at
                 LIMIT %s
                 """,
-                (ConnectionStatus.CONNECTED.value, margin_seconds, limit),
+                (*params, limit),
             )
             rows = await cur.fetchall()
             return [
@@ -548,3 +555,20 @@ async def list_due_refresh(margin_seconds: int, limit: int = 25) -> list[dict[st
                 }
                 for r in rows
             ]
+
+
+async def connection_urls(connection_ids: Sequence[str]) -> dict[str, str]:
+    """The address each of ``connection_ids`` signed in at, by id."""
+    if not connection_ids:
+        return {}
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT connection_id, server_url
+                FROM user_mcp_oauth_connections
+                WHERE connection_id = ANY(%s::uuid[])
+                """,
+                (list(connection_ids),),
+            )
+            return {str(r["connection_id"]): r["server_url"] for r in await cur.fetchall()}
