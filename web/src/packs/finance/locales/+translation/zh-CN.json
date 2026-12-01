@@ -281,5 +281,8 @@
     "trading": {
       "off": "{{who}}不允许交易。Agent 无法为此账户下达或修改实盘订单。"
     }
+  },
+  "share": {
+    "signInForChart": "登录后可打开实时图表。"
   }
 }

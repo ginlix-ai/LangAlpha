@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LayoutDashboard } from 'lucide-react';
 import type { ChatPart, ChatPanelsPart, ChatToolsPart } from '../slots/chat';
+import type { FilePanelPart, PackLauncher, PackTabKind } from '../slots/filePanel';
 import { mergeLookup, mergeSlot } from '../merge';
 import { PackClash } from '../types';
 import type { ShellPart } from '../slots/shell';
@@ -18,6 +19,7 @@ import type { WelcomeOfferPart } from '../slots/welcomeOffer';
 
 const SLOTS = [
   'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
+  'filePanel', 'chatView',
 ] as const;
 
 afterEach(() => {
@@ -43,8 +45,11 @@ describe('the selected packs', () => {
         import('@/pages/ChatAgent/components/charts/InlineArtifactCards'),
         import('@/pages/ChatAgent/components/charts/panelArtifacts'),
         import('@/pages/ChatAgent/components/toolDisplayConfig'),
+        import('@/pages/ChatAgent/components/filePanel/tabKinds'),
+        import('@/pages/ChatAgent/components/filePanel/tabViews'),
+        import('@/pages/ChatAgent/components/chatView/packProviders'),
       ]),
-    ).resolves.toHaveLength(14);
+    ).resolves.toHaveLength(17);
   });
 
   it('register a scene for every intro step', async () => {
@@ -339,5 +344,68 @@ describe('a pack that clashes in the chat', () => {
     await expect(import('@/pages/ChatAgent/components/toolDisplayConfig')).rejects.toThrow('tool display: "Bash" is claimed by base and by p');
     packs([], [], [['p', { tools: { get_x: tool } }], ['q', { tools: { get_x: tool } }]]);
     await expect(import('@/pages/ChatAgent/components/toolDisplayConfig')).rejects.toThrow('tool display: "get_x" is claimed by p and by q');
+  });
+});
+
+describe('a pack that clashes in the file panel', () => {
+  function packs(parts: [string, FilePanelPart][], views: [string, ChatPart][] = []) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/filePanel', () => ({ default: parts.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/chat', () => ({ default: views.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const kind: PackTabKind = {
+    parse: () => null,
+    store: () => ({}),
+    id: () => 'x',
+    viewOf: () => 'x',
+    open: () => ({}),
+    label: () => ({ name: 'x', detail: null }),
+    icon: LayoutDashboard,
+  };
+  const Body = () => null;
+  const launcher = (key: string, opens = 'mine'): PackLauncher => ({
+    key, place: 'end', kind: opens, labelKey: 'x', icon: LayoutDashboard, ask: () => ({}),
+  });
+  const tabs = (name = 'mine') => ({ tabs: { [name]: kind }, bodies: { [name]: Body } });
+
+  it('fails the kinds on one base or another pack holds, naming both owners', async () => {
+    packs([['p', tabs('file')]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel tab kinds: "file" is claimed by base and by p');
+    packs([['p', tabs('pack')]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel tab kinds: "pack" is claimed by base and by p');
+    packs([['p', tabs()], ['q', tabs()]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel tab kinds: "mine" is claimed by p and by q');
+  });
+
+  it('fails the kinds on one with no body, or a body for no kind of its own', async () => {
+    packs([['p', { tabs: { mine: kind }, bodies: {} }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel tab kinds: p adds "mine" and draws no body for it');
+    packs([['p', { tabs: {}, bodies: { mine: Body } }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel tab bodies: p draws "mine", which no kind of its own names');
+    packs([['p', tabs()], ['q', { tabs: {}, bodies: { mine: Body } }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel tab bodies: q draws "mine", which no kind of its own names');
+  });
+
+  it('fails the launchers on a key base or another pack holds, naming both owners', async () => {
+    packs([['p', { ...tabs(), launchers: [launcher('browser')] }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel launchers: "browser" is claimed by base and by p');
+    packs([['p', { ...tabs(), launchers: [launcher('files')] }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel launchers: "files" is claimed by base and by p');
+    packs([['p', { ...tabs(), launchers: [launcher('mine')] }], ['q', { ...tabs('theirs'), launchers: [launcher('mine', 'theirs')] }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel launchers: "mine" is claimed by p and by q');
+  });
+
+  it("fails a launcher that opens a kind not its pack's own", async () => {
+    packs([['p', { ...tabs(), launchers: [launcher('go', 'file')] }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel launchers: p\'s "go" opens "file", which no kind of its own names');
+    packs([['p', tabs()], ['q', { ...tabs('theirs'), launchers: [launcher('go', 'mine')] }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabKinds')).rejects.toThrow('file panel launchers: q\'s "go" opens "mine", which no kind of its own names');
+  });
+
+  it('fails the tab views on a kind base or another pack holds', async () => {
+    packs([], [['p', { tabs: { file: { width: 'surface' } } }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabViews')).rejects.toThrow('file panel tab views: "file" is claimed by base and by p');
+    packs([], [['p', { tabs: { mine: { width: 'surface' } } }], ['q', { tabs: { mine: { width: 'document' } } }]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/tabViews')).rejects.toThrow('file panel tab views: "mine" is claimed by p and by q');
   });
 });

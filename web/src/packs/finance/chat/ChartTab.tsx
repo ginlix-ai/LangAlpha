@@ -4,10 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { chartParts } from '@/lib/bars/chartId';
 import { ChartToolButton } from '@/pages/MarketView/components/ChartToolButton';
 import { QuoteListDrawer } from '@/pages/MarketView/components/quoteList/QuoteListDrawer';
-import type { ContextPayload } from '@/components/ui/chat-input.types';
-import type { CommentUi } from '../viewers/html/comments/useCommentUi';
-import type { ChartTabSpec } from './types';
-import type { FileTab, FileTabsApi } from './useFileTabs';
+import type { PackTabProps } from '@/packs/slots/filePanel';
+import { chartTicker, type ChartSpec } from './chartTabKind';
 import './ChartTab.css';
 
 // The chart stack (lightweight-charts, html2canvas) stays out of the panel's
@@ -15,19 +13,6 @@ import './ChartTab.css';
 const MarketChartSurface = React.lazy(() =>
   import('@/pages/MarketView/components/MarketChartSurface').then((m) => ({ default: m.MarketChartSurface })),
 );
-
-interface ChartTabProps {
-  tab: Extract<FileTab, { kind: 'chart' }>;
-  tabs: FileTabsApi;
-  workspaceId: string;
-  onAddContext: ((ctx: ContextPayload) => void) | null;
-  /** Leaves the panel for the full MarketView page on this symbol. */
-  onOpenInMarketView: ((spec: ChartTabSpec) => void) | null;
-  /** The panel's comment controls, where the owner keeps comments; the chart's go to the thread beside. */
-  commentUi: CommentUi | null;
-  /** The panel is the one in front. */
-  active: boolean;
-}
 
 /**
  * One surface per active chart: its websocket and drawn state are its own, so
@@ -39,12 +24,11 @@ interface ChartTabProps {
  * watchlist and holdings drawer, which switches it the same way, add to
  * context and open in the market page. It needs no crumb row.
  */
-export function ChartTab({ tab, tabs, workspaceId, onAddContext, onOpenInMarketView, commentUi, active }: ChartTabProps): React.ReactElement {
+export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, onAddContext, onOpenPage, commentUi, active }: PackTabProps<ChartSpec>): React.ReactElement {
   const { t } = useTranslation();
-  const { id, symbol, timeframe } = tab;
+  const { symbol, timeframe } = spec;
   // An artifact from another workspace opens on that workspace's drawings.
-  const chartWorkspaceId = tab.workspaceId ?? workspaceId;
-  const { patchTab, retargetChart } = tabs;
+  const chartWorkspaceId = spec.workspaceId ?? workspaceId;
 
   // The chart is a live view, so the context it hands over is a pointer to
   // what the user is looking at, not a copy of the data behind it.
@@ -60,15 +44,20 @@ export function ChartTab({ tab, tabs, workspaceId, onAddContext, onOpenInMarketV
   // The toolbar's interval switch is remembered on the tab, so coming back to
   // the chart finds it where it was left.
   const rememberInterval = useCallback((interval: string) => {
-    patchTab(id, (x) => (x.kind === 'chart' ? { ...x, timeframe: interval } : x));
-  }, [patchTab, id]);
+    onChange({ ...spec, timeframe: interval });
+  }, [onChange, spec]);
 
-  const onSwitchSymbol = useCallback((next: string) => retargetChart(id, next), [retargetChart, id]);
+  // The tab keeps its interval and the drawings it was showing, even where it
+  // folds into another tab on that symbol, since the switch is the reader's.
+  const onSwitchSymbol = useCallback((next: string) => {
+    const ticker = chartTicker(next);
+    if (ticker) onRetarget({ ...spec, symbol: ticker });
+  }, [onRetarget, spec]);
 
   // The page opens on the same drawings the tab shows.
   const openInMarketView = useCallback(
-    () => onOpenInMarketView?.({ symbol, timeframe, workspaceId: tab.workspaceId }),
-    [onOpenInMarketView, symbol, timeframe, tab.workspaceId],
+    () => onOpenPage?.({ symbol, timeframe, workspaceId: spec.workspaceId }),
+    [onOpenPage, symbol, timeframe, spec.workspaceId],
   );
 
   // A comment on another of the chart's timeframes, from its list, comes
@@ -93,13 +82,13 @@ export function ChartTab({ tab, tabs, workspaceId, onAddContext, onOpenInMarketV
           <TextSelect size={14} />
         </ChartToolButton>
       )}
-      {onOpenInMarketView && (
+      {onOpenPage && (
         <ChartToolButton onClick={openInMarketView} title={t('filePanel:openInMarketView')}>
           <ExternalLink size={14} />
         </ChartToolButton>
       )}
     </>
-  ), [symbol, onSwitchSymbol, onAddContext, addToContext, onOpenInMarketView, openInMarketView, t]);
+  ), [symbol, onSwitchSymbol, onAddContext, addToContext, onOpenPage, openInMarketView, t]);
 
   return (
     <Suspense fallback={null}>

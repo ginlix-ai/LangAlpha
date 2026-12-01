@@ -52,11 +52,13 @@ vi.mock('@/pages/MarketView/components/MarketChartSurface', () => ({
 
 import FilePanel from '@/pages/ChatAgent/components/FilePanel';
 import { createTranscriptStore } from '@/pages/ChatAgent/components/filePanel/transcriptStore';
-import { lastChartStorageKey, tabsStorageKey, threadTabsStorageKey } from '@/pages/ChatAgent/components/filePanel/useFileTabs';
+import { tabsStorageKey, threadTabsStorageKey } from '@/pages/ChatAgent/components/filePanel/useFileTabs';
+import { lastChartStorageKey, type ChartAsk } from '../chartTabKind';
 import { userLocalStorage } from '@/lib/userStorage';
 
 const FILES = ['notes.md'];
-const GOOGL = { kind: 'chart', symbol: 'GOOGL', timeframe: '1day', seq: 1 } as const;
+const chart = (ask: ChartAsk, seq = 1) => ({ kind: 'pack', packKind: 'chart', ask, seq }) as const;
+const GOOGL = chart({ symbol: 'GOOGL', timeframe: '1day' });
 
 const panel = (props: Record<string, unknown> = {}) => (
   <FilePanel workspaceId="ws" onClose={() => {}} files={FILES} {...props} />
@@ -94,12 +96,12 @@ describe('FilePanel chart tabs', () => {
   });
 
   it('draws another workspace\'s chart when the ask names one, and the panel\'s otherwise', async () => {
-    const { rerender } = renderWithProviders(panel({ target: { ...GOOGL, workspaceId: 'ws-art' } }));
+    const { rerender } = renderWithProviders(panel({ target: chart({ symbol: 'GOOGL', timeframe: '1day', workspaceId: 'ws-art' }) }));
     await screen.findByTestId('chart-surface');
     expect(surface).toHaveBeenLastCalledWith(expect.objectContaining({ symbol: 'GOOGL', workspaceId: 'ws-art' }));
 
     // The same symbol asked for from this workspace comes back to the one tab, retargeted.
-    rerender(panel({ target: { ...GOOGL, seq: 2 } }));
+    rerender(panel({ target: chart({ symbol: 'GOOGL', timeframe: '1day' }, 2) }));
     await waitFor(() => expect(surface).toHaveBeenLastCalledWith(expect.objectContaining({ symbol: 'GOOGL', workspaceId: 'ws' })));
     expect(within(screen.getByRole('tablist')).getAllByRole('tab')).toHaveLength(1);
   });
@@ -124,19 +126,19 @@ describe('FilePanel chart tabs', () => {
   });
 
   it('asks before leaving for MarketView with an unsaved edit parked on another tab', async () => {
-    const onOpenInMarketView = vi.fn();
-    const { rerender } = renderWithProviders(panel({ target: { kind: 'file', path: 'notes.md', seq: 1 }, onOpenInMarketView }));
+    const onOpenPage = vi.fn();
+    const { rerender } = renderWithProviders(panel({ target: { kind: 'file', path: 'notes.md', seq: 1 }, onOpenPage }));
     fireEvent.click(await screen.findByTitle('Edit file'));
     fireEvent.change(await screen.findByTestId('editor'), { target: { value: '# Notes, edited' } });
 
-    rerender(panel({ target: GOOGL, onOpenInMarketView }));
+    rerender(panel({ target: GOOGL, onOpenPage }));
     await screen.findByTestId('chart-surface');
 
     fireEvent.click(screen.getByTitle('Open in MarketView'));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('You have unsaved changes. Discard them?')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(onOpenInMarketView).not.toHaveBeenCalled();
+    expect(onOpenPage).not.toHaveBeenCalled();
   });
 
   it('forgets a parked draft once its tab took the editor back and cancelled it', async () => {
@@ -160,21 +162,21 @@ describe('FilePanel chart tabs', () => {
   });
 
   it('leaves for MarketView on the symbol and interval it is showing', async () => {
-    const onOpenInMarketView = vi.fn();
-    renderWithProviders(panel({ target: GOOGL, onOpenInMarketView }));
+    const onOpenPage = vi.fn();
+    renderWithProviders(panel({ target: GOOGL, onOpenPage }));
     await screen.findByTestId('chart-surface');
 
     fireEvent.click(screen.getByTitle('Open in MarketView'));
-    expect(onOpenInMarketView).toHaveBeenCalledWith({ symbol: 'GOOGL', timeframe: '1day' });
+    expect(onOpenPage).toHaveBeenCalledWith({ kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL', timeframe: '1day' } });
   });
 
   it('leaves for MarketView on the drawings it is showing, another workspace\'s included', async () => {
-    const onOpenInMarketView = vi.fn();
-    renderWithProviders(panel({ target: { ...GOOGL, workspaceId: 'ws-art' }, onOpenInMarketView }));
+    const onOpenPage = vi.fn();
+    renderWithProviders(panel({ target: chart({ symbol: 'GOOGL', timeframe: '1day', workspaceId: 'ws-art' }), onOpenPage }));
     await screen.findByTestId('chart-surface');
 
     fireEvent.click(screen.getByTitle('Open in MarketView'));
-    expect(onOpenInMarketView).toHaveBeenCalledWith({ symbol: 'GOOGL', timeframe: '1day', workspaceId: 'ws-art' });
+    expect(onOpenPage).toHaveBeenCalledWith({ kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL', timeframe: '1day', workspaceId: 'ws-art' } });
   });
 
   it('turns an empty tab into a chart at once, on the last symbol looked at', async () => {
@@ -241,7 +243,7 @@ describe('FilePanel chart tabs', () => {
   });
 
   it('puts its actions in the chart header rather than a crumb row of its own', async () => {
-    renderWithProviders(panel({ target: GOOGL, onAddContext: vi.fn(), onOpenInMarketView: vi.fn() }));
+    renderWithProviders(panel({ target: GOOGL, onAddContext: vi.fn(), onOpenPage: vi.fn() }));
     const chart = await screen.findByTestId('chart-surface');
     expect(within(chart).getByTitle('Add chart to context')).toBeTruthy();
     expect(within(chart).getByTitle('Open in MarketView')).toBeTruthy();

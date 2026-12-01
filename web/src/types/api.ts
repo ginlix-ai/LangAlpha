@@ -3,7 +3,7 @@
 import type { CommandFailureReason, CommandTool } from './commands';
 import type { ArtifactCommentSendFields, ShareAudience } from './artifacts';
 import type { SharedThreadInfo } from './sharedWorkspaces';
-import type { ChartView } from '@/pages/MarketView/types/chartView';
+import type { PackRequestContext } from '@/packs/wire';
 import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
 
 // --- User ---
@@ -1200,14 +1200,13 @@ export interface SSEEventData {
 
 // --- Chat Message Send Body ---
 
-export interface ChatMessageBody extends ArtifactCommentSendFields {
+/** The fields a pack adds (`PackRequestContext`) sit after `additional_context`. */
+export interface ChatMessageBody extends ArtifactCommentSendFields, PackRequestContext {
   workspace_id: string;
   messages: Array<{ role: string; content: string }>;
   locale: string;
   timezone: string;
   additional_context?: unknown;
-  /** What the charts beside the composer show, for the agent's snapshots. */
-  chart_views?: ChartView[];
   checkpoint_id?: string;
   fork_from_turn?: number;
   expected_latest_run_id?: string;

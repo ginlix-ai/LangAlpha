@@ -10,11 +10,10 @@ import { collectRecentWritePaths, collectWriteLog } from '../../utils/fileRefRes
 import { useStableHandler } from '@/hooks/useStableHandler';
 import { isValidUuid } from '../../utils/uuid';
 import { clampPanelWidth as clampPanelWidthUtil } from '@/lib/panelUtils';
-import { buildMarketViewUrl } from '@/pages/MarketView/utils/marketRoute';
-import type { FileTab } from '../filePanel/useFileTabs';
 import type { Computer } from '@/types/api';
 import type { LinkActions } from '../../contexts/LinkActionsContext';
-import type { ChartTabSpec, UnsequencedTarget } from '../filePanel/types';
+import { targetKindName, type ChartTabSpec, type PackTarget, type TabKindName, type UnsequencedTarget } from '../filePanel/types';
+import { packTabView } from '../filePanel/tabViews';
 import type { PreviewData } from '../../hooks/utils/types';
 import { chartParts } from '@/lib/bars/chartId';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
@@ -30,6 +29,12 @@ import { useFileDeepLink } from './useFileDeepLink';
 import { useChatBrowser } from './useChatBrowser';
 
 export { nextPanelOverride } from './usePanelLinks';
+
+/**
+ * The kind of tab a chart is, for the two asks that still name a chart rather
+ * than a pack's target: a chart layer card's and a comment on a chart.
+ */
+const CHART_KIND = 'chart';
 
 // Held for a shortcut or a modified click; no intent of their own.
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
@@ -64,7 +69,7 @@ export function useRightPanel({
   /** The workspace's folder, those a rename moved it out of, which older
    *  turns' paths still name, and the other workspaces on its computer. */
   folders?: ComputerFolders | null;
-  /** The conversation a MarketView page opened from here resumes. */
+  /** The conversation a page opened from here (a chart's market page) resumes. */
   threadId?: string | null;
   isActive: boolean;
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -119,8 +124,8 @@ export function useRightPanel({
   const handleTogglePanelExpanded = useCallback(() => setExpanded((v) => !v), []);
 
   // What the file panel has in front, reported by the panel as it changes.
-  const [activeTabKind, setActiveTabKind] = useState<FileTab['kind'] | null>(null);
-  const handleActiveTabKindChange = useCallback((kind: FileTab['kind'] | null) => setActiveTabKind(kind), []);
+  const [activeTabKind, setActiveTabKind] = useState<TabKindName | null>(null);
+  const handleActiveTabKindChange = useCallback((kind: TabKindName | null) => setActiveTabKind(kind), []);
   // Mobile-sheet-only preview state. On desktop a running app is a tab in the
   // file panel, which mints and refreshes its own URL; the bottom sheet has no
   // tab strip, shows one app at a time, and keeps this Map keyed by port in a
@@ -187,7 +192,7 @@ export function useRightPanel({
   // panel's report, which arrives after paint, and comparing against it
   // would put back the old tab's width meanwhile. A close reports no tab and
   // changes nothing, so the strip it reopens on finds its kind still seen.
-  const [frontSeen, setFrontSeen] = useState<FileTab['kind'] | null>(null);
+  const [frontSeen, setFrontSeen] = useState<TabKindName | null>(null);
   if (activeTabKind && activeTabKind !== frontSeen) {
     setFrontSeen(activeTabKind);
     setWidthKind(activeTabKind);
@@ -363,10 +368,11 @@ export function useRightPanel({
    */
   const landInFilePanel = useCallback((target: UnsequencedTarget) => {
     askPanel(target);
-    if (panelWidthKind(target.kind) === 'detail') {
+    const kind = targetKindName(target);
+    if (panelWidthKind(kind) === 'detail') {
       setDetailWidth(target.kind === 'tool' ? toolWidth(target.toolCallId) : DEFAULT_PANEL_WIDTH);
     }
-    setWidthKind(target.kind);
+    setWidthKind(kind);
     setRightPanelType('file');
     pushPanelHistory();
   }, [askPanel, pushPanelHistory, toolWidth]);
@@ -625,36 +631,40 @@ export function useRightPanel({
     handleOpenPreview(data);
   }, [isMobile, rightPanelType, previewData, detailToolCallId, landInFilePanel, handleOpenPreview]);
 
-  /** The full MarketView page on one symbol, with a way back to this chat,
-   *  and on one of the chart's comments when given. */
-  const handleOpenInMarketView = useCallback((spec: ChartTabSpec, commentId?: string) => {
-    // A thread lives in one workspace, so a sibling's chart opens on no thread.
-    const here = !spec.workspaceId || spec.workspaceId === workspaceId;
-    navigate(buildMarketViewUrl({
-      symbol: spec.symbol,
-      timeframe: spec.timeframe,
-      workspaceId: spec.workspaceId ?? workspaceId,
-      threadId: here && threadId && threadId !== '__default__' ? threadId : null,
+  /** The page that shows a pack tab's view whole, with a way back to this
+   *  chat, and on one of its comments when given; nothing for a kind with none. */
+  const handleOpenPage = useCallback((target: PackTarget, commentId?: string) => {
+    const url = packTabView(target.packKind)?.page?.(target.ask, {
+      workspaceId,
+      threadId: threadId && threadId !== '__default__' ? threadId : null,
       returnTo: location.pathname + location.search,
       commentId,
-    }));
+    });
+    if (url) navigate(url);
   }, [workspaceId, threadId, location.pathname, location.search, navigate]);
 
   /**
-   * Show a live chart. On desktop it lands as a tab in the file panel beside
-   * the files about the same company, sized like a preview so the toolbar has
-   * room. Mobile has no tab strip and goes to the MarketView page itself.
+   * Show a pack's tab (a live chart). On desktop it lands as a tab in the file
+   * panel beside the files it is about. Mobile has no tab strip and goes to
+   * the kind's own page instead. A kind this build does not carry opens nothing.
    */
+  const handleOpenPackTab = useCallback((target: PackTarget) => {
+    const view = packTabView(target.packKind);
+    if (!view) return;
+    if (isMobile) {
+      handleOpenPage(target);
+      return;
+    }
+    landInFilePanel(target);
+  }, [isMobile, handleOpenPage, landInFilePanel]);
+
+  /** A chart a chart layer card asks for by name. */
   const handleOpenChart = useCallback((ask: ChartTabSpec) => {
     // The workspace comes off an agent artifact; one that is not an id would
     // stick to the tab and be asked for on every open, so the panel's is used.
     const spec = ask.workspaceId && !isValidUuid(ask.workspaceId) ? { ...ask, workspaceId: undefined } : ask;
-    if (isMobile) {
-      handleOpenInMarketView(spec);
-      return;
-    }
-    landInFilePanel({ kind: 'chart', ...spec });
-  }, [isMobile, handleOpenInMarketView, landInFilePanel]);
+    handleOpenPackTab({ kind: 'pack', packKind: CHART_KIND, ask: spec });
+  }, [handleOpenPackTab]);
 
   // A Drive file's comment opens where a Drive link does: in the panel's Drive tab, kept.
   const placeDriveComment = useCallback(
@@ -680,12 +690,13 @@ export function useRightPanel({
       if (!chart) return;
       // Its owner always: a tab with none draws the panel's workspace, which may be a sibling's.
       const spec = { symbol: chart.symbol, timeframe: chart.timeframe, workspaceId: fileWorkspaceId };
-      if (isMobile) handleOpenInMarketView(spec, commentId);
-      else landInFilePanel({ kind: 'chart', ...spec, comment: commentId });
+      if (!packTabView(CHART_KIND)) return;
+      if (isMobile) handleOpenPage({ kind: 'pack', packKind: CHART_KIND, ask: spec }, commentId);
+      else landInFilePanel({ kind: 'pack', packKind: CHART_KIND, ask: { ...spec, comment: commentId } });
       return;
     }
     handleOpenFileFromChat(path, sibling, undefined, { rooted: true, pin: true, comment: commentId });
-  }, [workspaceId, handleOpenFileFromChat, isMobile, handleOpenInMarketView, landInFilePanel, openDriveComment]);
+  }, [workspaceId, handleOpenFileFromChat, isMobile, handleOpenPage, landInFilePanel, openDriveComment]);
 
   /**
    * Show a tool call's result. On desktop it lands as a tab in the file panel
@@ -846,7 +857,8 @@ export function useRightPanel({
     handleOpenArtifactComment,
     handleOpenShareLink,
     handleOpenChart,
-    handleOpenInMarketView,
+    handleOpenPackTab,
+    handleOpenPage,
     detailToolCall,
     transcript,
     getRecentWritePaths,

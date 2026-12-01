@@ -80,8 +80,8 @@ export interface LocationState {
    * the bus state powers the visual chips and any follow-up the user types.
    */
   widgetSnapshots?: WidgetContextSnapshot[];
-  /** What MarketView's chart showed at the send, for `initialMessage`'s `chart_views`. */
-  chartViews?: import('@/pages/MarketView/types/chartView').ChartView[];
+  /** What the page's packs add to `initialMessage`'s request (MarketView's chart view). */
+  packContext?: import('@/packs/wire').PackRequestContext;
   /**
    * Skill names to preload as hidden skills (chart-annotation forwarding from
    * MarketView). Merged into `additionalContext` as `{type:'skills',name}` on

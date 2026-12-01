@@ -3,6 +3,9 @@ import type { FileLocation } from '../../utils/fileLocation';
 import type { MemoryTier } from '../../utils/agentPaths';
 import type { BackupResponse } from '@/types/api';
 import type { DriveLocation } from '@/lib/driveLinks';
+import type { PackTarget } from '@/packs/slots/filePanel';
+
+export type { PackTarget };
 
 // --- Types ---
 
@@ -80,6 +83,27 @@ export interface SortOption {
   label: string;
 }
 
+// --- Tab kinds ---
+
+/**
+ * The kinds of tab the panel draws itself. A pack's tab is `pack` and names
+ * its own kind (`packKind`), which is never one of these.
+ */
+export const BASE_TAB_KINDS = ['empty', 'file', 'settings', 'memory', 'memo', 'status', 'browser', 'preview', 'drive', 'tool', 'sources'] as const;
+export type BaseTabKind = (typeof BASE_TAB_KINDS)[number];
+
+export function isBaseTabKind(kind: string): kind is BaseTabKind {
+  return (BASE_TAB_KINDS as readonly string[]).includes(kind);
+}
+
+/** What the panel has in front, or is landing: a base kind, or the kind a pack's tab names. */
+export type TabKindName = BaseTabKind | (string & Record<never, never>);
+
+/** A target's kind as the panel is sized for it. */
+export function targetKindName(target: { kind: string; packKind?: string }): TabKindName {
+  return target.kind === 'pack' && target.packKind ? target.packKind : target.kind;
+}
+
 // --- Panel targets ---
 
 /** The port range the sandbox preview endpoint serves; a tab outside it can never resolve. */
@@ -96,9 +120,11 @@ export interface PreviewSpec {
 }
 
 /**
- * What a chart tab is opened with. The symbol is the identity; the interval is
- * where it starts. `workspaceId` is whose annotations the chart draws, when an
- * artifact names one other than the panel's; absent, the panel's own.
+ * What a chart layer card asks a chart with (`MessageActions.onOpenChart`),
+ * which the chat turns into an ask for the finance pack's chart tab. The
+ * symbol is the identity; the interval is where it starts. `workspaceId` is
+ * whose annotations the chart draws, when an artifact names one other than
+ * the panel's; absent, the panel's own.
  */
 export interface ChartTabSpec {
   symbol: string;
@@ -156,11 +182,8 @@ export type PanelTarget =
   /** A dev server the agent started in the sandbox; it opens as a tab in the
    *  Files panel. `seq` counts the asks, so the same port twice is two. */
   | ({ kind: 'preview'; seq: number } & PreviewSpec)
-  /**
-   * A live market chart; it opens as a tab in the Files panel, one per symbol.
-   * `comment` is one of its comments to bring forward, as a file's.
-   */
-  | ({ kind: 'chart'; seq: number; comment?: string | null } & ChartTabSpec)
+  /** A kind of tab a pack adds, opened as its kind says. */
+  | (PackTarget & { seq: number })
   /**
    * A place in the person's Drive, opened as a Drive tab. `pin` keeps it out
    * of the loaned slot, as a file's does.
@@ -190,7 +213,7 @@ export type PanelTarget =
  * once the store's list resolves, and clears the target itself then. Either
  * way the clear names the ask's `seq`, so an ask landed in between is kept.
  */
-export const ONE_SHOT_KINDS = ['file', 'preview', 'chart', 'drive', 'tool', 'sources', 'status', 'browser'] as const satisfies readonly PanelTarget['kind'][];
+export const ONE_SHOT_KINDS = ['file', 'preview', 'pack', 'drive', 'tool', 'sources', 'status', 'browser'] as const satisfies readonly PanelTarget['kind'][];
 export type OneShotKind = (typeof ONE_SHOT_KINDS)[number];
 
 export function isOneShotKind(kind: PanelTarget['kind'] | null | undefined): kind is OneShotKind {

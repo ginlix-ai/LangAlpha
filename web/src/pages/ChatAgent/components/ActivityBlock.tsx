@@ -24,7 +24,7 @@ import { MoreInFlightContext, RunningGlyphContext } from './messageList/runningG
 import { CountToggleContext, useCountToggle } from './messageList/countToggle';
 import { useActivityRowKeys } from './messageList/useActivityRowKeys';
 import { isFreshArrival } from './messageList/transcriptMotion';
-import type { ChartTabSpec } from './filePanel/types';
+import type { PackTarget } from './filePanel/types';
 import './ActivityBlock.css';
 
 interface ActivityBlockProps {
@@ -39,7 +39,7 @@ interface ActivityBlockProps {
   liveReasoningOpen?: boolean;
   onToolCallClick?: (item: ActivityItem) => void;
   onOpenFile?: (path: string, workspaceId?: string) => void;
-  onOpenChart?: (spec: ChartTabSpec) => void;
+  onOpenPackTab?: (target: PackTarget) => void;
 }
 
 const NO_CALLS: readonly PreparingCall[] = [];
@@ -48,7 +48,7 @@ const SUMMARY_TEXT: React.CSSProperties = { paddingTop: '5px', paddingBottom: '5
 
 const ActivityBlock = memo(function ActivityBlock({
   items, preparingToolCall, isStreaming, holdsLine = false, presentation = 'inline', liveReasoningOpen = false,
-  onToolCallClick, onOpenFile, onOpenChart,
+  onToolCallClick, onOpenFile, onOpenPackTab,
 }: ActivityBlockProps): React.ReactElement | null {
   const { t } = useTranslation();
   const inline = presentation === 'inline';
@@ -159,7 +159,7 @@ const ActivityBlock = memo(function ActivityBlock({
     const pill = isPillArtifactType(artifact.type);
     const node = (
       <CardBoundary resetKey={item.id} fallback={<CardFallbackRow item={item} onClick={() => onToolCallClick?.(item)} />}>
-        <Chart artifact={artifact} toolArgs={item.toolCall?.args} onClick={() => openCardTarget(artifact, onOpenChart, () => onToolCallClick?.(item))} />
+        <Chart artifact={artifact} toolArgs={item.toolCall?.args} onClick={() => openCardTarget(artifact, onOpenPackTab, () => onToolCallClick?.(item))} />
       </CardBoundary>
     );
     const card = { key: item.id, node };

@@ -1201,7 +1201,7 @@ export function useChatMessages(
     noteLiveRun({ latestRunIdRef, latestRunEpochRef }, runId);
     const transcript = liveMessages.get();
     const at = transcript.findIndex((m) => m.id === assistantMessageId);
-    void streamFromCheckpoint(retryRequest(runId, request.additionalContext, { keepFullContext: request.keepFullContext, chartViews: request.chartViews }), at === -1 ? transcript.length : at, transcript, modelOptions, spent > 0 ? { rerun: { spent } } : {});
+    void streamFromCheckpoint(retryRequest(runId, request.additionalContext, { keepFullContext: request.keepFullContext, packContext: request.packContext }), at === -1 ? transcript.length : at, transcript, modelOptions, spent > 0 ? { rerun: { spent } } : {});
     return true;
   };
 
@@ -2097,7 +2097,7 @@ export function useChatMessages(
     modelOptions: SendOptions = {},
     resend: Resend = {},
   ) => {
-    const { widgetSnapshots, artifactComments, chartViews } = modelOptions;
+    const { widgetSnapshots, artifactComments, packContext } = modelOptions;
     const commentSend = commentSendOf(artifactComments);
     // The refused-steer queue the steer belongs to, for a refusal to rejoin
     // it only if no thread switch has ended it since.
@@ -2167,7 +2167,7 @@ export function useChatMessages(
         requestKey,
         steerOnly: true,
         artifactComments: commentSend,
-        chartViews,
+        packContext,
       });
       const frame = answered.refusal;
       if (frame) {
@@ -2418,7 +2418,7 @@ export function useChatMessages(
     heldRetriesRef.current.set(bubbleId, { bubbleId, request: retryRequest(null, additionalContext), cut: null });
   };
 
-  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, chartViews, onTaken }: SendOptions = {}, resend: Resend = {}) => {
+  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, packContext, onTaken }: SendOptions = {}, resend: Resend = {}) => {
     // A new chat's placeholder is no thread a send can be found in.
     const tookIn = (tid: string | null | undefined) => {
       if (tid && tid !== '__default__') onTaken?.(tid);
@@ -2475,7 +2475,7 @@ export function useChatMessages(
         additionalContext,
         attachmentMeta,
         // The draft rides along, for a stop to give back as the composer held it.
-        modelOptions: { model, reasoningEffort, fastMode, widgetSnapshots, artifactComments, keepFullContext, chartViews, draft },
+        modelOptions: { model, reasoningEffort, fastMode, widgetSnapshots, artifactComments, keepFullContext, packContext, draft },
         messageId: queuedMessage.id as string,
         requestKey,
       };
@@ -2490,7 +2490,7 @@ export function useChatMessages(
 
     // The resend of a refused steer is the queue's own; anything else waits behind it.
     if (resend.requestKey === undefined && notRunningSendsRef.current.length > 0) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews, draft }, { shown: resend.shown });
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, { shown: resend.shown });
       tookIn(threadId);
       return;
     }
@@ -2500,7 +2500,7 @@ export function useChatMessages(
     // the next turn, as a refused steer does, behind any sent before it; a
     // stop gives its files back to the composer with its text.
     if (isLoading && namesStagedFiles(additionalContext)) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews, draft }, resend);
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext, draft }, resend);
       tookIn(threadId);
       return;
     }
@@ -2508,7 +2508,7 @@ export function useChatMessages(
     // If agent is already streaming, send as steering message
     if (isLoading) {
       // The steer takes its request before its first wait.
-      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews }, resend);
+      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, packContext }, resend);
       tookIn(threadId);
       return steered;
     }
@@ -2639,7 +2639,7 @@ export function useChatMessages(
       userId: userMessage?.id ?? null,
       assistantId: assistantMessageId,
       turnIndex,
-      request: { ...sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, chartViews }), requestKey },
+      request: { ...sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), requestKey },
       watermarkBefore,
     });
     if (hiddenOpener) holdHiddenOpenerRetry(assistantMessageId, additionalContext);
@@ -2690,7 +2690,7 @@ export function useChatMessages(
         requestKey,
         threadSettings: { subagentsAllowed },
         artifactComments: commentSend,
-        chartViews,
+        packContext,
       });
 
       // The user hit stop: stopWorkflow already finalized the message and ran
@@ -2711,7 +2711,7 @@ export function useChatMessages(
       // Checked before the disconnect: the server drops the connection right
       // after a retry notice, and the run it names is already over, so there
       // is nothing to reconnect to. A scheduled resend owns finalization.
-      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, fastMode }, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, chartViews }), requestKey, null, admission.unstarted())) {
+      if (refs.retryNotice && settleRetry(refs.retryNotice, currentMessageRef.current || assistantMessageId, 0, { model, reasoningEffort, fastMode }, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), requestKey, null, admission.unstarted())) {
         wasDisconnected = true;
         ended = 'handedOff';
         return;
@@ -2759,7 +2759,7 @@ export function useChatMessages(
           // accepted (its response was lost) — adopt that run instead of
           // erroring; the reconnect owns finalization from here.
           if (
-            retryFailedDuplicate(err, assistantMessageId, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, chartViews }), { model, reasoningEffort, fastMode }, requestKey)
+            retryFailedDuplicate(err, assistantMessageId, sendRequest(message, additionalContext, { subagentsAllowed, keepFullContext, artifactComments: commentSend, packContext }), { model, reasoningEffort, fastMode }, requestKey)
             || adoptDuplicateRun(err, assistantMessageId, requestKey)
           ) {
             wasDisconnected = true;
@@ -3457,7 +3457,7 @@ export function useChatMessages(
             retryOf.runId ?? latestRunIdRef.current,
             request.additionalContext,
             request.keepFullContext,
-            request.chartViews,
+            request.packContext,
           )
         : await sendChatMessageStream(message || '', workspaceId, threadId, {
             onEvent: processEvent,
@@ -3478,7 +3478,7 @@ export function useChatMessages(
             keepFullContext: request.keepFullContext,
             threadSettings: { subagentsAllowed: request.subagentsAllowed },
             artifactComments: request.artifactComments,
-            chartViews: request.chartViews,
+            packContext: request.packContext,
           });
 
       // User hit stop: stopWorkflow already finalized + tore down. Exception: a

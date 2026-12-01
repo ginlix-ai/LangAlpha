@@ -1,11 +1,7 @@
 import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { InlineCardProps, PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
-
-/** The chart a card opens in the panel instead of its tool's result. */
-export interface CardChart {
-  symbol: string;
-}
+import type { PackTabView, PackTarget } from './filePanel';
 
 /**
  * How wide the detail panel opens for a result: a width in px, or `panel`,
@@ -23,8 +19,8 @@ export interface CardEntry {
    * for its minimum exposure.
    */
   tools?: readonly string[];
-  /** The chart a click on the card opens, or null to open the tool's result as other cards do. */
-  opens?: (artifact: Record<string, unknown>) => CardChart | null;
+  /** The pack tab a click on the card opens, or null to open the tool's result as other cards do. */
+  opens?: (artifact: Record<string, unknown>) => PackTarget | null;
   /** Kept when its turn folds: an outcome the turn produced rather than a lookup it made. */
   retained?: true;
   detailWidth?: DetailWidth;
@@ -33,10 +29,13 @@ export interface CardEntry {
 /**
  * What a pack adds to the transcript's cards, from
  * `src/packs/<name>/slots/chat.ts(x)`. Read where the cards are, so its
- * components ride the chat's own chunk.
+ * components ride the chat's own chunk. `tabs` is how the chat lays out the
+ * pack's file panel tabs (`filePanel` keeps and draws them), read by the owner's
+ * chat and a share alike.
  */
 export interface ChatPart {
   cards?: Readonly<Record<string, CardEntry>>;
+  tabs?: Readonly<Record<string, PackTabView>>;
 }
 
 /** The detail panel an artifact type opens in. */

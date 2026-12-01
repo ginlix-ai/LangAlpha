@@ -28,6 +28,7 @@ export interface MessageActionSources {
   onOpenSources?: Action<'onOpenSources'>;
   onToolCallDetailClick: Action<'onToolCallDetailClick'>;
   onOpenChart?: Action<'onOpenChart'>;
+  onOpenPackTab?: Action<'onOpenPackTab'>;
   /** One opener for every kind, a file's in the panel, a chart's in its tab
    *  and a Drive file's in the Drive tab, or openers by kind that are already
    *  identity-stable. */
@@ -128,6 +129,7 @@ export function useMessageActionBundles(src: MessageActionSources): {
     downloadKeyFor: stable.downloadKeyFor,
     onToolCallDetailClick: stable.onToolCallDetailClick,
     onOpenChart: stable.onOpenChart,
+    onOpenPackTab: stable.onOpenPackTab,
     onSendNow: task.onSendNow,
   }), [stable, task]);
 

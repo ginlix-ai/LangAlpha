@@ -178,7 +178,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
   const { turnDisplay } = useTranscriptDisplay();
   const motionSafe = useMotionSafe();
   const {
-    onOpenSubagentTask: openSubagentTask, onOpenFile, onToolCallDetailClick, onOpenChart,
+    onOpenSubagentTask: openSubagentTask, onOpenFile, onToolCallDetailClick, onOpenPackTab,
     onAnswerQuestion, onSkipQuestion,
     onApproveCreateWorkspace, onRejectCreateWorkspace,
     onApproveStartQuestion, onRejectStartQuestion,
@@ -397,7 +397,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
               liveReasoningOpen={turnDisplay === 'verbose'}
               onToolCallClick={onToolCallDetailClick ? onActivityToolClick : undefined}
               onOpenFile={onOpenFile}
-              onOpenChart={onOpenChart}
+              onOpenPackTab={onOpenPackTab}
             />
           );
         }
@@ -424,7 +424,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
                 <Card
                   artifact={artifact}
                   toolArgs={block.proc.toolCall?.args}
-                  onClick={() => openCardTarget(artifact, onOpenChart, () => onToolCallDetailClick?.(toolCallId))}
+                  onClick={() => openCardTarget(artifact, onOpenPackTab, () => onToolCallDetailClick?.(toolCallId))}
                 />
               </CardBoundary>
             </div>

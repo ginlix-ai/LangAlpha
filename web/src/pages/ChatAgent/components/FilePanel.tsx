@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, Suspense } from 'react';
-import { Activity, BookMarked, CandlestickChart, FolderTree, Globe, HardDrive, LayoutDashboard, ScrollText, Upload } from 'lucide-react';
+import { Activity, BookMarked, FolderTree, Globe, HardDrive, LayoutDashboard, ScrollText, Upload } from 'lucide-react';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useTranslation } from 'react-i18next';
 import {
@@ -33,7 +33,7 @@ import './FilePanel.css';
 const ExportPreviewModal = React.lazy(() => import('./ExportPreviewModal'));
 
 import type { ContextPayload } from '@/components/ui/chat-input.types';
-import type { ApiAdapter, ChartTabSpec, PanelAccess, PanelTarget } from './filePanel/types';
+import type { ApiAdapter, PackTarget, PanelAccess, PanelTarget, TabKindName } from './filePanel/types';
 import { EDITABLE_EXTENSIONS, getFileExtension, viewerFor } from './filePanel/fileMeta';
 import { useFileUpload } from './filePanel/useFileUpload';
 import { useFileEdit } from './filePanel/useFileEdit';
@@ -45,7 +45,8 @@ import { useFileSelection } from './filePanel/useFileSelection';
 import { useFileBackup } from './filePanel/useFileBackup';
 import { useFileFocus } from './filePanel/useFileFocus';
 import { FocusChip } from './filePanel/FocusChip';
-import { useFileTabs, isListingTab, lastChartSymbol, type FileTab, type HistoryDirection } from './filePanel/useFileTabs';
+import { useFileTabs, isListingTab, tabKindName, type HistoryDirection } from './filePanel/useFileTabs';
+import { LIVE_VIEWS } from './filePanel/tabKinds';
 import { useTreeFilter } from './filePanel/useTreeFilter';
 import { useTreeInteraction, useTreeOpen } from './filePanel/useTreeInteraction';
 import { useFileRefOpen } from './filePanel/useFileRefOpen';
@@ -109,8 +110,8 @@ interface FilePanelProps {
   onTargetHandled?: (seq?: number) => void;
   onTargetMemoryHandled?: (seq?: number) => void;
   onTargetMemoHandled?: (seq?: number) => void;
-  /** Leaves the panel for the full MarketView page on this symbol. */
-  onOpenInMarketView?: ((spec: ChartTabSpec) => void) | null;
+  /** Leaves the panel for the page that shows a pack tab's view whole (a chart's market page). */
+  onOpenPage?: ((target: PackTarget) => void) | null;
   /** Leaves for a subagent's own transcript, from a tool tab showing its task. */
   onOpenSubagentTask?: ((info: SubagentInfo) => void) | null;
   /** The chat's transcript, subscribed to by what reads it: a tool tab follows
@@ -158,9 +159,9 @@ interface FilePanelProps {
    *  gone. */
   onLeaveGuardChange?: ((guard: RouteLeaveGuard | null) => void) | null;
   /** What kind of tab is in front, as it changes; null once the panel is gone.
-   *  The host that sizes the panel reads this, since a chart has a floor of
-   *  its own. */
-  onActiveTabKindChange?: ((kind: FileTab['kind'] | null) => void) | null;
+   *  The host that sizes the panel reads this, since a pack's tab (a chart)
+   *  can have a floor of its own. */
+  onActiveTabKindChange?: ((kind: TabKindName | null) => void) | null;
   /** Set while a Home or analyst panel shows a sibling's files in place of
    *  its own: the panel names that workspace and offers the way back, asking
    *  first about unsaved edits as its own close does. */
@@ -183,7 +184,7 @@ function FilePanel({
   onTargetHandled,
   onTargetMemoryHandled,
   onTargetMemoHandled,
-  onOpenInMarketView = null,
+  onOpenPage = null,
   onOpenSubagentTask = null,
   transcript = null,
   onOpenFile = null,
@@ -374,8 +375,9 @@ function FilePanel({
   const { forgetTab, tabHasUnsavedChanges, anyUnsavedNow, handleStartEdit } = edit;
 
   // Reported on mount too, for a strip restored with a chart in front.
-  const reportActiveKind = useEffectEvent((kind: FileTab['kind'] | null) => onActiveTabKindChange?.(kind));
-  useEffect(() => { reportActiveKind(activeTab.kind); }, [activeTab.kind]);
+  const activeKind = tabKindName(activeTab);
+  const reportActiveKind = useEffectEvent((kind: TabKindName | null) => onActiveTabKindChange?.(kind));
+  useEffect(() => { reportActiveKind(activeKind); }, [activeKind]);
   useEffect(() => () => reportActiveKind(null), []);
 
   const viewer = selectedFile && !edit.isEditing ? viewerFor(selectedFile, fileMime) : 'other';
@@ -666,9 +668,9 @@ function FilePanel({
     return () => reportLeaveGuard(null);
   }, [guardLeaveRef]);
 
-  const leaveForMarketView = useCallback((spec: ChartTabSpec) => {
-    guardLeave(() => onOpenInMarketView?.(spec));
-  }, [guardLeave, onOpenInMarketView]);
+  const leaveForPage = useCallback((target: PackTarget) => {
+    guardLeave(() => onOpenPage?.(target));
+  }, [guardLeave, onOpenPage]);
 
   // Always offered: on mobile the panel covers the chat, and a close that went
   // away with the draft left no way back.
@@ -802,16 +804,14 @@ function FilePanel({
   }, [previews, tabs, cancelPending]);
 
   // The live views a tab can show besides files, each only where it has a place:
-  // a chart not on a share, the browser only beside a computer that has one.
-  const liveViews: PanelLauncher[] = readOnly ? [] : [
-    {
-      key: 'chart',
-      label: t('filePanel:chartTab'),
-      icon: CandlestickChart,
-      open: () => { cancelPending(); tabs.openChart({ symbol: lastChartSymbol(workspaceId, { persist: persistStrip }) }); },
-    },
-    ...(browserView && workspaceId && browserHere ? [{ key: 'browser', label: t('filePanel:browserTab'), icon: Globe, open: () => { cancelPending(); tabs.openBrowser(); } }] : []),
-  ];
+  // none on a share, the browser only beside a computer that has one.
+  const liveViews: PanelLauncher[] = readOnly ? [] : LIVE_VIEWS.flatMap((view): PanelLauncher[] => {
+    if ('pack' in view) {
+      const { key, labelKey, icon, kind, ask } = view.pack;
+      return [{ key, label: t(labelKey), icon, open: () => { cancelPending(); tabs.openTab(kind, ask({ workspaceId, persist: persistStrip })); } }];
+    }
+    return browserView && workspaceId && browserHere ? [{ key: 'browser', label: t('filePanel:browserTab'), icon: Globe, open: () => { cancelPending(); tabs.openBrowser(); } }] : [];
+  });
 
   // Pinned above the tree's listing: the reader's stores, then the live views.
   const pinned: PanelLauncher[] = [
@@ -1038,7 +1038,7 @@ function FilePanel({
                 onOpenSubagentTask={onOpenSubagentTask}
                 transcript={transcript}
                 onAddContext={onAddContext}
-                onOpenInMarketView={onOpenInMarketView ? leaveForMarketView : null}
+                onOpenPage={onOpenPage ? leaveForPage : null}
                 file={{
                   body,
                   loading: fileLoading,

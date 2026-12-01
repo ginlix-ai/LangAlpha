@@ -445,7 +445,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         ...readComposerOptions(),
         artifactComments,
         onTaken,
-        ...(market.chartViews.length > 0 ? { chartViews: market.chartViews } : {}),
+        ...(market.chartViews.length > 0 ? { packContext: { chart_views: market.chartViews } } : {}),
         subagentsAllowed: subagentsToSend,
         ...tuningToSend,
       });
@@ -490,7 +490,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       handleSendMessage(message, additionalContext, attachmentMeta, {
         ...modelOptions,
         ...(artifactComments ? { artifactComments } : {}),
-        ...(send.chartViews.length > 0 ? { chartViews: send.chartViews } : {}),
+        ...(send.chartViews.length > 0 ? { packContext: { chart_views: send.chartViews } } : {}),
         subagentsAllowed: subagentsToSend,
         ...tuningToSend,
       });
@@ -589,7 +589,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   const sendFromWidget = (text: string, parts: WidgetSendParts, options: SendOptions) => {
     const market = buildMarketSendContexts(symbol, interval, collectViews());
     return handleSendMessage(text, [market.skill, ...parts.contexts], null, {
-      ...options, ...parts.options, ...(market.chartViews.length > 0 ? { chartViews: market.chartViews } : {}),
+      ...options, ...parts.options, ...(market.chartViews.length > 0 ? { packContext: { chart_views: market.chartViews } } : {}),
     });
   };
   const widgetPrompts = useWidgetPromptActions({

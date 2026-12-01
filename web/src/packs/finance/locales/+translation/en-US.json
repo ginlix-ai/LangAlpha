@@ -281,5 +281,8 @@
     "trading": {
       "off": "{{who}} doesn't allow trading. The agent can't place or change live orders for this account."
     }
+  },
+  "share": {
+    "signInForChart": "Sign in to open the live chart."
   }
 }

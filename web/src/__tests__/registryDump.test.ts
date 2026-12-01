@@ -196,6 +196,68 @@ vi.mock('@/lib/desktop', async (importOriginal) => {
   };
 });
 
+// The file panel, drawn with its workspace and browser read from the probe
+// and the props its strip and tree are drawn from kept, only while `on`.
+const panelProbe = vi.hoisted(() => ({
+  on: false,
+  browser: false,
+  strip: null as null | Record<string, unknown>,
+  tree: null as null | Record<string, unknown>,
+  posted: [] as { url: string; body: unknown }[],
+}));
+vi.mock('@/hooks/useWorkspace', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/hooks/useWorkspace')>();
+  return {
+    ...orig,
+    useWorkspace: (...args: Parameters<typeof orig.useWorkspace>) =>
+      (panelProbe.on ? { data: { status: 'running', name: 'ws', computer_id: 'c1' } } : orig.useWorkspace(...args)) as ReturnType<typeof orig.useWorkspace>,
+  };
+});
+vi.mock('@/pages/ChatAgent/hooks/useBrowserHere', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/pages/ChatAgent/hooks/useBrowserHere')>();
+  return {
+    ...orig,
+    useBrowserHere: (...args: Parameters<typeof orig.useBrowserHere>) => (panelProbe.on ? panelProbe.browser : orig.useBrowserHere(...args)),
+  };
+});
+vi.mock('@/pages/ChatAgent/components/filePanel/useBrowserView', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/pages/ChatAgent/components/filePanel/useBrowserView')>();
+  return { ...orig, useBrowserView: (...args: Parameters<typeof orig.useBrowserView>) => (panelProbe.on ? undefined : orig.useBrowserView(...args)) };
+});
+vi.mock('@/pages/ChatAgent/components/filePanel/TabStrip', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/pages/ChatAgent/components/filePanel/TabStrip')>();
+  const { createElement: h } = await import('react');
+  return {
+    ...orig,
+    TabStrip: (props: Parameters<typeof orig.TabStrip>[0]) => {
+      if (panelProbe.on) panelProbe.strip = props as unknown as Record<string, unknown>;
+      return h(orig.TabStrip, props);
+    },
+  };
+});
+vi.mock('@/pages/ChatAgent/components/filePanel/TreeColumn', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/pages/ChatAgent/components/filePanel/TreeColumn')>();
+  const { createElement: h } = await import('react');
+  return {
+    ...orig,
+    TreeColumn: (props: Parameters<typeof orig.TreeColumn>[0]) => {
+      if (panelProbe.on) panelProbe.tree = props as unknown as Record<string, unknown>;
+      return h(orig.TreeColumn, props);
+    },
+  };
+});
+vi.mock('@/pages/ChatAgent/utils/api/transport', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/pages/ChatAgent/utils/api/transport')>();
+  return {
+    ...orig,
+    postSSEStream: (url: string, body: unknown, ...rest: unknown[]) => {
+      if (!panelProbe.on) return (orig.postSSEStream as (...a: unknown[]) => unknown)(url, body, ...rest);
+      panelProbe.posted.push({ url, body });
+      return Promise.resolve({ disconnected: false });
+    },
+  };
+});
+
 const ALL_FEATURES = ['org_library', 'drive'].map((key) => ({ key, enabled: true }));
 
 /** Every path a shell route is drawn at today, plus addresses no route takes. */
@@ -469,14 +531,307 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(4);
   });
 
+  it('writes the file panel tables', async () => {
+    laterDump.filePanel = await filePanelTables();
+    expect(Object.keys(laterDump)).toHaveLength(5);
+  });
+
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
     const onboarding = await onboardingTables();
-    const dump = { ...shellDump, ...laterDump, onboarding };
+    const { filePanel, ...earlier } = laterDump;
+    const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(4);
+    expect(Object.keys(laterDump)).toHaveLength(5);
   });
 });
+
+// --- The file panel: how this build opens, names and stores its tabs. ---
+
+type TabsApi = import('@/pages/ChatAgent/components/filePanel/useFileTabs').FileTabsApi;
+type Tab = TabsApi['tabs'][number];
+
+const PANEL_WS = '11111111-2222-4333-8444-555555555555';
+const OTHER_WS = '66666666-7777-4888-8999-aaaaaaaaaaaa';
+
+/** One open per sample tab, as this build's strip opens it. */
+const TAB_SAMPLES: Record<string, (tabs: TabsApi) => void> = {
+  file: (tabs) => tabs.openFile('notes.md', { pin: true }),
+  filePreview: (tabs) => tabs.openFile('docs/a.md'),
+  settings: (tabs) => tabs.openSettings(),
+  memory: (tabs) => tabs.openMemory(),
+  memo: (tabs) => tabs.openMemo(),
+  status: (tabs) => tabs.openStatus(),
+  browser: (tabs) => tabs.openBrowser(),
+  preview: (tabs) => tabs.openPreview({ port: 3000, title: 'App', path: '/timeline.html', command: 'npm run dev' }),
+  previewBare: (tabs) => tabs.openPreview({ port: 5173 }),
+  chartAAPL: (tabs) => tabs.openTab('chart', { symbol: 'AAPL' }),
+  chartMSFT: (tabs) => tabs.openTab('chart', { symbol: 'MSFT', timeframe: '1day' }),
+  chartAAPLHour: (tabs) => tabs.openTab('chart', { symbol: 'aapl', timeframe: '1hour' }),
+  chartAAPLWeek: (tabs) => tabs.openTab('chart', { symbol: 'AAPL', timeframe: '1week' }),
+  chartWorkspace: (tabs) => tabs.openTab('chart', { symbol: 'NVDA', timeframe: '1day', workspaceId: OTHER_WS }),
+  chartVenue: (tabs) => tabs.openTab('chart', { symbol: '600519.SH', timeframe: 'bogus' }),
+  chartNotTicker: (tabs) => tabs.openTab('chart', { symbol: 'not a ticker!!' }),
+  drive: (tabs) => tabs.openDrive({ loc: { dir: 'reports' }, pin: true }),
+  driveFile: (tabs) => tabs.openDrive({ loc: { file: 'memo.md', tab: 'record' } }),
+  tool: (tabs) => tabs.openTool({ toolCallId: 'tc1' }),
+  tool2: (tabs) => tabs.openTool({ toolCallId: 'tc2' }),
+  sources: (tabs) => tabs.openSources('m1'),
+};
+
+/**
+ * A tab as the strip holds it, its body spelled the same whichever way the
+ * build carries it: a pack's tab as its kind and the fields of its spec, where
+ * its `kind` stands.
+ */
+function tabShape(tab: object): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const body = tab as Record<string, unknown>;
+  for (const [key, value] of Object.entries(body)) {
+    if (body.kind === 'pack' && key === 'packKind') continue;
+    if (body.kind === 'pack' && key === 'spec') continue;
+    if (body.kind === 'pack' && key === 'kind') Object.assign(out, { kind: body.packKind }, body.spec as object);
+    else out[key] = value;
+  }
+  return out;
+}
+
+/** Switches a chart tab's symbol, as its header's ticker does. */
+function retargetSample(tabs: TabsApi, id: string, symbol: string, chartTicker: (s: string) => string | null): void {
+  const tab = tabs.tabs.find((t) => t.id === id);
+  const ticker = chartTicker(symbol);
+  if (tab?.kind === 'pack' && ticker) tabs.retargetTab(id, 'chart', { ...tab.spec, symbol: ticker });
+}
+
+/** Asks of each kind the chat lands on the panel, by name. */
+function targetSamples(): Record<string, Record<string, unknown>> {
+  return {
+    filePath: { kind: 'file', path: 'notes.md', location: null, pin: false, seq: 1 },
+    filePin: { kind: 'file', path: 'notes.md', pin: true, seq: 2 },
+    fileComment: { kind: 'file', path: 'page.html', comment: 'c1', seq: 3 },
+    dir: { kind: 'file', dir: 'reports', seq: 4 },
+    dirAndPath: { kind: 'file', dir: 'reports', path: 'reports/q1.md', seq: 5 },
+    preview: { kind: 'preview', port: 3000, title: 'App', seq: 6 },
+    chart: { kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL', timeframe: '1day' }, seq: 7 },
+    chartBare: { kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL' }, seq: 8 },
+    chartComment: { kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL', timeframe: '1hour', comment: 'c9' }, seq: 9 },
+    chartWorkspace: { kind: 'pack', packKind: 'chart', ask: { symbol: 'nvda', timeframe: '1week', workspaceId: OTHER_WS }, seq: 10 },
+    chartNotTicker: { kind: 'pack', packKind: 'chart', ask: { symbol: '??' }, seq: 11 },
+    drive: { kind: 'drive', loc: { dir: 'reports' }, pin: true, seq: 12 },
+    tool: { kind: 'tool', toolCallId: 'tc1', seq: 13 },
+    sources: { kind: 'sources', messageId: 'm1', seq: 14 },
+    memory: { kind: 'memory', key: 'profile.md', tier: 'user', seq: 15 },
+    memo: { kind: 'memo', key: '', seq: 16 },
+    status: { kind: 'status', seq: 17 },
+    browserFront: { kind: 'browser', front: true, seq: 18 },
+    browserBeside: { kind: 'browser', front: false, seq: 19 },
+  };
+}
+
+/** What a send carries for the charts beside the composer, through this build's send path. */
+async function sendSamples(): Promise<Record<string, unknown>> {
+  const { useRegisterChartView } = await import('@/components/chart/chartComposer');
+  const { PackChatProviders } = await import('@/pages/ChatAgent/components/chatView/packProviders');
+  const { createSendContext } = await import('@/pages/ChatAgent/components/chatView/sendContext');
+  const { hostSendParts } = await import('@/pages/ChatAgent/components/chatView/hostSendParts');
+  const { sendChatMessageStream, sendRetryStream } = await import('@/pages/ChatAgent/utils/api/messages');
+  const view = { symbol: 'NVDA', interval: '1day', from: 1784000000, to: 1784140000, visible_bars: 120 };
+  const out: Record<string, unknown> = {};
+  function Chart({ shows }: { shows: unknown }) {
+    useRegisterChartView(() => shows as never);
+    return null;
+  }
+  for (const [name, views] of Object.entries({ none: [] as unknown[], one: [view], two: [view, { ...view, symbol: 'AAPL' }] })) {
+    for (const watching of [false, true]) {
+      const sendContext = createSendContext();
+      render(createElement(PackChatProviders, { composer: { current: null }, sendContext }, ...views.map((shows, i) => createElement(Chart, { key: i, shows }))));
+      await flush();
+      const parts = hostSendParts(watching, [], sendContext.collect());
+      cleanup();
+      panelProbe.posted = [];
+      await sendChatMessageStream('hi', 'ws', 't1', { additionalContext: parts.contexts.length ? parts.contexts : null, ...parts.options, requestKey: 'k1' });
+      await sendRetryStream('ws', 't1', () => {}, null, null, null, null, null, 'k2', 'run-1', null, false, parts.options.packContext ?? null);
+      out[`${name} watching=${watching}`] = panelProbe.posted.map(({ url, body }) => `${url} ${JSON.stringify(body)}`);
+    }
+  }
+  return out;
+}
+
+async function filePanelTables() {
+  const { renderHook } = await import('@testing-library/react');
+  const { useFileTabs, threadTabsStorageKey } = await import('@/pages/ChatAgent/components/filePanel/useFileTabs');
+  const { lastChartStorageKey, chartTicker } = await import('@/packs/finance/chat/chartTabKind');
+  const { panelWidthFor, panelWidthKind } = await import('@/pages/ChatAgent/components/filePanel/panelWidths');
+  const { usePanelTarget } = await import('@/pages/ChatAgent/components/filePanel/usePanelTarget');
+  const { userLocalStorage } = await import('@/lib/userStorage');
+  const { default: FilePanel } = await import('@/pages/ChatAgent/components/FilePanel');
+  const shapes = (tabs: readonly Tab[]) => tabs.map(tabShape);
+  let thread = 0;
+
+  // Each sample on a strip of its own: what is stored, and what a reload brings back.
+  const stored: Record<string, unknown> = {};
+  for (const [name, open] of Object.entries(TAB_SAMPLES)) {
+    const threadId = `dump-${(thread += 1)}`;
+    const first = renderHook(() => useFileTabs(PANEL_WS, threadId));
+    act(() => open(first.result.current));
+    const live = shapes(first.result.current.tabs);
+    first.unmount();
+    const json = userLocalStorage.getItem(threadTabsStorageKey(PANEL_WS, threadId));
+    const again = renderHook(() => useFileTabs(PANEL_WS, threadId));
+    stored[name] = { live, json, restored: shapes(again.result.current.tabs), active: again.result.current.activeTab.id };
+    again.unmount();
+  }
+
+  // Strips written by this build and earlier ones, read back and written again.
+  const legacy: Record<string, string> = {
+    bareFile: '{"tabs":[{"path":"old.md"}],"active":0}',
+    chart: '{"tabs":[{"kind":"chart","symbol":"AAPL","timeframe":"1hour"}],"active":0}',
+    chartWorkspace: `{"tabs":[{"kind":"chart","symbol":"NVDA","timeframe":"1day","workspaceId":"${OTHER_WS}"}],"active":0}`,
+    chartExtraKeys: '{"tabs":[{"kind":"chart","timeframe":"1week","symbol":"msft","extra":1,"workspaceId":"nope"}],"active":0}',
+    chartBadTimeframe: '{"tabs":[{"kind":"chart","symbol":"AAPL","timeframe":"7years"}],"active":0}',
+    chartNoTimeframe: '{"tabs":[{"kind":"chart","symbol":"AAPL"}],"active":0}',
+    chartNotTicker: '{"tabs":[{"kind":"file","path":"a.md"},{"kind":"chart","symbol":"???"},{"kind":"memo"}],"active":1}',
+    chartNumber: '{"tabs":[{"kind":"chart","symbol":42,"timeframe":"1day"},{"kind":"settings"}],"active":0}',
+    unknownKind: '{"tabs":[{"kind":"file","path":"a.md"},{"kind":"widget","id":"w1"},{"kind":"memory"}],"active":1}',
+    unknownKindActiveFirst: '{"tabs":[{"kind":"widget"},{"kind":"file","path":"a.md"}],"active":0}',
+    onlyUnknown: '{"tabs":[{"kind":"widget"}],"active":0}',
+    storedTool: '{"tabs":[{"kind":"tool","toolCallId":"tc1","preview":true},{"kind":"settings"}],"active":0}',
+    parked: '{"tabs":[{"kind":"chart","symbol":"AAPL","timeframe":"1day"},{"kind":"browser"}],"active":-1}',
+    mixed: `{"tabs":[{"kind":"file","path":"a.md","preview":true},{"kind":"chart","symbol":"TSLA","timeframe":"5min"},{"kind":"drive","loc":{"dir":"x"},"preview":false},{"kind":"preview","port":3001,"title":"T"},{"kind":"chart","symbol":"BRK.B","timeframe":"1month","workspaceId":"${OTHER_WS}"}],"active":4}`,
+  };
+  const legacyRead: Record<string, unknown> = {};
+  for (const [name, json] of Object.entries(legacy)) {
+    const threadId = `legacy-${name}`;
+    const key = threadTabsStorageKey(PANEL_WS, threadId);
+    userLocalStorage.setItem(key, json);
+    const { result, unmount } = renderHook(() => useFileTabs(PANEL_WS, threadId));
+    legacyRead[name] = {
+      restored: shapes(result.current.tabs),
+      active: result.current.activeTab.id,
+      written: userLocalStorage.getItem(key),
+    };
+    unmount();
+  }
+
+  // Whether an open of B lands on the tab A holds, A kept so no loan decides it.
+  const names = Object.keys(TAB_SAMPLES);
+  const matches: Record<string, string> = {};
+  for (const a of names) {
+    let row = '';
+    for (const b of names) {
+      const { result, unmount } = renderHook(() => useFileTabs(PANEL_WS, null, { persist: false }));
+      act(() => TAB_SAMPLES[a](result.current));
+      const held = result.current.activeTab.id;
+      act(() => result.current.pinTab(held));
+      const before = result.current.tabs.length;
+      act(() => TAB_SAMPLES[b](result.current));
+      const after = result.current.tabs;
+      row += after.length === before && result.current.activeTab.id === held ? '1' : after.length === before ? '~' : '0';
+      unmount();
+    }
+    matches[a] = row;
+  }
+
+  // A chart switched to another symbol: in place, and folded into the tab that already shows it.
+  const retargets: Record<string, unknown> = {};
+  {
+    const { result, unmount } = renderHook(() => useFileTabs(PANEL_WS, 'retarget'));
+    act(() => TAB_SAMPLES.chartWorkspace(result.current));
+    act(() => TAB_SAMPLES.chartMSFT(result.current));
+    const msft = result.current.activeTab.id;
+    act(() => retargetSample(result.current, msft, 'tsla', chartTicker));
+    const backOf = () => { const back = result.current.historyTarget(result.current.activeTab.id, 'back'); return back && tabShape(back); };
+    retargets.inPlace = { tabs: shapes(result.current.tabs), active: result.current.activeTab.id, back: backOf() };
+    act(() => retargetSample(result.current, result.current.activeTab.id, 'NVDA', chartTicker));
+    retargets.folded = { tabs: shapes(result.current.tabs), active: result.current.activeTab.id, back: backOf() };
+    act(() => retargetSample(result.current, result.current.activeTab.id, '!!', chartTicker));
+    retargets.refused = shapes(result.current.tabs);
+    act(() => result.current.stepHistory(result.current.activeTab.id, 'back'));
+    retargets.steppedBack = { tabs: shapes(result.current.tabs), last: userLocalStorage.getItem(lastChartStorageKey(PANEL_WS)) };
+    retargets.stored = userLocalStorage.getItem(threadTabsStorageKey(PANEL_WS, 'retarget'));
+    unmount();
+  }
+
+  // How wide the panel stands for each kind in front or landing.
+  const kinds = ['empty', 'file', 'settings', 'memory', 'memo', 'status', 'browser', 'preview', 'chart', 'drive', 'tool', 'sources', 'widget', null];
+  const widths = Object.fromEntries(kinds.map((kind) => [String(kind), {
+    kind: panelWidthKind(kind as Parameters<typeof panelWidthKind>[0]),
+    fresh: panelWidthFor(kind as Parameters<typeof panelWidthFor>[0], {}, 640),
+    kept: panelWidthFor(kind as Parameters<typeof panelWidthFor>[0], { status: 300, document: 700, surface: 500 }, 640),
+  }]));
+
+  // Each ask landed on a fresh strip, with what the panel was told to do.
+  const targets: Record<string, unknown> = {};
+  for (const [name, target] of Object.entries(targetSamples())) {
+    for (const drive of [true, false, null]) {
+      if (drive !== true && name !== 'drive') continue;
+      const calls: string[] = [];
+      const log = (what: string) => (...args: unknown[]) => { calls.push(`${what} ${JSON.stringify(args)}`); };
+      const previews = { open: log('previews.open') } as unknown as Parameters<typeof usePanelTarget>[0]['previews'];
+      const { result, unmount } = renderHook(() => {
+        const tabs = useFileTabs(PANEL_WS, null, { persist: false });
+        usePanelTarget({
+          target: target as unknown as Parameters<typeof usePanelTarget>[0]['target'],
+          tabs, previews,
+          openFileRef: log('openFileRef') as unknown as Parameters<typeof usePanelTarget>[0]['openFileRef'],
+          cancelPending: log('cancelPending'), clearSearch: log('clearSearch'), setTreeOpen: log('setTreeOpen'),
+          setScopeDir: log('setScopeDir'), onTargetHandled: log('handled'), onCommentFocus: log('commentFocus'), drive,
+        });
+        return tabs;
+      });
+      targets[drive === true ? name : `${name} drive=${drive}`] = { tabs: shapes(result.current.tabs), active: result.current.activeTab.id, calls };
+      unmount();
+    }
+  }
+
+  // The panel drawn on a strip holding one tab of each stored kind, parked on the empty tab.
+  const drawn: Record<string, unknown> = {};
+  const launcherOf = (l: { key: string; label: string; icon: unknown }) => ({ key: l.key, label: l.label, icon: iconName(l.icon) });
+  const stripJson = legacy.mixed.replace('"active":4', '"active":-1').replace('"tabs":[', '"tabs":[{"kind":"settings"},{"kind":"memory"},{"kind":"memo"},{"kind":"browser"},');
+  let sends: Record<string, unknown>;
+  panelProbe.on = true;
+  probe.features = ALL_FEATURES;
+  try {
+    for (const readOnly of [false, true]) {
+      for (const browser of [false, true]) {
+        panelProbe.browser = browser;
+        panelProbe.strip = null;
+        panelProbe.tree = null;
+        const threadId = `drawn-${readOnly}-${browser}`;
+        userLocalStorage.setItem(threadTabsStorageKey(PANEL_WS, threadId), stripJson);
+        userLocalStorage.setItem(lastChartStorageKey(PANEL_WS), 'TSLA');
+        const browserView = browser ? ({} as never) : null;
+        const { container } = render(withShell(createElement(FilePanel, {
+          workspaceId: PANEL_WS, threadId, onClose: () => {}, files: ['notes.md'], readOnly, browserView,
+        } as never), '/chat/t/t1'));
+        await flush();
+        const strip = panelProbe.strip as { tabs: Tab[]; newTabMenu: { kinds: { key: string; label: string; icon: unknown; open: () => void }[]; apps: { key: string; label: string; icon: unknown }[] } } | null;
+        const tree = panelProbe.tree as { pinned: { key: string; label: string; icon: unknown }[] } | null;
+        const entry: Record<string, unknown> = {
+          tabs: strip ? shapes(strip.tabs) : null,
+          tabList: stableIds(container.querySelector('[role="tablist"]')?.outerHTML ?? '<none>'),
+          pinned: tree ? tree.pinned.map(launcherOf) : null,
+          newTabMenu: strip ? { kinds: strip.newTabMenu.kinds.map(launcherOf), apps: strip.newTabMenu.apps.map(launcherOf) } : null,
+        };
+        const chartLauncher = strip?.newTabMenu.kinds.find((l) => l.key === 'chart');
+        if (chartLauncher) {
+          act(() => chartLauncher.open());
+          await flush();
+          const after = panelProbe.strip as { tabs: Tab[]; activeId: string } | null;
+          entry.chartLauncherOpens = after ? { tabs: shapes(after.tabs), active: after.activeId } : null;
+        }
+        drawn[`readOnly=${readOnly} browser=${browser}`] = entry;
+        cleanup();
+      }
+    }
+    sends = await sendSamples();
+  } finally {
+    panelProbe.on = false;
+    panelProbe.browser = false;
+  }
+
+  return { stored, legacyRead, matches, retargets, widths, targets, drawn, sends };
+}
 
 const shellDump: Record<string, unknown> = {};
 const laterDump: Record<string, unknown> = {};
@@ -870,7 +1225,8 @@ const TOOL_ARG_SETS: (Record<string, unknown> | undefined)[] = [
 
 async function chatTables() {
   const cardsModule = await import('@/pages/ChatAgent/components/charts/InlineArtifactCards');
-  const { INLINE_ARTIFACT_MAP, INLINE_ARTIFACT_TOOLS, isInlineArtifactReady, chartSymbolOf, openCardTarget } = cardsModule;
+  const { INLINE_ARTIFACT_MAP, INLINE_ARTIFACT_TOOLS, isInlineArtifactReady, cardTargetOf, openCardTarget } = cardsModule;
+  const symbolOf = (target: { ask: object } | null) => (target ? (target.ask as { symbol: string }).symbol : null);
   const { artifactPanel } = await import('@/pages/ChatAgent/components/charts/panelArtifacts');
   const toolDisplay = await import('@/pages/ChatAgent/components/toolDisplayConfig');
   const { projectMessageContent } = await import('@/pages/ChatAgent/components/messageList/contentProjection');
@@ -909,9 +1265,9 @@ async function chatTables() {
   };
   const charts = Object.fromEntries(Object.entries(chartSamples).map(([name, artifact]) => {
     const went: string[] = [];
-    openCardTarget(artifact, (spec) => went.push(`chart:${spec.symbol}`), () => went.push('result'));
+    openCardTarget(artifact, (target) => went.push(`${target.packKind}:${symbolOf(target)}`), () => went.push('result'));
     openCardTarget(artifact, null, () => went.push('result'));
-    return [name, { symbol: chartSymbolOf(artifact), opens: went }];
+    return [name, { symbol: symbolOf(cardTargetOf(artifact)), opens: went }];
   }));
 
   const panelTypes = [...new Set([...cardTypes, 'unknown_a'])].sort();

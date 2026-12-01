@@ -89,7 +89,6 @@ import { useTurnEndBelowView } from './chatView/useTurnEndBelowView';
 import { TurnEndContext } from './messageList/turnEnd';
 import ShareButton from './ShareButton';
 import { WorkspaceProvider } from '../contexts/WorkspaceContext';
-import { ChartComposerContext } from '@/components/chart/chartComposer';
 import { LinkActionsContext } from '../contexts/LinkActionsContext';
 import type { BrowserUse } from '../session/stream/browserUse';
 import { RouteLeaveGuardContext } from '../contexts/RouteLeaveGuardContext';
@@ -165,9 +164,11 @@ import { publishSidebarAgents, clearSidebarAgents } from './sidebarAgentsBridge'
 import { useRightPanel } from './chatView/useRightPanel';
 import { handChatStrips, releaseChatStrips } from './filePanel/freshStrips';
 import { handOffToggleFocus } from './filePanel/panelToggleFocus';
+import { packTabView } from './filePanel/tabViews';
 import { PanelLoadingStrip } from './filePanel/PanelLoadingStrip';
 import { usePanelFiles } from './chatView/usePanelFiles';
-import { usePanelChart } from './chatView/usePanelChart';
+import { PackChatProviders } from './chatView/packProviders';
+import { createSendContext } from './chatView/sendContext';
 import { useMessageActionBundles } from './chatView/useMessageActionBundles';
 import { useForkThread } from './chatView/useForkThread';
 import { ForkedFromLink } from './chatView/ForkedFromLink';
@@ -811,9 +812,9 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     }
   }, [isCompacting, isLoading, handleStop, stableStopCompaction]);
 
-  const panelChart = usePanelChart(chatInputRef);
+  const [sendContext] = useState(createSendContext);
   const pageSendParts = useStableHandler((marketWatch: boolean | null | undefined, present: Record<string, unknown>[]) =>
-    hostSendParts(!!marketWatch && marketWatchEnabled, present, panelChart.viewsForSend()));
+    hostSendParts(!!marketWatch && marketWatchEnabled, present, sendContext.collect()));
 
   // Wrapper: converts ChatInput's send into handleSendMessage(message,
   // additionalContext, attachmentMeta), the send itself the draft it gives back.
@@ -1071,7 +1072,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     linkActions,
     handleOpenArtifactComment,
     handleOpenChart,
-    handleOpenInMarketView,
+    handleOpenPackTab,
+    handleOpenPage,
     detailToolCall,
     transcript,
     getRecentWritePaths,
@@ -1339,6 +1341,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onOpenSources: handleOpenSourcesFromChat,
     onToolCallDetailClick: handleToolCallDetailClick,
     onOpenChart: handleOpenChart,
+    onOpenPackTab: handleOpenPackTab,
     onOpenArtifactComment: handleOpenArtifactComment,
     onOpenSubagentTask: openSubagentTaskFromChat,
     onOpenDispatcher: openDispatcher,
@@ -1489,7 +1492,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
         reasoningEffort,
         fastMode,
         widgetSnapshots,
-        chartViews,
+        packContext,
         skills,
         hiddenOpener,
         threadTitle,
@@ -1506,7 +1509,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           reasoningEffort,
           fastMode,
           widgetSnapshots,
-          chartViews,
+          packContext,
           subagentsAllowed: subagentsToSend,
           ...tuningToSend,
           sharedWithWorkspace: landingShared,
@@ -1663,7 +1666,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   }
 
   return (
-    <ChartComposerContext value={panelChart.composer}>
+    <PackChatProviders composer={chatInputRef} sendContext={sendContext}>
     <ThreadStatusContext value={threadStatus}>
     {/* The tickers the tray follows, priced live for the tray and the panel. */}
     <ThreadQuotesProvider contents={trayContents} active={isActive}>
@@ -2182,8 +2185,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             animate={{ x: 0 }}
             transition={TWEEN.enter}
             onAnimationComplete={onSheetLanded}
-            // A chart pans with the same rightward swipe, so a chart tab closes by its button.
-            drag={activeTabKind === 'chart' ? false : 'x'}
+            // A tab that pans with the same rightward swipe (a chart) closes by its button.
+            drag={packTabView(activeTabKind)?.pans ? false : 'x'}
             dragConstraints={{ left: 0, right: 0 }}
             dragElastic={{ left: 0, right: 0.5 }}
             onDragEnd={(_: unknown, info: PanInfo) => {
@@ -2212,7 +2215,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   onTargetHandled={handleTargetHandled}
                   onTargetMemoryHandled={handleTargetMemoryHandled}
                   onTargetMemoHandled={handleTargetMemoHandled}
-                  onOpenInMarketView={handleOpenInMarketView}
+                  onOpenPage={handleOpenPage}
                   onOpenSubagentTask={openSubagentTaskFromPanel}
                   transcript={transcript}
                   onOpenFile={handleOpenFileFromChat}
@@ -2288,7 +2291,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       onTargetHandled={handleTargetHandled}
                       onTargetMemoryHandled={handleTargetMemoryHandled}
                       onTargetMemoHandled={handleTargetMemoHandled}
-                      onOpenInMarketView={handleOpenInMarketView}
+                      onOpenPage={handleOpenPage}
                       onOpenSubagentTask={openSubagentTaskFromPanel}
                       transcript={transcript}
                       onOpenFile={handleOpenFileFromChat}
@@ -2329,7 +2332,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     </WorkspaceProvider>
     </ThreadQuotesProvider>
     </ThreadStatusContext>
-    </ChartComposerContext>
+    </PackChatProviders>
   );
 }
 

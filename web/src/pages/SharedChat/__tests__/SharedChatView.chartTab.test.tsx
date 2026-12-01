@@ -108,10 +108,10 @@ describe('SharedChatView chart cards', () => {
     act(() => actions.onOpenChart!({ symbol: 'NVDA', timeframe: '1hour', workspaceId: 'ws-owner' }));
 
     await waitFor(() => expect(panelProps).not.toBeNull());
-    expect(panelProps!.target).toEqual({ kind: 'chart', symbol: 'NVDA', timeframe: '1hour', seq: 1 });
+    expect(panelProps!.target).toEqual({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA', timeframe: '1hour' }, seq: 1 });
     expect(panelProps!.workspaceId).toBe('');
     expect(panelProps!.singleFileMode).toBe(true);
-    expect(panelProps!.onOpenInMarketView).toBeUndefined();
+    expect(panelProps!.onOpenPage).toBeUndefined();
   });
 
   it('opens the chart beside the files where the share permits browsing', async () => {
@@ -121,7 +121,7 @@ describe('SharedChatView chart cards', () => {
     act(() => actions.onOpenChart!({ symbol: 'NVDA' }));
 
     await waitFor(() => expect(panelProps).not.toBeNull());
-    expect(panelProps!.target).toMatchObject({ kind: 'chart', symbol: 'NVDA' });
+    expect(panelProps!.target).toMatchObject({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } });
     expect(panelProps!.singleFileMode).toBe(false);
   });
 
@@ -143,7 +143,7 @@ describe('SharedChatView chart cards', () => {
     act(() => actions.onOpenChart!({ symbol: 'NVDA' }));
 
     await waitFor(() => expect(panelProps).not.toBeNull());
-    expect(panelProps!.target).toMatchObject({ kind: 'chart', symbol: 'NVDA' });
+    expect(panelProps!.target).toMatchObject({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } });
     expect(toast).not.toHaveBeenCalled();
   });
 

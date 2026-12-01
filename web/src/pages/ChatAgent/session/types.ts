@@ -206,9 +206,9 @@ interface SendOptions extends ModelOptions {
   /** This turn starts without the summary a cold thread would get first. An
    *  edit, regenerate or Retry takes it as an argument of its own. */
   keepFullContext?: boolean;
-  /** What the charts beside the composer show, sent as `chart_views` so the
-   *  agent's snapshot paints the same view. */
-  chartViews?: import('@/pages/MarketView/types/chartView').ChartView[];
+  /** What the packs add to the request (a chart's view, so the agent's
+   *  snapshot paints the same view), as the body spells it. */
+  packContext?: import('@/packs/wire').PackRequestContext;
   /**
    * Told the thread the send goes to as its request is taken, which is when
    * the file comments it carries are on their way, and never a new chat's

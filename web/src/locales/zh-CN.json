@@ -875,7 +875,6 @@
     "sharedInWorkspace": "此工作区中已分享",
     "sharedOn": "分享于 {{date}}",
     "stop": "停止",
-    "signInForChart": "登录后可打开实时图表。",
     "statusLoadFailed": "无法加载分享设置。"
   },
   "shareLink": {

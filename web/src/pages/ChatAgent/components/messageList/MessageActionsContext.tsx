@@ -18,7 +18,7 @@ import type { FeedbackResult, SubagentInfo } from './types';
 import type { ThumbDownFollowUp, ThumbDownFollowUpOutcome } from '../../hooks/useChatFeedback';
 import type { PTCAgentProposalState, ToolApprovalPosition } from '@/types/chat';
 import type { OpenFileHandler } from '../../utils/fileLocation';
-import type { ChartTabSpec } from '../filePanel/types';
+import type { ChartTabSpec, PackTarget } from '../filePanel/types';
 import type { ArtifactCommentOpeners } from '../artifactComments/artifactCommentReply';
 import type { EditDraftStore } from '../../hooks/utils/editDrafts';
 import type { WidgetPrompts } from '../../utils/widgetPrompt';
@@ -58,8 +58,10 @@ export interface MessageActions {
    *  click and the card's busy state must agree on it. */
   downloadKeyFor?: (path: string, workspaceId?: string) => string;
   onOpenSources?: (messageId: string) => void;
-  /** Opens a live chart for a symbol beside the chat; absent where there is no panel to land in. */
+  /** Opens a live chart for a symbol beside the chat, as a chart layer card asks; absent where there is no panel to land in. */
   onOpenChart?: (spec: ChartTabSpec) => void;
+  /** Opens a pack's tab beside the chat, as a card's click asks (a stock's live chart); absent where there is no panel to land in. */
+  onOpenPackTab?: (target: PackTarget) => void;
   /** Opens a file or a chart beside the chat on one of its comments, by its
    *  kind; a kind with no place to land in is left out (a shared chat has
    *  none, the market page only its chart). */

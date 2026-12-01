@@ -1,6 +1,9 @@
 import { readTypedTicker } from '@/lib/marketUtils';
 import { OrderReceiptCard } from '@/pages/ChatAgent/components/mcp/OrderReceiptCard';
-import type { CardChart, ChatPart } from '@/packs/slots/chat';
+import type { ChatPart } from '@/packs/slots/chat';
+import type { PackTarget } from '@/packs/slots/filePanel';
+import { CHART_TAB } from '../chat/chartTabName';
+import { chartTabView } from '../chat/chartTabView';
 import { InlineCompanyOverviewCard } from '../chat/InlineCompanyOverviewCard';
 import { InlineMarketIndicesCard, InlineMarketOverviewCard, InlineSectorPerformanceCard } from '../chat/InlineMarketCards';
 import { InlineMarketMoversCard } from '../chat/InlineMarketMoversCard';
@@ -16,9 +19,9 @@ import { InlineStockPriceCard } from '../chat/InlineStockPriceCard';
  * of it, so its card opens the result itself. A symbol no chart tab would take
  * falls back to the result too, rather than opening the panel on nothing.
  */
-function priceChart(artifact: Record<string, unknown>): CardChart | null {
+function priceChart(artifact: Record<string, unknown>): PackTarget | null {
   const symbol = typeof artifact.symbol === 'string' ? readTypedTicker(artifact.symbol) : null;
-  return symbol ? { symbol } : null;
+  return symbol ? { kind: 'pack', packKind: CHART_TAB, ask: { symbol } } : null;
 }
 
 const chat: ChatPart = {
@@ -42,6 +45,7 @@ const chat: ChatPart = {
     // and the link to its ledger entry, so it stays when the turn folds.
     order_receipt: { Inline: OrderReceiptCard, retained: true },
   },
+  tabs: { [CHART_TAB]: chartTabView },
 };
 
 export default chat;

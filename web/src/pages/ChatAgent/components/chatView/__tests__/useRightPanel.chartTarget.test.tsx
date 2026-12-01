@@ -34,7 +34,7 @@ describe('a chart opened from chat', () => {
     act(() => result.current.handleOpenChart({ symbol: 'GOOGL', timeframe: '1day' }));
 
     expect(result.current.rightPanelType).toBe('file');
-    expect(result.current.panelTarget).toMatchObject({ kind: 'chart', symbol: 'GOOGL', timeframe: '1day' });
+    expect(result.current.panelTarget).toMatchObject({ kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL', timeframe: '1day' } });
     expect(result.current.rightPanelWidth).toBe(850);
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -69,7 +69,7 @@ describe('a chart opened from chat', () => {
     act(() => result.current.handleOpenChart({ symbol: 'NVDA' }));
     act(() => result.current.handleTargetHandled(seq));
 
-    expect(result.current.panelTarget).toMatchObject({ kind: 'chart', symbol: 'NVDA' });
+    expect(result.current.panelTarget).toMatchObject({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA' } });
   });
 
   it('goes to the MarketView page on mobile, which has no tab strip to land in', () => {
@@ -94,7 +94,7 @@ describe('a chart opened from chat', () => {
       artifactId: 'a-1', workspaceId: 'ws', kind: 'chart', path: 'NVDA:1hour', commentId: 'c-9',
     }));
 
-    expect(result.current.panelTarget).toMatchObject({ kind: 'chart', symbol: 'NVDA', timeframe: '1hour', workspaceId: 'ws', comment: 'c-9' });
+    expect(result.current.panelTarget).toMatchObject({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA', timeframe: '1hour', workspaceId: 'ws', comment: 'c-9' } });
   });
 
   it('opens a chart comment on the MarketView page on mobile, with the comment to open there', () => {

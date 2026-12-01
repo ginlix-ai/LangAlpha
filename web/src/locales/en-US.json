@@ -880,7 +880,6 @@
     "sharedInWorkspace": "Shared in this workspace",
     "sharedOn": "Shared {{date}}",
     "stop": "Stop",
-    "signInForChart": "Sign in to open the live chart.",
     "statusLoadFailed": "Couldn't load the sharing settings."
   },
   "shareLink": {

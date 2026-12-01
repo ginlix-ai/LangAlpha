@@ -98,7 +98,7 @@ vi.mock('../charts/InlineArtifactCards', async () => {
   const InlineStockPriceCard = () => React.createElement('div', { 'data-testid': 'inline-chart' });
   const NullCard = () => null;
   return {
-    chartSymbolOf: () => null,
+    cardTargetOf: () => null,
     isRetainedCard: () => false,
     INLINE_ARTIFACT_TOOLS: new Set<string>(['fetch_sample_chart']),
     isInlineArtifactReady: (name: string, artifact: unknown) =>

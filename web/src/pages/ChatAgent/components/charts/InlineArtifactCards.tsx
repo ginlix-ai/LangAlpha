@@ -2,7 +2,8 @@ import type React from 'react';
 import chatParts from 'virtual:packs/chat';
 import { KeyOwners, mergeLookup } from '@/packs/merge';
 import { BASE_OWNER } from '@/packs/types';
-import type { CardChart, CardEntry, DetailWidth } from '@/packs/slots/chat';
+import type { CardEntry, DetailWidth } from '@/packs/slots/chat';
+import type { PackTarget } from '@/packs/slots/filePanel';
 import type { InlineCardProps } from './cardReaders';
 import { InlineAutomationCard } from './InlineAutomationCards';
 import { InlinePreviewCard } from './InlinePreviewCard';
@@ -68,23 +69,23 @@ export function cardDetailWidth(type: unknown): DetailWidth | undefined {
   return cardOf(type)?.detailWidth;
 }
 
-/** The symbol whose live chart a card opens, or null for a card that opens its result. */
-export function chartSymbolOf(artifact: Record<string, unknown> | null | undefined): string | null {
-  return (artifact && cardOf(artifact.type)?.opens?.(artifact)?.symbol) ?? null;
+/** The pack tab a card opens (a stock's live chart), or null for a card that opens its result. */
+export function cardTargetOf(artifact: Record<string, unknown> | null | undefined): PackTarget | null {
+  return (artifact && cardOf(artifact.type)?.opens?.(artifact)) ?? null;
 }
 
 /**
- * What a click on a card does: a card about one stock opens that stock's live
- * chart, and every other card falls back to the raw tool result. Either way the
- * tool-call row beside the card stays the way to the result itself.
+ * What a click on a card does: a card whose pack says (one about a stock)
+ * opens that tab, and every other card falls back to the raw tool result.
+ * Either way the tool-call row beside the card stays the way to the result itself.
  */
 export function openCardTarget(
   artifact: Record<string, unknown> | null | undefined,
-  onOpenChart: ((spec: CardChart) => void) | null | undefined,
+  onOpenPackTab: ((target: PackTarget) => void) | null | undefined,
   fallback: () => void,
 ): void {
-  const symbol = chartSymbolOf(artifact);
-  if (symbol && onOpenChart) onOpenChart({ symbol });
+  const target = cardTargetOf(artifact);
+  if (target && onOpenPackTab) onOpenPackTab(target);
   else fallback();
 }
 

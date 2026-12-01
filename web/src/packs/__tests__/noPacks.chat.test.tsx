@@ -24,7 +24,7 @@ import type { ContentSegmentRecord, MessageRecord, ToolCallProcessRecord } from 
 import {
   INLINE_ARTIFACT_MAP,
   INLINE_ARTIFACT_TOOLS,
-  chartSymbolOf,
+  cardTargetOf,
   isInlineArtifactReady,
 } from '@/pages/ChatAgent/components/charts/InlineArtifactCards';
 import { artifactPanel } from '@/pages/ChatAgent/components/charts/panelArtifacts';
@@ -91,7 +91,7 @@ describe('the chat with no pack', () => {
     expect(Object.keys(INLINE_ARTIFACT_MAP).sort()).toEqual(['artifact_comment', 'automations', 'message_delivery', 'preview_url', 'web_search']);
     expect([...INLINE_ARTIFACT_TOOLS].sort()).toEqual(['GetPreviewUrl', 'WebSearch', 'check_automations', 'create_automation']);
     expect(isInlineArtifactReady('get_quote', QUOTE)).toBe(false);
-    expect(chartSymbolOf(QUOTE)).toBeNull();
+    expect(cardTargetOf(QUOTE)).toBeNull();
   });
 
   it("draws a market call's result as the row an unknown tool and type draw", () => {

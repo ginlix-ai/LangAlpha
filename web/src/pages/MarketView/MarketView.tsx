@@ -569,7 +569,7 @@ function MarketViewInner() {
           // Carry the chart-annotation skill over so the agent starts with
           // the drawing guide (the tools themselves are always bound).
           skills: ['chart-annotation'],
-          ...(send.chartViews.length > 0 ? { chartViews: send.chartViews } : {}),
+          ...(send.chartViews.length > 0 ? { packContext: { chart_views: send.chartViews } } : {}),
           ...(attachmentMeta ? { attachmentMeta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
