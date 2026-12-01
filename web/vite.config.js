@@ -4,7 +4,7 @@ import path from 'path'
 import { criticalPathGroups } from './scripts/chunking.ts'
 import { copyNamespaces } from './scripts/vite-plugins/copyNamespaces.ts'
 import { framePolicy } from './scripts/vite-plugins/framePolicy.ts'
-import { packs, selectedPacks } from './scripts/vite-plugins/packs.ts'
+import { packNamespaceDirs, packs, selectedPacks } from './scripts/vite-plugins/packs.ts'
 import { accountPortalOrigin } from './src/lib/framePolicy.ts'
 import { authPreconnect } from './scripts/vite-plugins/authPreconnect.ts'
 import { localePreload } from './scripts/locale-preload.ts'
@@ -27,6 +27,10 @@ export default defineConfig(({ command, mode }) => {
   const hmrClientPort = Number(env.VITE_HMR_CLIENT_PORT)
   const portalOrigin = accountPortalOrigin(env.VITE_HOST_MODE, env.VITE_PLATFORM_URL)
   const hasHmrClientPort = Number.isFinite(hmrClientPort) && hmrClientPort > 0
+  // The packs this build carries: VITE_PACKS as a comma list, finance when
+  // unset, none when set empty.
+  const packNames = selectedPacks(env.VITE_PACKS)
+  const src = path.resolve(import.meta.dirname, 'src')
   // Extra Host headers the dev server accepts, for tunnels (ngrok, Cloudflare)
   // that front it under their own hostname. Comma-separated — kept in .env so a
   // tunnel host never needs a local edit to this file.
@@ -39,15 +43,13 @@ export default defineConfig(({ command, mode }) => {
     base: env.VITE_CDN_BASE || '/',
     define: monacoVersionDefine(import.meta.dirname),
     plugins: [
-      // The packs this build carries: VITE_PACKS as a comma list, finance when
-      // unset, none when set empty.
-      packs(path.resolve(import.meta.dirname, 'src'), selectedPacks(env.VITE_PACKS)),
+      packs(src, packNames),
       ...reactPlugins(),
       versionManifest(),
       skipEntryPreload(),
       pdfjsData(import.meta.dirname),
       localePreload(path.resolve(import.meta.dirname, 'src/locales')),
-      copyNamespaces(path.resolve(import.meta.dirname, 'src/locales')),
+      copyNamespaces([path.join(src, 'locales'), ...packNamespaceDirs(src, packNames)]),
       // Read from the same variable the API client is built with, so the policy
       // names the origin the app's API frames really load from.
       // The account portal's pages open framed in Settings, so an absolute

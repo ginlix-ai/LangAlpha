@@ -10,7 +10,7 @@ import { withCopy } from '@/i18n';
 // index.html's preload listener reports) closes again rather than taking the
 // app down with it, and the next open asks for the code afresh: a lazy
 // component keeps whatever its one load gave it, so a new one is made.
-const loadPalette = withCopy(() => import('./CommandPalette'), ['marketView', 'settings', 'setup']);
+const loadPalette = withCopy(() => import('./CommandPalette'), ['settings', 'setup', ...__PACK_COPY_PALETTE__]);
 interface PaletteProps {
   open: boolean;
   onClose: () => void;

@@ -1,0 +1,15 @@
+{
+  "__PACK_COPY_AUTOMATIONS__": ["marketView"],
+  "__PACK_COPY_CHAT__": ["customDashboard", "dashboard", "marketView", "orders"],
+  "__PACK_COPY_HTML_VIEWER__": ["marketView"],
+  "__PACK_COPY_INTRO_DASHBOARD__": ["dashboard"],
+  "__PACK_COPY_INTRO_MARKET__": ["marketView"],
+  "__PACK_COPY_INTRO_THREAD_CHART__": ["marketView"],
+  "__PACK_COPY_MENUBAR__": ["marketView"],
+  "__PACK_COPY_PALETTE__": ["marketView"],
+  "__PACK_COPY_SETTINGS__": ["marketView"],
+  "__PACK_COPY_SHARE_PAGE__": ["marketView"],
+  "__PACK_COPY_SHARED_CHAT__": ["customDashboard", "dashboard", "orders"],
+  "__PACK_COPY_THREAD_GALLERY__": ["customDashboard", "dashboard", "marketView"],
+  "__PACK_COPY_WELCOME__": ["dashboard"]
+}

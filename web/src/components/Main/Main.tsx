@@ -26,10 +26,10 @@ const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['mcp
 // routes bring their own, so a link the chat routes in place always has a page.
 const routeChunks = {
   chat: withCopy(() => import('../../pages/ChatAgent/ChatAgent'), [
-    'automation', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'orders', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact',
+    'automation', 'filePanel', 'mcp', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact', ...__PACK_COPY_CHAT__,
   ]),
   automations: withCopy(() => import('../../pages/Automations/Automations'), [
-    'automation', 'marketView', 'mcp', 'settings',
+    'automation', 'mcp', 'settings', ...__PACK_COPY_AUTOMATIONS__,
   ]),
   library: withCopy(() => import('../../pages/Library/Library'), ['mcp']),
   drive: withCopy(() => import('../../pages/Drive/Drive'), [
@@ -37,7 +37,7 @@ const routeChunks = {
   ]),
   plugins: pluginsChunk,
   settings: withCopy(() => import('../../pages/Settings/Settings'), [
-    'filePanel', 'marketView', 'pageViewer', 'settings', 'setup',
+    'filePanel', 'pageViewer', 'settings', 'setup', ...__PACK_COPY_SETTINGS__,
   ]),
   // Alias so preloading /connectors (the legacy path) warms the right chunk.
   connectors: pluginsChunk,

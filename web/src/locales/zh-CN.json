@@ -129,9 +129,7 @@
     }
   },
   "sidebar": {
-    "dashboard": "仪表盘",
     "chatAgent": "智能对话",
-    "marketView": "行情中心",
     "automations": "自动化",
     "settings": "设置",
     "help": "帮助",
@@ -151,7 +149,6 @@
     "expand": "显示侧边栏",
     "resize": "调整侧边栏宽度",
     "plugins": "插件",
-    "orders": "订单",
     "menu": "菜单",
     "library": "资料库",
     "drive": "Drive"

@@ -1,15 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Plugin } from 'vite';
+import { mergedCatalog, namespacesCode, packLocales } from './packLocales.ts';
 
 // A pack adds to a table the app already has by putting a file at
 // `src/packs/<name>/slots/<slot>.ts(x)`. The base module that holds the table
 // imports `virtual:packs/<slot>`, which this plugin answers with the selected
 // packs' files for that slot, so each pack's part lands in the same chunk as the
-// table it joins and a build without the pack never sees its code.
+// table it joins and a build without the pack never sees its code. A pack's
+// copy reaches the app the same way (packLocales.ts).
 
 const PREFIX = 'virtual:packs/';
 const RESOLVED = `\0${PREFIX}`;
+/** Not a slot: the selected packs' own namespaces, generated from their locales folders. */
+const LOCALES = 'locales';
 const NAME = /^[a-z][a-z0-9-]*$/;
 /** Folders under src/packs/ that hold base's side of the seam, not a pack. */
 const NOT_PACKS = new Set(['slots']);
@@ -47,6 +51,11 @@ function gatesCode(imports: { pack: string; local: string }[]): string {
   return `${lines.join('\n')}\n`;
 }
 
+/** The folders holding the namespaces the selected packs own, for the copy-namespace check. */
+export function packNamespaceDirs(srcDir: string, names: readonly string[]): string[] {
+  return packLocales(srcDir, names).dirs;
+}
+
 export function packs(srcDir: string, names: readonly string[]): Plugin {
   const root = path.join(path.resolve(srcDir), 'packs');
   const seen = new Set<string>();
@@ -60,15 +69,41 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
     }
   }
 
+  const locales = packLocales(srcDir, names);
+  /** Each fragment and the base files it merges into, so editing one reloads them. */
+  const mergedInto = new Map<string, string[]>();
+  for (const [target, fragments] of locales.fragments) {
+    for (const fragment of fragments) mergedInto.set(fragment, [...(mergedInto.get(fragment) ?? []), target]);
+  }
+
   return {
     name: 'la-packs',
     enforce: 'pre',
+    config() {
+      return { define: Object.fromEntries(Object.entries(locales.copy).map(([site, list]) => [site, JSON.stringify(list)])) };
+    },
     resolveId(id) {
       return id.startsWith(PREFIX) ? `\0${id}` : null;
+    },
+    transform(code, id) {
+      const file = id.replace(/\?.*$/, '');
+      const fragments = file.endsWith('.json') ? locales.fragments.get(file) : undefined;
+      if (!fragments) return null;
+      for (const fragment of fragments) this.addWatchFile(fragment);
+      return { code: mergedCatalog(srcDir, file, code, fragments), map: null };
+    },
+    // The dev server records no import for a JSON module, so a fragment's edit
+    // reaches the catalog it merges into only through here.
+    hotUpdate({ file, modules }) {
+      const targets = mergedInto.get(file);
+      if (!targets) return;
+      const graph = this.environment.moduleGraph;
+      return [...modules, ...targets.flatMap((target) => [...(graph.getModulesByFile(target) ?? [])])];
     },
     load(id) {
       if (!id.startsWith(RESOLVED)) return null;
       const slot = id.slice(RESOLVED.length);
+      if (slot === LOCALES) return namespacesCode(locales.namespaces);
       if (!NAME.test(slot)) throw new Error(`[packs] "${PREFIX}${slot}" is not a slot name`);
       const imports: { pack: string; local: string; file: string }[] = [];
       for (const pack of names) {

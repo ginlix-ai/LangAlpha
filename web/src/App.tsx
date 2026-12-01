@@ -66,17 +66,17 @@ const LoginPage = React.lazy(() => import('./pages/Login/LoginPage'));
 // The public share route reuses the chat transcript renderer, so a static import
 // pulled the whole ChatAgent tree — plus the markdown and chart vendors it reaches
 // — into the entry chunk that every visitor loads before login.
-const SharePage = lazyWithMotion(withCopy(() => import('./pages/SharedChat/SharePage'), ['marketView']));
+const SharePage = lazyWithMotion(withCopy(() => import('./pages/SharedChat/SharePage'), [...__PACK_COPY_SHARE_PAGE__]));
 const SetupWizard = lazyWithMotion(withCopy(() => import('./pages/Setup/SetupWizard'), ['setup']));
 // The welcome flow renders in place of the whole app layout, so it is the
 // shell's to load rather than one of Main's routes.
 const Welcome = lazyWithMotion(withCopy(() => import('./pages/Onboarding/welcome/Welcome'), [
-  'dashboard', 'filePanel', 'mcp', 'plugins', 'settings',
+  'filePanel', 'mcp', 'plugins', 'settings', ...__PACK_COPY_WELCOME__,
 ]));
 const Legal = React.lazy(() => import('./pages/Legal/Legal'));
 // The desktop shell's menu bar panel, loaded only in that window.
 const DesktopMenubar = React.lazy(withCopy(() => import('./pages/DesktopMenubar/MenubarPage'), [
-  'marketView', 'settings',
+  'settings', ...__PACK_COPY_MENUBAR__,
 ]));
 const ResetPassword = React.lazy(() => import('./pages/Login/ResetPassword'));
 

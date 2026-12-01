@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import enUSMain from '../en-US.json';
 import { enUS, lookup, zhCN } from '@/test/catalogs';
@@ -302,17 +302,52 @@ function leaves(obj: unknown, prefix = ''): string[] {
 
 const PLURAL = /^(.*?)(_ordinal)?_(zero|one|two|few|many|other)$/;
 
+function unresolvedInZh(en: unknown, zh: unknown): string[] {
+  return leaves(en).filter((key) => {
+    const plural = PLURAL.exec(key);
+    if (!plural) return typeof lookup(zh, key) !== 'string';
+    const [, base, ordinal = ''] = plural;
+    return typeof lookup(zh, `${base}${ordinal}_other`) !== 'string' && typeof lookup(zh, base) !== 'string';
+  });
+}
+
 describe('zh-CN covers the whole en-US catalog', () => {
   it('every en-US key resolves in zh-CN', () => {
-    const missing = leaves(enUS).filter((key) => {
-      const plural = PLURAL.exec(key);
-      if (!plural) return typeof lookup(zhCN, key) !== 'string';
-      const [, base, ordinal = ''] = plural;
-      return typeof lookup(zhCN, `${base}${ordinal}_other`) !== 'string' && typeof lookup(zhCN, base) !== 'string';
-    });
+    const missing = unresolvedInZh(enUS, zhCN);
     if (missing.length > 0) {
       throw new Error(`en-US keys zh-CN cannot resolve (${missing.length}):\n${missing.map((k) => '  - ' + k).join('\n')}`);
     }
+  });
+});
+
+// The catalog above is what a build with the selected packs ships. Each folder
+// on disk also has to hold up alone, read raw: base's is a build with no pack,
+// and a pack's namespaces and the keys it adds to base's (`+<ns>`) ship only
+// with that pack, whichever packs this run selects.
+function catalogFolders(): string[] {
+  const subfolders = (dir: string) =>
+    readdirSync(dir).filter((f) => f !== '__tests__' && statSync(join(dir, f)).isDirectory()).map((f) => join(dir, f));
+  const base = join(SRC_DIR, 'locales');
+  const packs = subfolders(join(SRC_DIR, 'packs'))
+    .map((pack) => join(pack, 'locales'))
+    .filter((dir) => existsSync(dir));
+  return [base, ...subfolders(base), ...packs.flatMap(subfolders)];
+}
+
+describe('zh-CN covers en-US in every catalog file', () => {
+  const folders = catalogFolders();
+  const read = (file: string): unknown => JSON.parse(readFileSync(file, 'utf8'));
+
+  it('finds base’s folders and the packs’ (sanity check)', () => {
+    const shown = folders.map((dir) => dir.replace(SRC_DIR + '/', ''));
+    expect(shown).toContain('locales');
+    expect(shown).toContain('packs/finance/locales/+translation');
+    expect(shown).toContain('packs/finance/locales/dashboard');
+  });
+
+  it.each(folders.map((dir) => [dir.replace(SRC_DIR + '/', ''), dir]))('%s', (_, dir) => {
+    expect(existsSync(join(dir, 'zh-CN.json'))).toBe(true);
+    expect(unresolvedInZh(read(join(dir, 'en-US.json')), read(join(dir, 'zh-CN.json')))).toEqual([]);
   });
 });
 

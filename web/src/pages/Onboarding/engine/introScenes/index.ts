@@ -20,14 +20,14 @@ const threadFiles = withCopy(() => import('./threadFiles').then((m): SceneMap =>
   'filePanel', 'toolArtifact',
 ]);
 const threadChart = withCopy(() => import('./threadChart').then((m): SceneMap => m.threadChartScenes), [
-  'marketView', 'pageViewer', 'toolArtifact',
+  'pageViewer', 'toolArtifact', ...__PACK_COPY_INTRO_THREAD_CHART__,
 ]);
 const thread = withCopy(() => import('./thread').then((m): SceneMap => m.threadScenes), [
   'filePanel', 'memoPanel', 'toolArtifact',
 ]);
-const dashboard = withCopy(() => import('./dashboard').then((m): SceneMap => m.dashboardScenes), ['dashboard']);
+const dashboard = withCopy(() => import('./dashboard').then((m): SceneMap => m.dashboardScenes), [...__PACK_COPY_INTRO_DASHBOARD__]);
 const market = withCopy(() => import('./market').then((m): SceneMap => m.marketScenes), [
-  'marketView', 'pageViewer', 'toolArtifact',
+  'pageViewer', 'toolArtifact', ...__PACK_COPY_INTRO_MARKET__,
 ]);
 const automations = withCopy(() => import('./automations').then((m): SceneMap => m.automationScenes), [
   'automation', 'toolArtifact',

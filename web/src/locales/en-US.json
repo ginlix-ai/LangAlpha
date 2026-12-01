@@ -129,9 +129,7 @@
     }
   },
   "sidebar": {
-    "dashboard": "Dashboard",
     "chatAgent": "Chat Agent",
-    "marketView": "Market View",
     "automations": "Automations",
     "settings": "Settings",
     "help": "Help",
@@ -151,7 +149,6 @@
     "expand": "Show sidebar",
     "resize": "Resize sidebar",
     "plugins": "Plugins",
-    "orders": "Orders",
     "menu": "Menu",
     "library": "Library",
     "drive": "Drive"

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createElement, useEffect, type ComponentType, type ReactNode } from 'react';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
@@ -173,6 +173,51 @@ function iconName(icon: unknown): string {
   return (icon as { displayName?: string }).displayName ?? '';
 }
 
+type Catalog = { [key: string]: string | Catalog };
+
+/** A catalog's leaves as `a.b.c` to value, sorted by key. */
+function flatten(node: Catalog, prefix = '', out: Record<string, string> = {}): Record<string, string> {
+  for (const [key, value] of Object.entries(node)) {
+    const at = prefix ? `${prefix}.${key}` : key;
+    if (typeof value === 'string') out[at] = value;
+    else flatten(value, at, out);
+  }
+  return prefix ? out : Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+/** Namespace folders on disk, base and every pack's, whether or not the build selects the pack. */
+function namespaceCandidates(): string[] {
+  const folders = (dir: string) => {
+    try {
+      return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+    } catch {
+      return [];
+    }
+  };
+  const packs = folders(path.join(SRC, 'packs')).flatMap((pack) => folders(path.join(SRC, 'packs', pack, 'locales')));
+  const names = [...folders(path.join(SRC, 'locales')), ...packs].filter((ns) => !ns.startsWith('+') && ns !== '__tests__');
+  return ['translation', ...[...new Set(names)].sort()];
+}
+
+/** Every catalog as the app's loader reads it, per locale and namespace, and the names it has no catalog for. */
+async function catalogsAsLoaded() {
+  const backend = (i18n.services.backendConnector as { backend: { read: (lng: string, ns: string, cb: (err: unknown, data?: unknown) => void) => void } }).backend;
+  const read = (lng: string, ns: string) => new Promise<Catalog | null>((resolve) => {
+    backend.read(lng, ns, (err, data) => resolve(err ? null : (data as Catalog)));
+  });
+  const catalogs: Record<string, Record<string, Record<string, string>>> = {};
+  const absent: string[] = [];
+  for (const lng of ['en-US', 'zh-CN']) {
+    catalogs[lng] = {};
+    for (const ns of namespaceCandidates()) {
+      const data = await read(lng, ns);
+      if (data) catalogs[lng][ns] = flatten(data);
+      else absent.push(`${lng}/${ns}`);
+    }
+  }
+  return { catalogs, absent };
+}
+
 describe.skipIf(!DUMP)('registry dump', () => {
   it('writes the shell tables', async () => {
     const { default: Main, preloadRouteChunk } = await import('@/components/Main/Main');
@@ -317,7 +362,9 @@ describe.skipIf(!DUMP)('registry dump', () => {
       language: i18n.language,
     };
 
-    const dump = { routes, warmOrder, preloads, sections, routePaths, navItems, drawn, pageDrafts, menu, opening };
+    const i18nCatalogs = await catalogsAsLoaded();
+
+    const dump = { routes, warmOrder, preloads, sections, routePaths, navItems, drawn, pageDrafts, menu, opening, i18n: i18nCatalogs };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
     expect(Object.keys(routes).length).toBe(PROBE_PATHS.length * 2);
   });

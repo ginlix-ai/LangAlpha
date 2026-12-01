@@ -204,7 +204,7 @@ function DefaultForm({ flow, choices, saved, all }: { flow: Flow; choices: Defau
   // Every step checks the form is still up: leaving setup mid-way (Back,
   // Exit) ends the run, and no later write or navigation lands for it.
   const setUp = async () => {
-    void withCopy(() => import('@/pages/Onboarding/welcome/Welcome'), ['dashboard', 'filePanel', 'mcp', 'plugins'])();
+    void withCopy(() => import('@/pages/Onboarding/welcome/Welcome'), ['filePanel', 'mcp', 'plugins', ...__PACK_COPY_WELCOME__])();
     setPhase('models');
     if (primary) {
       const auto = background === BACKGROUND_AUTO;
