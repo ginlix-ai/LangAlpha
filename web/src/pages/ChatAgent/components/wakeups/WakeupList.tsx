@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { useLocale } from '@/hooks/useLocale';
-import type { Wakeup, WakeupPrice } from '@/types/wakeups';
+import type { WakeupListLine } from '@/packs/slots/wakeups';
+import type { Wakeup } from '@/types/wakeups';
 import { useCancelWakeups } from '../../hooks/useWakeups';
-import { armedPrice, distanceLabel, priceDistance, stateLabel, triggerLabel, wakeupTitle } from '../wakeupLabels';
+import { stateLabel, triggerLabel, wakeupListLine, wakeupTitle } from '../wakeupLabels';
 import { useThreadReadings } from '../chatView/threadReadings';
 
 type RowError = 'cancelFailed' | 'cancelTooLate';
@@ -52,13 +53,14 @@ interface WakeupListItemProps {
 }
 
 /** One wakeup: its name, what sets it off when the agent named it, where it
- *  stands, and a Cancel while the server will take one. */
+ *  stands, what its kind adds, and a Cancel while the server will take one. */
 function WakeupListItem({ wakeup, now, userTimezone, busy, error, onCancel }: WakeupListItemProps) {
   const { t } = useTranslation();
   const locale = useLocale();
+  const readings = useThreadReadings();
   const title = wakeupTitle(wakeup, t, locale, now, userTimezone);
   const trigger = wakeup.label ? triggerLabel(wakeup, t, locale, now, userTimezone) : null;
-  const armed = armedPrice(wakeup);
+  const line = wakeupListLine(wakeup, readings, t, locale);
   return (
     <li className="flex items-start gap-2.5 px-2 py-1.5" data-wakeup-state={wakeup.state}>
       <div className="min-w-0 flex-1">
@@ -73,7 +75,7 @@ function WakeupListItem({ wakeup, now, userTimezone, busy, error, onCancel }: Wa
         <div className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>
           {stateLabel(wakeup, t, locale, now, userTimezone)}
         </div>
-        {armed && <PriceDistanceLine price={armed} />}
+        {line && <KindLine line={line} />}
         {error && (
           <div className="mt-0.5 text-xs" style={{ color: 'var(--color-loss)' }} role="alert">
             {t(`chat.wakeups.${error}`)}
@@ -97,30 +99,19 @@ function WakeupListItem({ wakeup, now, userTimezone, busy, error, onCancel }: Wa
   );
 }
 
-/**
- * How far an armed price wakeup is from going off: the words, then a bar
- * filling from the price it was set at toward its level. Read at the price
- * the thread reads for its ticker (`wakeupPrice`), which follows it closer
- * than the listing does, else at the monitor's last reading. A move names the
- * level it works out to, which its own words do not.
- */
-function PriceDistanceLine({ price }: { price: WakeupPrice }) {
-  const { t } = useTranslation();
-  const locale = useLocale();
-  const live = useThreadReadings().wakeupPrice(price.symbol);
-  const distance = priceDistance(price, live);
-  if (!distance) return null;
-  const isMove = price.kind === 'pct_up' || price.kind === 'pct_down';
+/** The line a wakeup's kind adds under its state, with a bar filling toward
+ *  the mark it goes off at. */
+function KindLine({ line }: { line: WakeupListLine }) {
   return (
     <>
       <div className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--color-text-secondary)' }}>
-        {distanceLabel(distance, isMove, t, locale)}
+        {line.text}
       </div>
-      {distance.progress != null && (
+      {line.progress != null && (
         <div aria-hidden="true" className="relative mt-1.5 mr-1 h-1 rounded-full" style={{ background: 'var(--color-bg-hover)' }}>
           <div
             className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-enter ease-out"
-            style={{ width: `${Math.round(distance.progress * 100)}%`, background: 'var(--color-text-quaternary)' }}
+            style={{ width: `${Math.round(line.progress * 100)}%`, background: 'var(--color-text-quaternary)' }}
           />
           <div className="absolute -top-0.5 right-0 h-2 w-0.5 rounded-full" style={{ background: 'var(--color-text-tertiary)' }} />
         </div>

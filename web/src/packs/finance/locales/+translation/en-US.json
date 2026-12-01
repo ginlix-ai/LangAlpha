@@ -301,15 +301,18 @@
       "chipShownCount_other": "{{count}} layers on chart"
     },
     "marketWatch": {
-      "live": "Live",
-      "watching": "Watching {{symbols}}",
+      "chipAction": "Open live market watch",
       "chipTitle": "Live prices for the tickers the agent is watching",
       "chipTitleUpdated": "Live prices for watched tickers — updated {{time}}",
-      "chipAction": "Open live market watch",
+      "live": "Live",
+      "panelEmpty": "No tickers are being watched.",
       "panelTitle": "Market watch",
       "panelUpdated": "Updated {{time}}",
       "panelWaiting": "Live prices appear here while the agent is working.",
-      "panelEmpty": "No tickers are being watched."
+      "pctFromClose": "{{move}} from previous close",
+      "pctFromPrice": "{{move}} from {{price}}",
+      "pctFromSet": "{{move}} from when it was set",
+      "watching": "Watching {{symbols}}"
     },
     "marketAlert": {
       "crossedAbove": "{{symbol}} crossed above {{level}}",
@@ -323,6 +326,24 @@
       "woke": "Price alert woke the agent: {{alert}}",
       "wokeGeneric": "Price alert woke the agent",
       "generic": "Price alert"
+    },
+    "wakeups": {
+      "away": "{{away}} away",
+      "distance": "last trade {{price}} · {{away}} to go",
+      "distanceReached": "last trade {{price}} · at its level",
+      "distanceToTarget": "goes off at {{target}} · last trade {{price}} · {{away}} to go",
+      "labelOrder": "Order fills or ends · {{order}}",
+      "orderCancelled": "{{order}} cancelled",
+      "orderConfirmed": "{{order}} confirmed at the broker",
+      "orderExpired": "{{order}} expired",
+      "orderFailed": "{{order}} failed",
+      "orderFilled": "{{order}} filled at {{price}}",
+      "orderHandedOff": "{{order}} left the broker's instruction list",
+      "orderPartial": "{{order}}: {{filled}} of {{qty}} filled",
+      "orderPartialCancelled": "{{order}}: {{filled}} of {{qty}} filled, then cancelled",
+      "orderPartialExpired": "{{order}}: {{filled}} of {{qty}} filled, then expired",
+      "orderRejected": "{{order}} rejected",
+      "wokeOrder": "Order update woke the agent: {{label}}"
     }
   }
 }

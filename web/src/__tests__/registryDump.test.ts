@@ -2153,6 +2153,7 @@ async function statusTables() {
     moveOrder: [...MOVE_ORDER],
     tray,
     wakeupRows: await wakeupRowTables(),
+    wakeupKinds: await wakeupKindTables(),
     refreshOnResult: await refreshOnResultTable(),
     toolClicks: await toolClickTable(),
     selections: await selectionTables(),
@@ -2229,6 +2230,274 @@ async function wakeupRowTables() {
   quiet['<header>'] = quietHeaderText(checks.map(({ check }) => check), t, 'en-US', STATUS_NOW);
   quiet['<all in one>'] = quietEntryText({ turnIndex: 0, notices: Object.values(NOTICES), status: 'all' }, t, 'zh-CN', STATUS_NOW, 'UTC');
   return { rows, quiet };
+}
+
+// --- Wakeup kinds: every way one listed wakeup or one raw notice of each kind reads. ---
+
+const KIND_PAST = '2030-01-01T14:00:00Z';
+const KIND_WAKEUPS: Record<string, import('@/types/wakeups').Wakeup> = {
+  at: statusWakeup({ kind: 'at', at: STATUS_NEXT, timezone: 'UTC', price: null, expires_at: null, next_fire_at: STATUS_NEXT }),
+  cron: statusWakeup({
+    kind: 'cron', cron: '30 9 * * 1-5', timezone: 'America/New_York', price: null, expires_at: null,
+    next_fire_at: STATUS_NEXT, fires_done: 2, fires_total: 5,
+  }),
+  priceAbove: statusWakeup({}),
+  priceBelow: statusWakeup({ price: { symbol: 'AAPL', kind: 'below', value: 190.5, pct_from: null, armed_price: 200, fired_price: null, last: 195, level: 190.5 } }),
+  pricePctUpNow: statusWakeup({ price: { symbol: 'TSLA', kind: 'pct_up', value: 3, pct_from: 'now', armed_price: 380, fired_price: null, last: 385, level: 391.4 } }),
+  pricePctDownClose: statusWakeup({ price: { symbol: '^GSPC', kind: 'pct_down', value: 2, pct_from: 'previous_close', armed_price: null, fired_price: null, last: 5100, level: 5000 } }),
+  pricePctUpNowUnknown: statusWakeup({ label: 'Breakout', price: { symbol: 'TSLA', kind: 'pct_up', value: 3, pct_from: 'now', armed_price: null, fired_price: null } }),
+  priceAtLevel: statusWakeup({ price: { symbol: 'NVDA', kind: 'above', value: 205, pct_from: null, armed_price: 190, fired_price: null, last: 206, level: 205 } }),
+  priceFired: statusWakeup({
+    state: 'fired', cancellable: false, fired_at: '2030-01-01T14:05:00Z',
+    price: { symbol: 'TSLA', kind: 'pct_down', value: 3, pct_from: 'previous_close', armed_price: null, fired_price: 388.4 },
+  }),
+  priceLapsedByTime: statusWakeup({ expires_at: KIND_PAST }),
+  priceLegacy: statusWakeup({ short_id: null, legacy: true, price: { symbol: 'MSFT', kind: 'pct_down', value: 4, pct_from: 'previous_close', armed_price: null, fired_price: null } }),
+  orderArmed: statusWakeup({ kind: 'order', price: null, order: { vendor_order_id: '7712045', summary: 'buy 100 NVDA, limit $200.00' } }),
+  orderFilled: statusWakeup({
+    kind: 'order', state: 'fired', cancellable: false, fired_at: '2030-01-01T14:05:00Z', price: null,
+    order: { vendor_order_id: '1', summary: 'buy 10 NVDA', outcome: 'filled', filled_qty: 10, qty: 10, avg_fill_price: 201.25, currency: 'USD' },
+  }),
+  orderPartial: statusWakeup({
+    kind: 'order', state: 'fired', cancellable: false, fired_at: '2030-01-01T14:05:00Z', price: null,
+    order: { vendor_order_id: '2', summary: 'sell 100 AAPL', outcome: 'partial_cancelled', filled_qty: 40, qty: 100, currency: 'EUR' },
+  }),
+  orderRejected: statusWakeup({
+    kind: 'order', state: 'fired', cancellable: false, fired_at: '2030-01-01T14:05:00Z', price: null,
+    order: { vendor_order_id: '3', summary: 'buy 1 BRK.A', outcome: 'rejected', reason: 'no buying power' },
+  }),
+  orderLapsedByTime: statusWakeup({ kind: 'order', price: null, expires_at: KIND_PAST, order: { vendor_order_id: '4', summary: 'buy 5 AMD' } }),
+  zzProbe: statusWakeup({ kind: 'zz_probe', price: null, expires_at: KIND_PAST, next_fire_at: STATUS_NEXT }),
+  zzProbeLabelled: statusWakeup({ kind: 'zz_probe', label: 'Its own words', state: 'fired', cancellable: false, fired_at: '2030-01-01T14:05:00Z', price: null }),
+};
+
+/** The label functions the dump reads, wherever each lives. */
+async function wakeupLabelFns() {
+  const labels = await import('@/pages/ChatAgent/components/wakeupLabels');
+  const words = await import('@/packs/finance/wakeups/words');
+  type W = import('@/types/wakeups').Wakeup;
+  type Distance = import('@/packs/finance/wakeups/words').PriceDistance;
+  // The tray's pick before it read each kind's note: the armed price nearest its level.
+  const nearestPriceWakeup = (items: readonly W[], liveOf: (symbol: string) => number | null) => {
+    let nearest: { symbol: string; distance: Distance } | null = null;
+    for (const w of items) {
+      const price = words.armedPrice(w);
+      if (!price) continue;
+      const distance = words.priceDistance(price, liveOf(price.symbol));
+      if (distance && distance.away > 0 && (!nearest || distance.away < nearest.distance.away)) nearest = { symbol: price.symbol, distance };
+    }
+    return nearest;
+  };
+  return { ...labels, ...words, nearestPriceWakeup };
+}
+
+/** What each sample wakeup reads as: its words, its list row, its chip, its re-read pace, and each raw notice's reading. */
+async function wakeupKindTables() {
+  const fns = await wakeupLabelFns();
+  const { WakeupListRows } = await import('@/pages/ChatAgent/components/wakeups/WakeupList');
+  const { FixedThreadQuotes } = await import('@/packs/finance/chat/threadQuotes');
+  const { chipFace, useFaceContext } = await import('@/pages/ChatAgent/components/chatView/trayFaces');
+  const { TRAY_DENSITIES } = await import('@/pages/ChatAgent/components/chatView/trayDensity');
+  const zone = 'America/New_York';
+  const words: Record<string, unknown> = {};
+  for (const locale of ['en-US', 'zh-CN']) {
+    const t = i18n.getFixedT(locale) as unknown as import('i18next').TFunction;
+    for (const [name, w] of Object.entries(KIND_WAKEUPS)) {
+      const armed = fns.armedPrice(w);
+      const distances = armed && [null, 200].map((live) => {
+        const distance = fns.priceDistance(armed, live);
+        const isMove = armed.kind === 'pct_up' || armed.kind === 'pct_down';
+        return distance && {
+          distance, label: fns.distanceLabel(distance, isMove, t, locale), away: fns.awayLabel(distance, t, locale),
+          percent: fns.awayPercent(distance, locale),
+        };
+      });
+      const at = fns.wakeupsAt([w], STATUS_NOW)[0];
+      words[`${locale} ${name}`] = {
+        triggerText: fns.triggerText(w, t, locale, STATUS_NOW, zone),
+        triggerLabel: fns.triggerLabel(w, t, locale, STATUS_NOW, zone),
+        title: fns.wakeupTitle(w, t, locale, STATUS_NOW, zone),
+        state: fns.stateLabel(w, t, locale, STATUS_NOW, zone),
+        pending: fns.isPending(w),
+        chip: fns.chipLabel([w], t, locale, STATUS_NOW, zone),
+        chipShort: fns.chipShortLabel([w], t, locale, STATUS_NOW, zone),
+        atNow: { same: at === w, state: at.state, cancellable: at.cancellable, next: at.next_fire_at },
+        nextLapse: fns.nextWakeupLapse([w], STATUS_NOW - 7_200_000),
+        armedPrice: armed,
+        condition: w.price ? fns.priceConditionLabel(w.price, t, locale) : null,
+        distances,
+        orderOutcome: w.order ? fns.orderOutcomeLabel(w.order, t, locale) : null,
+      };
+    }
+    words[`${locale} conditions`] = (['above', 'below', 'pct_up', 'pct_down'] as const).map((kind) => fns.conditionLabel(kind, 3.5, locale));
+    const live = (symbol: string) => (symbol === 'NVDA' ? 201.5 : null);
+    words[`${locale} nearest`] = {
+      live: fns.nearestPriceWakeup(Object.values(KIND_WAKEUPS), live),
+      monitor: fns.nearestPriceWakeup(Object.values(KIND_WAKEUPS), () => null),
+    };
+  }
+
+  const rows: Record<string, unknown> = {};
+  const chips: Record<string, unknown> = {};
+  vi.useFakeTimers({ toFake: ['Date'], now: STATUS_NOW });
+  try {
+    const lists: Record<string, import('@/types/wakeups').Wakeup[]> = {
+      ...Object.fromEntries(Object.entries(KIND_WAKEUPS).map(([name, w]) => [name, [w]])),
+      all: Object.values(KIND_WAKEUPS),
+    };
+    for (const [name, items] of Object.entries(lists)) {
+      for (const quoted of [true, false]) {
+        const list = createElement('ul', null, createElement(WakeupListRows, { threadId: STATUS_THREAD, wakeups: items, now: STATUS_NOW, userTimezone: zone }));
+        const tree = quoted ? createElement(FixedThreadQuotes, { quotes: { bySymbol: STATUS_QUOTES, phase: 'open' } } as never, list) : list;
+        const { container } = render(withShell(tree, '/chat/t/t1'));
+        await flush();
+        rows[`${name} quoted=${quoted}`] = stableIds(container.innerHTML);
+        cleanup();
+      }
+      function Faces() {
+        const ctx = useFaceContext();
+        return createElement('div', null, TRAY_DENSITIES.map((density) => {
+          const face = chipFace('wakeups', { items, userTimezone: zone } as never, density, ctx);
+          return createElement('div', {
+            key: density,
+            'data-face': density,
+            'data-shape': JSON.stringify({ kind: face.kind, title: face.title ?? null, name: face.name ?? null }),
+          }, face.content);
+        }));
+      }
+      const { container } = render(withShell(
+        createElement(FixedThreadQuotes, { quotes: { bySymbol: STATUS_QUOTES, phase: 'open' } } as never, createElement(Faces)),
+        '/chat/t/t1',
+      ));
+      chips[name] = stableIds(container.innerHTML);
+      cleanup();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+
+  return { words, rows, chips, rereads: await wakeupRereadTable(), notices: await wakeNoticeTable(), artifactRefresh: await artifactRefreshTable() };
+}
+
+/** Whether the listing is read again on a short pace while each sample stands, as the hook asks the query. */
+async function wakeupRereadTable() {
+  const { renderHook } = await import('@testing-library/react');
+  const { useThreadWakeups } = await import('@/pages/ChatAgent/hooks/useWakeups');
+  const { queryKeys } = await import('@/lib/queryKeys');
+  const before = probe.features;
+  probe.features = [{ key: 'wakeups', enabled: true }];
+  const out: Record<string, unknown> = {};
+  try {
+    for (const [name, w] of Object.entries(KIND_WAKEUPS)) {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const key = queryKeys.threads.wakeups(STATUS_THREAD);
+      client.setQueryData(key, { thread_id: STATUS_THREAD, user_timezone: null, wakeups: [w] });
+      const { unmount } = renderHook(() => useThreadWakeups(STATUS_THREAD, false), {
+        wrapper: ({ children }) => createElement(QueryClientProvider, { client }, children),
+      });
+      const query = client.getQueryCache().find({ queryKey: key })!;
+      const interval = (query.observers[0].options as { refetchInterval?: unknown }).refetchInterval;
+      out[name] = typeof interval === 'function' ? interval(query) : interval ?? null;
+      unmount();
+    }
+  } finally {
+    probe.features = before;
+  }
+  return out;
+}
+
+/** Each raw notice as the transcript reads it: alone, in a wake turn's metadata, delivered, and a price target's from before wakeups. */
+async function wakeNoticeTable() {
+  const { coerceWakeNotice, wakeMetaNotices, deliveredNoticeRow, wakeTurnOpener } = await import('@/pages/ChatAgent/session/wakeupEvents');
+  const fired = '2030-01-01T14:05:00Z';
+  const base = { short_id: 'w_1', seq: 1, total: 1, last: true, skipped: 0, fired_at: fired };
+  const raws: Record<string, unknown> = {
+    at: { ...base, wakeup_id: 'a', kind: 'at', timezone: 'UTC', extra: 'dropped' },
+    cron: { ...base, wakeup_id: 'c', kind: 'cron', cron: '0 * * * *', timezone: 'Asia/Tokyo', seq: 2, total: 5, last: false, skipped: 1, label: 'Hourly' },
+    priceAbove: { ...base, wakeup_id: 'p1', kind: 'price', price: { symbol: 'NVDA', kind: 'above', value: 205, pct_from: null, armed_price: 190, fired_price: 205.12, last: 205.1, level: 205 } },
+    priceBelow: { ...base, wakeup_id: 'p2', kind: 'price', notice: 'lapse', price: { symbol: 'AAPL', kind: 'below', value: 190.5, expires_at: '2030-01-01T16:00:00Z' } },
+    pricePctUp: { ...base, wakeup_id: 'p3', kind: 'price', price: { symbol: 'TSLA', kind: 'pct_up', value: 3, pct_from: 'now', armed_price: 380 } },
+    pricePctDown: { ...base, wakeup_id: 'p4', kind: 'price', price: { symbol: '^GSPC', kind: 'pct_down', value: 2, pct_from: 'bogus' } },
+    priceUnreadable: { ...base, wakeup_id: 'p5', kind: 'price', price: { kind: 'above', value: 1 } },
+    priceBadKind: { ...base, wakeup_id: 'p6', kind: 'price', price: { symbol: 'X', kind: 'sideways', value: 1 } },
+    orderFilled: { ...base, wakeup_id: 'o1', kind: 'order', order: { vendor_order_id: '1', summary: 'buy 10 NVDA', outcome: 'filled', avg_fill_price: 201.25, currency: 'USD', qty: 10, filled_qty: 10 } },
+    orderOddOutcome: { ...base, wakeup_id: 'o2', kind: 'order', order: { summary: 'sell 5 AAPL', outcome: 'vanished', reason: 7 } },
+    orderBare: { ...base, wakeup_id: 'o3', kind: 'order', order: 'not a record' },
+    zzProbe: { ...base, wakeup_id: 'z1', kind: 'zz_probe', label: 'Its own words', gizmo: { a: 1 } },
+    zzProbeBare: { wakeup_id: 'z2', kind: 'zz_probe' },
+    noKind: { ...base, wakeup_id: 'n1' },
+    emptyKind: { ...base, wakeup_id: 'n2', kind: '' },
+    numberKind: { ...base, wakeup_id: 'n3', kind: 7 },
+    noId: { ...base, kind: 'at' },
+    list: [{ wakeup_id: 'x', kind: 'at' }],
+  };
+  const coerced = Object.fromEntries(Object.entries(raws).map(([name, raw]) => [name, coerceWakeNotice(raw)]));
+  const at = new Date('2030-01-01T14:06:00Z');
+  const target = { target_id: 't1', notice: 'hit', symbol: 'NVDA', kind: 'above', value: 205, pct_from: null, fired_price: 205.2, fired_at: fired };
+  const rows = {
+    meta: wakeMetaNotices({ wakeup: { notices: Object.values(raws) } }),
+    metaNotList: wakeMetaNotices({ wakeup: { notices: 'x' } }),
+    deliveredZz: deliveredNoticeRow({ content: '', wakeup: raws.zzProbe } as never, at),
+    deliveredPrice: deliveredNoticeRow({ content: '', wakeup: raws.priceAbove } as never, at),
+    deliveredBadKind: deliveredNoticeRow({ content: '', wakeup: raws.emptyKind } as never, at),
+    targetHit: deliveredNoticeRow({ content: '', market_alert: target } as never, at),
+    targetExpiring: deliveredNoticeRow({ content: '', market_alert: { target_id: 't2', notice: 'expiring', symbol: 'AAPL', kind: 'pct_down', value: 4, pct_from: 'previous_close', expires_at: '2030-01-01T20:00:00Z' } } as never, at),
+    targetBare: deliveredNoticeRow({ content: '', market_alert: { target_id: 't3' } } as never, at),
+    targetNoId: deliveredNoticeRow({ content: '', market_alert: { symbol: 'NVDA' } } as never, at),
+    wakeTargets: wakeTurnOpener(3, { market_target: { notices: [target, { target_id: 't4', notice: 'expiring' }, { symbol: 'none' }] } }, at),
+    wakeTarget: wakeTurnOpener(4, { market_target: target }, at),
+    wakeMixed: wakeTurnOpener(5, { wakeup: { notices: [raws.at, raws.zzProbe, raws.priceAbove, raws.noKind] } }, at),
+    wakeLive: wakeTurnOpener(6, {}, at, 'market_target'),
+  };
+  return { coerced, rows };
+}
+
+/** Which re-read a result's artifact sets off, whichever tool returned it. */
+async function artifactRefreshTable() {
+  const { createStreamEventProcessor } = await import('@/pages/ChatAgent/session/stream/processStreamEvent');
+  type P = Parameters<typeof createStreamEventProcessor>;
+  const samples: Record<string, [string, unknown]> = {
+    orderWakeup: ['place_order', { order_wakeup: { wakeup_id: 'w1' } }],
+    orderWakeupOtherTool: ['get_quote', { order_wakeup: { wakeup_id: 'w1' } }],
+    orderWakeupNull: ['place_order', { order_wakeup: null }],
+    orderWakeupOnSchedule: ['schedule_wakeup', { order_wakeup: { wakeup_id: 'w1' } }],
+    otherArtifact: ['place_order', { order: { id: 1 } }],
+    noArtifact: ['place_order', undefined],
+  };
+  const out: Record<string, string[]> = {};
+  for (const [name, [tool, artifact]] of Object.entries(samples)) {
+    const called: string[] = [];
+    const deps = new Proxy({}, {
+      get: (_target, key) => (key === 'refreshWorkspaceFolder' ? null : () => {
+        if (typeof key === 'string' && key.startsWith('refresh')) called.push(key);
+      }),
+    });
+    let messages = [{
+      id: 'a1', role: 'assistant', content: '', isStreaming: true, turnIndex: 0, contentSegments: [], reasoningProcesses: {}, toolCallProcesses: {},
+    }] as unknown[];
+    const setMessages = (updater: (prev: unknown[]) => unknown[]) => {
+      messages = updater(messages);
+    };
+    const rt = {
+      setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
+      currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, threadIdRef: { current: 'thread-1' },
+      pendingPTCBackfillRef: { current: new Map() }, subagentHistory: { toolCalls: new Map() },
+    };
+    const refs = {
+      contentOrderCounterRef: { current: 0 }, currentReasoningIdRef: { current: null }, currentToolCallIdRef: { current: null },
+      subagentStateRefs: {}, steeringAtOrderRef: { current: null }, isReconnect: false,
+    };
+    const run = createStreamEventProcessor(rt as unknown as P[0], deps as unknown as P[1], 'a1', refs as unknown as P[3], () => null);
+    try {
+      run({ event: 'tool_calls', tool_calls: [{ id: `tc-${name}`, name: tool, args: {} }], _eventId: 1 } as never);
+      run({ event: 'tool_call_result', tool_call_id: `tc-${name}`, content: 'ok', artifact, _eventId: 2 } as never);
+      out[name] = called;
+    } catch (error) {
+      out[name] = [`<threw ${(error as Error).message}>`];
+    }
+    void messages;
+  }
+  return out;
 }
 
 /** Which re-read a call's result sets off, by tool, as the stream runs it. */

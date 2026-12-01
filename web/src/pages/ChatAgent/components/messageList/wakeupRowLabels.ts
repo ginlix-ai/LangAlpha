@@ -14,7 +14,8 @@ import type { WakeupArrival } from '@/types/chat';
 import type { WakeNotice } from '@/types/wakeups';
 import { sameDay, triggerText, zonedClock } from '../wakeupLabels';
 import type { QuietCheck } from './quietChecks';
-import { isBaseWakeupKind, packWakeupKind } from './wakeupKinds';
+import { isBaseWakeupKind } from '../../utils/wakeupKinds';
+import { packWakeupKind } from './wakeupKinds';
 
 /** What set a notice off, in words, for one the agent gave no label. A kind
  *  nothing in this build names reads as the kind itself. */

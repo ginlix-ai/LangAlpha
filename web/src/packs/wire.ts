@@ -29,6 +29,21 @@ export interface PackCommandReportProvenance {}
 export interface PackThreadReadings {}
 
 /**
+ * The kinds of wakeup packs add, by the name the server sends (`kind`), each
+ * to `true`. Empty here, filled the same way as `PackRequestContext`; the
+ * server's own `at` and `cron` are base's.
+ */
+export interface PackWakeupKinds {}
+
+/**
+ * What packs add to a wakeup as the server spells it, on a listed wakeup and
+ * on a notice of one alike (the payload a kind of theirs waits on). Empty
+ * here, filled the same way, each field optional, since a wakeup of another
+ * kind carries none.
+ */
+export interface PackWakeupFields {}
+
+/**
  * What packs add to a call stopped for approval, keyed as its action request
  * spells them: a pack's `chatStream.approvalFields` carries them onto the
  * card's state (`ToolApprovalState`), and the pack's approval card claims the

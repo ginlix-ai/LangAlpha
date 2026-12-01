@@ -3,13 +3,15 @@
  * notice delivered into a running turn draws, and whether a wake turn ended
  * quietly. Pure, so the live stream and history replay draw a wakeup as the
  * same row, and the fold reads a turn the same way live and on replay. A
- * price target set before wakeups reaches the thread in its own shape, read
- * here into the notice a price wakeup's is, so one row draws either.
+ * notice of any kind is kept, a pack's fields read by the pack. A target set
+ * before wakeups reaches the thread in its own shape, which the pack that
+ * reads targets turns into a notice of its kind, so one row draws either.
  */
 import type { ChatMessage, NotificationMessage } from '@/types/chat';
 import type { DeliveredNotice } from '@/types/sse';
-import type { OrderOutcome, WakeNotice, Wakeup, WakeupKind, WakeupOrder, WakeupPrice } from '@/types/wakeups';
+import type { WakeNotice, Wakeup } from '@/types/wakeups';
 import { createWakeupMessage } from '../hooks/utils/messageHelpers';
+import { legacyTargetReader, packNoticeFields } from '../utils/wakeupKinds';
 import { quietArg, wakeupArgListed } from './wakeupArgs';
 
 export const SCHEDULE_WAKEUP = 'schedule_wakeup';
@@ -26,58 +28,13 @@ function asString(value: unknown): string | null {
   return typeof value === 'string' && value ? value : null;
 }
 
-const KINDS: readonly WakeupKind[] = ['at', 'cron', 'price', 'order'];
-const PRICE_KINDS: readonly WakeupPrice['kind'][] = ['above', 'below', 'pct_up', 'pct_down'];
-const OUTCOMES: readonly OrderOutcome[] = [
-  'filled',
-  'partial',
-  'partial_cancelled',
-  'cancelled',
-  'rejected',
-  'failed',
-  'partial_expired',
-  'expired',
-  'confirmed',
-  'handed_off',
-];
-
-function coercePrice(raw: unknown): WakeupPrice | null {
-  if (!isRecord(raw)) return null;
-  const symbol = asString(raw.symbol);
-  const kind = PRICE_KINDS.find((k) => k === raw.kind);
-  const value = asNumber(raw.value);
-  if (!symbol || !kind || value === null) return null;
-  return {
-    symbol,
-    kind,
-    value,
-    pct_from: raw.pct_from === 'previous_close' || raw.pct_from === 'now' ? raw.pct_from : null,
-    armed_price: asNumber(raw.armed_price),
-    fired_price: asNumber(raw.fired_price),
-    expires_at: asString(raw.expires_at),
-  };
-}
-
-function coerceOrder(raw: unknown): WakeupOrder | null {
-  if (!isRecord(raw)) return null;
-  return {
-    vendor_order_id: asString(raw.vendor_order_id) ?? '',
-    summary: asString(raw.summary) ?? '',
-    outcome: OUTCOMES.find((o) => o === raw.outcome) ?? null,
-    filled_qty: asNumber(raw.filled_qty),
-    qty: asNumber(raw.qty),
-    avg_fill_price: asNumber(raw.avg_fill_price),
-    currency: asString(raw.currency),
-    reason: asString(raw.reason),
-  };
-}
-
 /** One untrusted notice (query metadata or a delivered entry), or null when
- *  it names no wakeup. */
+ *  it names no wakeup. A kind nothing in this build registers is kept, to
+ *  draw by its label or its name. */
 export function coerceWakeNotice(raw: unknown): WakeNotice | null {
   if (!isRecord(raw)) return null;
   const wakeupId = asString(raw.wakeup_id);
-  const kind = KINDS.find((k) => k === raw.kind);
+  const kind = asString(raw.kind);
   if (!wakeupId || !kind) return null;
   const seq = asNumber(raw.seq) ?? 1;
   return {
@@ -93,8 +50,7 @@ export function coerceWakeNotice(raw: unknown): WakeNotice | null {
     fired_at: asString(raw.fired_at) ?? '',
     timezone: asString(raw.timezone),
     cron: asString(raw.cron),
-    price: coercePrice(raw.price),
-    order: coerceOrder(raw.order),
+    ...packNoticeFields(raw),
   };
 }
 
@@ -111,34 +67,30 @@ export function wakeMetaNotices(metadata: unknown): WakeNotice[] {
 }
 
 /**
- * A price target's notice, as a target set before wakeups names it in its
- * wake turn's metadata and in a delivered entry: it hit, or it is about to
- * expire unhit. Every display field is optional, since an old wake turn may
- * name only the target.
+ * A target's notice, as a target set before wakeups names it in its wake
+ * turn's metadata and in a delivered entry: it hit, or it is about to expire
+ * unhit. What it watched is the pack's to read (`legacyTarget`); every field
+ * is untrusted and optional, since an old wake turn may name only the target.
  */
 export interface MarketTargetNotice {
   target_id: string;
   notice?: 'hit' | 'expiring';
-  symbol?: string;
-  kind?: WakeupPrice['kind'];
-  value?: number;
-  pct_from?: WakeupPrice['pct_from'];
-  fired_price?: number | null;
   fired_at?: string | null;
-  expires_at?: string | null;
+  [field: string]: unknown;
 }
 
-/** A target's notice as the notice a price wakeup's is. Its condition sits
- *  on the notice itself, and one too old to name it keeps no price. */
+/** A target's notice as the notice of the kind the pack that reads targets
+ *  names, or null with no such pack in this build. */
 function targetNotice(raw: unknown): WakeNotice | null {
-  if (!isRecord(raw)) return null;
+  const reader = legacyTargetReader();
+  if (!reader || !isRecord(raw)) return null;
   const targetId = asString(raw.target_id);
   if (!targetId) return null;
   return {
     wakeup_id: targetId,
     short_id: '',
     label: null,
-    kind: 'price',
+    kind: reader.kind,
     notice: raw.notice === 'expiring' ? 'lapse' : 'fire',
     seq: 1,
     total: 1,
@@ -147,8 +99,7 @@ function targetNotice(raw: unknown): WakeNotice | null {
     fired_at: asString(raw.fired_at) ?? '',
     timezone: null,
     cron: null,
-    price: coercePrice(raw),
-    order: null,
+    ...reader.fields(raw),
   };
 }
 

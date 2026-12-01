@@ -2,6 +2,7 @@ import type { ChartView } from '@/pages/MarketView/types/chartView';
 import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
 import type { OrderProposal } from '@/types/sse';
 import type { ThreadQuote } from './chat/threadQuotesContext';
+import type { WakeupOrder, WakeupPrice } from './wakeups/types';
 
 declare module '@/packs/wire' {
   interface PackRequestContext {
@@ -30,6 +31,21 @@ declare module '@/packs/wire' {
   interface PackThreadReadings {
     /** The thread's quotes by symbol, which the watch chip draws. */
     quotes?: Readonly<Record<string, ThreadQuote>>;
+    /** The price a price wakeup's distance is read at, which follows its
+     *  ticker closer than the listing; null for the monitor's own reading. */
+    wakeupPrice?(symbol: string): number | null;
+  }
+
+  interface PackWakeupKinds {
+    price: true;
+    order: true;
+  }
+
+  interface PackWakeupFields {
+    /** What a `price` wakeup waits on; null on any other kind. */
+    price?: WakeupPrice | null;
+    /** The order an `order` wakeup reports on; null on any other kind. */
+    order?: WakeupOrder | null;
   }
 }
 

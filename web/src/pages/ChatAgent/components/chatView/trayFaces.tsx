@@ -23,7 +23,7 @@ import { DispatchStatusGlyph } from '../dispatchStatusUi';
 import { SubagentGlyph } from '../mcp/subagentGlyph';
 import { RunGlyph } from '../messageList/runCard';
 import { planHeading, planProgress, stepTitle } from '../messageList/requestPlans';
-import { awayLabel, awayPercent, chipLabel, chipShortLabel, nearestPriceWakeup } from '../wakeupLabels';
+import { chipLabel, chipShortLabel, nearestChipNote } from '../wakeupLabels';
 import { CHIP, CHIP_BUTTON } from './chipStyle';
 import { useThreadReadings, type ThreadReadings } from './threadReadings';
 import { PlanTicks, TaskGlyph } from './trayGlyphs';
@@ -259,19 +259,19 @@ function planFace(steps: PlanStep[], density: TrayDensity, { t }: FaceContext): 
 
 /**
  * The wakeups the agent set in this thread: how many are pending and when the
- * next fires. The price wakeup nearest its level says how far it still has to
- * go, at the price the thread reads for its ticker (`wakeupPrice`).
+ * next fires. The one nearest going off says how far it still has to go, in
+ * its kind's words, at what the thread reads live (`threadReadings`).
  */
 function wakeupsFace(list: WakeupList, density: TrayDensity, { t, locale, now, readings }: FaceContext): ChipFace {
-  const nearest = nearestPriceWakeup(list.items, readings.wakeupPrice);
-  const away = nearest && `${nearest.symbol} ${awayLabel(nearest.distance, t, locale)}`;
+  const nearest = nearestChipNote(list.items, readings, t, locale);
+  const away = nearest?.text;
   const withDistance = (label: string) => (away ? `${label} · ${away}` : label);
   const short = chipShortLabel(list.items, t, locale, now, list.userTimezone);
   // Short of room the distance stays, being what moves; the count and the next
   // time stay in the name and the title.
   const label = density === 'full' ? withDistance(short)
     : density === 'compact' ? (away ?? short)
-      : nearest ? awayPercent(nearest.distance, locale) : integer(list.items.length, locale);
+      : nearest ? nearest.short : integer(list.items.length, locale);
   const name = withDistance(chipLabel(list.items, t, locale, now, list.userTimezone));
   const title = t('chat.wakeups.chipTitle');
   return listFace({

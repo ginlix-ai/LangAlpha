@@ -7,7 +7,7 @@ import type { TFunction } from 'i18next';
 import { isIndexListing } from '@/lib/bars/exchanges';
 import { epochMs } from '@/lib/elapsed';
 import { clockTime } from '@/lib/format';
-import { conditionLabel, orderOutcomeLabel, priceFormat } from '@/pages/ChatAgent/components/wakeupLabels';
+import { conditionLabel, orderOutcomeLabel, priceFormat } from '../wakeups/words';
 import type { WakeupArrival } from '@/types/chat';
 import type { WakeNotice } from '@/types/wakeups';
 

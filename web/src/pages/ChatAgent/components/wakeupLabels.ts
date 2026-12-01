@@ -1,43 +1,22 @@
 /**
  * How a wakeup reads, over the fields a listed wakeup and a notice of it
- * share: what sets it off, its price condition, and its times, all in the
- * user's zone. The tray chip and the Status panel compose their lines here;
- * the transcript's rows and the quiet fold compose theirs beside their
- * components from the same parts, so the two say one wakeup the same way.
+ * share: what sets it off and its times, all in the user's zone, with a
+ * pack's kind worded by the pack (`wakeupKind`). The tray chip and the Status
+ * panel compose their lines here; the transcript's rows and the quiet fold
+ * compose theirs beside their components from the same parts, so the two say
+ * one wakeup the same way.
  * Pure: the caller hands in `t`, the locale, the time and the zone.
  */
 import type { TFunction } from 'i18next';
-import { createDateFormatter, createFormatter, relativeTime } from '@/lib/format';
+import { createDateFormatter, relativeTime } from '@/lib/format';
 import { currentTimezoneName, deviceTimezone } from '@/lib/deviceTimezone';
 import { epochMs } from '@/lib/elapsed';
 import { cronToHuman } from '../../Automations/utils/cron';
 import { formatDateTimeShort, formatUpcoming } from '../../Automations/utils/time';
-import type { Wakeup, WakeupKind, WakeupOrder, WakeupPrice, WakeupState } from '@/types/wakeups';
-
-// A level as the agent set it (205, 190.5), a traded price with its cents
-// (205.12), and a move with its sign (+3%, -2.5%).
-const levelFormat = createFormatter({ maximumFractionDigits: 4 });
-export const priceFormat = createFormatter({ minimumFractionDigits: 2, maximumFractionDigits: 4 });
-const moveFormat = createFormatter({ style: 'percent', signDisplay: 'always', maximumFractionDigits: 2 });
-const qtyFormat = createFormatter({ maximumFractionDigits: 6 });
-
-const currencyFormats = new Map<string, (n: number, locale: string) => string>();
-/** A price in the order's own currency, plain when none is named or the code
- *  is not one Intl knows. */
-function orderPrice(n: number, currency: string | null | undefined, locale: string): string {
-  if (!currency) return priceFormat(n, locale);
-  let format = currencyFormats.get(currency);
-  if (!format) {
-    try {
-      format = createFormatter({ style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 4 });
-      format(1, 'en-US');
-    } catch {
-      format = priceFormat;
-    }
-    currencyFormats.set(currency, format);
-  }
-  return format(n, locale);
-}
+import type { TriggerFields, Wakeup } from '@/types/wakeups';
+import type { WakeupChipNote, WakeupListLine } from '@/packs/slots/wakeups';
+import { wakeupKind } from '../utils/wakeupKinds';
+import type { ThreadReadings } from './chatView/threadReadings';
 
 /** zh names for the exchange cities; any other zone reads as its English city. */
 const ZH_CITIES: Record<string, string> = {
@@ -116,139 +95,11 @@ function isHomeZone(zone: string, userTimezone: string | null): boolean {
   return currentTimezoneName(zone) === currentTimezoneName(userTimezone ?? deviceTimezone());
 }
 
-/** The compact condition: `≥ 205`, `≤ 190.5`, `+3%`, `-3%`. */
-export function conditionLabel(kind: WakeupPrice['kind'], value: number, locale: string): string {
-  switch (kind) {
-    case 'above':
-      return `≥ ${levelFormat(value, locale)}`;
-    case 'below':
-      return `≤ ${levelFormat(value, locale)}`;
-    case 'pct_up':
-      return moveFormat(value / 100, locale);
-    case 'pct_down':
-      return moveFormat(-value / 100, locale);
-    default:
-      return kind satisfies never;
-  }
-}
-
-/** Where a price wakeup stands against the price it is read at. */
-export interface PriceDistance {
-  /** The price it is read at. */
-  last: number;
-  /** The price that sets it off. */
-  target: number;
-  /** How far the price still has to move, as a share of it; 0 once there. */
-  away: number;
-  /** The way covered from the price it was set at, 0 to 1; null when that price is unknown. */
-  progress: number | null;
-}
-
 /**
- * How far a price wakeup is from going off: against `live`, the price the
- * chat streams, else the monitor's own last reading, and the level it fires
- * at, which for a move rolls with the close it measures from. Null until a
- * price and a level are known.
- */
-export function priceDistance(
-  price: Pick<WakeupPrice, 'kind' | 'armed_price' | 'last' | 'level'>,
-  live: number | null = null,
-): PriceDistance | null {
-  const last = live ?? price.last;
-  const target = price.level;
-  if (last == null || !(last > 0) || target == null) return null;
-  const rising = price.kind === 'above' || price.kind === 'pct_up';
-  const away = Math.max(0, (rising ? target - last : last - target) / last);
-  const from = price.armed_price;
-  const progress = from != null && from !== target
-    ? Math.min(1, Math.max(0, (last - from) / (target - from)))
-    : null;
-  return { last, target, away, progress };
-}
-
-/** The price an armed price wakeup waits on, or null for any other wakeup. */
-export function armedPrice(w: Pick<Wakeup, 'kind' | 'state' | 'price'>): WakeupPrice | null {
-  return w.kind === 'price' && w.state === 'armed' && w.price ? w.price : null;
-}
-
-/**
- * The armed price wakeup nearest its level and how far it still has to go,
- * each read at `liveOf` its ticker's price where there is one. A wakeup
- * already at its level or with no distance known is passed over.
- */
-export function nearestPriceWakeup(
-  items: readonly Wakeup[],
-  liveOf: (symbol: string) => number | null,
-): { symbol: string; distance: PriceDistance } | null {
-  let nearest: { symbol: string; distance: PriceDistance } | null = null;
-  for (const w of items) {
-    const price = armedPrice(w);
-    if (!price) continue;
-    const distance = priceDistance(price, liveOf(price.symbol));
-    if (distance && distance.away > 0 && (!nearest || distance.away < nearest.distance.away)) {
-      nearest = { symbol: price.symbol, distance };
-    }
-  }
-  return nearest;
-}
-
-const awayFormat = createFormatter({ style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
-// A worked-out level and a last trade, to the cent.
-const centsFormat = createFormatter({ minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/** How far a price wakeup is from going off, for the line under its name. */
-export function distanceLabel(distance: PriceDistance, showTarget: boolean, t: TFunction, locale: string): string {
-  const values = {
-    price: centsFormat(distance.last, locale),
-    target: centsFormat(distance.target, locale),
-    away: awayFormat(distance.away, locale),
-  };
-  if (distance.away === 0) return t('chat.wakeups.distanceReached', values);
-  return showTarget ? t('chat.wakeups.distanceToTarget', values) : t('chat.wakeups.distance', values);
-}
-
-/** The chip's few words on the same distance. */
-export function awayLabel(distance: PriceDistance, t: TFunction, locale: string): string {
-  return t('chat.wakeups.away', { away: awayPercent(distance, locale) });
-}
-
-/** The distance alone, `17.9%`, for a tray chip with room for nothing else. */
-export function awayPercent(distance: PriceDistance, locale: string): string {
-  return awayFormat(distance.away, locale);
-}
-
-/** A price condition in full: a move says what it is measured from. */
-export function priceConditionLabel(
-  price: Pick<WakeupPrice, 'kind' | 'value' | 'pct_from' | 'armed_price'>,
-  t: TFunction,
-  locale: string,
-): string {
-  const condition = conditionLabel(price.kind, price.value, locale);
-  if (price.kind === 'above' || price.kind === 'below') return condition;
-  if (price.pct_from === 'now') {
-    return price.armed_price !== null
-      ? t('chat.marketWatch.pctFromPrice', { move: condition, price: priceFormat(price.armed_price, locale) })
-      : t('chat.marketWatch.pctFromSet', { move: condition });
-  }
-  return t('chat.marketWatch.pctFromClose', { move: condition });
-}
-
-/** The fields a listed wakeup and a notice of it share that say what sets it
- *  off. `at` is the moment a one-time wakeup is for; a notice of one names
- *  the moment it fired, which is the same. */
-export interface TriggerFields {
-  kind: WakeupKind;
-  at?: string | null;
-  cron?: string | null;
-  timezone?: string | null;
-  price?: WakeupPrice | null;
-}
-
-/**
- * What sets a timed or a price wakeup off, in words, with its times in the
- * user's zone. A schedule kept in another zone says which. '' for an order,
- * whose words each surface composes with what it knows of the order, and for
- * a trigger missing the field it needs.
+ * What sets a wakeup off, in words, with its times in the user's zone. A
+ * schedule kept in another zone says which. A pack's kind says it in the
+ * pack's words, and a kind nothing in this build registers by its name. ''
+ * for a trigger missing the field it needs.
  */
 export function triggerText(w: TriggerFields, t: TFunction, locale: string, now: number, userTimezone: string | null): string {
   switch (w.kind) {
@@ -261,12 +112,10 @@ export function triggerText(w: TriggerFields, t: TFunction, locale: string, now:
         ? t('chat.wakeups.labelRepeatZone', { schedule, zone: zoneCity(w.timezone, locale) })
         : t('chat.wakeups.labelRepeat', { schedule });
     }
-    case 'price':
-      return w.price ? `${w.price.symbol} ${priceConditionLabel(w.price, t, locale)}` : '';
-    case 'order':
-      return '';
-    default:
-      return w.kind satisfies never;
+    default: {
+      const kind = wakeupKind(w.kind);
+      return kind ? kind.trigger(w, t, locale) : w.kind;
+    }
   }
 }
 
@@ -294,27 +143,32 @@ export function nextFireAt(wakeups: readonly Wakeup[]): string | null {
   return best;
 }
 
+/** What an armed wakeup becomes once past its window, for a kind that has one. */
+function lapsesAs(w: Wakeup) {
+  return w.state === 'armed' ? wakeupKind(w.kind)?.lapsesAs : undefined;
+}
+
 function lapsesAt(w: Wakeup): number | null {
-  if (w.state !== 'armed' || (w.kind !== 'price' && w.kind !== 'order')) return null;
-  return epochMs(w.expires_at);
+  return lapsesAs(w) ? epochMs(w.expires_at) : null;
 }
 
 /**
- * The wakeups as they stand at `now`. The server settles a price or order
- * wakeup past its window on its next sweep, and the view re-reads the list
- * only on a change it is told of, so one past its window would go on reading
- * armed, with a live Cancel. It reads lapsed here first. The same list comes
- * back when none has lapsed.
+ * The wakeups as they stand at `now`. The server settles a wakeup past its
+ * window on its next sweep, and the view re-reads the list only on a change
+ * it is told of, so one past its window would go on reading armed, with a
+ * live Cancel. It reads lapsed here first. The same list comes back when none
+ * has lapsed.
  */
 export function wakeupsAt(wakeups: Wakeup[], now: number): Wakeup[] {
   const lapsed = (w: Wakeup) => { const ms = lapsesAt(w); return ms !== null && ms <= now; };
   if (!wakeups.some(lapsed)) return wakeups;
-  return wakeups.map((w) => (lapsed(w)
-    ? { ...w, state: (w.kind === 'price' ? 'lapsed' : 'expired') as WakeupState, cancellable: false, next_fire_at: null }
-    : w));
+  return wakeups.map((w) => {
+    const state = lapsed(w) ? lapsesAs(w) : undefined;
+    return state ? { ...w, state, cancellable: false, next_fire_at: null } : w;
+  });
 }
 
-/** When the next armed price or order wakeup lapses after `now`, or null. */
+/** When the next armed wakeup with a window lapses after `now`, or null. */
 export function nextWakeupLapse(wakeups: readonly Wakeup[] | null | undefined, now: number): number | null {
   let next: number | null = null;
   for (const w of wakeups ?? []) {
@@ -356,9 +210,7 @@ export function chipShortLabel(
 
 /** What sets the wakeup off, for the line under its name. */
 export function triggerLabel(w: Wakeup, t: TFunction, locale: string, now: number, userTimezone: string | null): string {
-  return w.kind === 'order'
-    ? t('chat.wakeups.labelOrder', { order: w.order?.summary ?? '' })
-    : triggerText(w, t, locale, now, userTimezone);
+  return wakeupKind(w.kind)?.label?.(w, t, locale) ?? triggerText(w, t, locale, now, userTimezone);
 }
 
 /** The row's name: the agent's label, else what sets it off. */
@@ -366,52 +218,17 @@ export function wakeupTitle(w: Wakeup, t: TFunction, locale: string, now: number
   return w.label ? t('chat.wakeups.rowTitle', { label: w.label }) : triggerLabel(w, t, locale, now, userTimezone);
 }
 
-/** An order's ending in words, for a row or a chat line. */
-export function orderOutcomeLabel(order: WakeupOrder, t: TFunction, locale: string): string | null {
-  const name = order.summary;
-  const filled = order.filled_qty ?? 0;
-  const qty = order.qty ?? 0;
-  const quantities = { order: name, filled: qtyFormat(filled, locale), qty: qtyFormat(qty, locale) };
-  switch (order.outcome) {
-    case 'filled':
-      return order.avg_fill_price != null
-        ? t('chat.wakeups.orderFilled', { order: name, price: orderPrice(order.avg_fill_price, order.currency, locale) })
-        : null;
-    case 'partial':
-      return t('chat.wakeups.orderPartial', quantities);
-    case 'partial_cancelled':
-      return t('chat.wakeups.orderPartialCancelled', quantities);
-    case 'cancelled':
-      return t('chat.wakeups.orderCancelled', { order: name });
-    case 'rejected':
-      return t('chat.wakeups.orderRejected', { order: name });
-    case 'failed':
-      return t('chat.wakeups.orderFailed', { order: name });
-    case 'partial_expired':
-      return t('chat.wakeups.orderPartialExpired', quantities);
-    case 'expired':
-      return t('chat.wakeups.orderExpired', { order: name });
-    case 'confirmed':
-      return t('chat.wakeups.orderConfirmed', { order: name });
-    case 'handed_off':
-      return t('chat.wakeups.orderHandedOff', { order: name });
-    default:
-      return null;
-  }
-}
-
 function firedLabel(w: Wakeup, t: TFunction, locale: string, now: number, userTimezone: string | null): string {
   const base = t('chat.wakeups.stateFired', { time: whenLabel(w.fired_at, userTimezone, locale, now) });
-  if (w.price?.fired_price != null) return `${base} · ${priceFormat(w.price.fired_price, locale)}`;
-  const outcome = w.order ? orderOutcomeLabel(w.order, t, locale) : null;
-  return outcome ? `${base} · ${outcome}` : base;
+  const detail = wakeupKind(w.kind)?.firedDetail?.(w, t, locale);
+  return detail ? `${base} · ${detail}` : base;
 }
 
 /** Where the wakeup stands, for the line under its name. */
 export function stateLabel(w: Wakeup, t: TFunction, locale: string, now: number, userTimezone: string | null): string {
   switch (w.state) {
     case 'armed': {
-      if (w.kind === 'price' || w.kind === 'order') {
+      if (lapsesAs(w)) {
         const when = relativeTime(w.expires_at, locale, now) || whenLabel(w.expires_at, userTimezone, locale, now);
         return t('chat.wakeups.stateLapses', { when });
       }
@@ -441,4 +258,33 @@ export function stateLabel(w: Wakeup, t: TFunction, locale: string, now: number,
     default:
       return w.state satisfies never;
   }
+}
+
+/**
+ * The words the wakeup nearest going off adds to the tray's chip, each read
+ * at what the thread reads live (a pack's provider around it); null when no
+ * wakeup's kind adds any.
+ */
+export function nearestChipNote(
+  wakeups: readonly Wakeup[],
+  readings: ThreadReadings,
+  t: TFunction,
+  locale: string,
+): WakeupChipNote | null {
+  let nearest: WakeupChipNote | null = null;
+  for (const w of wakeups) {
+    const note = wakeupKind(w.kind)?.chipNote?.(w, readings, t, locale) ?? null;
+    if (note && (!nearest || note.distance < nearest.distance)) nearest = note;
+  }
+  return nearest;
+}
+
+/** The line a wakeup's kind adds under its state in a list, if any. */
+export function wakeupListLine(w: Wakeup, readings: ThreadReadings, t: TFunction, locale: string): WakeupListLine | null {
+  return wakeupKind(w.kind)?.listLine?.(w, readings, t, locale) ?? null;
+}
+
+/** Whether the listing is read again every few minutes while one of these stands. */
+export function wakeupsReread(wakeups: readonly Wakeup[]): boolean {
+  return wakeups.some((w) => wakeupKind(w.kind)?.rereads?.(w));
 }

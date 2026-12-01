@@ -21,6 +21,12 @@ export interface ChatStreamPart {
   /** The pack's tools whose result changed one of the thread's lists, by tool name. */
   refreshOnResult?: Readonly<Record<string, ResultRefresh>>;
   /**
+   * A field of a result's artifact that says it changed one of the thread's
+   * lists, whichever tool returned it (a call that set a wakeup of the
+   * pack's kind on the way), by the field's name.
+   */
+  refreshOnArtifact?: Readonly<Record<string, ResultRefresh>>;
+  /**
    * Artifacts about the workspace rather than the transcript (a chart layer
    * stored), by `artifact_type`: honored from either lane, since a subagent's
    * change the same workspace. The transcript draws nothing for them.

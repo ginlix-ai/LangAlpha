@@ -1,45 +1,19 @@
-export type WakeupKind = 'at' | 'cron' | 'price' | 'order';
+import type { PackWakeupFields, PackWakeupKinds } from '@/packs/wire';
+
+/** The server's own kinds: a moment and a schedule. */
+export type BaseWakeupKind = 'at' | 'cron';
+/**
+ * A wakeup's kind: the server's own, a pack's (`PackWakeupKinds`), or one a
+ * pack this build does not carry added on the server, which reads by its
+ * label or its name.
+ */
+export type WakeupKind = BaseWakeupKind | keyof PackWakeupKinds | (string & {});
 export type WakeupState =
   | 'armed' | 'held' | 'held_usage' | 'held_plan' | 'fired' | 'finished' | 'lapsed' | 'expired' | 'cancelled';
-export type OrderOutcome =
-  | 'filled'
-  | 'partial'
-  | 'partial_cancelled'
-  | 'cancelled'
-  | 'rejected'
-  | 'failed'
-  | 'partial_expired'
-  | 'expired'
-  | 'confirmed'
-  | 'handed_off';
 
-export interface WakeupPrice {
-  symbol: string;
-  kind: 'above' | 'below' | 'pct_up' | 'pct_down';
-  value: number;
-  pct_from: 'previous_close' | 'now' | null;
-  armed_price: number | null;
-  fired_price: number | null;
-  /** While armed, the price the monitor last read and the level it fires at. */
-  last?: number | null;
-  level?: number | null;
-  expires_at?: string | null;
-}
-
-export interface WakeupOrder {
-  vendor_order_id: string;
-  summary: string;
-  outcome?: OrderOutcome | null;
-  filled_qty?: number | null;
-  qty?: number | null;
-  avg_fill_price?: number | null;
-  currency?: string | null;
-  reason?: string | null;
-}
-
-/** One wakeup of a thread, as the listing reads it. A legacy row is a price
+/** One wakeup of a thread, as the listing reads it. A legacy row is a
  *  target set before wakeups: `wakeup_id` is its target id and `short_id` null. */
-export interface Wakeup {
+export interface Wakeup extends PackWakeupFields {
   wakeup_id: string;
   short_id: string | null;
   label: string | null;
@@ -57,8 +31,6 @@ export interface Wakeup {
   fired_at: string | null;
   /** When the Claude plan resets that a `held_plan` wakeup waits for. */
   plan_reset_at?: string | null;
-  price: WakeupPrice | null;
-  order: WakeupOrder | null;
   cancellable: boolean;
   legacy: boolean;
   created_at: string;
@@ -79,7 +51,7 @@ export interface WakeupCancelResponse {
 }
 
 /** One notice that fired, as a wake turn's metadata and a delivered event carry it. */
-export interface WakeNotice {
+export interface WakeNotice extends PackWakeupFields {
   wakeup_id: string;
   short_id: string;
   label: string | null;
@@ -92,8 +64,16 @@ export interface WakeNotice {
   fired_at: string;
   timezone?: string | null;
   cron?: string | null;
-  price?: WakeupPrice | null;
-  order?: WakeupOrder | null;
+}
+
+/** The fields a listed wakeup and a notice of it share that say what sets it
+ *  off. `at` is the moment a one-time wakeup is for; a notice of one names
+ *  the moment it fired, which is the same. */
+export interface TriggerFields extends PackWakeupFields {
+  kind: WakeupKind;
+  at?: string | null;
+  cron?: string | null;
+  timezone?: string | null;
 }
 
 export interface WakeupMeta {

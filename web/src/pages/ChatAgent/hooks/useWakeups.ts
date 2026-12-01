@@ -3,28 +3,22 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { onPageReturn } from '@/lib/pageVisibility';
 import { queryKeys } from '@/lib/queryKeys';
-import type { Wakeup, WakeupList, WakeupsResponse } from '@/types/wakeups';
+import type { WakeupList, WakeupsResponse } from '@/types/wakeups';
 import { cancelWakeups, fetchWakeups } from '../utils/api';
 import { isValidUuid } from '../utils/uuid';
 import { patchListingAfterMutation } from './utils/patchListing';
-import { armedPrice, nextWakeupLapse, wakeupsAt } from '../components/wakeupLabels';
+import { nextWakeupLapse, wakeupsAt, wakeupsReread } from '../components/wakeupLabels';
 
 // setTimeout keeps its delay in a signed 32-bit count and fires at once past
 // it; a later lapse is re-armed from the wake this cap ends in.
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
-/** How often a listing reads again while a level can move on its own: a move
- *  off the previous close is measured from the close of its ticker's last
- *  session, so its level is set anew when a session rolls over, in whatever
- *  market the ticker trades. The chat's quotes carry the price, never the level. */
-const ROLLING_LEVEL_READ_MS = 5 * 60_000;
+/** How often a listing reads again while a wakeup's kind says what it waits
+ *  on moves with no event to tell the view (`WakeupKindEntry.rereads`). */
+const ROLLING_READ_MS = 5 * 60_000;
 
-function levelRolls(data: { wakeups: Wakeup[] } | undefined): boolean {
-  return !!data?.wakeups.some((w) => armedPrice(w)?.pct_from === 'previous_close');
-}
-
-/** The wall clock as a render input that moves only when a price or order
- *  wakeup lapses, the one instant what reads armed changes. */
+/** The wall clock as a render input that moves only when a wakeup with a
+ *  window lapses, the one instant what reads armed changes. */
 function useLapseClock(list: WakeupList | null): number {
   const [now, setNow] = useState(Date.now);
   const next = nextWakeupLapse(list?.items, now);
@@ -104,11 +98,10 @@ export function useThreadWakeups(threadId: string | null | undefined, active = t
     queryFn: () => fetchWakeups(thread as string),
     enabled: readable && active,
     staleTime: 0,
-    // No poll for an armed price wakeup's moving `last`: a pack's provider
-    // around the thread reads each one's ticker (`ThreadReadings.wakeupPrice`),
-    // and the distance reads that. Only
-    // a level that rolls with the session is read again.
-    refetchInterval: (query) => (levelRolls(query.state.data) ? ROLLING_LEVEL_READ_MS : false),
+    // No poll for what a wakeup waits on moving by itself: a pack's provider
+    // around the thread reads that live (`threadReadings`), and its kind's
+    // lines read the readings. Only what moves out of their sight is read again.
+    refetchInterval: (query) => (wakeupsReread(query.state.data?.wakeups ?? []) ? ROLLING_READ_MS : false),
     // Every open chat reads it, and the next event or page return reads it
     // again, so a failure leaves what was shown rather than retrying.
     retry: false,

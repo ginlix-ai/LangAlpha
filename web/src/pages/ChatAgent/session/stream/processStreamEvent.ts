@@ -79,6 +79,14 @@ const REFRESH_ON_RESULT: ReadonlyMap<string, ResultRefresh> = new Map(Object.ent
   streamParts.map(({ pack, part }) => ({ pack, entries: part.refreshOnResult })),
 )));
 
+/** The artifact fields that say a result changed one of the thread's lists,
+ *  whichever tool returned it: each pack's. */
+const REFRESH_ON_ARTIFACT: readonly (readonly [string, ResultRefresh])[] = Object.entries(mergeLookup<ResultRefresh>(
+  'refresh on artifact',
+  {},
+  streamParts.map(({ pack, part }) => ({ pack, entries: part.refreshOnArtifact })),
+));
+
 export interface StreamRouterDeps {
   /** Fold a model-fallback event into the fallback banner state. */
   applyFallbackSuggestion: (event: Record<string, unknown>) => void;
@@ -1204,9 +1212,10 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         pendingRefreshCalls.delete(toolCallId);
         deps[refresh]();
       }
-      // Placing an order sets the wakeup that reports how it ends, which
-      // changes the pending list as much as a schedule_wakeup call does.
-      else if (event.artifact?.order_wakeup) deps.refreshWakeups();
+      else {
+        const marked = REFRESH_ON_ARTIFACT.find(([field]) => event.artifact?.[field]);
+        if (marked) deps[marked[1]]();
+      }
 
       // Detect navigate_to_workspace action from start_question tool result
       if (rt.onWorkspaceCreated && typeof event.content === 'string') {

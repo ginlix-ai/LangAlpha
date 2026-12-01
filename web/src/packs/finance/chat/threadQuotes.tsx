@@ -19,7 +19,7 @@ import { useQuoteTiles } from '@/lib/quotes/useQuoteTiles';
 import type { ThreadProviderProps } from '@/packs/slots/chatView';
 import { ThreadReadingsContext, type ThreadReadings } from '@/pages/ChatAgent/components/chatView/threadReadings';
 import type { TrayContents } from '@/pages/ChatAgent/components/chatView/useTrayContents';
-import { armedPrice } from '@/pages/ChatAgent/components/wakeupLabels';
+import { armedPrice } from '../wakeups/words';
 import { lastTrade, QuoteLinesContext, ThreadQuotesContext, type ThreadQuotes } from './threadQuotesContext';
 
 /** The quotes as the base surfaces read them: a price wakeup's distance at the

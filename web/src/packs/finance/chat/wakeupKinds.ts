@@ -3,12 +3,12 @@
  * (`ChatPart.wakeups`), with the server's own (`src/packs/finance/wakeups/`).
  */
 import type { WakeupRowKind } from '@/packs/slots/chat';
-import { priceConditionLabel } from '@/pages/ChatAgent/components/wakeupLabels';
+import { priceKind } from '../wakeups/kinds';
 import { PriceAlertGlyph } from './PriceAlertGlyph';
 import { isPriceArrival, orderText, priceAlertText, priceSentence } from './wakeupWords';
 
 export const priceWakeups: WakeupRowKind = {
-  trigger: (notice, t, locale) => (notice.price ? `${notice.price.symbol} ${priceConditionLabel(notice.price, t, locale)}` : ''),
+  trigger: (notice, t, locale) => priceKind.trigger(notice, t, locale),
   clause: (notice, t, locale) => (notice.price ? priceSentence(notice, t, locale) : null),
   row: { claims: isPriceArrival, text: priceAlertText, Glyph: PriceAlertGlyph, marker: 'data-market-alert' },
 };

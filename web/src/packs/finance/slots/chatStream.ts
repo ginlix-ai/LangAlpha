@@ -5,6 +5,9 @@ import type { ChartLayerArtifactPayload } from '@/pages/MarketView/types/chartLa
 const chatStream: ChatStreamPart = {
   // The watch's chip and the Status panel re-read the watched symbols the call changed.
   refreshOnResult: { watch_market: 'refreshMarketWatch' },
+  // Placing an order sets the wakeup that reports how it ends, which changes
+  // the pending list as much as a schedule_wakeup call does.
+  refreshOnArtifact: { order_wakeup: 'refreshWakeups' },
   artifacts: {
     // A stored layer goes straight to the charts' cache; the transcript's card
     // comes from its call's result.
