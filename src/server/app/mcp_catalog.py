@@ -213,8 +213,8 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
         group_of_tool,
         is_always_denied,
         order_modes,
-        vendor_for_url,
     )
+    from src.server.services.connector_families import member_for_url
     from src.server.services.mcp_config import user_row_to_server_config
     from src.server.services.mcp_discovery import ToolSnapshotIndex
     from src.server.services.tool_binding import inputs_from_row
@@ -237,7 +237,7 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
     # The vendor is the row's address, not its name: the name is the user's to
     # choose, and joining on it drew somebody's own row wearing a broker's
     # curation (or missed the curation of a row that had been repointed).
-    _vendor = vendor_for_url(row.get("url"))
+    _vendor = member_for_url(row.get("url"))
     return {
         "server_name": name,
         # Which order modes this brokerage has at all, so the page can offer
@@ -407,7 +407,7 @@ async def set_binding(
         lock_user_egress_state,
     )
     from src.server.database.order_attempts import refuse_unasked_attempts
-    from src.server.services.brokerage_capabilities import vendor_for_url
+    from src.server.services.connector_families import member_for_url
     from src.server.services.mcp_discovery import MAX_TOOLS_PER_SERVER
     from src.server.services.tool_binding import (
         inputs_from_row,
@@ -462,7 +462,7 @@ async def set_binding(
         # discovery and never earns a grant, so no tool on it can take the
         # direct path however the request or its group is worded.
         relayable = row.get("transport") == "http"
-        vendor = vendor_for_url(
+        vendor = member_for_url(
             connection.server_url
             if connection is not None and connection.status in SERVABLE
             else row.get("url")

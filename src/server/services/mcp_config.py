@@ -322,9 +322,7 @@ def reserved_catalog_names() -> set[str]:
     the feature was built against: every create and import door mints a
     catalog row, and a name is only reserved if all of them agree it is.
     """
-    from src.server.services.brokerages import brokerage_names
-
-    return builtin_names() | brokerage_names()
+    return builtin_names() | connector_families.reserved_names()
 
 
 def user_row_to_server_config(

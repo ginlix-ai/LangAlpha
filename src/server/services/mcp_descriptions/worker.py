@@ -25,8 +25,8 @@ from typing import Any, Optional
 from src.config.settings import get_mcp_descriptions_config
 from src.server.database import mcp_descriptions as db
 from src.server.models.mcp_names import DESCRIPTION_MAX
+from src.server.services import connector_families
 from src.server.services.brokerage_capabilities import denied_tools
-from src.server.services.brokerages import brokerage_by_name
 from src.server.services.mcp_descriptions.jobs import enqueue_if_new, owners_of
 from src.server.services.mcp_descriptions.keys import (
     Scope,
@@ -118,7 +118,8 @@ async def run_job(job: dict[str, Any], llm_service: Any) -> bool:
         await db.finish_job(job["job_id"], job["attempts"])
         return False
     user_id = None if scope.brokerage else job["user_id"]
-    label = brokerage_by_name(scope.brokerage).label if scope.brokerage else job["server_name"]
+    preset = connector_families.preset(scope.brokerage) if scope.brokerage else None
+    label = preset.label if preset is not None else job["server_name"]
     profile = await llm_service.complete(
         user_id=user_id,
         system_prompt=PROFILE_SYSTEM_PROMPT,

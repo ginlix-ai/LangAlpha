@@ -14,7 +14,9 @@ from src.packs.finance.agent import AGENT
 if TYPE_CHECKING:
     from fastapi import APIRouter
 
-    from src.server.services.connector_families import ConnectorFamily
+    from collections.abc import Mapping
+
+    from src.server.services.connector_families import ConnectorFamily, Preset
 
 logger = logging.getLogger(__name__)
 
@@ -277,6 +279,21 @@ class _Brokerages:
     def member_for_url(self, url: str | None) -> str | None:
         brokerage = self._for_url(url)
         return brokerage.name if brokerage is not None else None
+
+    def presets(self) -> Mapping[str, Preset]:
+        from src.server.services.brokerages import BROKERAGES
+        from src.server.services.connector_families import Preset
+
+        return {
+            b.name: Preset(
+                name=b.name,
+                label=b.label,
+                url=b.url,
+                description=b.description,
+                exclusive_connection=b.exclusive_connection,
+            )
+            for b in BROKERAGES
+        }
 
 
 def _connector_families() -> tuple[ConnectorFamily, ...]:

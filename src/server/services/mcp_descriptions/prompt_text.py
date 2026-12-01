@@ -18,27 +18,26 @@ from typing import Any
 
 from src.config.settings import get_mcp_descriptions_config
 from src.server.database import mcp_descriptions as db
-from src.server.services.brokerages import BROKERAGES, brokerage_for_url
+from src.server.services import connector_families
 from src.server.services.mcp_descriptions.keys import Scope, dial_identity
 from src.server.services.mcp_descriptions.schema import PROFILE_PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
-
-_SHIPPED = frozenset(b.description for b in BROKERAGES)
 
 
 def users_own_words(row: Mapping[str, Any]) -> str:
     """What the user wrote on the row, if anything. Shipped brokerage text is
     nobody's edit, including on a row the user has since pointed elsewhere."""
     description = (row.get("description") or "").strip()
-    return "" if description in _SHIPPED else description
+    shipped = {p.description for p in connector_families.presets()}
+    return "" if description in shipped else description
 
 
 def effective_description(
     row: Mapping[str, Any], profile: Mapping[str, Any] | None
 ) -> str:
     """The description the agent reads for one catalog row."""
-    brokerage = brokerage_for_url(row.get("url"))
+    brokerage = connector_families.preset_for_url(row.get("url"))
     return (
         users_own_words(row)
         or ((profile or {}).get("description") or "").strip()

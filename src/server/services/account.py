@@ -391,18 +391,23 @@ async def refuse_machine_use(kind: str | None, owner_id: str | None) -> None:
     )
 
 
+def connector_unavailable() -> Refusal:
+    """The 403 for a connector whose pack this deployment does not run."""
+    return Refusal(
+        status_code=403,
+        detail={
+            "message": "This connector is not available on this server.",
+            "type": CONNECTOR_UNAVAILABLE,
+        },
+    )
+
+
 def refuse_unserved_connector(url: str | None) -> None:
     """Refuse a server at a host a pack this deployment does not run claims
     (403): nothing here keeps that pack's rules, so it cannot run as an
     ordinary connector. Asked wherever an address is saved or put in use."""
     if connector_families.unserved(url) is not None:
-        raise Refusal(
-            status_code=403,
-            detail={
-                "message": "This connector is not available on this server.",
-                "type": CONNECTOR_UNAVAILABLE,
-            },
-        )
+        raise connector_unavailable()
 
 
 async def refuse_user_connector(

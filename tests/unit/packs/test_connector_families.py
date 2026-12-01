@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import fields
 from urllib.parse import urlsplit, urlunsplit
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 import src.packs as packs
 from src.packs import Pack, PackError, ServerPart
 from src.server.services import connector_families
+from src.server.services.connector_families import Preset
 from src.server.services.brokerage_capabilities import vendor_for_url
 from src.server.services.brokerages import BROKERAGES
 from tests.unit.packs.nopack import packs_running, without_finance  # noqa: F401
@@ -50,11 +52,15 @@ def finance_only():
         yield
 
 
-def _family(name: str, hosts: set[str]):
+def _family(name: str, hosts: set[str], members: tuple[str, ...] = ()):
     class Family:
         def member_for_url(self, url):
             host = urlsplit(url or "").hostname
             return host if host in hosts else None
+
+        def presets(self):
+            return {m: Preset(name=m, label=m.title(), url=f"https://{m}.test", description="")
+                    for m in members}
 
     family = Family()
     family.name = name
@@ -140,6 +146,50 @@ def test_a_running_family_answers_and_an_absent_one_names_its_pack(made_up):
     assert connector_families.recognised("https://c.test/mcp") is False
 
 
+@pytest.mark.usefixtures("finance_only")
+def test_the_brokerage_presets_are_the_shipped_brokerages_field_for_field():
+    assert [p.name for p in connector_families.presets()] == [b.name for b in BROKERAGES]
+    for b in BROKERAGES:
+        preset = connector_families.preset(b.name)
+        assert {f.name: getattr(preset, f.name) for f in fields(Preset)} == {
+            f.name: getattr(b, f.name) for f in fields(Preset)
+        }
+        assert connector_families.preset_for_url(b.url) == preset
+        assert connector_families.family_of(b.name).name == "brokerage"
+    assert connector_families.reserved_names() == {b.name for b in BROKERAGES}
+    assert connector_families.preset("github") is None
+    assert connector_families.preset_for_url("https://example.com/mcp") is None
+
+
+@pytest.mark.usefixtures("without_finance")
+def test_a_pack_that_does_not_run_keeps_its_names_but_offers_no_preset():
+    names = {b.name for b in BROKERAGES}
+    assert connector_families.reserved_names() == names
+    assert connector_families.presets() == ()
+    for b in BROKERAGES:
+        assert connector_families.preset(b.name) is None
+        assert connector_families.preset_for_url(b.url) is None
+        assert connector_families.family_of(b.name).name == "brokerage"
+
+
+def test_two_families_naming_one_member_are_refused(made_up):
+    made_up(
+        _pack("one", _family("x", {"a.test"}, ("acme",))),
+        _pack("two", _family("y", {"b.test"}, ("acme",))),
+        running=1,
+    )
+    with pytest.raises(
+        PackError, match="families 'x' and 'y' both name the member 'acme'"
+    ):
+        connector_families.registry()
+
+
+def test_one_family_naming_two_members_is_fine(made_up):
+    made_up(_pack("one", _family("x", {"a.test"}, ("acme", "beta"))), running=1)
+    assert [p.name for p in connector_families.presets()] == ["acme", "beta"]
+    assert connector_families.reserved_names() == {"acme", "beta"}
+
+
 def test_reading_finance_families_imports_only_the_hosts():
     # A server without finance calls the factory, so it must not drag in what
     # governs the hosts.
@@ -154,6 +204,12 @@ def test_reading_finance_families_imports_only_the_hosts():
         "new = sorted(m for m in set(sys.modules) - before if m.startswith('src'))\n"
         "assert new == ['src.server', 'src.server.services', "
         "'src.server.services.brokerages'], new\n"
+        "(family,) = fp.PACK.server.connector_families()\n"
+        "family.presets()\n"
+        "bad = sorted(m for m in sys.modules if m.startswith(("
+        "'src.server.services.brokerage_capabilities', "
+        "'src.server.services.tool_binding', 'src.server.services.egress')))\n"
+        "assert not bad, bad\n"
     )
     env = {k: v for k, v in os.environ.items() if k != "APP_ENV"}
     done = subprocess.run(

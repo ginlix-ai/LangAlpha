@@ -49,10 +49,9 @@ from src.server.database.user_vault_secrets import (
     get_user_secret_names,
 )
 from src.server.database.workspace import get_workspace as db_get_workspace
-from src.server.services import activity
+from src.server.services import activity, connector_families
 from src.server.database.org_keys import org_key
 from src.server.services.activity import Action
-from src.server.services.brokerages import brokerage_names
 from src.server.services.computer_manager import MachineTarget
 from src.server.services.mcp_apply import (
     schedule_proactive_apply,
@@ -225,7 +224,7 @@ def _effective_server(
         origin=origin,
         transport=srv.transport,
         enabled=entry.state is State.ACTIVE,
-        editable=user_row and srv.name not in brokerage_names(),
+        editable=user_row and connector_families.preset(srv.name) is None,
         status=status,
         error=error,
         tool_count=len(tools),

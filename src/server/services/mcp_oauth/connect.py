@@ -67,8 +67,8 @@ from src.server.services.brokerage_capabilities import (
     required_groups,
     vendor_for_url,
 )
-from src.server.services import mcp_saves
-from src.server.services.brokerages import Brokerage, brokerage_for_url
+from src.server.services import connector_families, mcp_saves
+from src.server.services.connector_families import Preset
 from src.server.services.mcp_apply import schedule_proactive_apply
 from src.server.services.mcp_config import same_consented_url
 from src.server.services.mcp_descriptions.jobs import own_description_scope
@@ -737,7 +737,7 @@ def _inflight_scope(server_name: str, server_url: str | None) -> str:
     growing a prefix of its own -- an in-flight connect keeps working across the
     deploy that introduces this.
     """
-    vendor = brokerage_for_url(server_url)
+    vendor = connector_families.preset_for_url(server_url)
     if vendor and vendor.exclusive_connection:
         return f"vendor:{vendor.name}"
     return server_name
@@ -830,7 +830,7 @@ async def _is_superseded(user_id: str, scope: str, state: str) -> bool:
 
 
 async def _drop_what_the_vendor_displaced(
-    user_id: str, server_name: str, vendor: Brokerage
+    user_id: str, server_name: str, vendor: Preset
 ) -> None:
     """Put this user's other rows at ``vendor`` where the vendor already put them.
 
@@ -852,7 +852,8 @@ async def _drop_what_the_vendor_displaced(
 
     for row in await list_catalog_servers(user_id):
         name = row.get("name")
-        if name == server_name or brokerage_for_url(row.get("url")) is not vendor:
+        at = connector_families.member_for_url(row.get("url"))
+        if name == server_name or at != vendor.name:
             continue
         connection = await get_connection(user_id, name)
         if connection is None or connection.status == ConnectionStatus.REVOKED:
@@ -1302,21 +1303,21 @@ def _record_sign_in(record: ConnectState, server_name: str, *, org: bool) -> Non
     from src.server.services import activity
     from src.server.services.activity import Action
 
-    vendor = brokerage_for_url(record.server_url)
+    vendor = connector_families.member_for_url(record.server_url)
     activity.record(
         record.user_id, Action.CONNECTOR_SIGNED_IN,
         resource=("org_connector" if org else "mcp_server", server_name),
         detail={
             "name": server_name,
             "host": urlsplit(record.server_url).hostname,
-            "brokerage": vendor.name if vendor else None,
+            "brokerage": vendor,
         },
     )
     if vendor and record.granted_capabilities:
         activity.record(
             record.user_id, Action.BROKERAGE_CONSENT_GRANTED,
             resource=("mcp_server", server_name),
-            detail={"brokerage": vendor.name, "groups": sorted(record.granted_capabilities)},
+            detail={"brokerage": vendor, "groups": sorted(record.granted_capabilities)},
         )
 
 
@@ -1601,7 +1602,7 @@ async def complete_callback(
         # redirect over a sibling we could not tidy would report a connect that
         # worked as an error. The row is left overstating itself, which is where
         # it already was.
-        vendor = brokerage_for_url(record.server_url)
+        vendor = connector_families.preset_for_url(record.server_url)
         if vendor and vendor.exclusive_connection:
             try:
                 await _drop_what_the_vendor_displaced(

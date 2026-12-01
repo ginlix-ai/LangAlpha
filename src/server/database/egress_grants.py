@@ -146,7 +146,7 @@ async def _header_policies(
     the direct set, so a tool the user put on the JSON path is still refused to
     a sandbox caller at the relay.
     """
-    from src.server.services.brokerage_capabilities import vendor_for_url
+    from src.server.services.connector_families import member_for_url
 
     await cur.execute(
         """
@@ -163,7 +163,7 @@ async def _header_policies(
         # through a consent screen is denied a curated vendor's whole curation,
         # while its uncurated tools flow.
         denylist, allowlist, required, direct_only = _policy(
-            vendor_for_url(row["url"]), (), row
+            member_for_url(row["url"]), (), row
         )
         policies.keys.append(row["name"])
         policies.denylists.append(denylist)
@@ -207,7 +207,7 @@ async def _tool_policies(
     connection we curate no groups for contributes a NULL denial and
     ``policy_required`` false, which the relay reads as no policy at all.
     """
-    from src.server.services.brokerage_capabilities import vendor_for_url
+    from src.server.services.connector_families import member_for_url
 
     await cur.execute(
         """
@@ -227,7 +227,7 @@ async def _tool_policies(
         # called anything else at a broker's host carry no policy, and a row
         # holding a broker's name but pointed elsewhere carry the wrong one.
         denylist, allowlist, required, direct_only = _policy(
-            vendor_for_url(row["server_url"]), row["granted_capabilities"] or (), row
+            member_for_url(row["server_url"]), row["granted_capabilities"] or (), row
         )
         policies.keys.append(str(row["connection_id"]))
         policies.denylists.append(denylist)
@@ -1032,7 +1032,7 @@ async def apply_consent_to_active_grants(connection_id: str, *, conn=None) -> in
     it wrote the connection row on, so the consent and the policy enforcing it
     land together.
     """
-    from src.server.services.brokerage_capabilities import vendor_for_url
+    from src.server.services.connector_families import member_for_url
 
     async with get_db_connection(conn) as db, db.transaction():
         async with db.cursor(row_factory=dict_row) as cur:
@@ -1075,7 +1075,7 @@ async def apply_consent_to_active_grants(connection_id: str, *, conn=None) -> in
             # blue/green colour enforces the allowlist, and a consent change
             # that touched only the denial never reached it.
             denylist, allowlist, required, direct_only = _policy(
-                vendor_for_url(row["server_url"]),
+                member_for_url(row["server_url"]),
                 row["granted_capabilities"] or (),
                 row,
             )
@@ -1115,7 +1115,7 @@ async def apply_binding_to_active_header_grants(
     workspace count. ``conn`` joins the caller's transaction,
     which is what lands the binding map and the policy enforcing it together.
     """
-    from src.server.services.brokerage_capabilities import vendor_for_url
+    from src.server.services.connector_families import member_for_url
 
     async with get_db_connection(conn) as db, db.transaction():
         async with db.cursor(row_factory=dict_row) as cur:
@@ -1136,7 +1136,7 @@ async def apply_binding_to_active_header_grants(
             # that never went through a consent screen is denied a curated
             # vendor's whole curation.
             denylist, allowlist, required, direct_only = _policy(
-                vendor_for_url(row["url"]), (), row
+                member_for_url(row["url"]), (), row
             )
             await cur.execute(
                 """

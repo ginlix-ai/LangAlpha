@@ -303,12 +303,12 @@ async def _connectors(
 
     A brokerage is told apart by its address, never its name, which is the
     user's to edit; the same join the relay's policy makes. A server of the
-    user's own the policy withholds reads as off, as a turn reads it.
+    user's own the policy withholds, or one at a host whose pack does not run
+    here, reads as off, as a turn reads it.
     """
     from src.server.database.mcp_oauth import ConnectionStatus, list_connections
     from src.server.database.mcp_servers import list_catalog_servers
-    from src.server.services.brokerage_capabilities import vendor_for_url
-    from src.server.services.brokerages import brokerage_for_url
+    from src.server.services import connector_families
     from src.server.services.mcp_config import account_disabled_builtins
     from src.server.services.policy import USER_CONNECTORS, governed_by_user_connectors
     from src.server.services.account import policy_for
@@ -336,16 +336,18 @@ async def _connectors(
     ]
     connected = False
     for row in rows:
+        url = row.get("url")
         enabled = (
             bool(row.get("enabled"))
             and row.get("plugin_enabled") is not False
-            and (allowed or not governed_by_user_connectors(row.get("url")))
+            and (allowed or not governed_by_user_connectors(url))
+            and connector_families.unserved(url) is None
         )
-        if vendor_for_url(row.get("url")) is not None:
-            brokerage = brokerage_for_url(row.get("url"))
+        if (member := connector_families.member_for_url(url)) is not None:
+            preset = connector_families.preset(member)
             out.append(Connector(
-                row["name"], "brokerage",
-                brokerage.label if brokerage else row["name"], enabled,
+                row["name"], connector_families.family_of(member).name,
+                preset.label if preset else row["name"], enabled,
             ))
             if enabled and row["name"] in live:
                 connected = True

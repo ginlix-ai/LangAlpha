@@ -33,7 +33,8 @@ from src.server.database.mcp_servers import (
 )
 from src.server.models.mcp_names import sandbox_name_error
 from src.server.models.mcp_server import McpServerInput
-from src.server.services.brokerages import brokerage_by_name, brokerage_names
+from src.server.services import connector_families
+from src.server.services.account import connector_unavailable
 from src.server.services.mcp_config import builtin_names, same_consented_url
 from src.server.services.mcp_dial import consented_bearer, dial_moved
 from src.server.services.mcp_validation import (
@@ -66,10 +67,11 @@ def reject_reserved_catalog_name(name: str) -> None:
             status_code=409,
             detail=f"{name!r} collides with a built-in server name",
         )
-    if name in brokerage_names():
+    if name in connector_families.reserved_names():
+        family = connector_families.family_of(name)
         raise HTTPException(
             status_code=409,
-            detail=f"{name!r} is reserved for a brokerage connector this build ships",
+            detail=f"{name!r} is reserved for a {family.name} connector this build ships",
         )
 
 
@@ -271,7 +273,7 @@ async def sign_in_missing(
     needed = SignInNeeded(server=name, url=url)
     # A plugin's row under a brokerage name is the plugin's server, not the
     # broker's (the brokerage switch refuses to adopt it for the same reason).
-    brokerage = name in brokerage_names() and not row.get("plugin_id")
+    brokerage = connector_families.preset(name) is not None and not row.get("plugin_id")
     connection = await get_connection(user_id, name)
     if connection is not None and same_consented_url(connection.server_url, url):
         if connection.status in SERVABLE:
@@ -355,7 +357,6 @@ async def _relay_execution_warning(user_id: str, name: str) -> str | None:
     """
     from src.config.env import EGRESS_RELAY_SECRET
     from src.server import runtime
-    from src.server.services.brokerage_capabilities import vendor_for_url
     from src.server.services.egress.reachability import (
         effective_relay_base_url,
         relay_reachability_warning,
@@ -373,7 +374,9 @@ async def _relay_execution_warning(user_id: str, name: str) -> str | None:
             return None
         # Planned off the row's own address and consent to nothing, the way
         # every other reader plans a row that has no connection.
-        plan = resolve_plan(vendor_for_url(row.get("url")), (), inputs_from_row(row))
+        plan = resolve_plan(
+            connector_families.member_for_url(row.get("url")), (), inputs_from_row(row)
+        )
         if not plan.direct:
             return None
     if not EGRESS_RELAY_SECRET:
@@ -464,10 +467,13 @@ def brokerage_server(name: str) -> McpServerInput:
     """A shipped brokerage as the server its row saves; raises the refusals.
 
     404 for a name the registry does not ship, so no door can be used to write
-    an arbitrary server under it, and 409/422 for a name the row cannot take.
+    an arbitrary server under it, 403 for one whose pack does not run here, and
+    409/422 for a name the row cannot take.
     """
-    brokerage = brokerage_by_name(name)
+    brokerage = connector_families.preset(name)
     if brokerage is None:
+        if name in connector_families.reserved_names():
+            raise connector_unavailable()
         raise HTTPException(status_code=404, detail="Unknown brokerage")
     if brokerage.name in builtin_names():
         raise HTTPException(
