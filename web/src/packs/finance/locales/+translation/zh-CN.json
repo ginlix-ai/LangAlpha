@@ -419,5 +419,15 @@
       "updated": "更新于 {{time}}",
       "more": "另 {{count}} 个"
     }
+  },
+  "appBridge": {
+    "scope": {
+      "quotes": "行情",
+      "watchlists": "自选列表",
+      "news": "新闻",
+      "brief": "每日简报",
+      "earnings": "财报日历",
+      "portfolio": "持仓"
+    }
   }
 }

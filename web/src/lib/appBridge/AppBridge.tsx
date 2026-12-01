@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useLocale } from '@/hooks/useLocale';
-import { buildMarketViewUrl } from '@/pages/MarketView/utils/marketRoute';
 import { messageOrigin } from '@/pages/ChatAgent/components/viewers/frameHost';
 import { ConsentBar } from './ConsentBar';
 import { kitStrings, readTheme } from './hostContext';
-import { BadRequest, methodEntry, type QuoteArgs } from './methods';
+import { BadRequest } from './entries';
+import { methodEntry } from './methods';
 import {
   ASK_FIRST,
   PROTOCOL_VERSION,
@@ -17,10 +17,9 @@ import {
   type ErrorCode,
   type OpenTarget,
   type PageMessage,
-  type Quote,
   type Scope,
 } from './protocol';
-import { StreamPump } from './StreamPump';
+import { StreamPump, type HeldStream } from './StreamPump';
 import { useAppScopes } from './useAppScopes';
 
 // A token bucket per frame: a dashboard's first paint asks for a burst, and a
@@ -53,7 +52,7 @@ function originOf(src: string): string | null {
 }
 
 /**
- * How many quote streams one document may hold at once. The kit shares one
+ * How many streams one document may hold at once. The kit shares one
  * between the tiles it opens together, so a page holds a handful; without a
  * bound, one that never ends its streams grows the fan-out by the second.
  */
@@ -167,7 +166,7 @@ function Bridge({
   // loaded here depends on how many there have been.
   const loads = useRef(loaded ? 1 : 0);
   const [dismissedHere, setDismissedHere] = useState(false);
-  const [subs, setSubs] = useState<ReadonlyMap<string, QuoteArgs>>(() => new Map());
+  const [subs, setSubs] = useState<ReadonlyMap<string, HeldStream>>(() => new Map());
   // The ids held, known before the render that shows them: two streams asked
   // for in one task both count.
   const held = useRef(new Set<string>());
@@ -250,7 +249,7 @@ function Bridge({
     } else if ('workspace' in target) {
       navigate(`/chat/${encodeURIComponent(target.workspace)}`);
     } else {
-      navigate(buildMarketViewUrl({ symbol: target.symbol.toUpperCase() }));
+      navigate(target.to);
     }
   };
 
@@ -302,13 +301,13 @@ function Bridge({
       if (msg.type === 'req') throw new BadRequest(`${msg.method} is a subscription.`);
       try {
         // Held at once, so an unsub can land before the answer; the answer is
-        // the quotes as they stand, and the rows follow as they change.
+        // what the stream holds as it starts, and its events follow.
         const args = entry.parse(msg.params);
         if (!held.current.has(id) && held.current.size >= MAX_STREAMS) {
           return fail(id, 'rate', 'Too many live streams; end one first.');
         }
         held.current.add(id);
-        setSubs((prev) => new Map(prev).set(id, args));
+        setSubs((prev) => new Map(prev).set(id, { method: msg.method, args }));
         answer(await entry.first(args, queryClient));
       } catch (e) {
         // The kit drops a refused stream, so nothing is streamed for it. A new
@@ -376,7 +375,7 @@ function Bridge({
     return () => window.removeEventListener('message', handle);
   }, [origin]);
 
-  const onQuote = useCallback((id: string, quote: Quote) => post({ type: 'evt', id, data: quote }), [post]);
+  const onEvent = useCallback((id: string, data: unknown) => post({ type: 'evt', id, data }), [post]);
 
   // What changed since the session was last told: a grant, the theme, the language.
   const sync = useEffectEvent(() => {
@@ -410,7 +409,7 @@ function Bridge({
 
   return (
     <>
-      {subs.size > 0 && <StreamPump subs={subs} onQuote={onQuote} />}
+      {subs.size > 0 && <StreamPump subs={subs} onEvent={onEvent} />}
       {showBar && (
         <ConsentBar
           subject={subject}

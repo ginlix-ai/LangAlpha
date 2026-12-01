@@ -25,6 +25,8 @@ import type { AutomationTriggersPart, TriggerKindEntry } from '../slots/automati
 import type { AutomationFormsPart, TriggerForm } from '../slots/automationForms';
 import type { AutomationsPart, TriggerView } from '../slots/automations';
 import type { AutomationCardsPart } from '../slots/automationCards';
+import type { BridgePart, MethodEntry } from '../slots/bridge';
+import type { BridgeProtocolPart, PackBridgeScope } from '../slots/bridgeProtocol';
 
 /**
  * Every table a pack joins is merged when its module loads, so importing them
@@ -36,6 +38,7 @@ const SLOTS = [
   'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
   'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus', 'wakeups', 'paletteKinds', 'palette',
   'menubar', 'desktopSettings', 'automationTriggers', 'automationForms', 'automations', 'automationCards', 'introMarks',
+  'bridgeProtocol', 'bridge',
 ] as const;
 
 afterEach(() => {
@@ -92,8 +95,10 @@ describe('the selected packs', () => {
         import('@/pages/Automations/triggerViews'),
         import('@/pages/ChatAgent/components/charts/automationCardKinds'),
         import('@/pages/Onboarding/engine/introScenes/charts'),
+        import('@/lib/appBridge/protocol'),
+        import('@/lib/appBridge/methods'),
       ]),
-    ).resolves.toHaveLength(45);
+    ).resolves.toHaveLength(47);
   });
 
   it('register a scene for every intro step', async () => {
@@ -749,5 +754,43 @@ describe('a pack that clashes in automations', () => {
     await expect(import('@/pages/Automations/utils/templates')).rejects.toThrow('automation templates: "custom" is claimed by base and by p');
     packs({ forms: [['p', { moments: [{ id: 'inAnHour', labelKey: 'x', at: (now) => now }] }]] });
     await expect(import('@/pages/Automations/utils/quickPicks')).rejects.toThrow('automation moments: "inAnHour" is claimed by base and by p');
+  });
+});
+
+describe('a pack that clashes in the app bridge', () => {
+  function packs(protocol: [string, BridgeProtocolPart][], bridge: [string, BridgePart][] = []) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/bridgeProtocol', () => ({ default: protocol.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/bridge', () => ({ default: bridge.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const scope = (name: string, extra: Partial<PackBridgeScope> = {}): PackBridgeScope => ({
+    scope: name, askFirst: false, labelKey: 'x', place: 'end', ...extra,
+  });
+  const method = (name: string): MethodEntry => ({ scope: name, kind: 'read', run: () => Promise.resolve(null) });
+
+  it('fails the scopes on one base or another pack holds, or an anchor that names nothing', async () => {
+    packs([['p', { scopes: [scope('threads')] }]]);
+    await expect(import('@/lib/appBridge/protocol')).rejects.toThrow('bridge scopes: "threads" is claimed by base and by p');
+    packs([['p', { scopes: [scope('gauges')] }], ['q', { scopes: [scope('gauges')] }]]);
+    await expect(import('@/lib/appBridge/protocol')).rejects.toThrow('bridge scopes: "gauges" is claimed by p and by q');
+    packs([['p', { scopes: [scope('gauges', { place: { after: 'nowhere' } })] }]]);
+    await expect(import('@/lib/appBridge/protocol')).rejects.toThrow('bridge scopes: p places "gauges" next to "nowhere"');
+  });
+
+  it('fails the open targets on a kind base or another pack reads', async () => {
+    const open = (kind: string) => ({ kind, path: () => null });
+    packs([['p', { opens: [open('thread')] }]]);
+    await expect(import('@/lib/appBridge/protocol')).rejects.toThrow('bridge open targets: "thread" is claimed by base and by p');
+    packs([['p', { opens: [open('gauge')] }], ['q', { opens: [open('gauge')] }]]);
+    await expect(import('@/lib/appBridge/protocol')).rejects.toThrow('bridge open targets: "gauge" is claimed by p and by q');
+  });
+
+  it('fails the methods on one base or another pack holds, or a scope nothing holds', async () => {
+    packs([['p', { scopes: [scope('gauges')] }]], [['p', { methods: { 'threads.recent': method('gauges') } }]]);
+    await expect(import('@/lib/appBridge/methods')).rejects.toThrow('bridge methods: "threads.recent" is claimed by base and by p');
+    packs([['p', { scopes: [scope('gauges')] }]], [['p', { methods: { 'gauges.read': method('gauges') } }], ['q', { methods: { 'gauges.read': method('gauges') } }]]);
+    await expect(import('@/lib/appBridge/methods')).rejects.toThrow('bridge methods: "gauges.read" is claimed by p and by q');
+    packs([], [['p', { methods: { 'gauges.read': method('gauges') } }]]);
+    await expect(import('@/lib/appBridge/methods')).rejects.toThrow('p gates the method "gauges.read" on the scope "gauges", which nothing holds');
   });
 });

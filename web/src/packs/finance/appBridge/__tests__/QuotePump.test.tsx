@@ -15,20 +15,20 @@ vi.mock('../methods', () => ({
   toQuote: (key: string) => ({ symbol: key, label: locale.current }),
 }));
 
-import { StreamPump } from '../StreamPump';
+import { QuotePump } from '../QuotePump';
 import type { QuoteArgs } from '../methods';
 
 const subs = new Map<string, QuoteArgs>([['s1', { keys: ['AAPL'], isIndex: false } as QuoteArgs]]);
 
-describe('StreamPump', () => {
+describe('QuotePump', () => {
   it('sends each row again in the new language, since a closed market may not tick', () => {
     const onQuote = vi.fn();
-    const view = render(<StreamPump subs={subs} onQuote={onQuote} />);
-    view.rerender(<StreamPump subs={subs} onQuote={onQuote} />);
+    const view = render(<QuotePump subs={subs} onEvent={onQuote} />);
+    view.rerender(<QuotePump subs={subs} onEvent={onQuote} />);
     expect(onQuote.mock.calls.map((call) => call[1].label)).toEqual(['zh-CN']);
 
     locale.current = 'en-US';
-    view.rerender(<StreamPump subs={subs} onQuote={onQuote} />);
+    view.rerender(<QuotePump subs={subs} onEvent={onQuote} />);
     expect(onQuote.mock.calls.map((call) => call[1].label)).toEqual(['zh-CN', 'en-US']);
   });
 });

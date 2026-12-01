@@ -769,13 +769,18 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(14);
   }, 300_000);
 
+  it('writes the app bridge: its scopes, methods, answers, streams, opens and consent', async () => {
+    laterDump.bridge = await bridgeTables();
+    expect(Object.keys(laterDump)).toHaveLength(15);
+  }, 300_000);
+
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
     const onboarding = await onboardingTables();
     const { filePanel, ...earlier } = laterDump;
     const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(14);
+    expect(Object.keys(laterDump)).toHaveLength(15);
   });
 });
 
@@ -3953,6 +3958,450 @@ async function introSceneDom() {
       out[id] = `<threw ${(error as Error).message}>`;
     }
     cleanup();
+  }
+  return out;
+}
+
+// --- The app bridge: what a page in a frame may ask of the host, and every answer as the frame receives it. ---
+
+const BRIDGE_NOW = Date.parse('2026-07-15T14:00:00Z');
+const BRIDGE_PAGE = `${window.location.origin}/api/v1/files/app.html`;
+/** An opaque frame: served HTML without allow-same-origin, which posts as 'null'. */
+const BRIDGE_SANDBOX = 'allow-scripts';
+const BRIDGE_GRANT = 'probe-app';
+const BRIDGE_ALL = ['quotes', 'watchlists', 'news', 'brief', 'earnings', 'portfolio', 'threads'];
+
+const bridgeNet = {
+  fetched: [] as string[],
+  sent: [] as unknown[],
+  socket: [] as string[],
+  sockets: [] as { onmessage: ((event: MessageEvent) => void) | null }[],
+  grants: {} as Record<string, unknown>,
+};
+
+const bridgeFreshness = (label: string, latest: number) => ({
+  label, measured: true, actual_latest: latest, expected_latest: latest, lag_s: label === 'live' ? 0 : 900, source: 'fmp', interval: null, closed: false,
+});
+
+const bridgeQuote = (symbol: string, over: Record<string, unknown> = {}) => ({
+  symbol, name: `${symbol} Inc.`, price: 101.5, change: 1.25, change_percent: 1.247, previous_close: 100.25,
+  open: 100.5, high: 102, low: 99.75, volume: 1234567, currency: 'USD', source: 'fmp', tier: 'delayed_15m',
+  as_of: BRIDGE_NOW - 900_000, freshness: bridgeFreshness('delayed', BRIDGE_NOW - 900_000), ...over,
+});
+
+/** Daily bars 1 to 14 July at midnight UTC, and five-minute bars over the morning of the 15th. */
+const bridgeBars = (daily: boolean) => Array.from({ length: daily ? 14 : 6 }, (_, i) => {
+  const time = daily ? Date.UTC(2026, 6, 1 + i) : Date.UTC(2026, 6, 15, 13, 30 + 5 * i);
+  return { time, open: 100 + i, high: 101 + i, low: 99 + i, close: 100.5 + i, volume: 1000 * (i + 1) };
+});
+
+function bridgeAnswer(method: string, url: URL, body: unknown): { status: number; body: unknown } {
+  const p = url.pathname;
+  const q = url.searchParams;
+  if (p === '/ws/v1/market-data/status') return { status: 200, body: { enabled: true } };
+  if (p === '/api/v1/users/me/preferences') {
+    if (method === 'PUT') {
+      const other = (body as { other_preference?: Record<string, unknown> } | null)?.other_preference ?? {};
+      if (other.app_scopes) bridgeNet.grants = other.app_scopes as Record<string, unknown>;
+    }
+    return { status: 200, body: { other_preference: { app_scopes: bridgeNet.grants } } };
+  }
+  const snapshot = /^\/api\/v1\/market-data\/snapshots\/(stocks|indexes)$/.exec(p);
+  if (snapshot) {
+    const symbols = (q.get('symbols') ?? '').split(',').filter((s) => s && s !== 'ZZZZ');
+    const rows = symbols.map((s) => (snapshot[1] === 'indexes'
+      ? bridgeQuote(s, { name: `${s} index`, price: 5600.5, currency: null, tier: 'realtime', freshness: bridgeFreshness('live', BRIDGE_NOW - 1000) })
+      : bridgeQuote(s)));
+    return { status: 200, body: { snapshots: rows, count: rows.length } };
+  }
+  const bars = /^\/api\/v1\/market-data\/(daily|intraday)\/(stocks|indexes)\/([^/]+)$/.exec(p);
+  if (bars) {
+    if (bars[3] === 'FAIL') return { status: 502, body: { detail: 'vendor down' } };
+    return { status: 200, body: { data: bridgeBars(bars[1] === 'daily'), freshness: bridgeFreshness('delayed', BRIDGE_NOW - 900_000) } };
+  }
+  if (p === '/api/v1/market-data/profiles') {
+    const nvda = { symbol: 'NVDA', name: 'NVIDIA', sector: 'Technology', industry: 'Semiconductors', marketCap: 4.2e12, currency: 'USD', exchange: 'NASDAQ', country: 'US' };
+    return { status: 200, body: { results: { NVDA: nvda }, errors: { AMD: 'vendor timeout' } } };
+  }
+  if (p === '/api/v1/users/me/watchlists') {
+    return { status: 200, body: { watchlists: [{ watchlist_id: 'wl-1', name: 'Core' }, { watchlist_id: 'wl-2', name: null }, 'junk'] } };
+  }
+  const items = /^\/api\/v1\/users\/me\/watchlists\/([^/]+)\/items$/.exec(p);
+  if (items) return { status: 200, body: { items: items[1] === 'wl-1' ? [{ symbol: 'AAPL', name: 'Apple' }, { symbol: 'MSFT' }] : [] } };
+  if (p === '/api/v1/news') {
+    return {
+      status: 200,
+      body: {
+        results: [
+          { id: 'n1', title: 'Chips rally', article_url: 'https://example.com/n1', source: { name: 'Wire' }, published_at: '2026-07-15T12:00:00Z', tickers: ['NVDA'], image_url: null },
+          { id: 2, title: null, source: 'Desk', tickers: 'AAPL' },
+        ],
+        count: 2,
+        next_cursor: null,
+      },
+    };
+  }
+  if (p === '/api/v1/insights/today') {
+    return {
+      status: 200,
+      body: {
+        insights: [
+          { market_insight_id: 'i1', type: 'pre_market', headline: 'Futures flat', summary: 'Quiet open.', completed_at: '2026-07-15T12:30:00Z' },
+          { market_insight_id: 'i2', type: 'personalized', headline: 'Your NVDA position', summary: null, completed_at: null },
+        ],
+      },
+    };
+  }
+  if (p === '/api/v1/calendar/earnings') {
+    return {
+      status: 200,
+      body: {
+        data: [
+          { symbol: 'MSFT', date: '2026-07-18', time: 'amc', epsEstimated: '3.1', revenueEstimated: 7e10 },
+          { symbol: 'AAPL', date: '2026-07-16', time: null, epsEstimated: 1.5, revenueEstimated: null },
+          { symbol: 'SHOP.TO', date: '2026-07-16', time: 'bmo', epsEstimated: 0.4, revenueEstimated: 2e9 },
+        ],
+        count: 3,
+      },
+    };
+  }
+  if (p === '/api/v1/users/me/portfolio') {
+    return {
+      status: 200,
+      body: { holdings: [{ symbol: 'NVDA', name: 'NVIDIA', quantity: '10', average_cost: 120.5, currency: 'USD', account_name: 'Brokerage' }, { symbol: 'AAPL' }] },
+    };
+  }
+  if (p === '/api/v1/threads') {
+    return {
+      status: 200,
+      body: { threads: [{ thread_id: 't1', title: 'NVDA notes', workspace_id: 'w1', updated_at: '2026-07-15T13:00:00Z' }, { thread_id: 't2', workspace_id: 'w2' }], total: 2 },
+    };
+  }
+  return { status: 404, body: { detail: 'not here' } };
+}
+
+/** A socket that opens at once and keeps what is sent on it. */
+class BridgeSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  readyState = 0;
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  constructor(url: string) {
+    bridgeNet.socket.push(`open ${new URL(url, 'http://localhost').pathname}`);
+    bridgeNet.sockets.push(this);
+    setTimeout(() => {
+      this.readyState = 1;
+      this.onopen?.(new Event('open'));
+    }, 0);
+  }
+  send(data: string) { bridgeNet.socket.push(`send ${data}`); }
+  close() { this.readyState = 3; }
+  addEventListener() {}
+  removeEventListener() {}
+}
+
+let bridgeAt: unknown = null;
+function BridgeLocation() {
+  const { pathname, search, state } = useLocation();
+  useEffect(() => {
+    bridgeAt = { path: pathname + search, state: state ?? null };
+  });
+  return null;
+}
+
+async function bridgeSettle(rounds = 8) {
+  for (let i = 0; i < rounds; i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
+}
+
+/** What the frame was sent, the kit's strings counted rather than copied. */
+function bridgeMessage(msg: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...msg };
+  if (out.strings && typeof out.strings === 'object') out.strings = `<${Object.keys(out.strings).length} kit strings>`;
+  if (out.theme && typeof out.theme === 'object') out.theme = { mode: (out.theme as { mode: string }).mode, vars: Object.keys((out.theme as { vars: object }).vars).length };
+  return out;
+}
+
+async function bridgeFrame(grantKey: string | null) {
+  const { AppBridge } = await import('@/lib/appBridge/AppBridge');
+  const frame = document.createElement('iframe');
+  frame.tabIndex = 0;
+  document.body.appendChild(frame);
+  const posted: Record<string, unknown>[] = [];
+  frame.contentWindow!.postMessage = ((msg: Record<string, unknown>) => { posted.push(msg); }) as Window['postMessage'];
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const frameRef = { current: frame };
+  const view = render(createElement(
+    QueryClientProvider,
+    { client: queryClient },
+    createElement(
+      MemoryRouter,
+      { initialEntries: ['/dashboard/custom'] },
+      createElement(AppBridge, { frameRef, src: BRIDGE_PAGE, sandbox: BRIDGE_SANDBOX, grantKey }),
+      createElement(BridgeLocation),
+    ),
+  ));
+  const send = (data: Record<string, unknown>) => act(() => {
+    window.dispatchEvent(new MessageEvent('message', { data: { la: 1, doc: 'doc-1', ...data }, origin: 'null', source: frame.contentWindow }));
+  });
+  const since = (from: number) => posted.slice(from).map(bridgeMessage);
+  const done = () => {
+    view.unmount();
+    frame.remove();
+  };
+  return { frame, posted, view, send, since, done };
+}
+
+/** One call in a session that asked for every scope with both ask-first ones granted, and what reached the network for it. */
+async function bridgeCall(type: 'req' | 'sub', method: string, params: Record<string, unknown>, rounds = 8) {
+  const bridge = await bridgeFrame(BRIDGE_GRANT);
+  await bridgeSettle(2);
+  await bridge.send({ type: 'hello', scopes: BRIDGE_ALL });
+  await bridgeSettle(2);
+  const at = bridge.posted.length;
+  const fetchedAt = bridgeNet.fetched.length;
+  await bridge.send({ type, id: 7, method, params });
+  await bridgeSettle(rounds);
+  const out = { frames: bridge.since(at), fetched: bridgeNet.fetched.slice(fetchedAt) };
+  bridge.done();
+  return out;
+}
+
+const BRIDGE_CALLS: Record<string, { valid: Record<string, unknown>; invalid?: Record<string, unknown> }> = {
+  'quotes.get': { valid: { symbols: ['aapl', 'MSFT', 'ZZZZ', 'aapl'] }, invalid: { symbols: 'AAPL,not a ticker' } },
+  'bars.get': { valid: { symbol: 'aapl', interval: '1day', from: '2026-07-03', to: '2026-07-06' }, invalid: { symbol: 'AAPL', interval: '2min' } },
+  'bars.batch': { valid: { symbols: ['AAPL', 'FAIL', 'SPX'], interval: '5min' }, invalid: { symbols: [], interval: '5min' } },
+  'profiles.get': { valid: { symbols: ['NVDA', 'AMD'] }, invalid: { symbols: 42 } },
+  'quotes.stream': { valid: { symbols: ['AAPL'] }, invalid: { symbols: [] } },
+  'watchlists.list': { valid: {} },
+  'news.list': { valid: { tickers: ['nvda'], limit: 2 }, invalid: { tickers: ['not a ticker'] } },
+  'brief.today': { valid: {} },
+  'earnings.calendar': { valid: { from: '2026-07-15', to: '2026-07-20' }, invalid: { from: 'July 15' } },
+  'portfolio.holdings': { valid: {} },
+  'threads.recent': { valid: { limit: 3 } },
+};
+
+async function bridgeTables() {
+  const protocol = await import('@/lib/appBridge/protocol');
+  const methods = await import('@/lib/appBridge/methods');
+  const { ConsentBar } = await import('@/lib/appBridge/ConsentBar');
+  const out: Record<string, unknown> = {};
+
+  const realFetch = globalThis.fetch;
+  const realSocket = globalThis.WebSocket;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    bridgeNet.fetched.push(`${method} ${url.pathname}${url.search}${body ? ` ${JSON.stringify(body)}` : ''}`);
+    if (method !== 'GET') bridgeNet.sent.push({ method, path: url.pathname, body });
+    const answer = bridgeAnswer(method, url, body);
+    return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  globalThis.WebSocket = BridgeSocket as unknown as typeof WebSocket;
+  vi.useFakeTimers({ toFake: ['Date'], now: BRIDGE_NOW });
+  Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true });
+  const t = i18n.getFixedT('en-US');
+  const language = i18n.language;
+  try {
+    // The scopes in order, which ask first, and each one's words in the consent bar in both languages.
+    const scopes: Record<string, unknown>[] = [];
+    for (const scope of protocol.SCOPES) {
+      const words: Record<string, string> = {};
+      for (const locale of ['en-US', 'zh-CN']) {
+        await act(async () => { await i18n.changeLanguage(locale); });
+        const bar = render(createElement(ConsentBar, { subject: 'app', pending: [scope], visible: true, onAllow: () => {}, onDismiss: () => {} }));
+        words[locale] = bar.container.textContent ?? '';
+        cleanup();
+      }
+      await act(async () => { await i18n.changeLanguage(language); });
+      scopes.push({ scope, askFirst: protocol.ASK_FIRST.has(scope), words });
+    }
+    out.scopes = scopes;
+    out.protocolVersion = protocol.PROTOCOL_VERSION;
+
+    out.methods = Object.entries(methods.METHODS).map(([name, entry]) => ({ name, scope: entry.scope, kind: entry.kind }));
+    out.ownKeysOnly = ['toString', 'constructor', '__proto__', 'hasOwnProperty'].map((name) => methods.methodEntry(name));
+
+    // Each method called as it should be and as it should not, and as the kind it is not.
+    const calls: Record<string, unknown> = {};
+    bridgeNet.grants = { [BRIDGE_GRANT]: ['portfolio', 'threads'] };
+    for (const [name, { valid, invalid }] of Object.entries(BRIDGE_CALLS)) {
+      const kind = methods.METHODS[name as keyof typeof methods.METHODS]?.kind;
+      const right = kind === 'stream' ? 'sub' : 'req';
+      const wrong = kind === 'stream' ? 'req' : 'sub';
+      calls[name] = {
+        valid: await bridgeCall(right, name, valid, kind === 'stream' ? 16 : 8),
+        invalid: invalid ? await bridgeCall(right, name, invalid) : null,
+        asOtherKind: await bridgeCall(wrong, name, valid),
+      };
+    }
+    out.calls = calls;
+
+    // One session asking twice: what the cache answers without the network.
+    {
+      const bridge = await bridgeFrame(BRIDGE_GRANT);
+      await bridgeSettle(2);
+      await bridge.send({ type: 'hello', scopes: BRIDGE_ALL });
+      await bridgeSettle(2);
+      const twice: Record<string, unknown> = {};
+      for (const [name, { valid }] of Object.entries(BRIDGE_CALLS)) {
+        if (methods.METHODS[name as keyof typeof methods.METHODS]?.kind === 'stream') continue;
+        const first = bridgeNet.fetched.length;
+        await bridge.send({ type: 'req', id: `${name}-first`, method: name, params: valid });
+        await bridgeSettle(8);
+        const fetchedAt = bridgeNet.fetched.length;
+        const at = bridge.posted.length;
+        await bridge.send({ type: 'req', id: `${name}-again`, method: name, params: valid });
+        await bridgeSettle(8);
+        twice[name] = { first: fetchedAt - first, frames: bridge.since(at).length, fetched: bridgeNet.fetched.slice(fetchedAt) };
+      }
+      out.askedAgain = twice;
+      bridge.done();
+    }
+
+    // Refusals: an unknown method, a scope not granted, a scope not declared, a scope this build lacks.
+    const refusals: Record<string, unknown> = {};
+    bridgeNet.grants = {};
+    {
+      const bridge = await bridgeFrame(BRIDGE_GRANT);
+      await bridgeSettle(2);
+      let at = bridge.posted.length;
+      await bridge.send({ type: 'hello', scopes: ['news', 'portfolio', 'zz_gauges', 7, 'news'] });
+      await bridgeSettle(2);
+      refusals.helloWithUnknownScope = bridge.since(at);
+      for (const [label, method] of [['unknownMethod', 'gauges.read'], ['notGranted', 'portfolio.holdings'], ['notDeclared', 'quotes.get'], ['notDeclaredThreads', 'threads.recent']] as const) {
+        at = bridge.posted.length;
+        await bridge.send({ type: 'req', id: label, method, params: { symbols: ['AAPL'] } });
+        await bridgeSettle(4);
+        refusals[label] = bridge.since(at);
+      }
+      at = bridge.posted.length;
+      await bridge.send({ type: 'sub', id: 'unknownStream', method: 'gauges.stream', params: {} });
+      await bridgeSettle(4);
+      refusals.unknownStream = bridge.since(at);
+      bridge.done();
+    }
+    out.refusals = refusals;
+
+    // A stream's first frames: its answer, then each quote as the page's rows hold it, and what went over the socket.
+    {
+      bridgeNet.grants = { [BRIDGE_GRANT]: ['portfolio', 'threads'] };
+      const socketAt = bridgeNet.socket.length;
+      const bridge = await bridgeFrame(BRIDGE_GRANT);
+      await bridgeSettle(2);
+      await bridge.send({ type: 'hello', scopes: BRIDGE_ALL });
+      await bridgeSettle(2);
+      const at = bridge.posted.length;
+      await bridge.send({ type: 'sub', id: 's-stocks', method: 'quotes.stream', params: { symbols: ['AAPL', 'MSFT'] } });
+      await bridge.send({ type: 'sub', id: 's-index', method: 'quotes.stream', params: { symbols: 'SPX', kind: 'index' } });
+      await bridgeSettle(20);
+      const first = bridge.since(at);
+      const tickAt = bridge.posted.length;
+      const tick = { type: 'aggregate', symbol: 'AAPL', data: { o: 101, h: 103, l: 100, c: 102.75, v: 500, s: BRIDGE_NOW - 1000 } };
+      await act(async () => {
+        for (const socket of bridgeNet.sockets) socket.onmessage?.(new MessageEvent('message', { data: JSON.stringify(tick) }));
+      });
+      await bridgeSettle(6);
+      const afterTick = bridge.since(tickAt);
+      const unsubAt = bridge.posted.length;
+      await bridge.send({ type: 'unsub', id: 's-stocks' });
+      await bridgeSettle(6);
+      out.stream = { first, afterTick, afterUnsub: bridge.since(unsubAt), socket: bridgeNet.socket.slice(socketAt) };
+      bridge.done();
+      await bridgeSettle(2);
+      (out.stream as Record<string, unknown>).socketAfterUnmount = bridgeNet.socket.slice(socketAt);
+    }
+
+    // An open of each kind of target, from a click in the frame, and where the page went.
+    const opens: Record<string, unknown> = {};
+    for (const [label, target] of Object.entries({
+      threadInWorkspace: { thread: 't 1', workspace: 'w1' },
+      thread: { thread: 't1' },
+      workspace: { workspace: 'w/1' },
+      symbol: { symbol: 'brk.b' },
+      symbolAndThread: { symbol: 'AAPL', thread: 't9' },
+      unknown: { gauge: 'g1' },
+      empty: {},
+      notObject: 'AAPL',
+    })) {
+      const bridge = await bridgeFrame(BRIDGE_GRANT);
+      await bridgeSettle(2);
+      await bridge.send({ type: 'hello', scopes: ['news'] });
+      await bridgeSettle(1);
+      bridgeAt = null;
+      act(() => { bridge.frame.focus(); });
+      await bridgeSettle(1);
+      const before = JSON.stringify(bridgeAt);
+      await bridge.send({ type: 'open', target });
+      await bridgeSettle(2);
+      opens[label] = JSON.stringify(bridgeAt) === before ? '<stayed>' : bridgeAt;
+      bridge.done();
+    }
+    out.opens = opens;
+
+    // The consent bar a page asking three scopes gets, before and after Allow.
+    {
+      bridgeNet.grants = { other: ['portfolio'] };
+      const sentAt = bridgeNet.sent.length;
+      const bridge = await bridgeFrame(BRIDGE_GRANT);
+      await bridgeSettle(2);
+      const at = bridge.posted.length;
+      await bridge.send({ type: 'hello', scopes: ['quotes', 'portfolio', 'threads'] });
+      await bridgeSettle(2);
+      const welcome = bridge.since(at);
+      const drawn = stableIds(bridge.view.container.innerHTML);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
+      const armed = stableIds(bridge.view.container.innerHTML);
+      const allow = [...bridge.view.container.querySelectorAll('button')].find((b) => b.textContent === t('appBridge.allow'));
+      const afterAt = bridge.posted.length;
+      if (allow) fireEvent.click(allow);
+      await bridgeSettle(10);
+      out.consent = {
+        welcome,
+        drawn,
+        armed,
+        afterAllow: { frames: bridge.since(afterAt), drawn: stableIds(bridge.view.container.innerHTML), saved: bridgeNet.sent.slice(sentAt) },
+      };
+      bridge.done();
+      for (const subject of ['app', 'page'] as const) {
+        const bar = render(createElement(ConsentBar, { subject, pending: ['quotes', 'portfolio', 'threads'] as never, visible: true, onAllow: () => {}, onDismiss: () => {} }));
+        (out.consent as Record<string, unknown>)[`bar.${subject}`] = stableIds(bar.container.innerHTML);
+        cleanup();
+      }
+    }
+
+    // A stored grant of a scope the build may not know is read and written back as it was.
+    {
+      bridgeNet.grants = { [BRIDGE_GRANT]: ['zz_gauges', 'portfolio'], other: ['zz_gauges'] };
+      const sentAt = bridgeNet.sent.length;
+      const bridge = await bridgeFrame(BRIDGE_GRANT);
+      await bridgeSettle(2);
+      const at = bridge.posted.length;
+      await bridge.send({ type: 'hello', scopes: ['portfolio', 'threads', 'zz_gauges'] });
+      await bridgeSettle(2);
+      const welcome = bridge.since(at);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
+      const allow = [...bridge.view.container.querySelectorAll('button')].find((b) => b.textContent === t('appBridge.allow'));
+      if (allow) fireEvent.click(allow);
+      await bridgeSettle(10);
+      out.storedUnknownGrant = { welcome, saved: bridgeNet.sent.slice(sentAt) };
+      bridge.done();
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.WebSocket = realSocket;
+    vi.useRealTimers();
+    Reflect.deleteProperty(navigator, 'userActivation');
+    await act(async () => { await i18n.changeLanguage(language); });
   }
   return out;
 }

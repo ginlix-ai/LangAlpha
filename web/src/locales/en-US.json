@@ -2934,12 +2934,6 @@
     "notNow": "Not now",
     "saveFailed": "Couldn't save that choice. Try again.",
     "scope": {
-      "quotes": "market prices",
-      "watchlists": "watchlists",
-      "news": "news",
-      "brief": "daily brief",
-      "earnings": "earnings calendar",
-      "portfolio": "portfolio",
       "threads": "recent threads"
     }
   },

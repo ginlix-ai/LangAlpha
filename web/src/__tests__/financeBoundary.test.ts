@@ -10,12 +10,11 @@ const SRC = path.resolve(__dirname, '..');
  * app shell and the chat should not import it: a build without finance must
  * not need to cut it out of shared files.
  *
- * That does not hold yet. CROSSINGS is today's imports of finance from
- * everything else, by file with exact counts, compared in both directions: a
- * new one fails until it is listed, and a repaired one fails until its row is
- * lowered or deleted, so the table only shrinks. Before adding a row, look for
- * the list or table the finance code could add itself to instead (the nav
- * items, the artifact card map, the settings sections).
+ * CROSSINGS was the imports of finance from everything else, by file with
+ * exact counts, compared in both directions so the table could only shrink;
+ * it is empty now, so any import of finance from shared code fails. Rather
+ * than listing one, find the table the finance code can add itself to through
+ * its pack (`src/packs/finance/slots/`).
  *
  * A finance file found later is claimed by adding it to the two lists below,
  * which turns the shared files importing it into crossings to list.
@@ -59,12 +58,8 @@ const FINANCE_FILES = [
   'pages/Settings/panels/TradingPermissionSection',
 ];
 
-/** Shared file, relative to `src` -> imports of finance modules. */
-const CROSSINGS: Record<string, number> = {
-  'lib/appBridge/AppBridge.tsx': 1,
-  'lib/appBridge/StreamPump.tsx': 2,
-  'lib/appBridge/methods.ts': 3,
-};
+/** Shared file, relative to `src` -> imports of finance modules. Empty: keep it so. */
+const CROSSINGS: Record<string, number> = {};
 
 const SOURCE = /\.(ts|tsx)$/;
 const TEST_CODE = /(^|\/)(__tests__|__preview__|test)\/|\.test\.(ts|tsx)$|\.d\.ts$/;

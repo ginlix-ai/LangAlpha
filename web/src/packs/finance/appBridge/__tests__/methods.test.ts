@@ -1,7 +1,8 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
-import { methodEntry, toQuote } from '../methods';
+import { methodEntry } from '@/lib/appBridge/methods';
+import { toQuote } from '../methods';
 
 const fetchTodayInsights = vi.fn();
 const fetchEarningsCalendar = vi.fn();

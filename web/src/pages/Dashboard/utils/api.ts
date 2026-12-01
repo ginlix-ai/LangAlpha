@@ -4,7 +4,7 @@
  */
 import { api } from '@/api/client';
 import i18n from '@/i18n';
-import type { Profile } from '@/lib/appBridge/protocol';
+import type { Profile } from '@/packs/finance/appBridge/protocol';
 import { INDEX_SYMBOLS as US_INDEX_SYMBOLS } from '@/lib/indices';
 import { normalizeIndexKey } from '@/lib/marketUtils';
 import { snapshotRowSpellings, snapshotToStockPrice } from '@/lib/quotes/quoteAdapters';

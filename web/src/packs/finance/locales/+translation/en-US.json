@@ -419,5 +419,15 @@
       "updated": "Updated {{time}}",
       "more": "+{{count}} more"
     }
+  },
+  "appBridge": {
+    "scope": {
+      "quotes": "market prices",
+      "watchlists": "watchlists",
+      "news": "news",
+      "brief": "daily brief",
+      "earnings": "earnings calendar",
+      "portfolio": "portfolio"
+    }
   }
 }

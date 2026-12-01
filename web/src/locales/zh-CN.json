@@ -2915,12 +2915,6 @@
     "notNow": "暂不",
     "saveFailed": "无法保存这项设置，请重试。",
     "scope": {
-      "quotes": "行情",
-      "watchlists": "自选列表",
-      "news": "新闻",
-      "brief": "每日简报",
-      "earnings": "财报日历",
-      "portfolio": "持仓",
       "threads": "最近对话"
     }
   },
