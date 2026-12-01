@@ -46,7 +46,7 @@ cd web && pnpm test                   # Vitest;  pnpm test:e2e = Playwright;  pn
 
 ### Frontend (`web/src/`)
 
-React 19 + Vite + TypeScript + Tailwind + shadcn/ui; state via React Query. Path alias `@` → `web/src/`. Non-obvious landmines — dual-mode auth (`VITE_HOST_MODE`), SSE via raw `fetch` (not the REST client), Zod at the prefs boundary — are documented in **`web/AGENTS.md`**.
+React 19 + Vite + TypeScript + Tailwind + shadcn/ui; state via React Query. Path alias `@` → `web/src/`. Non-obvious landmines — dual-mode auth (`VITE_HOST_MODE`), SSE via raw `fetch` (not the REST client), Zod at the prefs boundary — are documented in **`web/AGENTS.md`**. A pack's side of the app is `web/src/packs/<name>/` (pages, cards, settings, copy, wire types), chosen at build time by `VITE_PACKS` and reaching the app's tables through slots; the app offers only the packs the server also runs (`packs` on `GET /api/v1/features`). The rules are in that file's Packs section.
 
 ### Desktop shell (`desktop/`)
 
