@@ -1425,31 +1425,9 @@
       "alwaysApproveHint": "Hand this and later work to Analysts without asking. Turn it off in Settings."
     },
     "marketWatch": {
-      "live": "Live",
-      "watching": "Watching {{symbols}}",
-      "chipTitle": "Live prices for the tickers the agent is watching",
-      "chipTitleUpdated": "Live prices for watched tickers — updated {{time}}",
-      "chipAction": "Open live market watch",
-      "panelTitle": "Market watch",
-      "panelUpdated": "Updated {{time}}",
-      "panelWaiting": "Live prices appear here while the agent is working.",
-      "panelEmpty": "No tickers are being watched.",
       "pctFromClose": "{{move}} from previous close",
       "pctFromPrice": "{{move}} from {{price}}",
       "pctFromSet": "{{move}} from when it was set"
-    },
-    "marketAlert": {
-      "crossedAbove": "{{symbol}} crossed above {{level}}",
-      "crossedBelow": "{{symbol}} crossed below {{level}}",
-      "movedFromClose": "{{symbol}} moved {{move}} from previous close",
-      "movedFromSet": "{{symbol}} moved {{move}} since the target was set",
-      "pricedAt": "{{price}} at {{time}}",
-      "at": "at {{time}}",
-      "expiring": "{{symbol}} {{condition}} target expires at {{time}}",
-      "expiringSoon": "{{symbol}} {{condition}} target expires soon",
-      "woke": "Price alert woke the agent: {{alert}}",
-      "wokeGeneric": "Price alert woke the agent",
-      "generic": "Price alert"
     },
     "wakeups": {
       "chipShort_one": "{{time}}",

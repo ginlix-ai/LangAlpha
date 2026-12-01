@@ -26,6 +26,7 @@ import { driveRouteLocation } from '../../utils/agentArtifactRouting';
 import type { DriveLocation } from '@/lib/driveLinks';
 import { useFileDeepLink } from './useFileDeepLink';
 import { useChatBrowser } from './useChatBrowser';
+import { showsLiveInStatus } from '../toolDisplayConfig';
 
 export { nextPanelOverride } from './usePanelLinks';
 
@@ -725,11 +726,11 @@ export function useRightPanel({
       handleOpenPreview({ url: '', port, title, command, path, loading: true, reloadToken: token });
       return;
     }
-    // A watch the agent started already has its tab, which shows the prices
-    // live; the call's own record would be a second, frozen view of the same
-    // watch. A stop, or a watch since ended, has only the record to show.
-    const watchCall = (toolCallProcess.toolName ?? toolCallProcess.toolCall?.name) === 'watch_market' && toolCallProcess.toolCall?.args?.action !== 'unwatch';
-    if (watchCall && watching) {
+    // A call whose record is a frozen view of what the Status tab shows live
+    // opens the tab while the thread still watches; once the watch has ended
+    // the record is all there is to show.
+    const liveCall = showsLiveInStatus(toolCallProcess.toolName ?? toolCallProcess.toolCall?.name, toolCallProcess.toolCall?.args);
+    if (liveCall && watching) {
       landInFilePanel({ kind: 'status' });
       return;
     }

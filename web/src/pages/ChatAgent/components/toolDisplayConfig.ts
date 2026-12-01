@@ -87,6 +87,11 @@ function toolEntry(toolName: string): ToolDisplayEntry | undefined {
   return Object.hasOwn(TOOL_DISPLAY_CONFIG, toolName) ? TOOL_DISPLAY_CONFIG[toolName] : undefined;
 }
 
+/** Whether a click on this call's row opens the live Status panel while the thread watches (`liveInStatus`). */
+export function showsLiveInStatus(toolName: string | undefined, args: ToolCallArgs | undefined): boolean {
+  return !!(toolName && toolEntry(toolName)?.liveInStatus?.(args));
+}
+
 // Single source of truth for "what tool name indicates a file
 // write/edit/read?" — these are the only tool decorators registered in the
 // agent (see src/ptc_agent/agent/tools/file_ops.py: @tool("Read"),

@@ -104,8 +104,9 @@ export function useThreadWakeups(threadId: string | null | undefined, active = t
     queryFn: () => fetchWakeups(thread as string),
     enabled: readable && active,
     staleTime: 0,
-    // No poll for an armed price wakeup's moving `last`: the chat quotes each
-    // one's ticker (`ThreadQuotesProvider`), and the distance reads that. Only
+    // No poll for an armed price wakeup's moving `last`: a pack's provider
+    // around the thread reads each one's ticker (`ThreadReadings.wakeupPrice`),
+    // and the distance reads that. Only
     // a level that rolls with the session is read again.
     refetchInterval: (query) => (levelRolls(query.state.data) ? ROLLING_LEVEL_READ_MS : false),
     // Every open chat reads it, and the next event or page return reads it

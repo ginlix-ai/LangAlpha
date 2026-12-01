@@ -20,6 +20,14 @@ export interface PackCommandReport {}
  */
 export interface PackCommandReportProvenance {}
 
+/**
+ * What a pack reads live for one thread and hands to the tray's chips, as its
+ * provider around the thread (`ChatViewPart.ThreadProvider`) provides it.
+ * Empty here and filled the same way, each field optional, since a thread
+ * with no pack's provider around it reads none.
+ */
+export interface PackThreadReadings {}
+
 /** A field with nothing in it is left off the body, as an empty list always was. */
 function carries(value: unknown): boolean {
   return value != null && !(Array.isArray(value) && value.length === 0);

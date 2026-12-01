@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 import type { Wakeup } from '@/types/wakeups';
 import type { MarketWatchState } from '../../session/marketWatchEvents';
@@ -13,8 +13,8 @@ import { cancelWakeups, fetchWakeups } from '../../utils/api';
 import type { ChatMessage, PlanStep } from '@/types/chat';
 import type { CommandRun } from '@/types/commands';
 import { createAssistantMessage, createUserMessage } from '../../hooks/utils/messageHelpers';
-import { FixedThreadQuotes } from '../chatView/threadQuotes';
-import type { ThreadQuote } from '../chatView/threadQuotesContext';
+import { FixedThreadQuotes } from '@/packs/finance/chat/threadQuotes';
+import type { ThreadQuote } from '@/packs/finance/chat/threadQuotesContext';
 import { ThreadStatusContext } from '../chatView/threadStatus';
 import { useThreadStatusValue } from '../chatView/useThreadStatusValue';
 import StatusPanel from '../StatusPanel';
@@ -76,6 +76,31 @@ const WAKEUPS: Wakeup[] = [
 
 const NO_COMMANDS: CommandRun[] = [];
 const NO_MESSAGES: ChatMessage[] = [];
+type TaskHistory = Parameters<typeof useThreadStatusValue>[0]['taskHistory'];
+const NO_TASKS: TaskHistory = {};
+
+/** `count` subagent tasks the page loaded from history, all in `status`. A
+ *  task runs while the thread has an open task channel, so a running one
+ *  needs `hasActiveSubagents` on the panel too. */
+function tasksIn(status: 'running' | 'completed', count: number): TaskHistory {
+  const history: Record<string, TaskHistory[string]> = {};
+  for (let i = 1; i <= count; i += 1) {
+    history[`task:t${i}`] = { description: `Pull piece ${i}`, status, messages: [], lastActivityMs: Date.now() - i };
+  }
+  return history;
+}
+
+const runningCommand: CommandRun = {
+  command_id: 'c-1', tool: 'Bash', description: 'Watch the build', exit_code: null, tool_call_id: null,
+  log_path: '/tmp/c-1.log', started_at: '2030-01-01T00:00:00Z', handed_off_at: '2030-01-01T00:05:00Z',
+  status: 'running', failure_reason: null, ended_at: null,
+};
+
+const section = (id: string) => {
+  const el = document.querySelector<HTMLElement>(`[data-status-section="${id}"]`);
+  if (!el) throw new Error(`no ${id} section`);
+  return within(el);
+};
 
 /** A transcript whose one request set `steps`. */
 function planned(steps: PlanStep[]): ChatMessage[] {
@@ -87,23 +112,29 @@ function planned(steps: PlanStep[]): ChatMessage[] {
 
 /** The panel as the chat view provides it: the status built by the view's
  *  own hook, from the watch, the thread's wakeups and the transcript. */
-function Panel({ watch = null, threadId = null, messages = NO_MESSAGES, awaitingAnswer = false }: {
+function Panel({
+  watch = null, threadId = null, messages = NO_MESSAGES, awaitingAnswer = false,
+  commands = NO_COMMANDS, taskHistory = NO_TASKS, hasActiveSubagents = false,
+}: {
   watch?: MarketWatchState | null;
   threadId?: string | null;
   messages?: ChatMessage[];
   awaitingAnswer?: boolean;
+  commands?: CommandRun[];
+  taskHistory?: TaskHistory;
+  hasActiveSubagents?: boolean;
 }) {
   const { status } = useThreadStatusValue({
     marketWatch: watch,
-    commands: NO_COMMANDS,
+    commands,
     threadId,
     isActive: true,
     cards: {},
-    taskHistory: {},
+    taskHistory,
     getTaskRuns: () => [],
     messages,
     isLoading: false,
-    hasActiveSubagents: false,
+    hasActiveSubagents,
     reportBackOwed: false,
     owedThreads: null,
     owedKinds: null,
@@ -343,5 +374,30 @@ describe('StatusPanel', () => {
     expect(screen.getByText('1 of 2 done')).toBeInTheDocument();
     expect(screen.getByText('waiting')).toBeInTheDocument();
     expect(screen.queryByText('not done')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['working', 'running', true],
+    ['done', 'completed', false],
+  ] as const)('folds a long %s section to five tasks and unfolds them from the toggle', (id, status, active) => {
+    renderWithProviders(<Panel taskHistory={tasksIn(status, 8)} hasActiveSubagents={active} />);
+    const rows = () => section(id).queryAllByText(/^Pull piece \d+$/);
+    expect(rows()).toHaveLength(5);
+    const toggle = section(id).getByTestId('status-fold-toggle');
+    expect(toggle).toHaveAccessibleName('Show 3 more');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(rows()).toHaveLength(8);
+    expect(toggle).toHaveAccessibleName('Show less');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('hides subagent tasks and keeps the running command when the working section folds', () => {
+    renderWithProviders(
+      <Panel taskHistory={tasksIn('running', 8)} hasActiveSubagents commands={[runningCommand]} />,
+    );
+    expect(section('working').getByText('Watch the build')).toBeInTheDocument();
+    expect(section('working').queryAllByText(/^Pull piece \d+$/)).toHaveLength(4);
+    expect(section('working').getByTestId('status-fold-toggle')).toHaveAccessibleName('Show 4 more');
   });
 });

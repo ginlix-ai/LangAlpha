@@ -3,6 +3,8 @@ import { applyChartLayerEvent, invalidateReportedLayers } from '@/pages/MarketVi
 import type { ChartLayerArtifactPayload } from '@/pages/MarketView/types/chartLayer';
 
 const chatStream: ChatStreamPart = {
+  // The watch's chip and the Status panel re-read the watched symbols the call changed.
+  refreshOnResult: { watch_market: 'refreshMarketWatch' },
   artifacts: {
     // A stored layer goes straight to the charts' cache; the transcript's card
     // comes from its call's result.

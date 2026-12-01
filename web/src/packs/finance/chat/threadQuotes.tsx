@@ -5,7 +5,8 @@
  * polled where it does not, the way the menu bar's panel reads its own. So the
  * rows tick while the chat is in front and the page on screen, whether or not
  * the agent is working, where the agent's own watch block only arrives during
- * a turn while a venue is open. Read through `threadQuotesContext`.
+ * a turn while a venue is open. Read through `threadQuotesContext`, and by
+ * the base surfaces through the thread's readings (`threadReadings`).
  */
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { usePageVisible } from '@/hooks/usePageVisible';
@@ -15,13 +16,30 @@ import { marketPhase } from '@/lib/marketUtils';
 import { LiveQuotesProvider } from '@/lib/quotes/liveQuotes';
 import { useMarketStatus } from '@/lib/quotes/useMarketStatus';
 import { useQuoteTiles } from '@/lib/quotes/useQuoteTiles';
-import { armedPrice } from '../wakeupLabels';
-import { QuoteLinesContext, ThreadQuotesContext, type ThreadQuotes } from './threadQuotesContext';
-import type { TrayContents } from './useTrayContents';
+import type { ThreadProviderProps } from '@/packs/slots/chatView';
+import { ThreadReadingsContext, type ThreadReadings } from '@/pages/ChatAgent/components/chatView/threadReadings';
+import type { TrayContents } from '@/pages/ChatAgent/components/chatView/useTrayContents';
+import { armedPrice } from '@/pages/ChatAgent/components/wakeupLabels';
+import { lastTrade, QuoteLinesContext, ThreadQuotesContext, type ThreadQuotes } from './threadQuotesContext';
+
+/** The quotes as the base surfaces read them: a price wakeup's distance at the
+ *  last trade, and the whole quote for the pack's own chips. */
+function ThreadQuoteReadings({ quotes, children }: { quotes: ThreadQuotes; children: ReactNode }) {
+  const { bySymbol } = quotes;
+  const readings = useMemo<ThreadReadings>(() => ({
+    wakeupPrice: (symbol) => lastTrade(bySymbol[symbol]),
+    quotes: bySymbol,
+  }), [bySymbol]);
+  return (
+    <ThreadQuotesContext value={quotes}>
+      <ThreadReadingsContext value={readings}>{children}</ThreadReadingsContext>
+    </ThreadQuotesContext>
+  );
+}
 
 /** Fixed quotes for everything inside, for a fixture with no market data to read. */
 export function FixedThreadQuotes({ quotes, children }: { quotes: ThreadQuotes; children: ReactNode }) {
-  return <ThreadQuotesContext value={quotes}>{children}</ThreadQuotesContext>;
+  return <ThreadQuoteReadings quotes={quotes}>{children}</ThreadQuoteReadings>;
 }
 
 /** A caret names an index, which the quote API asks for without it. */
@@ -58,7 +76,7 @@ function Quotes({ symbols, active, children }: { symbols: readonly string[]; act
   }), [symbols, tiles, status]);
   return (
     <QuoteLinesContext value={askLines}>
-      <ThreadQuotesContext value={value}>{children}</ThreadQuotesContext>
+      <ThreadQuoteReadings quotes={value}>{children}</ThreadQuoteReadings>
     </QuoteLinesContext>
   );
 }
@@ -68,11 +86,7 @@ function Quotes({ symbols, active, children }: { symbols: readonly string[]; act
  * the chat is the one in front (`active`: the page keeps others mounted out of
  * sight) and the page is on screen.
  */
-export function ThreadQuotesProvider({ contents, active, children }: {
-  contents: TrayContents | null;
-  active: boolean;
-  children: ReactNode;
-}) {
+export function ThreadQuotesProvider({ contents, active, children }: ThreadProviderProps) {
   const key = quotedSymbolsKey(contents);
   const symbols = useMemo(() => (key ? key.split(',') : []), [key]);
   const visible = usePageVisible();

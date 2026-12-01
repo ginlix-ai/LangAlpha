@@ -4,6 +4,9 @@
  * StreamRuntime lane port plus cross-lane orchestration callbacks.
  */
 
+import streamParts from 'virtual:packs/chatStream';
+import { mergeLookup } from '@/packs/merge';
+import type { ResultRefresh } from '@/packs/slots/chatStream';
 import { readSender, withTurnSender } from '../turnSender';
 import { othersTurnWords, readTurnRefusal } from '@/lib/turnRefusal';
 import { rereadRules } from '@/lib/ruleRefusal';
@@ -64,16 +67,17 @@ import { pinCapturedImages } from './capturedImages';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
 
-type RefreshOnResult = 'refreshMarketWatch' | 'refreshWakeups' | 'refreshCommands';
-
 /** The tools whose result is when the chip and the Status panel re-read what
- *  the call changed, rather than at turn end. */
-const REFRESH_ON_RESULT = new Map<string, RefreshOnResult>([
-  ['watch_market', 'refreshMarketWatch'],
-  [SCHEDULE_WAKEUP, 'refreshWakeups'],
-  // A status read can stop a command.
-  ['ThreadStatus', 'refreshCommands'],
-]);
+ *  the call changed, rather than at turn end: base's, then each pack's. */
+const REFRESH_ON_RESULT: ReadonlyMap<string, ResultRefresh> = new Map(Object.entries(mergeLookup<ResultRefresh>(
+  'refresh on result',
+  {
+    [SCHEDULE_WAKEUP]: 'refreshWakeups',
+    // A status read can stop a command.
+    ThreadStatus: 'refreshCommands',
+  },
+  streamParts.map(({ pack, part }) => ({ pack, entries: part.refreshOnResult })),
+)));
 
 export interface StreamRouterDeps {
   /** Fold a model-fallback event into the fallback banner state. */
@@ -177,7 +181,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
   const pendingTaskToolCallIds: string[] = [];
 
   // Those calls still to answer, by call id.
-  const pendingRefreshCalls = new Map<string, RefreshOnResult>();
+  const pendingRefreshCalls = new Map<string, ResultRefresh>();
 
   const browserUse = new BrowserUseWatch();
 

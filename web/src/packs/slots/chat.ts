@@ -1,5 +1,8 @@
 import type { ComponentType } from 'react';
+import type { TFunction } from 'i18next';
 import type { LucideIcon } from 'lucide-react';
+import type { UserMessage, WakeupArrival } from '@/types/chat';
+import type { WakeNotice } from '@/types/wakeups';
 import type { InlineCardProps, PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import type { ContentSegmentRecord, MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
 import type { ProjectedMessage } from '@/pages/ChatAgent/components/messageList/turnProjection';
@@ -82,18 +85,49 @@ export function blockKind<C extends object>(kind: MessageBlockKind<C>): MessageB
   return kind as unknown as MessageBlockKind;
 }
 
+/** A wakeup row a kind draws as its own, in place of the timed kinds' divider words. */
+export interface WakeupRowFace {
+  /** Whether the row is the kind's: every notice of it is the kind's, or the row says so itself (`legacy`). */
+  claims(arrival: WakeupArrival): boolean;
+  text(arrival: WakeupArrival, t: TFunction, locale: string): string;
+  /** The row's mark, in place of the alarm clock. */
+  Glyph: ComponentType<{ arrival: WakeupArrival }>;
+  /** The attribute the row carries its source on, in place of `data-wakeup`. */
+  marker: string;
+}
+
+/**
+ * How the transcript names one kind of wakeup a pack adds, by the kind the
+ * server sends (`WakeNotice.kind`); the server's own `at` and `cron` are
+ * base's. A kind nothing in this build registers reads as its label, else as
+ * its kind's name.
+ */
+export interface WakeupRowKind {
+  /** What set a notice off, for one the agent gave no label (the quiet fold, a row of several kinds); '' for nothing to say. */
+  trigger(notice: WakeNotice, t: TFunction, locale: string): string;
+  /** The notice as a clause of a row's text; null, or none, to read as its name. */
+  clause?(notice: WakeNotice, t: TFunction, locale: string): string | null;
+  /** A wake turn's words when every notice that started it is this kind's; `label` lists their clauses. */
+  woke?(label: string, t: TFunction): string;
+  row?: WakeupRowFace;
+}
+
 /**
  * What a pack adds to the transcript's cards, from
  * `src/packs/<name>/slots/chat.ts(x)`. Read where the cards are, so its
  * components ride the chat's own chunk. `tabs` is how the chat lays out the
  * pack's file panel tabs (`filePanel` keeps and draws them), read by the owner's
  * chat and a share alike. `blocks` are the kinds of block it adds to a
- * message, by a name of their own.
+ * message, by a name of their own. `wakeups` names the wakeup kinds it adds.
+ * `userDecks` draw under a user's message, after the widgets it attached,
+ * each nothing for a message that carries nothing of the pack's.
  */
 export interface ChatPart {
   cards?: Readonly<Record<string, CardEntry>>;
   tabs?: Readonly<Record<string, PackTabView>>;
   blocks?: Readonly<Record<string, MessageBlockKind>>;
+  wakeups?: Readonly<Record<string, WakeupRowKind>>;
+  userDecks?: readonly ComponentType<{ message: UserMessage }>[];
 }
 
 /** The detail panel an artifact type opens in. */
@@ -139,6 +173,12 @@ export interface ToolDisplayEntry {
   inProgress?: (args: ToolCallArgs | undefined, words: InProgressWords) => string;
   /** The settled row's pill, ahead of what its args say generically. */
   summary?: (args: ToolCallArgs) => string | null;
+  /**
+   * A call whose record is a frozen copy of what the Status panel shows live:
+   * a click on its row opens the panel instead while the thread's tray holds
+   * the watch. False for a call whose record is all there is (a stop).
+   */
+  liveInStatus?: (args: ToolCallArgs | undefined) => boolean;
 }
 
 /**

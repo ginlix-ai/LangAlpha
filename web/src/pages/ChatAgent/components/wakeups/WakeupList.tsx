@@ -5,7 +5,7 @@ import { useLocale } from '@/hooks/useLocale';
 import type { Wakeup, WakeupPrice } from '@/types/wakeups';
 import { useCancelWakeups } from '../../hooks/useWakeups';
 import { armedPrice, distanceLabel, priceDistance, stateLabel, triggerLabel, wakeupTitle } from '../wakeupLabels';
-import { lastTrade, useThreadQuotes } from '../chatView/threadQuotesContext';
+import { useThreadReadings } from '../chatView/threadReadings';
 
 type RowError = 'cancelFailed' | 'cancelTooLate';
 
@@ -99,15 +99,15 @@ function WakeupListItem({ wakeup, now, userTimezone, busy, error, onCancel }: Wa
 
 /**
  * How far an armed price wakeup is from going off: the words, then a bar
- * filling from the price it was set at toward its level. Read at the last
- * trade in the chat's quote of its ticker, which follows it closer than the
- * listing does, else at the monitor's last reading. A move names the level it
- * works out to, which its own words do not.
+ * filling from the price it was set at toward its level. Read at the price
+ * the thread reads for its ticker (`wakeupPrice`), which follows it closer
+ * than the listing does, else at the monitor's last reading. A move names the
+ * level it works out to, which its own words do not.
  */
 function PriceDistanceLine({ price }: { price: WakeupPrice }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const live = lastTrade(useThreadQuotes().bySymbol[price.symbol]);
+  const live = useThreadReadings().wakeupPrice(price.symbol);
   const distance = priceDistance(price, live);
   if (!distance) return null;
   const isMove = price.kind === 'pct_up' || price.kind === 'pct_down';

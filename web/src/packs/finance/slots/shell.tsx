@@ -3,6 +3,7 @@ import { ChartCandlestick, LayoutDashboard, Receipt } from 'lucide-react';
 import { withCopy } from '@/i18n';
 import { useOrdersVisible } from '@/hooks/useOrdersVisible';
 import { draftKeys } from '@/lib/composerDrafts';
+import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPersistence';
 import type { PackGates, ShellPart } from '@/packs/slots/shell';
 
 /**
@@ -67,6 +68,8 @@ const shell: ShellPart = {
   },
   opening: '/dashboard',
   useGates: useFinanceGates,
+  // Market View keeps the thread it last showed for each ticker of a workspace.
+  forgetWorkspace: clearAllMarketThreadsForWorkspace,
 };
 
 export default shell;

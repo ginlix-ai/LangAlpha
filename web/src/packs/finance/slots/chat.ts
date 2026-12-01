@@ -13,6 +13,8 @@ import { InlineQuoteCard } from '../chat/InlineQuoteCard';
 import { InlineStockScreenerCard } from '../chat/InlineScreenerCard';
 import { InlineSecFilingCard } from '../chat/InlineSecFilingCard';
 import { InlineStockPriceCard } from '../chat/InlineStockPriceCard';
+import { ChartSelectionDeck } from '../chat/ChartSelectionCards';
+import { orderWakeups, priceWakeups } from '../chat/wakeupKinds';
 
 /**
  * A card whose data is a price reads better as the live chart. An overview is
@@ -48,6 +50,9 @@ const chat: ChatPart = {
   },
   tabs: { [CHART_TAB]: chartTabView },
   blocks: { [CHART_LAYERS_BLOCK]: chartLayersBlock },
+  // The server's kinds of the finance pack (`src/packs/finance/wakeups/`).
+  wakeups: { price: priceWakeups, order: orderWakeups },
+  userDecks: [ChartSelectionDeck],
 };
 
 export default chat;

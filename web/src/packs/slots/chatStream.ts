@@ -8,11 +8,16 @@ export interface SideChannelContext {
   replay: boolean;
 }
 
+/** Which of the thread's lists a call's result changed, and so is read again then rather than at turn end. */
+export type ResultRefresh = 'refreshMarketWatch' | 'refreshWakeups' | 'refreshCommands';
+
 /**
  * What a pack does with the stream, from `src/packs/<name>/slots/chatStream.ts`,
  * read by the stream processor's own chunk.
  */
 export interface ChatStreamPart {
+  /** The pack's tools whose result changed one of the thread's lists, by tool name. */
+  refreshOnResult?: Readonly<Record<string, ResultRefresh>>;
   /**
    * Artifacts about the workspace rather than the transcript (a chart layer
    * stored), by `artifact_type`: honored from either lane, since a subagent's

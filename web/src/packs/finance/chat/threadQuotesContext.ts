@@ -1,6 +1,6 @@
 /**
- * A thread's quotes as its surfaces read them (the tray, the Status panel, a
- * wakeup's row), provided by `ThreadQuotesProvider`.
+ * A thread's quotes as the pack's surfaces read them (the watch chip and the
+ * Status panel's watch), provided by `ThreadQuotesProvider`.
  */
 import { createContext, useContext, useEffect } from 'react';
 import { formatMoney } from '@/lib/bars';

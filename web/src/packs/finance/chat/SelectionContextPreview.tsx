@@ -20,7 +20,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import type { SelectionPreviewShape } from '@/types/chat';
-import { selectionPriceBounds } from '../utils/selectionBounds';
+import { selectionPriceBounds } from './selectionBounds';
 
 
 /** Rows shown in the OHLCV table; the rest collapse to a "+N more" note. */

@@ -86,6 +86,9 @@ const chatTools: ChatToolsPart = {
         if (has('targets')) return tr?.('settingPriceTargets') ?? 'setting price targets...';
         return tr?.('checkingMarketWatch') ?? 'checking market watch...';
       },
+      // A watch the agent started already has the Status tab, which shows the
+      // prices live; a stop has only its record to show.
+      liveInStatus: (args) => args?.action !== 'unwatch',
     },
     // SEC
     get_sec_filing: {

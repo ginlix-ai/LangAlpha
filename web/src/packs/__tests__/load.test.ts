@@ -12,6 +12,9 @@ import type { IntroScenesPart } from '../slots/introScenes';
 import type { WelcomeOfferPart } from '../slots/welcomeOffer';
 import { blockKind, type MessageBlockKind } from '../slots/chat';
 import type { ChatStreamPart } from '../slots/chatStream';
+import type { ChatStatusPart } from '../slots/chatStatus';
+import type { ChatViewPart } from '../slots/chatView';
+import type { WakeupRowKind } from '../slots/chat';
 import type { AnchorFacets, CommentAnchorsPart, CommentTargetKind } from '../slots/commentAnchors';
 
 /**
@@ -22,7 +25,7 @@ import type { AnchorFacets, CommentAnchorsPart, CommentTargetKind } from '../slo
 
 const SLOTS = [
   'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
-  'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports',
+  'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus',
 ] as const;
 
 afterEach(() => {
@@ -55,8 +58,14 @@ describe('the selected packs', () => {
         import('@/pages/ChatAgent/session/stream/sideChannelArtifact'),
         import('@/pages/ChatAgent/components/artifactComments/anchorKinds'),
         import('@/pages/ChatAgent/components/artifactComments/commentTargets'),
+        import('@/pages/ChatAgent/components/StatusPanel'),
+        import('@/pages/ChatAgent/components/chatView/trayFaces'),
+        import('@/pages/ChatAgent/components/messageList/wakeupKinds'),
+        import('@/pages/ChatAgent/components/messageList/packUserDecks'),
+        import('@/pages/ChatAgent/session/stream/processStreamEvent'),
+        import('@/pages/ChatAgent/hooks/workspaceRowActions'),
       ]),
-    ).resolves.toHaveLength(21);
+    ).resolves.toHaveLength(27);
   });
 
   it('register a scene for every intro step', async () => {
@@ -472,5 +481,52 @@ describe('a pack that clashes in messages or comments', () => {
     await expect(import(at)).rejects.toThrow('comment targets: "drive" is claimed by base and by p');
     packs([], [], [['p', { targets: { mine: target } }], ['q', { targets: { mine: target } }]]);
     await expect(import(at)).rejects.toThrow('comment targets: "mine" is claimed by p and by q');
+  });
+});
+
+describe('a pack that clashes around the thread\'s status', () => {
+  function packs(
+    chat: [string, ChatPart][] = [],
+    stream: [string, ChatStreamPart][] = [],
+    status: [string, ChatStatusPart][] = [],
+    view: [string, ChatViewPart][] = [],
+  ) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/chat', () => ({ default: chat.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/chatStream', () => ({ default: stream.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/chatStatus', () => ({ default: status.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/chatView', () => ({ default: view.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const wakeups: WakeupRowKind = { trigger: () => '' };
+  const Section = () => null;
+  const chip = { face: () => ({ kind: 'status' as const, className: '', content: null }) };
+
+  it('fails the wakeup kinds on one the server or another pack names', async () => {
+    const at = '@/pages/ChatAgent/components/messageList/wakeupKinds';
+    packs([['p', { wakeups: { cron: wakeups } }]]);
+    await expect(import(at)).rejects.toThrow('wakeup kinds: "cron" is claimed by base and by p');
+    packs([['p', { wakeups: { mine: wakeups } }], ['q', { wakeups: { mine: wakeups } }]]);
+    await expect(import(at)).rejects.toThrow('wakeup kinds: "mine" is claimed by p and by q');
+  });
+
+  it('fails the refreshes on a tool base or another pack holds', async () => {
+    const at = '@/pages/ChatAgent/session/stream/processStreamEvent';
+    packs([], [['p', { refreshOnResult: { schedule_wakeup: 'refreshCommands' } }]]);
+    await expect(import(at)).rejects.toThrow('refresh on result: "schedule_wakeup" is claimed by base and by p');
+    packs([], [['p', { refreshOnResult: { mine: 'refreshWakeups' } }], ['q', { refreshOnResult: { mine: 'refreshWakeups' } }]]);
+    await expect(import(at)).rejects.toThrow('refresh on result: "mine" is claimed by p and by q');
+  });
+
+  it('fails the Status panel on a section base holds, or an anchor that names nothing', async () => {
+    const at = '@/pages/ChatAgent/components/StatusPanel';
+    packs([], [], [['p', { sections: [{ id: 'plan', place: 'end', Section }] }]]);
+    await expect(import(at)).rejects.toThrow('status sections: "plan" is claimed by base and by p');
+    packs([], [], [['p', { sections: [{ id: 'mine', place: { after: 'nothing' }, Section }] }]]);
+    await expect(import(at)).rejects.toThrow('status sections: p places "mine" next to "nothing", which nothing holds');
+  });
+
+  it('fails the tray on a chip two packs draw', async () => {
+    packs([], [], [], [['p', { chips: { watch: chip } }], ['q', { chips: { watch: chip } }]]);
+    await expect(import('@/pages/ChatAgent/components/chatView/trayFaces')).rejects.toThrow('tray chips: "watch" is claimed by p and by q');
   });
 });

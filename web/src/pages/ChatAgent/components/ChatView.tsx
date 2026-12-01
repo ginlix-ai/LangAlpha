@@ -100,7 +100,6 @@ import { TrayDock } from './chatView/trayLiquid';
 import { readComposerTray } from '@/lib/composerTray';
 import { useThreadStatusValue } from './chatView/useThreadStatusValue';
 import { ThreadStatusContext } from './chatView/threadStatus';
-import { ThreadQuotesProvider } from './chatView/threadQuotes';
 import { useHistoryBackfill } from './chatView/useHistoryBackfill';
 import { useFocusTurn } from './chatView/useFocusTurn';
 import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
@@ -168,7 +167,7 @@ import { handOffToggleFocus } from './filePanel/panelToggleFocus';
 import { packTabView } from './filePanel/tabViews';
 import { PanelLoadingStrip } from './filePanel/PanelLoadingStrip';
 import { usePanelFiles } from './chatView/usePanelFiles';
-import { PackChatProviders } from './chatView/packProviders';
+import { PackChatProviders, PackThreadProviders } from './chatView/packProviders';
 import { createSendContext } from './chatView/sendContext';
 import { useMessageActionBundles } from './chatView/useMessageActionBundles';
 import { useForkThread } from './chatView/useForkThread';
@@ -1667,8 +1666,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   return (
     <PackChatProviders composer={chatInputRef} sendContext={sendContext}>
     <ThreadStatusContext value={threadStatus}>
-    {/* The tickers the tray follows, priced live for the tray and the panel. */}
-    <ThreadQuotesProvider contents={trayContents} active={isActive}>
+    {/* What the packs read live for the tray and the panel. */}
+    <PackThreadProviders contents={trayContents} active={isActive}>
     <WorkspaceProvider workspaceId={workspaceId} downloadFile={null} folders={chatFolders}>
     {/* A link in the transcript that changes the route unmounts the file
         panel beside it, so it leaves through the panel's guard like the
@@ -2329,7 +2328,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     </LinkActionsContext>
     </RouteLeaveGuardContext>
     </WorkspaceProvider>
-    </ThreadQuotesProvider>
+    </PackThreadProviders>
     </ThreadStatusContext>
     </PackChatProviders>
   );

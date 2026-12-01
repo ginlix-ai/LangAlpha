@@ -542,13 +542,18 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(7);
   });
 
+  it('writes the status panel, tray and wakeup tables', async () => {
+    laterDump.status = await statusTables();
+    expect(Object.keys(laterDump)).toHaveLength(8);
+  });
+
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
     const onboarding = await onboardingTables();
     const { filePanel, ...earlier } = laterDump;
     const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(7);
+    expect(Object.keys(laterDump)).toHaveLength(8);
   });
 });
 
@@ -1933,4 +1938,361 @@ async function layerSend(): Promise<string[]> {
   } finally {
     panelProbe.on = false;
   }
+}
+
+// --- The thread's status: the Status panel's sections, the tray's chips, the wakeup rows, and what a result refreshes. ---
+
+const STATUS_NOW = Date.parse('2030-01-01T15:00:00Z');
+const STATUS_THREAD = '7d1c2a4e-0b3f-4c55-9a61-2f8e5d9b0c17';
+
+function statusWakeup(over: Record<string, unknown>): import('@/types/wakeups').Wakeup {
+  return {
+    wakeup_id: 'w-1', short_id: 'w_3f2a', label: null, kind: 'price', state: 'armed',
+    timezone: null, cron: null, at: null, until: null, next_fire_at: null,
+    fires_done: 0, fires_total: 1, ends_at: null, expires_at: '2030-01-01T17:01:00Z', fired_at: null,
+    price: { symbol: 'NVDA', kind: 'above', value: 205, pct_from: null, armed_price: 190, fired_price: null, last: 198, level: 205 },
+    order: null, cancellable: true, legacy: false, created_at: '2029-12-31T00:00:00Z',
+    ...over,
+  } as import('@/types/wakeups').Wakeup;
+}
+
+const STATUS_NEXT = '2030-01-02T14:30:00Z';
+const STATUS_WAKEUPS = [
+  statusWakeup({ wakeup_id: 'price' }),
+  statusWakeup({
+    wakeup_id: 'move', short_id: 'w_77aa',
+    price: { symbol: 'TSLA', kind: 'pct_up', value: 3, pct_from: 'now', armed_price: 380, fired_price: null, last: 385, level: 391.4 },
+  }),
+  statusWakeup({
+    wakeup_id: 'cron', short_id: 'w_91c0', label: 'Morning check', kind: 'cron', cron: '30 9 * * 1-5',
+    timezone: 'America/New_York', price: null, expires_at: null, next_fire_at: STATUS_NEXT, fires_done: 2, fires_total: 5,
+  }),
+  statusWakeup({ wakeup_id: 'at', short_id: 'w_5d1e', kind: 'at', at: STATUS_NEXT, timezone: 'UTC', price: null, expires_at: null, next_fire_at: STATUS_NEXT }),
+  statusWakeup({ wakeup_id: 'order', short_id: 'w_0be7', kind: 'order', price: null, order: { vendor_order_id: '7712045', summary: 'buy 100 NVDA, limit $200.00' } }),
+  statusWakeup({ wakeup_id: 'gizmo', short_id: 'w_9999', kind: 'gizmo', price: null, expires_at: null, next_fire_at: STATUS_NEXT }),
+  statusWakeup({ wakeup_id: 'gizmo-labelled', short_id: 'w_9998', label: 'Its own words', kind: 'gizmo', price: null, expires_at: null }),
+  statusWakeup({
+    wakeup_id: 'fired', state: 'fired', cancellable: false, fired_at: '2030-01-01T14:05:00Z',
+    price: { symbol: 'TSLA', kind: 'pct_down', value: 3, pct_from: 'previous_close', armed_price: null, fired_price: 388.4 },
+  }),
+  statusWakeup({ wakeup_id: 'expired', state: 'expired', cancellable: false, kind: 'order', price: null, order: { vendor_order_id: '1', summary: 'sell 5 AAPL', outcome: 'expired' } }),
+  statusWakeup({
+    wakeup_id: 'legacy', short_id: null, legacy: true,
+    price: { symbol: 'MSFT', kind: 'pct_down', value: 4, pct_from: 'previous_close', armed_price: null, fired_price: null },
+  }),
+];
+
+const STATUS_QUOTES = {
+  NVDA: { price: 201.5, pct: 1.234, ext: null, places: 2, currency: 'USD', line: [199, 200, 201.5], live: true },
+  'BRK.A': { price: 702345.5, pct: -0.4, ext: { price: 702400, pct: 0.01 }, places: 2, currency: 'USD', line: [1, 2], live: false },
+  '^GSPC': { price: 5123.45, pct: 0, ext: null, places: 2, currency: null, line: [], live: true },
+  'DOGE-USD': { price: 0.123456, pct: -2.5, ext: null, places: 6, currency: 'USD', line: [0.12, 0.123], live: true },
+  TSLA: { price: 386, pct: 0.8, ext: null, places: 2, currency: 'USD', line: [385, 386], live: true },
+};
+
+const STATUS_COMMAND = {
+  command_id: 'c1', tool: 'Bash', description: 'Build the report', exit_code: null, tool_call_id: 'tc-c1',
+  log_path: '/tmp/c1.log', started_at: '2030-01-01T14:50:00Z', handed_off_at: '2030-01-01T14:55:00Z',
+  status: 'running', failure_reason: null, ended_at: null,
+};
+
+/** Every place the thread's status is drawn, for each shape of status worth telling apart. */
+async function statusTables() {
+  const { default: StatusPanel } = await import('@/pages/ChatAgent/components/StatusPanel');
+  const { ThreadStatusContext, threadWork } = await import('@/pages/ChatAgent/components/chatView/threadStatus');
+  const { FixedThreadQuotes } = await import('@/packs/finance/chat/threadQuotes');
+  const { CHIP_ORDER, trayEntries, trayContentsOf } = await import('@/pages/ChatAgent/components/chatView/useTrayContents');
+  const { chipFace, useFaceContext } = await import('@/pages/ChatAgent/components/chatView/trayFaces');
+  const { TrayChip } = await import('@/pages/ChatAgent/components/chatView/trayChips');
+  const { TRAY_DENSITIES, MOVE_ORDER } = await import('@/pages/ChatAgent/components/chatView/trayDensity');
+  type Contents = NonNullable<ReturnType<typeof trayContentsOf>>;
+  type Status = import('@/pages/ChatAgent/components/chatView/threadStatus').ThreadStatus;
+
+  const pending = STATUS_WAKEUPS.filter((w) => ['armed', 'held'].includes(w.state));
+  const plan = [
+    { title: 'Pull the filings', status: 'completed' },
+    { title: 'Compare margins', status: 'in_progress' },
+    { title: 'Write it up', status: 'pending' },
+  ] as never;
+  const watch = (symbols: string[], extra: Record<string, unknown> = {}) => ({ symbols, ...extra });
+  const statusOf = (contents: Partial<Contents>, extra: { all?: typeof STATUS_WAKEUPS | null; awaiting?: boolean; latest?: boolean } = {}): Status => {
+    const full = { watch: null, wakeups: null, commands: null, tasks: null, analysts: null, reportBack: null, plan: null, ...contents } as Contents;
+    return {
+      contents: trayContentsOf(full, full.plan),
+      work: threadWork(full, !!extra.awaiting),
+      latestPlan: extra.latest ? { steps: plan, state: 'live' } : null,
+      allWakeups: extra.all === undefined ? null : extra.all && { items: extra.all, userTimezone: 'America/New_York' },
+      focus: null,
+      from: null,
+      threadId: STATUS_THREAD,
+      onOpenTask: () => {},
+      onOpenCommand: () => {},
+      onJumpToLatest: () => {},
+      onOpenStatus: () => {},
+    } as Status;
+  };
+
+  const WAKEUP_LIST = { items: pending, userTimezone: 'America/New_York' };
+  const SAMPLES: Record<string, Status> = {
+    nothing: statusOf({}),
+    nothingWakeupsRead: statusOf({}, { all: [] }),
+    everything: statusOf(
+      { watch: watch(['NVDA', 'BRK.A'], { content: 'As of 10:00\nNVDA 201.50', timestamp: 1893510000 }) as never, wakeups: WAKEUP_LIST, commands: [STATUS_COMMAND] as never, plan },
+      { all: STATUS_WAKEUPS, awaiting: true, latest: true },
+    ),
+    watchUnquoted: statusOf({ watch: watch(['NEWCO', 'ZZZ'], { content: 'As of 10:00\nNEWCO 1.00\nZZZ 2.00', timestamp: 1893510000 }) as never }),
+    watchWaiting: statusOf({ watch: watch(['NEWCO']) as never }),
+    watchPartlyQuoted: statusOf({ watch: watch(['NVDA', 'NEWCO'], { content: 'As of 10:00\nNEWCO 1.00' }) as never }),
+    wakeupsOnly: statusOf({ wakeups: WAKEUP_LIST }, { all: STATUS_WAKEUPS }),
+    workAndEmptyWakeups: statusOf({ commands: [STATUS_COMMAND] as never }, { all: [] }),
+  };
+
+  const sections: Record<string, unknown> = {};
+  const tray: Record<string, unknown> = {};
+  vi.useFakeTimers({ toFake: ['Date'], now: STATUS_NOW });
+  try {
+    for (const [name, status] of Object.entries(SAMPLES)) {
+      const { container } = render(withShell(
+        createElement(FixedThreadQuotes, { quotes: { bySymbol: STATUS_QUOTES, phase: 'open' } } as never,
+          createElement(ThreadStatusContext, { value: status }, createElement(StatusPanel))),
+        '/chat/t/t1',
+      ));
+      await flush();
+      sections[name] = {
+        order: [...container.querySelectorAll('[data-status-section]')].map((el) => el.getAttribute('data-status-section')),
+        html: stableIds(container.innerHTML),
+      };
+      cleanup();
+    }
+
+    const traySamples: Record<string, Partial<Contents>> = {
+      everything: { plan, watch: watch(['NVDA', 'BRK.A'], { timestamp: 1893510000 }) as never, wakeups: WAKEUP_LIST, commands: [STATUS_COMMAND] as never, reportBack: 'A report is owed' },
+      watchOne: { watch: watch(['NVDA']) as never },
+      watchIndexAndCrypto: { watch: watch(['^GSPC', 'DOGE-USD']) as never },
+      watchThree: { watch: watch(['BRK.A', '^GSPC', 'DOGE-USD']) as never },
+      watchEight: { watch: watch(['NVDA', 'AMD', 'AAPL', 'MSFT', 'TSLA', 'META', 'GOOGL', 'AMZN']) as never },
+      watchNoQuote: { watch: watch(['NVDA', 'NEWCO']) as never },
+      wakeupsTimed: { wakeups: { items: pending.filter((w) => w.kind === 'at' || w.kind === 'cron'), userTimezone: 'UTC' } },
+      wakeupsGizmo: { wakeups: { items: pending.filter((w) => (w.kind as string) === 'gizmo'), userTimezone: null } },
+    };
+    for (const [name, contents] of Object.entries(traySamples)) {
+      const status = statusOf(contents);
+      const entries = trayEntries(status.contents!);
+      function Faces() {
+        const ctx = useFaceContext();
+        return createElement('div', null, entries.flatMap((entry) => TRAY_DENSITIES.map((density) => {
+          const face = chipFace(entry.id, entry.value as never, density, ctx);
+          return createElement('div', {
+            key: `${entry.id}:${density}`,
+            'data-face': `${entry.id}:${density}`,
+            'data-shape': JSON.stringify({ kind: face.kind, className: face.className, title: face.title ?? null, name: face.name ?? null }),
+          }, createElement('span', { 'data-content': '' }, face.content), createElement(TrayChip, { entry, density, status, ctx }));
+        })));
+      }
+      const { container } = render(withShell(
+        createElement(FixedThreadQuotes, { quotes: { bySymbol: STATUS_QUOTES, phase: 'open' } } as never,
+          createElement(ThreadStatusContext, { value: status }, createElement(Faces))),
+        '/chat/t/t1',
+      ));
+      await flush();
+      tray[name] = { entries: entries.map((e) => e.id), html: stableIds(container.innerHTML) };
+      cleanup();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+
+  return {
+    sections,
+    chipOrder: [...CHIP_ORDER],
+    moveOrder: [...MOVE_ORDER],
+    tray,
+    wakeupRows: await wakeupRowTables(),
+    refreshOnResult: await refreshOnResultTable(),
+    toolClicks: await toolClickTable(),
+    selections: await selectionTables(),
+  };
+}
+
+function notice(over: Record<string, unknown>): import('@/types/wakeups').WakeNotice {
+  return {
+    wakeup_id: 'w-1', short_id: 'w_3f2a', label: null, kind: 'at', notice: 'fire', seq: 1, total: 1, last: true, skipped: 0,
+    fired_at: '2030-01-01T14:05:00Z', timezone: null, cron: null, price: null, order: null, ...over,
+  } as import('@/types/wakeups').WakeNotice;
+}
+
+const NOTICES: Record<string, import('@/types/wakeups').WakeNotice> = {
+  at: notice({ kind: 'at' }),
+  atLabelled: notice({ kind: 'at', label: 'Check the open' }),
+  cron: notice({ kind: 'cron', cron: '30 9 * * 1-5', timezone: 'America/New_York', seq: 2, total: 5, last: false }),
+  cronElsewhere: notice({ kind: 'cron', cron: '0 * * * *', timezone: 'Asia/Tokyo' }),
+  price: notice({ kind: 'price', price: { symbol: 'NVDA', kind: 'above', value: 205, pct_from: null, armed_price: null, fired_price: 205.12 } }),
+  priceBelow: notice({ kind: 'price', price: { symbol: 'NVDA', kind: 'below', value: 190.5, pct_from: null, armed_price: null, fired_price: null } }),
+  priceMoveNow: notice({ kind: 'price', price: { symbol: 'TSLA', kind: 'pct_up', value: 3, pct_from: 'now', armed_price: 380, fired_price: 391.4 } }),
+  priceMoveClose: notice({ kind: 'price', price: { symbol: '^GSPC', kind: 'pct_down', value: 2, pct_from: 'previous_close', armed_price: null, fired_price: null }, fired_at: '' }),
+  priceLapse: notice({ kind: 'price', notice: 'lapse', price: { symbol: 'NVDA', kind: 'above', value: 205, pct_from: null, armed_price: null, fired_price: null, expires_at: '2030-01-01T16:00:00Z' } }),
+  priceLapseSoon: notice({ kind: 'price', notice: 'lapse', price: { symbol: 'NVDA', kind: 'below', value: 100, pct_from: null, armed_price: null, fired_price: null } }),
+  priceNoCondition: notice({ kind: 'price', label: 'Old target' }),
+  order: notice({ kind: 'order', order: { vendor_order_id: '1', summary: 'buy 10 NVDA', outcome: 'filled', avg_fill_price: 201.25, currency: 'USD' } }),
+  orderOpen: notice({ kind: 'order', order: { vendor_order_id: '2', summary: 'sell 5 AAPL' } }),
+  orderBare: notice({ kind: 'order', label: 'An order', seq: 2, total: 3 }),
+  orderBareNoLabel: notice({ kind: 'order', short_id: 'w_0be7' }),
+  gizmo: notice({ kind: 'gizmo', short_id: 'w_9999' }),
+  gizmoLabelled: notice({ kind: 'gizmo', label: 'Its own words', seq: 2, total: 4 }),
+};
+
+/** The transcript's wakeup row for each kind alone, together and as a legacy alert, and the quiet fold's words. */
+async function wakeupRowTables() {
+  const { WakeupRow } = await import('@/pages/ChatAgent/components/messageList/WakeupRow');
+  const { quietEntryText, quietHeaderText } = await import('@/pages/ChatAgent/components/messageList/wakeupRowLabels');
+  const t = i18n.t.bind(i18n) as unknown as import('i18next').TFunction;
+  const arrivals: Record<string, import('@/types/chat').WakeupArrival> = {};
+  for (const [name, n] of Object.entries(NOTICES)) {
+    arrivals[`${name} delivered`] = { source: 'delivered', notices: [n] };
+    arrivals[`${name} wake`] = { source: 'wake', notices: [n], turnIndex: 1 };
+  }
+  arrivals['none wake'] = { source: 'wake', notices: [], turnIndex: 1 };
+  arrivals['none delivered'] = { source: 'delivered', notices: [] };
+  arrivals['legacy delivered'] = { source: 'delivered', notices: [], legacy: true };
+  arrivals['legacy wake'] = { source: 'wake', notices: [NOTICES.price], turnIndex: 1, legacy: true };
+  arrivals['two prices one symbol'] = { source: 'wake', notices: [NOTICES.price, NOTICES.priceBelow], turnIndex: 1 };
+  arrivals['two prices two symbols'] = { source: 'wake', notices: [NOTICES.price, NOTICES.priceMoveNow], turnIndex: 1 };
+  arrivals['index price'] = { source: 'wake', notices: [NOTICES.priceMoveClose], turnIndex: 1 };
+  arrivals['price and at'] = { source: 'wake', notices: [NOTICES.price, NOTICES.at], turnIndex: 1 };
+  arrivals['price and no condition'] = { source: 'wake', notices: [NOTICES.price, NOTICES.priceNoCondition], turnIndex: 1 };
+  arrivals['orders'] = { source: 'wake', notices: [NOTICES.order, NOTICES.orderOpen], turnIndex: 1 };
+  arrivals['order and gizmo'] = { source: 'wake', notices: [NOTICES.order, NOTICES.gizmo], turnIndex: 1 };
+  arrivals['gizmos'] = { source: 'delivered', notices: [NOTICES.gizmo, NOTICES.gizmoLabelled] };
+
+  const rows: Record<string, string> = {};
+  vi.useFakeTimers({ toFake: ['Date'], now: STATUS_NOW });
+  try {
+    for (const [name, arrival] of Object.entries(arrivals)) {
+      try {
+        const { container } = render(withShell(createElement(WakeupRow, { wakeup: arrival }), '/chat/t/t1'));
+        rows[name] = container.innerHTML;
+      } catch (error) {
+        rows[name] = `<threw ${(error as Error).message}>`;
+      }
+      cleanup();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+  const checks = Object.entries(NOTICES).map(([name, n], i) => ({ name, check: { turnIndex: i, startedAt: STATUS_NOW - i * 3_600_000, notices: [n], status: `ok ${name}` } }));
+  const quiet = Object.fromEntries(checks.map(({ name, check }) => [name, quietEntryText(check, t, 'en-US', STATUS_NOW, 'America/New_York')]));
+  quiet['<header>'] = quietHeaderText(checks.map(({ check }) => check), t, 'en-US', STATUS_NOW);
+  quiet['<all in one>'] = quietEntryText({ turnIndex: 0, notices: Object.values(NOTICES), status: 'all' }, t, 'zh-CN', STATUS_NOW, 'UTC');
+  return { rows, quiet };
+}
+
+/** Which re-read a call's result sets off, by tool, as the stream runs it. */
+async function refreshOnResultTable() {
+  const { createStreamEventProcessor } = await import('@/pages/ChatAgent/session/stream/processStreamEvent');
+  type P = Parameters<typeof createStreamEventProcessor>;
+  const tools = ['watch_market', 'schedule_wakeup', 'ThreadStatus', 'get_quote', 'place_order', 'unknown_tool'];
+  const out: Record<string, string[]> = {};
+  for (const tool of tools) {
+    const called: string[] = [];
+    const deps = new Proxy({}, {
+      get: (_target, key) => (key === 'refreshWorkspaceFolder' ? null : (...args: unknown[]) => {
+        if (typeof key === 'string' && key.startsWith('refresh')) called.push(key);
+        void args;
+      }),
+    });
+    let messages = [{
+      id: 'a1', role: 'assistant', content: '', isStreaming: true, turnIndex: 0, contentSegments: [], reasoningProcesses: {}, toolCallProcesses: {},
+    }] as unknown[];
+    const setMessages = (updater: (prev: unknown[]) => unknown[]) => {
+      messages = updater(messages);
+    };
+    const rt = {
+      setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
+      currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, threadIdRef: { current: 'thread-1' },
+      pendingPTCBackfillRef: { current: new Map() }, subagentHistory: { toolCalls: new Map() },
+    };
+    const refs = {
+      contentOrderCounterRef: { current: 0 }, currentReasoningIdRef: { current: null }, currentToolCallIdRef: { current: null },
+      subagentStateRefs: {}, steeringAtOrderRef: { current: null }, isReconnect: false,
+    };
+    const run = createStreamEventProcessor(rt as unknown as P[0], deps as unknown as P[1], 'a1', refs as unknown as P[3], () => null);
+    try {
+      run({ event: 'tool_calls', tool_calls: [{ id: `tc-${tool}`, name: tool, args: {} }], _eventId: 1 } as never);
+      run({ event: 'tool_call_result', tool_call_id: `tc-${tool}`, content: 'ok', _eventId: 2 } as never);
+      out[tool] = called;
+    } catch (error) {
+      out[tool] = [`<threw ${(error as Error).message}>`];
+    }
+  }
+  return out;
+}
+
+/** Where a click on a call's row in the chat lands, by call and whether the thread is watching. */
+async function toolClickTable() {
+  const { renderHook } = await import('@testing-library/react');
+  const { useRightPanel } = await import('@/pages/ChatAgent/components/chatView/useRightPanel');
+  const call = (id: string, name: string, args?: Record<string, unknown>) => ({
+    toolName: name, toolCall: { id, name, args }, toolCallResult: { content: 'ok' }, isComplete: true,
+  });
+  const calls = {
+    watch: call('w1', 'watch_market', { symbols: ['NVDA'], action: 'watch' }),
+    unwatch: call('u1', 'watch_market', { symbols: ['NVDA'], action: 'unwatch' }),
+    cancel: call('c1', 'watch_market', { action: 'cancel' }),
+    noArgs: call('n1', 'watch_market'),
+    other: call('o1', 'get_quote', { symbols: ['NVDA'] }),
+  };
+  const messages = [{ toolCallProcesses: Object.fromEntries(Object.values(calls).map((c) => [c.toolCall.id, c])) }];
+  const out: Record<string, unknown> = {};
+  for (const watching of [true, false]) {
+    for (const [name, c] of Object.entries(calls)) {
+      const { result, unmount } = renderHook(() => useRightPanel({
+        isMobile: false, workspaceId: 'ws', isActive: true, containerRef: { current: null }, setFilePanelWorkspaceId: () => {},
+        messages: messages as never, watching,
+      }), { wrapper: ({ children }) => withShell(children, '/chat/t1') });
+      act(() => result.current.handleToolCallDetailClick(c.toolCall.id));
+      out[`${name} watching=${watching}`] = result.current.panelTarget;
+      unmount();
+    }
+  }
+  return out;
+}
+
+/** A user message's chart selections as its bubble draws them, and the preview one opens. */
+async function selectionTables() {
+  const { MessageBubble } = await import('@/pages/ChatAgent/components/messageList/MessageBubble');
+  const { MessageActionsProvider } = await import('@/pages/ChatAgent/components/messageList/MessageActionsContext');
+  const selection = (over: Record<string, unknown>) => ({
+    selectionType: 'region', symbol: 'NVDA', timeframe: '1day', priceLow: 180.5, priceHigh: 205.25, decimals: 2,
+    timeStart: '2030-01-01T00:00:00Z', timeEnd: '2030-01-05T00:00:00Z',
+    bars: [{ time: '2030-01-02T00:00:00Z', open: 181, high: 190, low: 180.5, close: 189, volume: 1000 }],
+    ...over,
+  });
+  const samples: Record<string, unknown[] | undefined> = {
+    region: [selection({})],
+    priceLevelNote: [selection({ selectionType: 'price_level', priceLow: 199.999, priceHigh: 199.999, decimals: 3, comment: 'Support?' })],
+    indexAndHk: [selection({ symbol: '^GSPC', priceLow: 5000, priceHigh: 5100, decimals: undefined }), selection({ symbol: '0700.HK', timeframe: '1hour' })],
+    none: undefined,
+  };
+  const out: Record<string, unknown> = {};
+  for (const [name, chartSelections] of Object.entries(samples)) {
+    const message = {
+      id: `m-${name}`, role: 'user', content: 'What about this?', contentType: 'text', timestamp: new Date('2030-01-01T00:00:00Z'),
+      isStreaming: false, chartSelections,
+    };
+    const { container } = render(withShell(
+      createElement(MessageActionsProvider, { actions: {} } as never, createElement(MessageBubble, { message: message as never, turnIndex: 0, isTurnTail: false })),
+      '/chat/t/t1',
+    ));
+    const cards = [...container.querySelectorAll('button[title]')].filter((b) => b.textContent && /NVDA|GSPC|0700/.test(b.textContent));
+    const drawn = stableIds(container.innerHTML);
+    let preview: string | null = null;
+    if (cards[0]) {
+      fireEvent.click(cards[0]);
+      await flush();
+      preview = stableIds(document.querySelector('[role="dialog"]')?.outerHTML ?? '<no dialog>');
+    }
+    out[name] = { drawn, preview };
+    cleanup();
+  }
+  return out;
 }

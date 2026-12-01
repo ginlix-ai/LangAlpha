@@ -1411,31 +1411,9 @@
       "alwaysApproveHint": "这次及以后交给分析师的任务都不再询问，可在设置中关闭。"
     },
     "marketWatch": {
-      "live": "实时",
-      "watching": "正在监控 {{symbols}}",
-      "chipTitle": "正在为 Agent 监控的股票推送实时价格",
-      "chipTitleUpdated": "监控股票的实时价格 — 更新于 {{time}}",
-      "chipAction": "打开实时市场监控",
-      "panelTitle": "市场监控",
-      "panelUpdated": "更新于 {{time}}",
-      "panelWaiting": "Agent 工作时，实时价格将显示在这里。",
-      "panelEmpty": "当前没有正在监控的股票。",
       "pctFromClose": "较前收盘价 {{move}}",
       "pctFromPrice": "较 {{price}} {{move}}",
       "pctFromSet": "较设置时 {{move}}"
-    },
-    "marketAlert": {
-      "crossedAbove": "{{symbol}} 涨破 {{level}}",
-      "crossedBelow": "{{symbol}} 跌破 {{level}}",
-      "movedFromClose": "{{symbol}} 较前收盘价变动 {{move}}",
-      "movedFromSet": "{{symbol}} 较设置时变动 {{move}}",
-      "pricedAt": "{{time}} 报 {{price}}",
-      "at": "于 {{time}}",
-      "expiring": "{{symbol}} {{condition}} 的价格目标将于 {{time}} 到期",
-      "expiringSoon": "{{symbol}} {{condition}} 的价格目标即将到期",
-      "woke": "价格提醒唤醒了 Agent：{{alert}}",
-      "wokeGeneric": "价格提醒唤醒了 Agent",
-      "generic": "价格提醒"
     },
     "wakeups": {
       "chipShort_one": "{{time}}",

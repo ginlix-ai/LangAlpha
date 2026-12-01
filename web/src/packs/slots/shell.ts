@@ -48,6 +48,8 @@ export interface ShellPart {
   opening?: string;
   /** Called on every render of what draws gated entries, so it follows the rules of hooks. */
   useGates?: () => PackGates;
+  /** Drops what this tab keeps for a workspace that is now deleted (a page's remembered threads in it). */
+  forgetWorkspace?: (workspaceId: string) => void;
 }
 
 /** Every pack's gates, keyed by pack. */
