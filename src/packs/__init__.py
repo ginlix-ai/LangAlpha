@@ -119,6 +119,24 @@ class ServerPart:
     the workspace's resolved MCP state, None for nothing. It is read with the
     resolve rather than at each turn, so the keys move only when a setting
     does; no two running packs may give one key.
+
+    ``private_artifact_keys`` name the keys a pack stamps on a tool's
+    artifact that are its owner's alone. A shared thread drops them, and a
+    call whose artifact carries one is shown with no arguments and no answer
+    (``src.server.services.share_redaction``). Every pack on disk counts,
+    whether or not it runs, since its stamps stay in the threads it ran in;
+    no two packs on disk declare one key.
+
+    ``settings_changed`` is told the names of the settings a save in the
+    setup step changed, in the worker applying it, before the config is
+    rebuilt from them, so the pack can drop what it built with the old
+    values.
+
+    ``automation_text`` words what an automation of a trigger type the pack
+    declares waits on, for the save's report in place of its next run:
+    called with the type and the stored trigger config, it returns the text,
+    ``""`` for nothing to say, or None to leave the type to the server. Only
+    the pack that declares a type is asked about it.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -132,6 +150,9 @@ class ServerPart:
     connector_families: Callable[[], tuple[ConnectorFamily, ...]] | None = None
     pending_work: Callable[[], PendingWork] | None = None
     turn_profile: Callable[[ResolvedMCP], Mapping[str, Any] | None] | None = None
+    private_artifact_keys: tuple[str, ...] = ()
+    settings_changed: Callable[[frozenset[str]], Awaitable[None]] | None = None
+    automation_text: Callable[[str, Any], str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -206,9 +227,12 @@ def load_packs() -> tuple[Pack, ...]:
     # A kind's rows are fired by the one pack that declares it, so two
     # declaring it would fire each row twice. Packs that do not run count
     # too, so turning one on never decides who owns a kind.
+    # An artifact key is one pack's stamp, so two declaring it would each
+    # read the other's stamps as their own.
     for field, what in (
         ("wakeup_kinds", "wakeup kind"),
         ("automation_triggers", "automation trigger type"),
+        ("private_artifact_keys", "private artifact key"),
     ):
         owner: dict[str, str] = {}
         for pack_name, kinds in _declared(field, loaded).all:
@@ -298,6 +322,32 @@ def automation_triggers() -> tuple[str, ...]:
     return tuple(
         kind for _, kinds in declared("automation_triggers").running for kind in kinds
     )
+
+
+def private_artifact_keys() -> frozenset[str]:
+    """The artifact keys a share drops: every pack's on disk, running or
+    not, since a pack turned off leaves its stamps in the threads it ran in."""
+    return frozenset(
+        key for _, keys in declared("private_artifact_keys").all for key in keys
+    )
+
+
+async def settings_changed(changed: frozenset[str]) -> None:
+    """Tells the running packs, in pack order, the settings a save changed."""
+    for _, tell in declared("settings_changed").running:
+        await tell(changed)
+
+
+def automation_text(trigger_type: str, trigger_config: Any) -> str | None:
+    """What an automation of ``trigger_type`` waits on, in the words of the
+    running pack that declares the type; None when none does or it leaves
+    the type to the server."""
+    for pack in load_packs():
+        if pack.server is None or trigger_type not in pack.server.automation_triggers:
+            continue
+        word = pack.server.automation_text
+        return None if word is None else word(trigger_type, trigger_config)
+    return None
 
 
 def turn_inputs(ids: TurnIds) -> dict[str, Any]:

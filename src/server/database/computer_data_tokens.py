@@ -1,4 +1,4 @@
-"""What every worker knows of the market-data token each computer's sandbox
+"""What every worker knows of the data token each computer's sandbox
 holds: when it runs out and which sandbox took it, never the token itself;
 and of a revocation of its tokens the platform has yet to confirm."""
 

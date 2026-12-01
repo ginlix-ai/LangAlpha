@@ -16,6 +16,7 @@ import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+import src.packs as packs
 from ptc_agent.config.core import KindsInReach, kind_availability
 from src.server.database.deployment_settings import (
     add_deployment_setting,
@@ -23,7 +24,6 @@ from src.server.database.deployment_settings import (
     write_deployment_settings,
 )
 from src.server.services.setup_settings.catalog import (
-    FMP_KEY,
     PROVIDER_SETTING,
     SANDBOX_KEYS,
     SANDBOX_NAMESPACES,
@@ -95,17 +95,6 @@ async def _read_rows() -> dict[str, str]:
     return rows
 
 
-async def _reset_market_data() -> None:
-    """Providers chosen and clients built before the key changed hold the old one."""
-    from src.data_client.fmp import replace_fmp_client
-    from src.data_client.registry import reset_data_providers
-
-    # The client first: a chain built between the two holds the old one, and
-    # the reset drops that chain.
-    await replace_fmp_client()
-    await reset_data_providers()
-
-
 def _current_config():
     from src.server import runtime
 
@@ -166,8 +155,9 @@ async def refresh() -> dict[str, str]:
         rows = await _read_rows()
         changed = export(rows) | _unapplied
         _unapplied = changed
-        if FMP_KEY in changed:
-            await _reset_market_data()
+        if changed:
+            # What a pack built with the old values, such as a data client.
+            await packs.settings_changed(frozenset(changed))
         config = _current_config()
         if config is not None:
             await _rebuild_config(config, rows, changed)

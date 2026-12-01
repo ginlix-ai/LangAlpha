@@ -1,4 +1,4 @@
-"""The market-data token each computer's sandbox holds.
+"""The data token each computer's sandbox holds.
 
 The server mints from the platform a short-lived token bound to the computer,
 with no way to refresh it, and writes it into the sandbox, whose data client
@@ -8,8 +8,8 @@ token the computer was given, so one taken out of the sandbox stops working
 within the hour, or as soon as the computer stops. A revocation the platform
 does not confirm stays owed in Postgres, and the sweep sends it again.
 
-Nothing here raises: without a token the market-data tools answer that they
-are not configured, which costs data, never a turn or a start.
+Nothing here raises: without a token the tools that need one answer that
+they are not configured, which costs data, never a turn or a start.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ REFRESH_BELOW = timedelta(minutes=30)
 _TIMEOUT_S = 5.0
 _REVOKE_ATTEMPTS = 3
 
-# A sandbox holding no live token fails every market-data call until one
+# A sandbox holding no live token fails every data call until one
 # arrives, so its mint keeps trying this long: the platform deploys in place
 # and refuses connections for a few seconds. A refresh of a token with time
 # left takes one try, so a healthy turn never waits on the platform.

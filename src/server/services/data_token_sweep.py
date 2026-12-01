@@ -1,4 +1,4 @@
-"""Background sweep keeping running sandboxes' market-data tokens fresh.
+"""Background sweep keeping running sandboxes' data tokens fresh.
 
 A turn's start writes a fresh token when the current one runs low, but a
 sandbox can go on working with no turn starting: a long turn, a background
@@ -161,7 +161,7 @@ class DataTokenSweeper:
     # ------------------------------------------------------------ lifecycle
 
     def start(self) -> None:
-        """Start the sweep loop; inert where no market-data tokens are minted."""
+        """Start the sweep loop; inert where no data tokens are minted."""
         from src.server.services import data_tokens
 
         if not data_tokens.configured():

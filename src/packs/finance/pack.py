@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         Level,
         Preset,
     )
+    from src.server.models.automation import PriceTriggerConfig
     from src.server.services.egress.order_ledger import OrderAttemptLedger
     from src.server.services.mcp_config import ResolvedMCP
 
@@ -453,6 +454,53 @@ def _turn_profile(resolved: ResolvedMCP) -> Mapping[str, Any]:
     return profile_keys(trading_rule(resolved))
 
 
+async def _settings_changed(changed: frozenset[str]) -> None:
+    """Providers chosen and clients built before the data key changed hold
+    the old one."""
+    from src.server.services.setup_settings.catalog import FMP_KEY
+
+    if FMP_KEY not in changed:
+        return
+    from src.data_client.fmp import replace_fmp_client
+    from src.data_client.registry import reset_data_providers
+
+    # The client first: a chain built between the two holds the old one, and
+    # the reset drops that chain.
+    await replace_fmp_client()
+    await reset_data_providers()
+
+
+def _automation_text(trigger_type: str, trigger_config: Any) -> str | None:
+    """A price automation is named with the feed it is watched on, so a
+    symbol read as a US stock doesn't pass for the crypto or foreign listing
+    meant."""
+    from pydantic import ValidationError
+
+    from src.server.models.automation import PriceTriggerConfig
+
+    if trigger_type != "price":
+        return None
+    try:
+        config = PriceTriggerConfig(**(trigger_config or {}))
+    except (ValidationError, TypeError):
+        return ""
+    return f"watching {config.symbol} as {_watched_as(config)}"
+
+
+def _watched_as(config: PriceTriggerConfig) -> str:
+    """``a CN stock``, ``an HK index``: the market is the monitor's own reading."""
+    from src.server.models.automation import MarketType
+    from src.server.services.price_monitor import watched_market
+
+    kind = "index" if config.market == MarketType.INDEX else "stock"
+    market = watched_market(config.symbol, config.market) or "other"
+    if market == "other":
+        return f"{'an' if kind == 'index' else 'a'} {kind} on an unknown venue"
+    label = market.upper()
+    # The article follows the first letter's spoken name: an HK, a US.
+    return f"{'an' if label[0] in 'AEFHILMNORSX' else 'a'} {label} {kind}"
+
+
 async def _stop_price_monitor() -> None:
     from src.server.services.price_monitor import PriceMonitorService
 
@@ -485,5 +533,10 @@ PACK = Pack(
         connector_families=_connector_families,
         pending_work=_OrdersInFlight,
         turn_profile=_turn_profile,
+        # ``order_governance.RECEIPT_KEY``, spelled out so the pack loads
+        # without it: the order receipt names the owner's brokerage account.
+        private_artifact_keys=("order_receipt",),
+        settings_changed=_settings_changed,
+        automation_text=_automation_text,
     ),
 )
