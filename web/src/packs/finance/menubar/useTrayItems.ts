@@ -11,7 +11,7 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { portfolioHoldingsQuery } from '@/hooks/membershipQueries';
+import { portfolioHoldingsQuery } from '@/packs/finance/hooks/membershipQueries';
 import { useLocale } from '@/hooks/useLocale';
 import { canSetTrayItems, onTrayRefresh, setTrayItems, type MenubarItem } from '@/lib/desktop';
 import { DEFAULT_MENUBAR, itemKey, useDesktopSettings } from '@/lib/desktopSettings';
@@ -158,4 +158,10 @@ export function useTrayItems(): void {
       if (retry) clearTimeout(retry);
     };
   }, [itemsKey, show, extendedHours, locale, t, queryClient]);
+}
+
+/** The tray's lines as a part of the page, mounted while someone is signed in. */
+export function TrayItems(): null {
+  useTrayItems();
+  return null;
 }

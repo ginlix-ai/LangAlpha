@@ -284,9 +284,20 @@ vi.mock('@/lib/clipboard', async (importOriginal) => {
   };
 });
 const onboardingProbe = vi.hoisted(() => ({ desktop: undefined as boolean | undefined }));
+// The desktop shell as the menu bar page and the Desktop settings panel meet
+// it, only while `on`: every helper they call that sends to the shell is kept
+// in order, and the shell's side answers from `view`.
+const menubarProbe = vi.hoisted(() => ({
+  on: false,
+  view: null as null | Record<string, unknown>,
+  calls: [] as unknown[],
+  trayRefresh: null as null | (() => void),
+  signedIn: true,
+  fetched: [] as string[],
+}));
 vi.mock('@/lib/desktop', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/desktop')>();
-  return {
+  const mod: Record<string, unknown> = {
   ...original,
   isDesktopShell: () => onboardingProbe.desktop ?? original.isDesktopShell(),
   canDesktopSettings: () => false,
@@ -298,6 +309,68 @@ vi.mock('@/lib/desktop', async (importOriginal) => {
     return () => {};
   },
   };
+  const clone = () => JSON.parse(JSON.stringify(menubarProbe.view)) as unknown;
+  const answers: Record<string, (...args: never[]) => unknown> = {
+    canDesktopSettings: () => true,
+    canSetTrayItems: () => true,
+    getDesktopSettings: () => Promise.resolve(clone()),
+    setDesktopSettings: (patch: Record<string, unknown>) => {
+      const view = menubarProbe.view as Record<string, unknown>;
+      for (const [key, value] of Object.entries(patch)) {
+        view[key] = value && typeof value === 'object' && !Array.isArray(value) ? { ...(view[key] as object), ...value } : value;
+      }
+      return Promise.resolve(clone());
+    },
+    onDesktopSettings: () => () => {},
+    onTrayRefresh: (callback: () => void) => {
+      menubarProbe.trayRefresh = callback;
+      return () => {
+        if (menubarProbe.trayRefresh === callback) menubarProbe.trayRefresh = null;
+      };
+    },
+  };
+  const jsonable = (value: unknown): unknown => (typeof value === 'function' ? '[function]' : value === undefined ? '[undefined]' : value);
+  for (const [name, fn] of Object.entries(mod)) {
+    if (typeof fn !== 'function') continue;
+    mod[name] = (...args: never[]) => {
+      if (!menubarProbe.on) return (fn as (...a: never[]) => unknown)(...args);
+      // What a surface asks of the bridge (can, is) depends on how often it renders, not on what it sends.
+      if (!/^(can|is)[A-Z]/.test(name)) menubarProbe.calls.push({ call: name, args: args.map(jsonable) });
+      const answer = answers[name];
+      return answer ? answer(...args) : (fn as (...a: never[]) => unknown)(...args);
+    };
+  }
+  return mod;
+});
+vi.mock('@/contexts/AuthContext', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/contexts/AuthContext')>();
+  return {
+    ...original,
+    useAuth: () =>
+      menubarProbe.on
+        ? ({ isLoggedIn: menubarProbe.signedIn, userId: menubarProbe.signedIn ? 'u1' : null } as unknown as ReturnType<typeof original.useAuth>)
+        : original.useAuth(),
+  };
+});
+// The user feed and the notifier are the page's own and read no table; drawn as nothing while `on`.
+vi.mock('@/lib/threadLifecycle/ThreadLifecycleFeed', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/threadLifecycle/ThreadLifecycleFeed')>();
+  const { createElement: h } = await import('react');
+  return { ...original, ThreadLifecycleFeed: () => (menubarProbe.on ? null : h(original.ThreadLifecycleFeed)) };
+});
+vi.mock('@/lib/desktopNotifications/DesktopNotifier', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/desktopNotifications/DesktopNotifier')>();
+  const { createElement: h } = await import('react');
+  return { ...original, DesktopNotifier: () => (menubarProbe.on ? null : h(original.DesktopNotifier)) };
+});
+// No socket in a test: the rows poll as they do where the deployment has none.
+vi.mock('@/pages/MarketView/hooks/useMarketDataWS', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/pages/MarketView/hooks/useMarketDataWS')>();
+  const idle = {
+    prices: new Map(), connectionStatus: 'disabled' as const, dataLevel: null, ginlixDataEnabled: false,
+    subscribe: () => {}, unsubscribe: () => {},
+  };
+  return { ...original, default: () => (menubarProbe.on ? idle : original.default()) };
 });
 
 // The file panel, drawn with its workspace and browser read from the probe
@@ -663,13 +736,18 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(12);
   }, 180_000);
 
+  it('writes the desktop menu bar page, its tray lines and the Desktop settings panel', async () => {
+    laterDump.menubar = await menubarTables();
+    expect(Object.keys(laterDump)).toHaveLength(13);
+  }, 120_000);
+
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
     const onboarding = await onboardingTables();
     const { filePanel, ...earlier } = laterDump;
     const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(12);
+    expect(Object.keys(laterDump)).toHaveLength(13);
   });
 });
 
@@ -2987,7 +3065,7 @@ async function paletteClient(): Promise<QueryClient> {
   const { allWorkspacesKey } = await import('@/hooks/useAllWorkspaces');
   const { homeWorkspaceQuery } = await import('@/hooks/useHomeWorkspace');
   const { recentThreadsQuery } = await import('@/pages/ChatAgent/utils/threadQueries');
-  const { portfolioHoldingsQuery, watchlistItemsQuery } = await import('@/hooks/membershipQueries');
+  const { portfolioHoldingsQuery, watchlistItemsQuery } = await import('@/packs/finance/hooks/membershipQueries');
   const { sessionLineQuery } = await import('@/lib/bars/sessionQuery');
   const home = { workspace_id: OTHER_WS, name: 'Home', status: 'running', is_home: true };
   const semis = { workspace_id: PANEL_WS, name: 'Semis', status: 'running', is_home: false };
@@ -3182,4 +3260,234 @@ async function paletteTables() {
     userLocalStorage.removeItem('palette:recent-tickers');
   }
   return out;
+}
+
+// --- The desktop menu bar page, its tray lines and the Desktop settings panel. ---
+
+const MENUBAR_NOW = Date.parse('2030-03-05T15:30:00Z');
+
+const MENUBAR_SNAPSHOTS: Record<string, Record<string, unknown>> = {
+  NVDA: { symbol: 'NVDA', price: 201.5, change: 2.5, change_percent: 1.256, previous_close: 199, currency: 'USD', asset_class: 'stock', tier: 'realtime', source: 'fmp' },
+  AAPL: { symbol: 'AAPL', price: 231.2, change: -1.8, change_percent: -0.7725, previous_close: 233, currency: 'USD', asset_class: 'stock', tier: 'realtime', source: 'fmp' },
+  MSFT: { symbol: 'MSFT', price: 410, change: 0, change_percent: 0, previous_close: 410, currency: 'USD', asset_class: 'stock', tier: 'delayed_15m', source: 'fmp' },
+  TSLA: { symbol: 'TSLA', price: 386.4, change: 6.4, change_percent: 1.684, previous_close: 380, currency: 'USD', asset_class: 'stock', tier: 'realtime', source: 'fmp' },
+  GSPC: { symbol: 'GSPC', price: 5123.45, change: 12.5, change_percent: 0.2446, previous_close: 5110.95, asset_class: 'index', tier: 'delayed_15m', source: 'fmp' },
+  IXIC: { symbol: 'IXIC', price: 16234.1, change: -40.2, change_percent: -0.247, previous_close: 16274.3, asset_class: 'index', tier: 'delayed_15m', source: 'fmp' },
+  DJI: { symbol: 'DJI', price: 39001.2, change: 100, change_percent: 0.257, previous_close: 38901.2, asset_class: 'index', tier: 'delayed_15m', source: 'fmp' },
+  VIX: { symbol: 'VIX', price: 14.2, change: -0.3, change_percent: -2.07, previous_close: 14.5, asset_class: 'index', tier: 'delayed_15m', source: 'fmp' },
+};
+
+const MENUBAR_WATCHLISTS: Record<string, string[]> = { w1: ['NVDA', 'AAPL', 'TSLA'], w2: ['MSFT', 'NVDA'] };
+
+/** The server's side of every read the page and the panel make, from fixed data; null for a path it has no answer for. */
+function menubarAnswer(url: URL): { status: number; body: unknown } {
+  const p = url.pathname;
+  const ok = (body: unknown) => ({ status: 200, body });
+  if (p === '/api/v1/market-data/market-status') return ok({ market: 'open', afterHours: false, earlyHours: false });
+  if (/^\/api\/v1\/market-data\/snapshots\/(stocks|indexes)$/.test(p)) {
+    const symbols = (url.searchParams.get('symbols') ?? '').split(',');
+    return ok({ snapshots: symbols.flatMap((s) => (MENUBAR_SNAPSHOTS[s] ? [MENUBAR_SNAPSHOTS[s]] : [])) });
+  }
+  if (p === '/api/v1/users/me/portfolio') {
+    return ok({ holdings: [
+      { user_portfolio_id: 'p1', symbol: 'AAPL', quantity: 10, currency: 'USD' },
+      { user_portfolio_id: 'p2', symbol: 'MSFT', quantity: 5, currency: 'USD' },
+    ] });
+  }
+  if (p === '/api/v1/users/me/watchlists') {
+    return ok({ watchlists: [
+      { watchlist_id: 'w1', name: 'Default', is_default: true },
+      { watchlist_id: 'w2', name: 'Tech', is_default: false },
+    ] });
+  }
+  const items = /^\/api\/v1\/users\/me\/watchlists\/([^/]+)\/items$/.exec(p);
+  if (items) {
+    const list = MENUBAR_WATCHLISTS[decodeURIComponent(items[1])];
+    return list
+      ? ok({ items: list.map((symbol, i) => ({ watchlist_item_id: `i${i}`, symbol })) })
+      : { status: 404, body: { detail: 'Not found' } };
+  }
+  if (p === '/api/v1/threads') return ok({ threads: [], total: 0 });
+  return { status: 404, body: { detail: 'Not found' } };
+}
+
+function menubarView(over: { menubar?: Record<string, unknown>; panel?: Record<string, unknown> } = {}): Record<string, unknown> {
+  return {
+    notifications: { turn: true, needs_input: true, wakeup: false, automation: true, started: false },
+    menubar: {
+      enabled: true,
+      items: [{ kind: 'portfolio' }, { symbol: 'NVDA', kind: 'stock' }, { symbol: 'GSPC', kind: 'index' }],
+      style: 'rotate', rotateSeconds: 4, show: 'change', extendedHours: true, logo: true,
+      ...over.menubar,
+    },
+    panel: {
+      sections: ['market', 'portfolio', 'watchlist', 'agent'].map((id) => ({ id, visible: true })),
+      tiles: ['GSPC', 'IXIC', 'DJI', 'VIX'].map((symbol) => ({ symbol, kind: 'index' })),
+      watchlistId: null,
+      watchlistRows: 5,
+      ...over.panel,
+    },
+    badge: 'count', openAtLogin: false, shortcut: 'CommandOrControl+Shift+Space', keepRunningInTray: true, automaticUpdates: true,
+    support: {
+      menubarPanel: true, trayTitle: true, trayLogo: true, badge: ['count', 'dot', 'off'], openAtLogin: true, shortcut: true,
+      keepRunningInTray: true, notificationActions: true, automaticUpdates: true,
+    },
+  };
+}
+
+const MENUBAR_VIEWS: Record<string, Record<string, unknown>> = {
+  default: menubarView(),
+  reorderedOneHidden: menubarView({
+    menubar: { items: [{ symbol: 'AAPL', kind: 'stock' }, { kind: 'portfolio' }], style: 'side', show: 'both', extendedHours: false },
+    panel: {
+      sections: [{ id: 'watchlist', visible: true }, { id: 'agent', visible: true }, { id: 'market', visible: false }, { id: 'portfolio', visible: true }],
+      tiles: [{ symbol: 'AAPL', kind: 'stock' }, { symbol: 'GSPC', kind: 'index' }],
+      watchlistId: 'w2',
+      watchlistRows: 2,
+    },
+  }),
+  unknownSection: menubarView({
+    menubar: { items: [{ symbol: 'TSLA', kind: 'stock' }], show: 'price' },
+    panel: {
+      sections: [{ id: 'market', visible: true }, { id: 'news', visible: true }, { id: 'agent', visible: true }, { id: 'portfolio', visible: false }, { id: 'watchlist', visible: true }],
+      watchlistId: 'gone',
+      watchlistRows: 3,
+    },
+  }),
+};
+
+async function menubarSettle() {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
+}
+
+/** The calls kept since `from`, as the bridge got them. */
+function menubarCallsSince(from: number) {
+  return menubarProbe.calls.slice(from);
+}
+
+async function menubarTables() {
+  const { Component } = await import('react');
+  type CatchProps = { children: ReactNode };
+  class Catch extends Component<CatchProps, { error: Error | null }> {
+    override state = { error: null as Error | null };
+    static getDerivedStateFromError(error: Error) {
+      return { error };
+    }
+    override render() {
+      return this.state.error ? createElement('pre', { 'data-crashed': '' }, this.state.error.message.split('\n')[0]) : this.props.children;
+    }
+  }
+  const { default: MenubarPage } = await import('@/pages/DesktopMenubar/MenubarPage');
+  const { DesktopPanel } = await vi.importActual<typeof import('@/pages/Settings/panels/DesktopPanel')>('@/pages/Settings/panels/DesktopPanel');
+  const { DEFAULT_MENUBAR, DEFAULT_PANEL } = await import('@/lib/desktopSettings');
+  const { SETTINGS, settingSearchText } = await import('@/pages/Settings/sections');
+  const t = (key: string) => i18n.t(key);
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+    menubarProbe.fetched.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`);
+    const { status, body } = menubarAnswer(url);
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  menubarProbe.on = true;
+  vi.useFakeTimers({ toFake: ['Date'], now: MENUBAR_NOW });
+  const page: Record<string, unknown> = {};
+  const panel: Record<string, unknown> = {};
+  try {
+    for (const [name, view] of Object.entries(MENUBAR_VIEWS)) {
+      menubarProbe.view = JSON.parse(JSON.stringify(view));
+      menubarProbe.signedIn = true;
+      menubarProbe.fetched = [];
+      const start = menubarProbe.calls.length;
+      const { container } = render(withShell(createElement(Catch, null, createElement(MenubarPage)), '/desktop/menubar'));
+      await menubarSettle();
+      const drawn = stableIds(container.innerHTML);
+      const sent = menubarCallsSince(start);
+      const beforeRefresh = menubarProbe.calls.length;
+      await act(async () => {
+        menubarProbe.trayRefresh?.();
+      });
+      await menubarSettle();
+      const onRefresh = menubarCallsSince(beforeRefresh);
+      const clicks: { button: string; sent: unknown[] }[] = [];
+      for (const button of [...container.querySelectorAll('button')]) {
+        if (button.hasAttribute('aria-pressed')) continue;
+        const at = menubarProbe.calls.length;
+        fireEvent.click(button);
+        await flush();
+        clicks.push({ button: button.getAttribute('aria-label') ?? button.textContent ?? '', sent: menubarCallsSince(at) });
+      }
+      const escAt = menubarProbe.calls.length;
+      fireEvent.keyDown(window, { key: 'Escape' });
+      const escape = menubarCallsSince(escAt);
+      page[name] = {
+        sections: [...container.querySelectorAll('.mb-panel > section')].map((el) => el.getAttribute('aria-label')),
+        html: drawn,
+        sent,
+        onRefresh,
+        clicks,
+        escape,
+        fetched: [...new Set(menubarProbe.fetched)].sort(),
+      };
+      cleanup();
+    }
+
+    menubarProbe.view = menubarView();
+    menubarProbe.signedIn = false;
+    const outAt = menubarProbe.calls.length;
+    const out = render(withShell(createElement(Catch, null, createElement(MenubarPage)), '/desktop/menubar'));
+    await menubarSettle();
+    const outSent = menubarCallsSince(outAt);
+    const outHtml = stableIds(out.container.innerHTML);
+    const outClickAt = menubarProbe.calls.length;
+    for (const button of [...out.container.querySelectorAll('button')]) fireEvent.click(button);
+    page.signedOut = { html: outHtml, sent: outSent, clicks: menubarCallsSince(outClickAt) };
+    cleanup();
+    menubarProbe.signedIn = true;
+
+    const panelSamples: Record<string, { view: Record<string, unknown>; at: string }> = {
+      ...Object.fromEntries(Object.entries(MENUBAR_VIEWS).map(([name, view]) => [name, { view, at: '/settings?tab=desktop' }])),
+      iconOffSoughtTiles: { view: menubarView({ menubar: { enabled: false } }), at: '/settings?tab=desktop#panel-tiles' },
+      iconOffSoughtSections: { view: menubarView({ menubar: { enabled: false } }), at: '/settings?tab=desktop#panel-sections' },
+      noTrayTitle: { view: { ...menubarView(), support: { ...(menubarView().support as object), trayTitle: false, trayLogo: false, badge: undefined, shortcut: false } }, at: '/settings?tab=desktop' },
+    };
+    for (const [name, { view, at }] of Object.entries(panelSamples)) {
+      menubarProbe.view = JSON.parse(JSON.stringify(view));
+      const start = menubarProbe.calls.length;
+      const { container } = render(withShell(createElement(Catch, null, createElement(DesktopPanel)), at));
+      await menubarSettle();
+      const html = stableIds(container.innerHTML);
+      const sent = menubarCallsSince(start);
+      // Each section's box flipped, then the sections list as the shell got it back.
+      const toggles: unknown[] = [];
+      for (const box of [...container.querySelectorAll('[data-testid^="desktop-section-"] [role="checkbox"], [data-testid^="desktop-section-"] input[type="checkbox"]')]) {
+        const togAt = menubarProbe.calls.length;
+        fireEvent.click(box);
+        await menubarSettle();
+        toggles.push(menubarCallsSince(togAt));
+      }
+      panel[name] = { html, sent, toggles };
+      cleanup();
+    }
+  } finally {
+    vi.useRealTimers();
+    menubarProbe.on = false;
+    globalThis.fetch = realFetch;
+  }
+
+  const desktopSettings = Object.entries(SETTINGS)
+    .filter(([, entry]) => entry.section === 'desktop')
+    .map(([id, entry]) => ({ id, entry, text: settingSearchText(entry, t) }));
+
+  return {
+    page,
+    panel,
+    searchable: desktopSettings,
+    defaults: { menubar: DEFAULT_MENUBAR, panel: DEFAULT_PANEL },
+  };
 }

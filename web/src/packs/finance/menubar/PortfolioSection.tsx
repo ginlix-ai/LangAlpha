@@ -8,16 +8,19 @@ import { openInMain } from '@/lib/desktop';
 import { DASH, integer } from '@/lib/format';
 import { changeDirection } from '@/lib/priceMove';
 import { formatPortfolioMoney } from '@/pages/Dashboard/utils/portfolioSummary';
+import { Pending, Section } from '@/pages/DesktopMenubar/primitives';
+import type { SectionProps } from '@/pages/DesktopMenubar/panelContext';
 import { summarizePortfolioDay } from './glanceSummary';
-import { ExtendedLine, Move, Pending, QuoteRowButton, Section } from './primitives';
-import { marketPath, type SectionProps } from './panelContext';
+import { marketPath, usePanelMarketStatus } from './panelMarket';
+import { ExtendedLine, Move, QuoteRowButton } from './quoteRows';
 import { usePortfolioGlance } from './useGlanceData';
 
 const TOP_HOLDINGS = 3;
 const MASK = '••••••';
 
-export function PortfolioSection({ active, marketStatus }: SectionProps) {
+export function PortfolioSection({ active }: SectionProps) {
   const { t } = useTranslation();
+  const marketStatus = usePanelMarketStatus();
   const locale = useLocale();
   const { rows, count, loaded, isError, quotesPending } = usePortfolioGlance(active, marketStatus);
   const [hidden, toggleHidden] = useValuesHidden();

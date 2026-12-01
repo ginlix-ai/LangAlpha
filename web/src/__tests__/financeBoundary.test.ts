@@ -61,30 +61,16 @@ const FINANCE_FILES = [
 
 /** Shared file, relative to `src` -> imports of finance modules. */
 const CROSSINGS: Record<string, number> = {
-  'hooks/membershipQueries.ts': 1,
   'lib/appBridge/AppBridge.tsx': 1,
   'lib/appBridge/StreamPump.tsx': 2,
   'lib/appBridge/methods.ts': 3,
-  'lib/desktopSettings.ts': 3,
   'pages/Automations/components/PriceMeter.tsx': 1,
   'pages/Automations/components/TickerAutocomplete.tsx': 3,
   'pages/Automations/hooks/usePriceWatch.ts': 1,
   'pages/Automations/hooks/useWatchedReadings.ts': 1,
   'pages/Automations/utils/moments.ts': 1,
   'pages/Automations/utils/templates.ts': 1,
-  'pages/DesktopMenubar/LivenessBadge.tsx': 3,
-  'pages/DesktopMenubar/MarketSection.tsx': 6,
-  'pages/DesktopMenubar/MenubarPanel.tsx': 2,
-  'pages/DesktopMenubar/PortfolioSection.tsx': 4,
-  'pages/DesktopMenubar/WatchlistSection.tsx': 1,
-  'pages/DesktopMenubar/glanceSummary.ts': 3,
-  'pages/DesktopMenubar/panelContext.ts': 1,
-  'pages/DesktopMenubar/primitives.tsx': 3,
-  'pages/DesktopMenubar/trayText.ts': 1,
-  'pages/DesktopMenubar/useGlanceData.ts': 4,
-  'pages/DesktopMenubar/useTrayItems.ts': 4,
   'pages/Onboarding/engine/introScenes/charts.tsx': 1,
-  'pages/Settings/panels/DesktopLists.tsx': 1,
 };
 
 const SOURCE = /\.(ts|tsx)$/;

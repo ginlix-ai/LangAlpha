@@ -10,8 +10,10 @@ import { marketPhase, marketPhaseKey, type MarketPhase } from '@/lib/marketUtils
 import { moveTone } from '@/lib/priceMove';
 import { utcMsToETTime } from '@/lib/utils';
 import { minutesLeftInPhase } from './glanceSummary';
-import { ExtendedLine, Move, Pending } from './primitives';
-import { marketPath, type SectionProps } from './panelContext';
+import { Pending } from '@/pages/DesktopMenubar/primitives';
+import type { SectionProps } from '@/pages/DesktopMenubar/panelContext';
+import { marketPath, usePanelMarketStatus } from './panelMarket';
+import { ExtendedLine, Move } from './quoteRows';
 import { useQuoteTiles, type QuoteTile } from '@/lib/quotes/useQuoteTiles';
 
 function useDuration() {
@@ -77,8 +79,9 @@ function Tile({ tile }: { tile: QuoteTile }) {
   );
 }
 
-export function MarketSection({ active, settings, marketStatus }: SectionProps) {
+export function MarketSection({ active, settings }: SectionProps) {
   const { t } = useTranslation();
+  const marketStatus = usePanelMarketStatus();
   const tiles = useQuoteTiles(settings.panel.tiles, active, marketStatus, { lines: true });
   return (
     <section className="mb-section mb-market" aria-label={t('menubar.market.title')}>

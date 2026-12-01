@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { DesktopSettingsPatch, DesktopSettingsView } from '@/lib/desktop';
 import type { SectionMeta, SettingEntry, SettingsGroupId } from '@/pages/Settings/sections';
 import type { Anchor } from '../types';
 
@@ -26,7 +27,33 @@ export interface SettingsMetaPart {
   settings?: Readonly<Record<string, PackSetting>>;
 }
 
-/** The panel for each section the pack's `settingsMeta` adds, from `src/packs/<name>/slots/settings.ts`. */
+export interface DesktopRowProps {
+  /** The view the shell sent last. */
+  settings: DesktopSettingsView;
+  /** Writes a patch to the shell, one level deep; the view follows. */
+  save: (patch: DesktopSettingsPatch) => void;
+}
+
+/**
+ * A row a pack adds to the Desktop app section's menu bar group or panel
+ * group. Both are drawn only while the menu bar icon is on, and so are the
+ * pack's rows.
+ */
+export interface PackDesktopRow {
+  id: string;
+  group: 'menubar' | 'panel';
+  /** Next to a row of that group by id, base's (`icon`, `style`, `logo`, `shortcut`; `sections`) or an earlier pack's. */
+  place: Anchor;
+  /** The searchable setting the row draws, so a search for it with the icon off opens on the icon's switch. */
+  anchor?: string;
+  Row: ComponentType<DesktopRowProps>;
+}
+
+/**
+ * The panel for each section the pack's `settingsMeta` adds, and the rows it
+ * adds to base's Desktop app section, from `src/packs/<name>/slots/settings.ts`.
+ */
 export interface SettingsPart {
   panels: Readonly<Record<string, ComponentType>>;
+  desktopRows?: readonly PackDesktopRow[];
 }

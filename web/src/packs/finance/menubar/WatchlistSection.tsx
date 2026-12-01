@@ -2,12 +2,15 @@ import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { formatMoney, quoteCurrency } from '@/lib/bars';
 import { openInMain } from '@/lib/desktop';
-import { QuoteRowButton, Section } from './primitives';
-import { marketPath, type SectionProps } from './panelContext';
+import { Section } from '@/pages/DesktopMenubar/primitives';
+import type { SectionProps } from '@/pages/DesktopMenubar/panelContext';
+import { marketPath, usePanelMarketStatus } from './panelMarket';
+import { QuoteRowButton } from './quoteRows';
 import { useWatchlistGlance } from './useGlanceData';
 
-export function WatchlistSection({ active, settings, marketStatus }: SectionProps) {
+export function WatchlistSection({ active, settings }: SectionProps) {
   const { t } = useTranslation();
+  const marketStatus = usePanelMarketStatus();
   const locale = useLocale();
   const { watchlistId, watchlistRows } = settings.panel;
   const { rows, total, loaded } = useWatchlistGlance(active, watchlistId, watchlistRows, marketStatus);

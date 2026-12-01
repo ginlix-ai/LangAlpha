@@ -377,5 +377,47 @@
     "prefixes": {
       "tickers": "股票代码"
     }
+  },
+  "menubar": {
+    "market": {
+      "title": "市场",
+      "open": "交易中",
+      "pre": "盘前",
+      "after": "盘后",
+      "closed": "已休市",
+      "unknown": "市场",
+      "closesIn": "{{time}}后收盘",
+      "opensIn": "{{time}}后开盘",
+      "endsIn": "{{time}}后结束"
+    },
+    "duration": {
+      "hoursMinutes": "{{h}} 小时 {{m}} 分钟",
+      "minutes": "{{m}} 分钟"
+    },
+    "portfolio": {
+      "title": "投资组合 · 今日",
+      "showValues": "显示数值",
+      "hideValues": "隐藏数值",
+      "weight": "{{pct}}%",
+      "manualNote": "基于您手动录入的持仓",
+      "otherCurrencies": "未计入 {{list}}",
+      "empty": "还没有持仓。",
+      "add": "在 LangAlpha 中添加持仓"
+    },
+    "watchlist": {
+      "title": "自选股",
+      "count": "{{shown}} / {{total}}",
+      "empty": "自选列表为空。",
+      "add": "在 LangAlpha 中添加股票"
+    },
+    "tray": {
+      "portfolio": "持仓"
+    },
+    "feed": {
+      "offline": "离线",
+      "overdue": "未在更新",
+      "updated": "更新于 {{time}}",
+      "more": "另 {{count}} 个"
+    }
   }
 }

@@ -19,6 +19,8 @@ import type { WakeupsPart } from '../slots/wakeups';
 import type { AnchorFacets, CommentAnchorsPart, CommentTargetKind } from '../slots/commentAnchors';
 import type { PaletteKindEntry, PalettePart } from '../slots/palette';
 import type { PaletteKindsPart } from '../slots/paletteKinds';
+import type { MenubarPart } from '../slots/menubar';
+import type { DesktopSettingsPart } from '../slots/desktopSettings';
 
 /**
  * Every table a pack joins is merged when its module loads, so importing them
@@ -29,6 +31,7 @@ import type { PaletteKindsPart } from '../slots/paletteKinds';
 const SLOTS = [
   'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
   'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus', 'wakeups', 'paletteKinds', 'palette',
+  'menubar', 'desktopSettings',
 ] as const;
 
 afterEach(() => {
@@ -75,8 +78,11 @@ describe('the selected packs', () => {
         import('@/pages/ChatAgent/utils/wakeupKinds'),
         import('@/components/CommandPalette/prefixes'),
         import('@/components/CommandPalette/packKinds'),
+        import('@/pages/DesktopMenubar/menubarParts'),
+        import('@/lib/desktopSettings'),
+        import('@/pages/Settings/panels/desktopRows'),
       ]),
-    ).resolves.toHaveLength(35);
+    ).resolves.toHaveLength(38);
   });
 
   it('register a scene for every intro step', async () => {
@@ -630,5 +636,36 @@ describe('a pack that clashes in the command palette', () => {
     await expect(import(entries)).rejects.toThrow('palette kinds: "mine" has a prefix and nothing that draws it');
     packs([], [['p', { kinds: { mine: entry } }]]);
     await expect(import(entries)).rejects.toThrow('palette kinds: p draws "mine", which no pack gives a prefix');
+  });
+});
+
+describe('a pack that clashes in the menu bar or its settings', () => {
+  function packs(menubar: [string, MenubarPart][], desktop: [string, DesktopSettingsPart][] = [], settings: [string, SettingsPart][] = []) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/menubar', () => ({ default: menubar.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/desktopSettings', () => ({ default: desktop.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/settings', () => ({ default: settings.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const Part = () => null;
+
+  it('fails the sections on one base or another pack draws', async () => {
+    packs([['p', { sections: { agent: Part } }]]);
+    await expect(import('@/pages/DesktopMenubar/menubarParts')).rejects.toThrow('menu bar sections: "agent" is claimed by base and by p');
+    packs([['p', { sections: { market: Part } }], ['q', { sections: { market: Part } }]]);
+    await expect(import('@/pages/DesktopMenubar/menubarParts')).rejects.toThrow('menu bar sections: "market" is claimed by p and by q');
+  });
+
+  it('fails the defaults on a field two packs set, and the labels on a section two name', async () => {
+    packs([], [['p', { defaults: { panel: { watchlistRows: 3 } } }], ['q', { defaults: { panel: { watchlistRows: 4 } } }]]);
+    await expect(import('@/lib/desktopSettings')).rejects.toThrow('desktop panel defaults: "watchlistRows" is claimed by p and by q');
+    packs([], [['p', { sections: { agent: { labelKey: 'x' } } }]]);
+    await expect(import('@/lib/desktopSettings')).rejects.toThrow('desktop panel sections: "agent" is claimed by base and by p');
+  });
+
+  it('fails the Desktop rows on an id base holds, or an anchor that names nothing', async () => {
+    packs([], [], [['p', { panels: {}, desktopRows: [{ id: 'logo', group: 'menubar', place: 'end', Row: Part }] }]]);
+    await expect(import('@/pages/Settings/panels/desktopRows')).rejects.toThrow('desktop menubar rows: "logo" is claimed by base and by p');
+    packs([], [], [['p', { panels: {}, desktopRows: [{ id: 'mine', group: 'panel', place: { after: 'icon' }, Row: Part }] }]]);
+    await expect(import('@/pages/Settings/panels/desktopRows')).rejects.toThrow('desktop panel rows: p places "mine" next to "icon", which nothing holds');
   });
 });

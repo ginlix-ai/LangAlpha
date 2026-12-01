@@ -43,5 +43,38 @@
     "trading": "Agent 在你的券商账户中下单的权限范围。"
   },
   "investingAnswers": "你的回答",
-  "resetPreferencesDesc": "清除你的投资回答和 Agent 设置。模型和 API 密钥保持不变。"
+  "resetPreferencesDesc": "清除你的投资回答和 Agent 设置。模型和 API 密钥保持不变。",
+  "desktop": {
+    "menubarItems": "菜单栏显示",
+    "menubarItemsDesc": "显示在图标旁边。拖动可调整顺序。",
+    "menubarItemsDescTooltip": "显示在托盘图标的提示中。拖动可调整顺序。",
+    "menubarItemsDescMenu": "显示在托盘菜单顶部。拖动可调整顺序。",
+    "itemPortfolio": "持仓",
+    "addSymbol": "添加代码",
+    "addPortfolio": "添加持仓",
+    "addTile": "添加",
+    "itemsFull": "最多 {{count}} 个",
+    "removeItem": "移除 {{name}}",
+    "menubarShow": "显示",
+    "menubarShowDesc": "每一项显示的内容。",
+    "menubarShowChange": "涨跌幅",
+    "menubarShowPrice": "价格",
+    "menubarShowBoth": "两者",
+    "menubarExtended": "盘前盘后",
+    "menubarExtendedDesc": "有盘前或盘后变动时显示。",
+    "panelTiles": "行情卡片",
+    "panelTilesDesc": "最多 4 个：指数、ETF、加密货币或股票均可。",
+    "panelWatchlist": "自选列表",
+    "panelWatchlistDesc": "显示哪个列表，以及显示几行。",
+    "watchlistWhich": "选择自选列表",
+    "watchlistDefault": "默认",
+    "watchlistDefaultNamed": "{{name}}（默认）",
+    "watchlistRowsLabel": "行数",
+    "watchlistRows_other": "{{count}} 行",
+    "section": {
+      "market": "市场",
+      "portfolio": "持仓",
+      "watchlist": "自选"
+    }
+  }
 }

@@ -43,5 +43,39 @@
     "trading": "How far the agent may go with orders at your brokerages."
   },
   "investingAnswers": "Your answers",
-  "resetPreferencesDesc": "Clears your investing answers and agent settings. Your models and API keys stay as they are."
+  "resetPreferencesDesc": "Clears your investing answers and agent settings. Your models and API keys stay as they are.",
+  "desktop": {
+    "menubarItems": "In the menu bar",
+    "menubarItemsDesc": "Shown next to the icon. Drag to reorder.",
+    "menubarItemsDescTooltip": "Shown in the tray icon's tooltip. Drag to reorder.",
+    "menubarItemsDescMenu": "Shown at the top of the tray menu. Drag to reorder.",
+    "itemPortfolio": "Portfolio",
+    "addSymbol": "Add symbol",
+    "addPortfolio": "Add portfolio",
+    "addTile": "Add",
+    "itemsFull": "Up to {{count}}",
+    "removeItem": "Remove {{name}}",
+    "menubarShow": "Show",
+    "menubarShowDesc": "What each item shows.",
+    "menubarShowChange": "Change",
+    "menubarShowPrice": "Price",
+    "menubarShowBoth": "Both",
+    "menubarExtended": "Extended hours",
+    "menubarExtendedDesc": "Show the pre-market or after-hours move when there is one.",
+    "panelTiles": "Market tiles",
+    "panelTilesDesc": "Up to 4: any index, ETF, crypto or stock.",
+    "panelWatchlist": "Watchlist",
+    "panelWatchlistDesc": "Which list, and how many rows.",
+    "watchlistWhich": "Which watchlist",
+    "watchlistDefault": "Default",
+    "watchlistDefaultNamed": "{{name}} (default)",
+    "watchlistRowsLabel": "Rows",
+    "watchlistRows_one": "{{count}} row",
+    "watchlistRows_other": "{{count}} rows",
+    "section": {
+      "market": "Market",
+      "portfolio": "Portfolio",
+      "watchlist": "Watchlist"
+    }
+  }
 }

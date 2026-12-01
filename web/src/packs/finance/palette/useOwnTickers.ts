@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { portfolioHoldingsQuery, watchlistItemsQuery, type PortfolioHolding, type WatchlistItem } from '@/hooks/membershipQueries';
+import { portfolioHoldingsQuery, watchlistItemsQuery, type PortfolioHolding, type WatchlistItem } from '@/packs/finance/hooks/membershipQueries';
 import type { RecentTicker } from '@/lib/recentTickers';
 import type { StockSearchHit } from '@/lib/marketUtils';
 

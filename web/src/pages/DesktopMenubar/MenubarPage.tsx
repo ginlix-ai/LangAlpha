@@ -15,24 +15,27 @@ import { useAuth } from '@/contexts/AuthContext';
 import { desktop, hideMenubar, openInMain, setTrayItems } from '@/lib/desktop';
 import { DesktopNotifier } from '@/lib/desktopNotifications/DesktopNotifier';
 import { ThreadLifecycleFeed } from '@/lib/threadLifecycle/ThreadLifecycleFeed';
+import { MENUBAR_TRAYS } from './menubarParts';
 import { MenubarPanel } from './MenubarPanel';
-import { useTrayItems } from './useTrayItems';
 import './MenubarPage.css';
 
 function SignedIn() {
-  useTrayItems();
+  // The trays last, so they start after the panel as they always have.
   return (
     <>
       <ThreadLifecycleFeed />
       <DesktopNotifier />
       <MenubarPanel />
+      {MENUBAR_TRAYS.map(({ pack, Tray }) => (
+        <Tray key={pack} />
+      ))}
     </>
   );
 }
 
 function SignedOut() {
   const { t } = useTranslation();
-  // Lines left from the account that signed out would name its portfolio.
+  // Lines left from the account that signed out would speak for it.
   useEffect(() => {
     setTrayItems([], { refreshMs: 300_000 });
   }, []);

@@ -3014,37 +3014,6 @@
   "menubar": {
     "open": "Open LangAlpha",
     "settings": "Desktop app settings",
-    "market": {
-      "title": "Market",
-      "open": "Market open",
-      "pre": "Pre-market",
-      "after": "After hours",
-      "closed": "Market closed",
-      "unknown": "Market",
-      "closesIn": "Closes in {{time}}",
-      "opensIn": "Opens in {{time}}",
-      "endsIn": "Ends in {{time}}"
-    },
-    "duration": {
-      "hoursMinutes": "{{h}}h {{m}}m",
-      "minutes": "{{m}}m"
-    },
-    "portfolio": {
-      "title": "Portfolio · today",
-      "showValues": "Show values",
-      "hideValues": "Hide values",
-      "weight": "{{pct}}%",
-      "manualNote": "From the holdings you entered",
-      "otherCurrencies": "{{list}} not included",
-      "empty": "No holdings yet.",
-      "add": "Add holdings in LangAlpha"
-    },
-    "watchlist": {
-      "title": "Watchlist",
-      "count": "{{shown}} of {{total}}",
-      "empty": "Your watchlist is empty.",
-      "add": "Add symbols in LangAlpha"
-    },
     "agent": {
       "title": "Agent",
       "running": "Running",
@@ -3058,15 +3027,6 @@
       "title": "Sign in to LangAlpha",
       "body": "The market, your portfolio and your agent's work show here once you're signed in.",
       "action": "Sign in"
-    },
-    "tray": {
-      "portfolio": "Port"
-    },
-    "feed": {
-      "offline": "Offline",
-      "overdue": "Not updating",
-      "updated": "Updated {{time}}",
-      "more": "+{{count}} more"
     }
   },
   "marketIndex": {

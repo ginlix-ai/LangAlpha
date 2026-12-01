@@ -11,7 +11,7 @@ import type { StockSearchHit } from '@/lib/marketUtils';
 import { asksHoldingCurrency, isCurrencyCode, typedCurrencyCode } from '@/lib/holdingCurrency';
 import { apiErrorReason, apiErrorStatus } from '@/pages/ChatAgent/utils/api';
 import { addPortfolioHolding, deletePortfolioHolding } from '@/pages/Dashboard/utils/portfolio';
-import { portfolioHoldingsQuery, watchlistItemsQuery } from '@/hooks/membershipQueries';
+import { portfolioHoldingsQuery, watchlistItemsQuery } from '@/packs/finance/hooks/membershipQueries';
 import { addWatchlistItem, deleteWatchlistItem } from '@/pages/Dashboard/utils/watchlistItems';
 
 const chipClass =

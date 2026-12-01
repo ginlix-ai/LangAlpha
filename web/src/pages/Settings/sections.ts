@@ -220,15 +220,8 @@ const BASE_SETTINGS = {
   notifyStarted: { section: 'desktop', anchor: 'notify-started', labelKey: 'settings:desktop.notifyStarted', descKey: 'settings:desktop.notifyStartedDesc', alsoKeys: ['settings:desktop.notificationsGroup', 'settings:desktop.badge'] },
   // The rows under it are drawn only where the platform can do them.
   menubarIcon: { section: 'desktop', anchor: 'menubar-icon', labelKey: 'settings:desktop.menubarIcon', descKey: 'settings:desktop.menubarIconDesc', alsoKeys: ['settings:desktop.shortcut', 'settings:desktop.keepRunning', 'settings:desktop.openAtLogin'] },
-  // Drawn while the icon is on, which it is by default. Rotate / side by side
-  // and the logo switch are drawn only where the text sits beside the icon
-  // (macOS), so they are found through the list they lay out.
-  menubarItems: { section: 'desktop', anchor: 'menubar-items', labelKey: 'settings:desktop.menubarItems', descKey: 'settings:desktop.menubarItemsDesc', alsoKeys: ['settings:desktop.menubarStyle', 'settings:desktop.menubarStyleRotate', 'settings:desktop.menubarStyleSide', 'settings:desktop.menubarLogo', 'settings:desktop.addSymbol'] },
-  menubarShow: { section: 'desktop', anchor: 'menubar-show', labelKey: 'settings:desktop.menubarShow', descKey: 'settings:desktop.menubarShowDesc', alsoKeys: ['settings:desktop.menubarGroup'] },
-  menubarExtendedHours: { section: 'desktop', anchor: 'menubar-extended-hours', labelKey: 'settings:desktop.menubarExtended', descKey: 'settings:desktop.menubarExtendedDesc', alsoKeys: ['settings:desktop.menubarGroup'] },
+  // Drawn while the icon is on, which it is by default.
   panelSections: { section: 'desktop', anchor: 'panel-sections', labelKey: 'settings:desktop.panelSections', descKey: 'settings:desktop.panelSectionsDesc', alsoKeys: ['settings:desktop.panelGroup'] },
-  panelTiles: { section: 'desktop', anchor: 'panel-tiles', labelKey: 'settings:desktop.panelTiles', descKey: 'settings:desktop.panelTilesDesc', alsoKeys: ['settings:desktop.panelGroup'] },
-  panelWatchlist: { section: 'desktop', anchor: 'panel-watchlist', labelKey: 'settings:desktop.panelWatchlist', descKey: 'settings:desktop.panelWatchlistDesc', alsoKeys: ['settings:desktop.panelGroup'] },
   outputFormat: { section: 'agent', anchor: 'output-format', labelKey: 'settings:outputFormat', descKey: 'settings:outputFormatDesc' },
   researchDepth: { section: 'agent', anchor: 'research-depth', labelKey: 'settings:researchDepth', descKey: 'settings:researchDepthDesc' },
   reachingOut: { section: 'agent', anchor: 'reaching-out', labelKey: 'settings:reachingOut', descKey: 'settings:reachingOutDesc' },

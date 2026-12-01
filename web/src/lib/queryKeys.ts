@@ -512,7 +512,7 @@ export const queryKeys = {
     marketBrief: () => [...queryKeys.insights.all, 'market-brief'],
   },
   // The user's watchlists themselves (id, name), for picking one. What is on
-  // the default list is read under `['watchlistData']` (hooks/membershipQueries).
+  // the default list is read under `['watchlistData']` (packs/finance/hooks/membershipQueries).
   watchlists: {
     all:   ['watchlists'],
     list:  () => [...queryKeys.watchlists.all, 'list'],
