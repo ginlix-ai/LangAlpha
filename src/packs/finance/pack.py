@@ -17,10 +17,12 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from src.server.services.connector_families import (
+        ApprovalScheme,
         ConnectorFamily,
         Curation,
         GovernedFrame,
         Group,
+        Level,
         Preset,
     )
     from src.server.services.egress.order_ledger import OrderAttemptLedger
@@ -299,6 +301,42 @@ def _turn_inputs(ids: TurnIds) -> Any:
     )
 
 
+class _OrderApprovals:
+    """Whether an order stops for the user: their trading permission, and
+    each connection's switch per order mode
+    (``src.server.services.trading_permission``).
+
+    Built with the registry, whatever runs, so each answer loads what it
+    reads only when asked.
+    """
+
+    @property
+    def modes(self) -> tuple[str, ...]:
+        from src.server.services.trading_permission import ORDER_MODES
+
+        return ORDER_MODES
+
+    def level_of(self, row: Mapping[str, object] | None) -> Level:
+        from src.server.services.trading_permission import level_of
+
+        return level_of(row)
+
+    def approval_map(self, stored: object, level: Level) -> dict[str, bool]:
+        from src.server.services.trading_permission import order_approval_map
+
+        return order_approval_map(stored, level)  # type: ignore[arg-type]
+
+    def refusal(self, changes: Mapping[str, bool], level: Level) -> str | None:
+        from src.server.services.trading_permission import order_approval_refusal
+
+        return order_approval_refusal(changes, level)  # type: ignore[arg-type]
+
+    def to_store(self, stored: object, changes: Mapping[str, bool]) -> dict[str, bool]:
+        from src.server.services.trading_permission import order_approval_to_store
+
+        return order_approval_to_store(stored, changes)
+
+
 class _Brokerages:
     """Brokerages: connectors whose orders finance authorises, known by host."""
 
@@ -311,6 +349,7 @@ class _Brokerages:
         from src.server.services.brokerages import brokerage_for_url
 
         self._for_url = brokerage_for_url
+        self.approvals: ApprovalScheme = _OrderApprovals()
 
     def member_for_url(self, url: str | None) -> str | None:
         brokerage = self._for_url(url)

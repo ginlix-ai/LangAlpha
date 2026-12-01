@@ -209,9 +209,8 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
     useful for deciding whether to turn it back on, and the panel badges the
     suppression beside them. Delivery is decided in one place,
     ``list_enabled_user_servers``, and a catalog reader is not it."""
-    # Order modes are finance's own question, not the curation's.
-    from src.server.services.brokerage_capabilities import order_modes
     from src.server.services.connector_families import (
+        approval_modes,
         group_of_tool,
         is_always_denied,
         member_for_url,
@@ -241,9 +240,10 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
     _vendor = member_for_url(row.get("url"))
     return {
         "server_name": name,
-        # Which order modes this brokerage has at all, so the page can offer
-        # one approval switch per mode without keeping its own vendor table.
-        "order_modes": [m.value for m in order_modes(_vendor)],
+        # Which modes this server's governed tools act in at all, so the page
+        # can offer one approval switch per mode without keeping its own
+        # vendor table.
+        "order_modes": list(approval_modes(_vendor)),
         "tools": [
             {
                 "name": t.get("name", ""),
@@ -408,13 +408,10 @@ async def set_binding(
         lock_user_egress_state,
     )
     from src.server.services import pending_work
-    from src.server.services.connector_families import member_for_url
+    from src.server.services.connector_families import approval_scheme, member_for_url
     from src.server.services.mcp_discovery import MAX_TOOLS_PER_SERVER
     from src.server.services.tool_binding import (
-        inputs_from_row,
         merge_overrides,
-        order_approval_refusal,
-        order_approval_to_store,
         strip_disallowed_overrides,
         validate_overrides,
     )
@@ -423,7 +420,11 @@ async def set_binding(
     delta = body.tool_binding_set is not None or body.tool_binding_unset is not None
     if "binding_preset" in body.model_fields_set:
         updates["binding_preset"] = body.binding_preset
-    if not delta and not updates and body.order_approval is None:
+    # With no approval scheme running no call asks, so there is no switch to
+    # store and the field changes nothing.
+    scheme = approval_scheme()
+    approval = body.order_approval if scheme is not None else None
+    if not delta and not updates and approval is None:
         raise HTTPException(status_code=422, detail="nothing to change")
 
     # Only a servable connection's address says which vendor's rules apply: a
@@ -447,16 +448,14 @@ async def set_binding(
         # another tab's paper answer back to what this worker last read. Only
         # the modes someone set are stored, and live or staged only while they
         # ask, so the rest follow the level.
-        if body.order_approval is not None:
-            refusal = order_approval_refusal(
-                body.order_approval, inputs_from_row(row).trading
-            )
+        if scheme is not None and approval is not None:
+            refusal = scheme.refusal(approval, scheme.level_of(row))
             if refusal:
                 raise HTTPException(status_code=422, detail=refusal)
-            updates["order_approval"] = order_approval_to_store(
-                row.get("order_approval"), body.order_approval
+            updates["order_approval"] = scheme.to_store(
+                row.get("order_approval"), approval
             )
-            if turned_on := [mode for mode, asks in body.order_approval.items() if asks]:
+            if turned_on := [mode for mode, asks in approval.items() if asks]:
                 await pending_work.approval_turned_on(
                     user_id, turned_on, server=name, conn=db
                 )

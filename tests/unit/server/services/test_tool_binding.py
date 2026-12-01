@@ -18,6 +18,7 @@ from src.server.services.egress import fold_tool_name
 from src.server.services.trading_permission import (
     TRADING_AGREEMENT_VERSION,
     TradingPermission,
+    order_approval_overrides,
 )
 from src.server.services.tool_binding import (
     BindingInputs,
@@ -27,7 +28,6 @@ from src.server.services.tool_binding import (
     inputs_from_row,
     merge_overrides,
     order_approval_map,
-    order_approval_overrides,
     order_policy,
     resolve_plan,
     resolve_tool,

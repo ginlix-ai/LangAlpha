@@ -60,7 +60,6 @@ from src.server.database.mcp_servers import (
 from src.server.database.pool import get_db_connection
 from src.server.database.workspace import get_running_workspace_ids_for_user
 from src.server.database.org_keys import org_connector_id
-from src.server.services.brokerage_capabilities import LIVE_ORDER_GROUPS
 from src.server.services import connector_families, mcp_saves, pending_work
 from src.server.services.connector_families import Preset
 from src.server.services.mcp_apply import schedule_proactive_apply
@@ -859,6 +858,25 @@ async def _drop_what_the_vendor_displaced(
         )
 
 
+async def _require_rule_for_gated_groups(
+    user_id: str, server_url: str | None, consented: Sequence[str]
+) -> None:
+    """Refuse a grant of a group under its family's policy rule
+    (``Group.rule_gated``) where the user's policy withholds that rule."""
+    member = connector_families.member_for_url(server_url)
+    family = connector_families.family_of(member) if member is not None else None
+    if family is None or not family.policy_rule:
+        return
+    policy = connector_families.curated(member)
+    gated = [key for key in consented if (g := policy.groups.get(key)) and g.rule_gated]
+    if gated:
+        from src.server.services.account import require_policy
+
+        (await require_policy(user_id)).require(
+            family.policy_rule, f"Granting {policy.group_words(gated[0])}"
+        )
+
+
 def _consented_capabilities(
     server_url: str | None, requested: Sequence[str] | None
 ) -> list[str] | None:
@@ -1008,11 +1026,8 @@ async def start_sign_in(
     # one more per retry. Nothing below depends on the answer, so there is no
     # reason for it to wait.
     consented = _consented_capabilities(server_url, granted_capabilities)
-    if consented and LIVE_ORDER_GROUPS.intersection(consented):
-        from src.server.services.policy import TRADING
-        from src.server.services.account import require_policy
-
-        (await require_policy(user_id)).require(TRADING, "Granting live orders")
+    if consented:
+        await _require_rule_for_gated_groups(user_id, server_url, consented)
 
     # One value, used for the authorize URL, the registration metadata and the
     # state record alike — an AS is entitled to compare all three, and the token

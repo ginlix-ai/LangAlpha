@@ -19,6 +19,10 @@ Some tools a family governs act for the user in a way only the family can
 authorise call by call (a brokerage's orders). The curation names them, a
 policy rule of the family's withholds what it cannot vouch for, and the relay
 asks the family to authorise each such call's frame before it leaves.
+
+Whether such a call stops for the user first is one family's approval scheme
+(``ApprovalScheme``): the modes a governed action can be in, the user's
+standing that bounds them, and each connection's switch per mode.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 from types import MappingProxyType
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol, get_args
 
 import src.packs as packs
 from src.packs import PackError
@@ -39,6 +43,13 @@ from src.server.services.refusals import Refusal
 UNSERVED = "connector_unavailable"
 #: Why such a server is refused, as a reason within a longer report.
 UNSERVED_REASON = "this connector is not available on this server"
+
+# The paths a tool can take to the model: a sandbox wrapper (``ptc``), a JSON
+# tool call (``direct``), or one of each. Here because a group's policy is
+# written in this vocabulary and the binder reads the group.
+Binding = Literal["ptc", "direct", "both"]
+ALL_BINDINGS: frozenset[Binding] = frozenset(get_args(Binding))
+BINDINGS: frozenset[str] = ALL_BINDINGS
 
 
 @dataclass(frozen=True)
@@ -68,6 +79,11 @@ class Group:
     to a person, since the page shows it as sent; empty, the key is respelled.
     ``rule_gated`` puts the group's tools under the family's policy rule
     (``ConnectorFamily.policy_rule``): the rule withholds them.
+
+    ``default_binding`` is the path the group's tools take when nothing on
+    the row says otherwise, and ``allowed_bindings`` the paths a row's map or
+    preset may move them onto: the binder clamps its answer to that set, so a
+    group naming one path holds every tool on it.
     """
 
     key: str
@@ -75,6 +91,17 @@ class Group:
     requires: tuple[str, ...] = ()
     words: str = ""
     rule_gated: bool = False
+    default_binding: Binding = "ptc"
+    allowed_bindings: frozenset[Binding] = ALL_BINDINGS
+
+    def __post_init__(self) -> None:
+        # The clamp falls back to the default, so a default outside the
+        # allowed set would be a group nothing can resolve.
+        if self.default_binding not in self.allowed_bindings:
+            raise ValueError(
+                f"{self.key!r}: default binding {self.default_binding!r} is not "
+                f"among its allowed bindings {sorted(self.allowed_bindings)}"
+            )
 
 
 @dataclass(frozen=True)
@@ -142,6 +169,42 @@ class GovernedFrame(Protocol):
     def audit(self, machine: str, status: int) -> None: ...
 
 
+class Level(Protocol):
+    """A user's standing under an approval scheme, opaque to generic code.
+
+    ``value`` is how it is stored and sent, the catalog's
+    ``trading_permission`` among them.
+    """
+
+    @property
+    def value(self) -> str: ...
+
+
+class ApprovalScheme(Protocol):
+    """Whether a governed call stops for the user first, per mode.
+
+    ``modes`` is every mode a governed action can be in, in display order.
+    ``level_of`` reads the user's standing off a catalog row the read joined
+    it onto (None or no join reads as the default). ``approval_map`` answers
+    each mode for a row's stored switches under that standing;
+    ``refusal`` says why a change to the switches cannot be stored under it,
+    None when it can; ``to_store`` is what a write stores once the change
+    lands. ``stored`` is whatever the row's column holds, in any shape the
+    scheme ever wrote.
+    """
+
+    @property
+    def modes(self) -> tuple[str, ...]: ...
+
+    def level_of(self, row: Mapping[str, object] | None) -> Level: ...
+
+    def approval_map(self, stored: object, level: Level) -> dict[str, bool]: ...
+
+    def refusal(self, changes: Mapping[str, bool], level: Level) -> str | None: ...
+
+    def to_store(self, stored: object, changes: Mapping[str, bool]) -> dict[str, bool]: ...
+
+
 class ConnectorFamily(Protocol):
     """A kind of connector one pack governs.
 
@@ -166,10 +229,16 @@ class ConnectorFamily(Protocol):
     name, the arguments about to be forwarded, the user the relay token is
     for, the request's headers) and answers with the frame to claim and
     audit, or None when there is nothing to either.
+
+    ``approvals`` is the scheme that says whether a governed call asks the
+    user first, None (or left unset) for a family with none. At most one
+    running family gives one, and it is read when the registry is built, so
+    building it imports nothing that governs the hosts.
     """
 
     name: str
     policy_rule: str
+    approvals: ApprovalScheme | None
 
     def member_for_url(self, url: str | None) -> str | None: ...
 
@@ -389,6 +458,8 @@ class _Registry:
     presets: Mapping[str, Preset]
     #: Member name -> its family, for every family on disk.
     families: Mapping[str, ConnectorFamily]
+    #: The one running family's approval scheme, None when none gives one.
+    approvals: ApprovalScheme | None = None
 
 
 def registry() -> _Registry:
@@ -433,8 +504,26 @@ def _registry(declared: packs.Declared) -> _Registry:
             families[name] = family
             if family in running:
                 presets[name] = preset
+    approvals: ApprovalScheme | None = None
+    approving: str | None = None
+    for family in running:
+        scheme = getattr(family, "approvals", None)
+        if scheme is None:
+            continue
+        # One switch per mode on a row and one standing per user: two schemes
+        # would each answer for the other's calls.
+        if approving is not None:
+            raise PackError(
+                f"the connector families {approving!r} and {family.name!r} both "
+                f"give an approval scheme; at most one running family may"
+            )
+        approvals, approving = scheme, family.name
     return _Registry(
-        running=tuple(running), absent=tuple(absent), presets=presets, families=families
+        running=tuple(running),
+        absent=tuple(absent),
+        presets=presets,
+        families=families,
+        approvals=approvals,
     )
 
 
@@ -559,6 +648,23 @@ def withheld_by(member: str | None, tool: str) -> ConnectorFamily | None:
     if not family.policy_rule or not policy.rule_withholds(tool):
         return None
     return family
+
+
+def approval_scheme() -> ApprovalScheme | None:
+    """The running families' approval scheme; None, and no governed call
+    asks the user anything a row could switch, when none gives one."""
+    return registry().approvals
+
+
+def approval_modes(member: str | None) -> tuple[str, ...]:
+    """The modes ``member``'s governed tools act in, in the scheme's order:
+    what a connection's approval switches are offered for."""
+    scheme = approval_scheme()
+    policy = curated(member).curation
+    if scheme is None or policy is None:
+        return ()
+    acted = {str(action.mode) for action in policy.actions.values()}
+    return tuple(mode for mode in scheme.modes if mode in acted)
 
 
 def group_keys_for(member: str | None) -> tuple[str, ...]:

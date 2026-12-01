@@ -11,8 +11,7 @@ from src.server.database.mcp_config_version import bump_user_versions
 from src.server.database.order_attempts import refuse_unasked_attempts
 from src.server.database.pool import get_db_connection
 from src.server.database.user_lock import lock_user_writes
-from src.server.services.tool_binding import REAL_MONEY_MODES
-from src.server.services.trading_permission import TradingPermission
+from src.server.services.trading_permission import REAL_MONEY_MODES, TradingPermission
 
 logger = logging.getLogger(__name__)
 

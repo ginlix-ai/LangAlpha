@@ -65,11 +65,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Literal, get_args
+from typing import TYPE_CHECKING
 
 from src.server.services.brokerage_tool_overlays import PARAM_OVERLAYS
 from src.server.services.brokerages import brokerage_by_name, brokerage_for_url
 from src.server.services.connector_families import (
+    ALL_BINDINGS,
+    Binding,
     Curated,
     Curation,
     GovernedAction,
@@ -81,14 +83,6 @@ if TYPE_CHECKING:
     # declarations below, so a runtime import of their package here would close
     # the loop.
     from src.server.services.brokerage_orders.models import AssetClass
-
-# The paths a tool can take to the model: a sandbox wrapper (``ptc``), a JSON
-# tool call (``direct``), or one of each. Declared here rather than beside the
-# resolver because a group's policy is written in this vocabulary and the
-# resolver reads the group.
-Binding = Literal["ptc", "direct", "both"]
-ALL_BINDINGS: frozenset[Binding] = frozenset(get_args(Binding))
-BINDINGS: frozenset[str] = ALL_BINDINGS
 
 
 def vendor_for_url(server_url: str | None) -> str | None:
@@ -822,6 +816,8 @@ FAMILY_GROUPS: tuple[Group, ...] = tuple(
         requires=g.requires,
         words=g.words,
         rule_gated=g.key in LIVE_ORDER_GROUPS,
+        default_binding=g.default_binding,
+        allowed_bindings=g.allowed_bindings,
     )
     for g in GROUPS
 )

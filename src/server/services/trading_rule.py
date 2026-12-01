@@ -14,8 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from src.config.env import EGRESS_RELAY_SECRET, PUBLIC_APP_URL
-from src.server.services.tool_binding import REAL_MONEY_MODES
-from src.server.services.trading_permission import TradingPermission
+from src.server.services.trading_permission import REAL_MONEY_MODES, TradingPermission
 
 if TYPE_CHECKING:
     from src.server.services.mcp_config import ResolvedMCP

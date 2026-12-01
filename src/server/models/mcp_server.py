@@ -41,10 +41,6 @@ from src.server.models.mcp_names import (
 )
 from src.server.services.mcp_config import Origin
 from src.server.services.tool_binding import inputs_from_row
-from src.server.services.trading_permission import (
-    DEFAULT_TRADING_PERMISSION,
-    TradingPermission,
-)
 
 # ---------------------------------------------------------------------------
 # Shared constants — single source of truth for validators (also mirrored
@@ -852,8 +848,9 @@ class CatalogServer(BaseModel):
     order_approval: dict[str, bool] = Field(default_factory=dict)
     # The level ``order_approval`` was resolved under, off the same read, so
     # the page knows which switches it may turn off without a second request
-    # that could answer for another moment.
-    trading_permission: TradingPermission = DEFAULT_TRADING_PERMISSION
+    # that could answer for another moment. The approval scheme's stored word
+    # for it; null where no running pack gives a scheme.
+    trading_permission: Optional[str] = None
     # Non-blocking policy nudges (isolation etc.) — populated on create/update
     # responses only, never stored.
     warnings: Optional[list[str]] = None
@@ -1035,7 +1032,9 @@ def catalog_row_to_response(
         tool_binding=dict(row.get("tool_binding") or {}),
         binding_preset=row.get("binding_preset"),
         order_approval=dict(binding.order_approval),
-        trading_permission=binding.trading,
+        trading_permission=(
+            binding.trading.value if binding.trading is not None else None
+        ),
         probe_kicked_at=row.get("probe_kicked_at"),
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
