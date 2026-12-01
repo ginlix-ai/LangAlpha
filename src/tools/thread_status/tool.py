@@ -30,6 +30,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 
 from ptc_agent.agent.limits import pending_read
 from ptc_agent.agent.middleware.provenance.command_trace import REPORTED_COMMANDS_KEY
+from ptc_agent.agent.tools.turn_tool import input_schema
 from ptc_agent.core.paths import SandboxLayout
 from src.server.database import automation
 from src.server.database.runs import command_runs, subagent_runs
@@ -44,7 +45,6 @@ from src.tools.thread_status.listing import (
     ItemStatus,
     ItemType,
 )
-from src.tools.turn_tool import input_schema
 
 if TYPE_CHECKING:
     from ptc_agent.agent.middleware.background_subagent.registry import (

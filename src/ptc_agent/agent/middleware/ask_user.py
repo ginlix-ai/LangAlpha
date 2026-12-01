@@ -12,8 +12,8 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.types import Command, interrupt
 
+from ptc_agent.agent.tools.turn_tool import turn_tool
 from src.server.models.chat import rejection_feedback
-from src.tools.turn_tool import turn_tool
 
 TOOL_NAME = "AskUserQuestion"
 

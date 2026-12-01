@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import httpx
 
-from src.tools.turn_tool import turn_tool
+from ptc_agent.agent.tools.turn_tool import turn_tool
 from src.tools.utils.validation_utils import validate_date_format
 from src.tools.web.providers._shared import (
     SNIPPET_MAX,

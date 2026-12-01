@@ -30,9 +30,9 @@ from ptc_agent.agent.tools.computer_reach import (
     ComputerReach,
     ComputerUnreachable,
 )
+from ptc_agent.agent.tools.turn_tool import input_schema
 from src.config import env
 from src.server.services.shared_workspaces.access import shared_org_of
-from src.tools.turn_tool import input_schema
 
 try:
     from langchain.tools import InjectedToolCallId

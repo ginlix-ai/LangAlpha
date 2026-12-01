@@ -17,10 +17,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 
+from ptc_agent.agent.tools.turn_tool import turn_tool
 from src.config.tool_settings import get_crawl_provider
 from src.observability import TOOL_PROVIDER, stamp_run, stamp_tool_provider
-from src.tools.decorators import create_logged_tool, get_tool_tracker
-from src.tools.turn_tool import turn_tool
+from src.utils.tracking.tool_usage import create_logged_tool, get_tool_tracker
 from src.tools.web.providers._shared import mark_web_outcome
 from src.tools.web.manifest import (
     CAPABILITY_CRAWL,

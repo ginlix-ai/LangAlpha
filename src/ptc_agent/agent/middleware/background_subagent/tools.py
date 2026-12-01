@@ -18,13 +18,13 @@ from ptc_agent.agent.middleware.background_subagent.outcomes import (
     is_time_limit_stop,
 )
 from ptc_agent.agent.middleware.background_subagent.task import bare_task_id, resume_call
+from ptc_agent.agent.tools.turn_tool import input_schema
 from src.server.contracts.status import (
     AGENT_STOP_ERROR_TYPE,
     CREDIT_STOP_ERROR_TYPE,
     REPORT_BACK_STATUSES,
     RESTART_STOP_ERROR_TYPE,
 )
-from src.tools.turn_tool import input_schema
 
 if TYPE_CHECKING:
     from ptc_agent.agent.middleware.background_subagent.middleware import (

@@ -54,7 +54,7 @@ from src.server.utils.skill_context import (
 )
 from src.utils.timezone_utils import zone_or_none
 from src.utils.tracking import TokenTrackingManager
-from src.tools.decorators import ToolUsageTracker
+from src.utils.tracking.tool_usage import ToolUsageTracker
 
 if TYPE_CHECKING:
     from src.server.models.chat import ChatRequest

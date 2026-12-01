@@ -45,6 +45,7 @@ from ptc_agent.agent.middleware.background_subagent.workflow.engine import (
 from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
     PrebuiltWorkflowRegistry,
 )
+from ptc_agent.agent.tools.turn_tool import turn_tool
 from ptc_agent.core.paths import (
     HIDDEN_DIR_NAMES,
     MEMO_USER_DIR,
@@ -53,7 +54,6 @@ from ptc_agent.core.paths import (
 )
 from ptc_agent.core.project_context import current_project
 from src.observability import mark_tool_failed
-from src.tools.turn_tool import turn_tool
 
 logger = structlog.get_logger(__name__)
 

@@ -452,7 +452,7 @@ class RunSSEProducer:
         # Set tool tracking ContextVar
         # This must be done BEFORE graph.astream() so nodes inherit the ContextVar
         if self.tool_tracker:
-            from src.tools.decorators import _tool_usage_context
+            from src.utils.tracking.tool_usage import _tool_usage_context
             _tool_usage_context.set(self.tool_tracker)
             logger.debug(f"[RunSSEProducer] Tool usage tracking ContextVar set for thread_id={self.thread_id}")
 
@@ -1867,7 +1867,7 @@ class RunSSEProducer:
             return self._tool_usage_result
 
         # Try to read from ContextVar (may fail if called from different async context)
-        from src.tools.decorators import get_tool_tracker
+        from src.utils.tracking.tool_usage import get_tool_tracker
         tracker = get_tool_tracker()
         tool_usage = tracker.get_summary() if tracker else None
 

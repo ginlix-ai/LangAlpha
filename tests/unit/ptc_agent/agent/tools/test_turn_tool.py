@@ -9,7 +9,7 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.tools import InjectedToolCallId, StructuredTool, tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from src.tools.turn_tool import _SCHEMAS, turn_tool
+from ptc_agent.agent.tools.turn_tool import _SCHEMAS, turn_tool
 
 
 def _factory(make, label: str):

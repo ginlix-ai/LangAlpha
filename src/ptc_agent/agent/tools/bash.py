@@ -22,6 +22,7 @@ from ptc_agent.agent.tools import command_handoff
 from ptc_agent.agent.tools.command_handoff import CommandCall, HandOff
 from ptc_agent.agent.tools.command_wake import Wake
 from ptc_agent.agent.tools.mount_guard import run_guarded
+from ptc_agent.agent.tools.turn_tool import input_schema
 from ptc_agent.agent.tools.utils import resource_tier_of
 from ptc_agent.core.paths import (
     MEMO_USER_DIR,
@@ -39,7 +40,6 @@ from src.observability import (
     mark_tool_failed,
     stamp_resource_tier,
 )
-from src.tools.turn_tool import input_schema
 
 logger = structlog.get_logger(__name__)
 

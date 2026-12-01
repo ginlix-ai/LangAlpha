@@ -4,7 +4,7 @@ from typing import Optional
 
 from src.config.tool_settings import get_search_api
 from src.observability import TOOL_PROVIDER
-from src.tools.decorators import create_logged_tool
+from src.utils.tracking.tool_usage import create_logged_tool
 from src.tools.web.manifest import (
     CAPABILITY_SEARCH,
     get_capability,

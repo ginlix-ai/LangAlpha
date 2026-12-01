@@ -35,7 +35,7 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
 )
 
 if TYPE_CHECKING:
-    from src.tools.decorators import ToolUsageTracker
+    from src.utils.tracking.tool_usage import ToolUsageTracker
     from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
 logger = structlog.get_logger(__name__)
@@ -193,7 +193,7 @@ async def _run_background_task(
     alive is never unfenced or left out of the bill. This task stays live
     meanwhile, so everything keyed on it waits for the last writer too.
     """
-    from src.tools.decorators import ToolUsageTracker, set_tool_tracker
+    from src.utils.tracking.tool_usage import ToolUsageTracker, set_tool_tracker
 
     tool_tracker = ToolUsageTracker()
 

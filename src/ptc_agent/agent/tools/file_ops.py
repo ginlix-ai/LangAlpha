@@ -24,12 +24,12 @@ from ptc_agent.agent.tools.context_file_policy import (
     admit,
     capped_file,
 )
+from ptc_agent.agent.tools.turn_tool import turn_tool
 from ptc_agent.agent.tools.utils import mark_sandbox_raised, stamp_sandbox_served
 from ptc_agent.core.paths import MEMO_USER_DIR, logged_path
 from ptc_agent.agent.transcript.reading import READ_CHARS as TRANSCRIPT_READ_CHARS
 from ptc_agent.agent.transcript.reading import cut_window, is_segment
 from src.observability.private_errors import failure
-from src.tools.turn_tool import turn_tool
 
 logger = structlog.get_logger(__name__)
 

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 import structlog
 from langchain_core.tools import BaseTool, InjectedToolCallId
 
-from src.tools.turn_tool import turn_tool
+from ptc_agent.agent.tools.turn_tool import turn_tool
 from src.utils.storage import is_storage_enabled, upload_bytes
 
 from ..backends.sandbox import SandboxBackend
