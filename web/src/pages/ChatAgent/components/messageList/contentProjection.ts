@@ -2,6 +2,7 @@ import { registerAuthReset } from '@/lib/authResets';
 import type { PendingToolCallChunk, WidgetDraft } from '@/types/chat';
 import type { ChartKey } from '@/lib/bars/chartId';
 import type { ChartLayersCard } from '../chartLayerGrouping';
+import { isRetainedCard } from '../charts/InlineArtifactCards';
 import { buildRenderBlocks, groupSegments, HIDDEN_TOOL_CALL_NAMES, textBlockKey, type NotificationRenderBlock, type RenderBlock } from './buildRenderBlocks';
 import { preparingCallsOf, samePreparing } from './pendingToolCalls';
 import { retainsNotice } from './notices';
@@ -67,23 +68,12 @@ const RETAINED_TYPES = new Set<RenderBlock['type']>([
  *  turn produced, and an inline card the answer restates in a sentence is part
  *  of the working, not part of the result: a research turn that consulted a
  *  dozen tools would otherwise collapse to a stack of a dozen cards and the
- *  fold would buy nothing. These four are not lookups. A preview is a
- *  deliverable, the approval only records consent while the receipt owns the
- *  order outcome and the link to its ledger entry, and a sent message has
- *  already left for another app, where the turn cannot take it back. An
- *  answer to a file comment has left for the file in the same way, and its
- *  line is the chat's only way there. Which notices stay is said where each
- *  is drawn (`NOTICES`).
- *
- *  Every other entry in `INLINE_ARTIFACT_MAP` is a lookup and folds. Adding a
- *  card type here is a product decision, so `contentProjection.foldRole.test.ts`
- *  pins the split rather than letting it drift with the map. */
-const RETAINED_ARTIFACTS = new Set(['preview_url', 'order_receipt', 'message_delivery', 'artifact_comment']);
-
+ *  fold would buy nothing. Which cards are outcomes their registrations say
+ *  (`retained`), and which notices stay is said where each is drawn (`NOTICES`). */
 function foldRole(block: RenderBlock): FoldRole {
   if (block.type === 'text') return 'text';
   if (RETAINED_TYPES.has(block.type)) return 'retain';
-  if (block.type === 'compact_artifact' && block.card && RETAINED_ARTIFACTS.has(block.card.type)) return 'retain';
+  if (block.type === 'compact_artifact' && block.card && isRetainedCard(block.card.type)) return 'retain';
   if (block.type === 'notification' && retainsNotice(block.segment)) return 'retain';
   return 'process';
 }

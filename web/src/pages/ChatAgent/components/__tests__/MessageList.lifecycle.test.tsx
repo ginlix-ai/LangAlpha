@@ -99,6 +99,7 @@ vi.mock('../charts/InlineArtifactCards', async () => {
   const NullCard = () => null;
   return {
     chartSymbolOf: () => null,
+    isRetainedCard: () => false,
     INLINE_ARTIFACT_TOOLS: new Set<string>(['fetch_sample_chart']),
     isInlineArtifactReady: (name: string, artifact: unknown) =>
       !!artifact && name === 'fetch_sample_chart',

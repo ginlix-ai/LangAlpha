@@ -4,10 +4,12 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { formatMoney, quotePlaces } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
-import { readScreener, type InlineCardProps } from './cardReaders';
-import { TermCard, TermChange } from './TermCard';
-import { useCardNarrow } from './termContext';
-import { TermTable } from './TermTable';
+import { readScreener } from './marketReaders';
+import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import { TermCard } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from './TermMarks';
+import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
+import { TermTable } from '@/pages/ChatAgent/components/charts/TermTable';
 
 const MAX_INLINE_ROWS = 5;
 const MAX_FILTER_CHIPS = 4;

@@ -1,10 +1,12 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { readSecFiling, type CurrentReport, type InlineCardProps, type SecFiling } from './cardReaders';
-import { itemNumber } from './cardWords';
-import { TermCard, TermKV } from './TermCard';
-import { useCardNarrow } from './termContext';
-import { TermTable } from './TermTable';
+import { readSecFiling, type CurrentReport, type SecFiling } from './marketReaders';
+import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import { itemNumber } from './marketWords';
+import { TermCard, TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
+import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
+import { TermTable } from '@/pages/ChatAgent/components/charts/TermTable';
+import { TermLogo } from './TermMarks';
 
 const MAX_INLINE_8K = 3;
 
@@ -38,7 +40,7 @@ function InlinePeriodicCard({
   return (
     <TermCard
       title={filing.symbol}
-      symbol={filing.symbol}
+      logo={<TermLogo symbol={filing.symbol} />}
       sub={sub}
       meta={filingDate && t('toolArtifact:filedOn', { date: filingDate })}
       onClick={onClick}
@@ -126,7 +128,7 @@ function Inline8KCard({
     : t('toolArtifact:8kFilings');
 
   return (
-    <TermCard title={filing.symbol} symbol={filing.symbol} sub={sub} meta={t('toolArtifact:filingCount', { count: filing.count })} onClick={onClick}>
+    <TermCard title={filing.symbol} logo={<TermLogo symbol={filing.symbol} />} sub={sub} meta={t('toolArtifact:filingCount', { count: filing.count })} onClick={onClick}>
       <TermTable<CurrentReport>
         rows={filing.filings}
         limit={MAX_INLINE_8K}

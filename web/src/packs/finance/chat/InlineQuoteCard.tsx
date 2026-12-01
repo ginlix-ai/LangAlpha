@@ -5,15 +5,17 @@ import { useLocale } from '@/hooks/useLocale';
 import { formatMoney } from '@/lib/bars';
 import { createDateFormatter } from '@/lib/format';
 import { resolveFreshnessBadge } from '@/lib/freshness';
-import { readQuotes, type InlineCardProps, type QuoteDisplay } from './cardReaders';
-import { extendedHoursLabel, marketStatusLabel } from './cardWords';
+import { readQuotes, type QuoteDisplay } from './marketReaders';
+import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import { extendedHoursLabel, marketStatusLabel } from './marketWords';
 import { FreshnessBadge } from './FreshnessBadge';
 import { DualName, PriceHero } from './PriceHero';
-import { TermCard, TermChange, TermRange, TermTag } from './TermCard';
+import { TermCard, TermRange, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange, TermLogo } from './TermMarks';
 import { percentMove } from '@/lib/priceMove';
-import { useCardNarrow } from './termContext';
+import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
 import { commonFreshness } from './termFreshness';
-import { TermTable, type TermColumn } from './TermTable';
+import { TermTable, type TermColumn } from '@/pages/ChatAgent/components/charts/TermTable';
 
 // User-local rendering of the retrieval instant: the tooltip on market-tz stamps.
 const localTitleFormat = createDateFormatter({
@@ -84,7 +86,7 @@ function QuoteHero({
   return (
     <TermCard
       title={d.symbol}
-      symbol={d.symbol}
+      logo={<TermLogo symbol={d.symbol} />}
       sub={d.name && <DualName first={d.name} second={narrow ? null : d.secondaryName} />}
       meta={[status && <TermTag key="status">{marketStatusLabel(t, status)}</TermTag>, !narrow && stampEl]}
       onClick={onClick}

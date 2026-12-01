@@ -13,10 +13,10 @@ import {
 import { useTranslation } from 'react-i18next';
 import { formatMoney } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
-import { ratingCounts } from './cardReaders';
-import { formatPct, performancePoints } from './cardWords';
-import { ChartFrame } from './TermPanel';
-import { useChartSkin, useTermPanel } from './termContext';
+import { ratingCounts } from './marketReaders';
+import { formatPct, performancePoints } from './marketWords';
+import { ChartFrame } from '@/pages/ChatAgent/components/charts/TermPanel';
+import { useChartSkin, useTermPanel } from '@/pages/ChatAgent/components/charts/termContext';
 
 // CSS-variable colors for recharts (SVG) and DOM elements
 const TEXT_COLOR = 'var(--color-text-secondary)';

@@ -3,11 +3,13 @@ import { TickerLabel } from '@/components/TickerLogo';
 import { useTranslation } from 'react-i18next';
 import { formatMoney } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
-import { readMarketMovers, type InlineCardProps } from './cardReaders';
-import { formatVolume, moneyPlaces, moversTitle, retrievedTitle } from './cardWords';
-import { TermCard, TermChange, TermStatus } from './TermCard';
-import { useCardNarrow } from './termContext';
-import { TermTable } from './TermTable';
+import { readMarketMovers } from './marketReaders';
+import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import { formatVolume, moneyPlaces, moversTitle, retrievedTitle } from './marketWords';
+import { TermCard, TermStatus } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from './TermMarks';
+import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
+import { TermTable } from '@/pages/ChatAgent/components/charts/TermTable';
 
 const MAX_INLINE_ROWS = 5;
 

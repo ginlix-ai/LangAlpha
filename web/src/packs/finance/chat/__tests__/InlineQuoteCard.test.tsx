@@ -2,7 +2,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InlineQuoteCard } from '../InlineQuoteCard';
-import enToolArtifact from '@/locales/toolArtifact/en-US.json';
+import enToolArtifact from '../../locales/+toolArtifact/en-US.json';
 
 // Drive the extended-hours label assertion off the real i18n value, not a
 // literal — the card now renders it via `toolArtifact:extendedHours.*`.

@@ -18,11 +18,13 @@ import { chartSecToDateStr } from '@/lib/utils';
 import { useLocale } from '@/hooks/useLocale';
 import { calculateMA } from '@/pages/MarketView/utils/chartHelpers';
 import { canvasChartOptions, candleData, candleOptions, mountCanvasChart, useCanvasTheme, type CanvasTheme } from './canvasChart';
-import { readStockPrices, type PanelProps, type StockPrices } from './cardReaders';
+import { readStockPrices, type StockPrices } from './marketReaders';
+import type { PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { FreshnessBadge } from './FreshnessBadge';
 import { MarketLink } from './marketLinks';
-import { TermCard, TermChange, TermKV } from './TermCard';
-import { TermPanelHead } from './TermPanel';
+import { TermCard, TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange, TermLogo } from './TermMarks';
+import { TermPanelHead } from '@/pages/ChatAgent/components/charts/TermPanel';
 
 const PRICE_CHART_HEIGHT = 360;
 /** The averages a daily chart draws: the first in ink, as the panel's charts draw a first series. */
@@ -164,7 +166,7 @@ export function StockPriceChart({ data }: PanelProps): React.ReactElement {
 
   return (
     <>
-      <TermPanelHead title={symbol ?? ''} symbol={symbol} aside={<MarketLink symbol={symbol} />} />
+      <TermPanelHead title={symbol ?? ''} logo={<TermLogo symbol={symbol} />} aside={<MarketLink symbol={symbol} />} />
       <TermCard
         title={t('toolArtifact:price')}
         sub={INTERVAL_LABEL[interval] ?? interval}

@@ -7,7 +7,8 @@ import { formatMoney } from '@/lib/bars/currencyDisplay';
 import { clockTime, grouped2, shortWeekday } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { FaviconImg } from '@/pages/ChatAgent/components/charts/FaviconImg';
-import { TermCard, TermChange, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermCard, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from '@/packs/finance/chat/TermMarks';
 import { PAST, ease, useSceneTime } from '@/pages/Onboarding/engine/introScenes/clock';
 import { Appear, rv, signColor } from '@/pages/Onboarding/engine/introScenes/kit';
 import {

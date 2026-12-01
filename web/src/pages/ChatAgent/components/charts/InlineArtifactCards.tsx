@@ -1,93 +1,76 @@
 import type React from 'react';
-import { readTypedTicker } from '@/lib/marketUtils';
+import chatParts from 'virtual:packs/chat';
+import { KeyOwners, mergeLookup } from '@/packs/merge';
+import { BASE_OWNER } from '@/packs/types';
+import type { CardChart, CardEntry, DetailWidth } from '@/packs/slots/chat';
 import type { InlineCardProps } from './cardReaders';
 import { InlineAutomationCard } from './InlineAutomationCards';
 import { InlinePreviewCard } from './InlinePreviewCard';
 import { ArtifactCommentReplyCard } from '../artifactComments/ArtifactCommentReplyLine';
-import { InlineQuoteCard } from './InlineQuoteCard';
-import { InlineStockPriceCard } from './InlineStockPriceCard';
-import { InlineCompanyOverviewCard } from './InlineCompanyOverviewCard';
-import {
-  InlineMarketIndicesCard,
-  InlineMarketOverviewCard,
-  InlineSectorPerformanceCard,
-} from './InlineMarketCards';
-import { InlineStockScreenerCard } from './InlineScreenerCard';
-import { InlineOptionsChainCard } from './InlineOptionsChainCard';
-import { InlineMarketMoversCard } from './InlineMarketMoversCard';
-import { InlineSecFilingCard } from './InlineSecFilingCard';
 import { InlineWebSearchCard } from './InlineWebSearchCard';
-import { OrderReceiptCard } from '../mcp/OrderReceiptCard';
 import { MessageDeliveryCard } from '../messaging/MessageDeliveryCard';
 
-export const INLINE_ARTIFACT_TOOLS = new Set([
-  'get_daily_prices',
-  'get_stock_daily_prices',
-  'get_company_overview',
-  'get_quote',
-  // Composite tool, renders InlineMarketOverviewCard, which nests the legacy
-  // indices + sector cards. Requires the `market_overview` entry in
-  // INLINE_ARTIFACT_MAP (ActivityBlock.tsx / MessageList.tsx). Unlike the other
-  // cards, InlineMarketOverviewCard never returns null, a completed
-  // get_market_overview call routed here always renders (the unknown-region
-  // error path falls back to a minimal region card rather than nothing).
-  'get_market_overview',
-  // Legacy names (pre-consolidation), kept for SSE replay of historical threads
-  'get_market_indices',
-  'get_sector_performance',
-  'get_sec_filing',
-  'screen_stocks',
-  // Both draw a card for an error too, so a failed lookup keeps its place.
-  'get_options_chain',
-  'get_market_movers',
-  'check_automations',
-  'create_automation',
-  'GetPreviewUrl',
-  'WebSearch',
-]);
+/**
+ * The cards the chat draws by itself, by artifact `type`. A pack adds its own
+ * through `virtual:packs/chat`; an artifact whose type nothing registers keeps
+ * its plain tool row.
+ *
+ * Which cards are kept when a turn folds is a product decision: outcomes stay
+ * and lookups fold. A preview is a deliverable, a sent message has already
+ * left for another app, where the turn cannot take it back, and an answer to a
+ * file comment has left for the file in the same way, its line being the
+ * chat's only way there. `contentProjection.foldRole.test.ts` pins the split.
+ */
+const BASE_CARDS = {
+  automations: { Inline: InlineAutomationCard, tools: ['check_automations', 'create_automation'], detailWidth: 480 },
+  preview_url: { Inline: InlinePreviewCard, tools: ['GetPreviewUrl'], retained: true },
+  artifact_comment: { Inline: ArtifactCommentReplyCard, retained: true },
+  web_search: { Inline: InlineWebSearchCard, tools: ['WebSearch'] },
+  message_delivery: { Inline: MessageDeliveryCard, retained: true },
+} satisfies Record<string, CardEntry>;
 
-// ─── Artifact-type dispatch ─────────────────────────────────────────
+/** Base's cards and each selected pack's; a type or a tool two of them claim fails at load. */
+function mergeCards(): Readonly<Record<string, CardEntry>> {
+  const packs = chatParts.map(({ pack, part }) => ({ pack, entries: part.cards }));
+  const cards = mergeLookup<CardEntry>('inline cards', BASE_CARDS, packs);
+  const tools = new KeyOwners('card tools');
+  for (const { pack, entries } of [{ pack: BASE_OWNER, entries: BASE_CARDS }, ...packs]) {
+    for (const entry of Object.values<CardEntry>(entries ?? {})) for (const tool of entry.tools ?? []) tools.claim(tool, pack);
+  }
+  return cards;
+}
+
+const CARDS = mergeCards();
 
 /**
- * Maps an artifact `type` to its inline card component. Single source of truth
- * for both the activity timeline (ActivityBlock) and the message list
- * (MessageList), a new inline card is registered here (plus its tool-name gate
- * in INLINE_ARTIFACT_TOOLS) rather than in each surface separately. Both
- * surfaces pass the call's arguments as `toolArgs`; a card that needs only its
- * artifact ignores them.
+ * Maps an artifact `type` to its inline card component, for both the activity
+ * timeline (ActivityBlock) and the message list (MessageList). Both surfaces
+ * pass the call's arguments as `toolArgs`; a card that needs only its artifact
+ * ignores them.
  */
-export const INLINE_ARTIFACT_MAP: Record<string, React.ComponentType<InlineCardProps>> = {
-  stock_prices: InlineStockPriceCard,
-  company_overview: InlineCompanyOverviewCard,
-  quote: InlineQuoteCard,
-  market_indices: InlineMarketIndicesCard,
-  sector_performance: InlineSectorPerformanceCard,
-  market_overview: InlineMarketOverviewCard,
-  sec_filing: InlineSecFilingCard,
-  stock_screener: InlineStockScreenerCard,
-  options_chain: InlineOptionsChainCard,
-  market_movers: InlineMarketMoversCard,
-  automations: InlineAutomationCard,
-  preview_url: InlinePreviewCard,
-  artifact_comment: ArtifactCommentReplyCard,
-  web_search: InlineWebSearchCard,
-  order_receipt: OrderReceiptCard,
-  message_delivery: MessageDeliveryCard,
-};
+export const INLINE_ARTIFACT_MAP: Readonly<Record<string, React.ComponentType<InlineCardProps>>> =
+  Object.fromEntries(Object.entries(CARDS).map(([type, entry]) => [type, entry.Inline]));
 
-/**
- * The compact cards whose data is a price, and so read better as the live
- * chart. An overview is prose and fundamentals: the chart is a neighbour of
- * that, not a bigger view of it, so its card opens the result itself.
- */
-const CHART_CARD_TYPES = new Set(['quote', 'stock_prices']);
+/** The tools whose call draws a card, before its artifact has arrived. */
+export const INLINE_ARTIFACT_TOOLS: ReadonlySet<string> = new Set(Object.values(CARDS).flatMap((entry) => entry.tools ?? []));
 
-/** The symbol whose live chart a card opens, or null for a card about no one stock. */
+function cardOf(type: unknown): CardEntry | undefined {
+  return typeof type === 'string' && Object.hasOwn(CARDS, type) ? CARDS[type] : undefined;
+}
+
+/** Whether a card of this type stays when its turn folds. */
+export function isRetainedCard(type: string): boolean {
+  return cardOf(type)?.retained === true;
+}
+
+/** How wide the detail panel opens for a result of this type, when its card says. */
+export function cardDetailWidth(type: unknown): DetailWidth | undefined {
+  return cardOf(type)?.detailWidth;
+}
+
+/** The symbol whose live chart a card opens, or null for a card that opens its result. */
 export function chartSymbolOf(artifact: Record<string, unknown> | null | undefined): string | null {
-  if (!artifact || !CHART_CARD_TYPES.has(artifact.type as string)) return null;
-  // A symbol no chart tab would take falls back to the result, rather than
-  // opening the panel on nothing.
-  return typeof artifact.symbol === 'string' ? readTypedTicker(artifact.symbol) : null;
+  return (artifact && cardOf(artifact.type)?.opens?.(artifact)?.symbol) ?? null;
 }
 
 /**
@@ -97,7 +80,7 @@ export function chartSymbolOf(artifact: Record<string, unknown> | null | undefin
  */
 export function openCardTarget(
   artifact: Record<string, unknown> | null | undefined,
-  onOpenChart: ((spec: { symbol: string }) => void) | null | undefined,
+  onOpenChart: ((spec: CardChart) => void) | null | undefined,
   fallback: () => void,
 ): void {
   const symbol = chartSymbolOf(artifact);
@@ -110,9 +93,9 @@ export function openCardTarget(
  *
  * The artifact's own type is asked first, which is what lets a tool nobody can
  * enumerate register a card: a direct MCP tool is named
- * `mcp__<server>__<tool>`, one name per user per connection, so the name set
- * below could never hold it. The name set stays because it is also the gate a
- * tool passes before its artifact has arrived.
+ * `mcp__<server>__<tool>`, one name per user per connection, so the tool names
+ * could never hold it. The names stay because they are also the gate a tool
+ * passes before its artifact has arrived.
  */
 export function isInlineArtifactReady(
   toolName: string | null | undefined,

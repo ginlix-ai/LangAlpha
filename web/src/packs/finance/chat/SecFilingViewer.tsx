@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
-import { api } from '../../../../api/client';
-import { readSecFiling, type PanelProps, type SecFiling } from './cardReaders';
-import { itemNumber } from './cardWords';
-import { TermCard, TermKV, TermTag } from './TermCard';
-import { TermLink, TermPanelHead } from './TermPanel';
+import { api } from '@/api/client';
+import { readSecFiling, type SecFiling } from './marketReaders';
+import type { PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import { itemNumber } from './marketWords';
+import { TermCard, TermKV, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermLink, TermPanelHead } from '@/pages/ChatAgent/components/charts/TermPanel';
 
 const API_BASE = api.defaults.baseURL;
 

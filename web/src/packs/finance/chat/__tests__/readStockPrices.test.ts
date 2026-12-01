@@ -4,7 +4,7 @@
  * draws, and says so in `chart_source` / `chart_freshness`.
  */
 import { describe, expect, it } from 'vitest';
-import { readStockPrices } from '../cardReaders';
+import { readStockPrices } from '../marketReaders';
 
 const daily = { label: 'live', measured: true, lag_s: 0, source: 'daily-vendor' };
 const intraday = { label: 'delayed', measured: true, lag_s: 900, source: 'intraday-vendor' };

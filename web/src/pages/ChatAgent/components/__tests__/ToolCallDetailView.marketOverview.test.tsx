@@ -25,15 +25,15 @@ vi.mock('@/hooks/useIsMobile', () => ({
   useIsMobile: () => false,
 }));
 
-vi.mock('../charts/StockPricePanel', () => ({
+vi.mock('@/packs/finance/chat/StockPricePanel', () => ({
   StockPriceChart: () => <div data-testid="stock-price-chart" />,
 }));
 
-vi.mock('../charts/CompanyOverviewDetail', () => ({
+vi.mock('@/packs/finance/chat/CompanyOverviewDetail', () => ({
   CompanyOverviewCard: () => <div data-testid="company-overview-card" />,
 }));
 
-vi.mock('../charts/MarketOverviewParts', () => ({
+vi.mock('@/packs/finance/chat/MarketOverviewParts', () => ({
   MarketIndicesChart: ({ data }: { data: Record<string, unknown> }) => (
     <div data-testid="market-indices-chart">{JSON.stringify(data)}</div>
   ),
@@ -42,11 +42,11 @@ vi.mock('../charts/MarketOverviewParts', () => ({
   ),
 }));
 
-vi.mock('../charts/ScreenerPanel', () => ({
+vi.mock('@/packs/finance/chat/ScreenerPanel', () => ({
   StockScreenerTable: () => <div data-testid="stock-screener-table" />,
 }));
 
-vi.mock('../charts/SecFilingViewer', () => ({
+vi.mock('@/packs/finance/chat/SecFilingViewer', () => ({
   default: () => <div data-testid="sec-filing-viewer" />,
 }));
 

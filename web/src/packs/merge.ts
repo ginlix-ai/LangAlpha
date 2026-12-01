@@ -29,6 +29,26 @@ export class KeyOwners {
   }
 }
 
+/**
+ * Base's entries of a table looked up by key and each pack's, in one record.
+ * Throws on a key two owners claim, at module init as `mergeSlot` does.
+ */
+export function mergeLookup<T>(
+  table: string,
+  base: Readonly<Record<string, T>>,
+  packs: readonly { pack: string; entries: Readonly<Record<string, T>> | undefined }[],
+): Readonly<Record<string, T>> {
+  const owners = new KeyOwners(table);
+  const merged: Record<string, T> = {};
+  for (const [owner, entries] of [[BASE_OWNER, base] as const, ...packs.map(({ pack, entries }) => [pack, entries ?? {}] as const)]) {
+    for (const [key, entry] of Object.entries(entries)) {
+      owners.claim(key, owner);
+      merged[key] = entry;
+    }
+  }
+  return merged;
+}
+
 function indexFor(keys: readonly string[], place: Anchor, table: string, key: string, pack: string): number {
   if (place === 'start') return 0;
   if (place === 'end') return keys.length;

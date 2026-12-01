@@ -3,11 +3,13 @@ import { useTranslation } from 'react-i18next';
 import { formatMoney } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
 import { compactNumber, formatCalendarDayRange, formatCalendarMonthDay, grouped2 } from '@/lib/format';
-import { readStockPrices, type InlineCardProps } from './cardReaders';
+import { readStockPrices } from './marketReaders';
+import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { FreshnessBadge } from './FreshnessBadge';
-import { TermCard, TermChange, TermPriceLine, TermStats } from './TermCard';
+import { TermCard, TermStats } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange, TermPriceLine, TermLogo } from './TermMarks';
 import { changeDirection } from '@/lib/priceMove';
-import { useCardNarrow } from './termContext';
+import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
 
 function downsample<T>(arr: readonly T[], maxPoints = 60): readonly T[] {
   if (arr.length <= maxPoints) return arr;
@@ -42,7 +44,7 @@ export function InlineStockPriceCard({ artifact, onClick }: InlineCardProps): Re
   const { first, mid, last } = sent;
 
   return (
-    <TermCard title={symbol} symbol={symbol} meta={first && last ? formatCalendarDayRange(first, last, locale) : undefined} onClick={onClick}>
+    <TermCard title={symbol} logo={<TermLogo symbol={symbol} />} meta={first && last ? formatCalendarDayRange(first, last, locale) : undefined} onClick={onClick}>
       <div className="term-line term-plot-lead">
         {sent.lastClose != null && <span className="term-big">{money(sent.lastClose)}</span>}
         <TermChange value={prices.changePct} />

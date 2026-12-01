@@ -3,12 +3,14 @@ import { useTranslation } from 'react-i18next';
 import { formatMoney } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
 import { compactNumberFixed2, integer } from '@/lib/format';
-import { readMarketMovers, readOptionsChain, type MoverRow, type OptionRow, type PanelProps } from './cardReaders';
-import { expiryLabeler, moneyPlaces, moversTitle, optionsEdge, retrievedTitle, staleOptionTitle } from './cardWords';
-import { TermCard, TermChange, TermRange, TermTag } from './TermCard';
+import { readMarketMovers, readOptionsChain, type MoverRow, type OptionRow } from './marketReaders';
+import type { PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import { expiryLabeler, moneyPlaces, moversTitle, optionsEdge, retrievedTitle, staleOptionTitle } from './marketWords';
+import { TermCard, TermRange, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from './TermMarks';
 import { MarketLink } from './marketLinks';
-import { SortTable, type SortColumn } from './TermTable';
-import { useCardNarrow } from './termContext';
+import { SortTable, type SortColumn } from '@/pages/ChatAgent/components/charts/TermTable';
+import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
 
 // ─── OptionsChainPanel ────────────────────────────────────────────
 

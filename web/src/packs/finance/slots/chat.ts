@@ -1,0 +1,47 @@
+import { readTypedTicker } from '@/lib/marketUtils';
+import { OrderReceiptCard } from '@/pages/ChatAgent/components/mcp/OrderReceiptCard';
+import type { CardChart, ChatPart } from '@/packs/slots/chat';
+import { InlineCompanyOverviewCard } from '../chat/InlineCompanyOverviewCard';
+import { InlineMarketIndicesCard, InlineMarketOverviewCard, InlineSectorPerformanceCard } from '../chat/InlineMarketCards';
+import { InlineMarketMoversCard } from '../chat/InlineMarketMoversCard';
+import { InlineOptionsChainCard } from '../chat/InlineOptionsChainCard';
+import { InlineQuoteCard } from '../chat/InlineQuoteCard';
+import { InlineStockScreenerCard } from '../chat/InlineScreenerCard';
+import { InlineSecFilingCard } from '../chat/InlineSecFilingCard';
+import { InlineStockPriceCard } from '../chat/InlineStockPriceCard';
+
+/**
+ * A card whose data is a price reads better as the live chart. An overview is
+ * prose and fundamentals: the chart is a neighbour of that, not a bigger view
+ * of it, so its card opens the result itself. A symbol no chart tab would take
+ * falls back to the result too, rather than opening the panel on nothing.
+ */
+function priceChart(artifact: Record<string, unknown>): CardChart | null {
+  const symbol = typeof artifact.symbol === 'string' ? readTypedTicker(artifact.symbol) : null;
+  return symbol ? { symbol } : null;
+}
+
+const chat: ChatPart = {
+  cards: {
+    // `get_stock_daily_prices` is the name before the rename, kept for the
+    // replay of older threads, as are the two consolidated into the overview.
+    stock_prices: { Inline: InlineStockPriceCard, tools: ['get_daily_prices', 'get_stock_daily_prices'], opens: priceChart },
+    company_overview: { Inline: InlineCompanyOverviewCard, tools: ['get_company_overview'], detailWidth: 480 },
+    quote: { Inline: InlineQuoteCard, tools: ['get_quote'], opens: priceChart },
+    market_indices: { Inline: InlineMarketIndicesCard, tools: ['get_market_indices'] },
+    sector_performance: { Inline: InlineSectorPerformanceCard, tools: ['get_sector_performance'] },
+    // Nests the indices and sector cards. Unlike the other cards it never
+    // draws nothing: an unknown region still gets a minimal region card.
+    market_overview: { Inline: InlineMarketOverviewCard, tools: ['get_market_overview'] },
+    sec_filing: { Inline: InlineSecFilingCard, tools: ['get_sec_filing'], detailWidth: 'panel' },
+    stock_screener: { Inline: InlineStockScreenerCard, tools: ['screen_stocks'] },
+    // Both draw a card for an error too, so a failed lookup keeps its place.
+    options_chain: { Inline: InlineOptionsChainCard, tools: ['get_options_chain'] },
+    market_movers: { Inline: InlineMarketMoversCard, tools: ['get_market_movers'] },
+    // The approval only records consent; the receipt owns the order's outcome
+    // and the link to its ledger entry, so it stays when the turn folds.
+    order_receipt: { Inline: OrderReceiptCard, retained: true },
+  },
+};
+
+export default chat;

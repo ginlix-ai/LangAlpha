@@ -6,10 +6,10 @@ import { ArrowUpRight } from 'lucide-react';
 import { isIndexListing } from '@/lib/bars';
 import { readTypedTicker } from '@/lib/marketUtils';
 import { buildMarketViewUrl } from '@/pages/MarketView/utils/marketRoute';
-import { useRouteLeaveGuard } from '../../contexts/RouteLeaveGuardContext';
-import type { PanelProps } from './cardReaders';
+import { useRouteLeaveGuard } from '@/pages/ChatAgent/contexts/RouteLeaveGuardContext';
+import type { PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { QuoteSections } from './InlineQuoteCard';
-import { TermLink } from './TermPanel';
+import { TermLink } from '@/pages/ChatAgent/components/charts/TermPanel';
 
 /** Opens a symbol in Market View; the chat it left is offered as the way back. */
 function useOpenInMarket(): (symbol: string) => void {

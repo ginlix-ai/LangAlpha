@@ -2,11 +2,13 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatMoney } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
-import { readOptionsChain, type InlineCardProps } from './cardReaders';
-import { expiryLabeler, formatVolume, moneyPlaces, optionsEdge, retrievedTitle, staleOptionTitle } from './cardWords';
-import { TermCard, TermChange, TermStatus, TermTag } from './TermCard';
-import { useCardNarrow } from './termContext';
-import { TermTable } from './TermTable';
+import { readOptionsChain } from './marketReaders';
+import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import { expiryLabeler, formatVolume, moneyPlaces, optionsEdge, retrievedTitle, staleOptionTitle } from './marketWords';
+import { TermCard, TermStatus, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from './TermMarks';
+import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
+import { TermTable } from '@/pages/ChatAgent/components/charts/TermTable';
 
 const MAX_INLINE_ROWS = 5;
 

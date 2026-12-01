@@ -5,11 +5,12 @@ import type { ChartBar } from '@/lib/bars';
 import { grouped2 } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import { canvasChartOptions, candleData, candleOptions, mountCanvasChart, useCanvasTheme } from './canvasChart';
-import { indexRows, sectorRows, type PanelProps } from './cardReaders';
+import { indexRows, sectorRows } from './marketReaders';
+import type { PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { FreshnessBadge } from './FreshnessBadge';
 import { IndexTable } from './InlineMarketCards';
 import { MarketLink } from './marketLinks';
-import { TermBars, TermCard, TermStats } from './TermCard';
+import { TermBars, TermCard, TermStats } from '@/pages/ChatAgent/components/charts/TermCard';
 import { commonFreshness } from './termFreshness';
 
 // The legacy `market_indices` and `sector_performance` panels, which the

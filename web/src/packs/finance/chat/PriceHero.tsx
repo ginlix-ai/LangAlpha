@@ -5,8 +5,9 @@ import { formatMoney } from '@/lib/bars';
 import { compactNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { FreshnessBadge, type FreshnessBadgeProps } from './FreshnessBadge';
-import { TermChange, TermKV } from './TermCard';
-import { useCardNarrow } from './termContext';
+import { TermChange } from './TermMarks';
+import { TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
+import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
 
 /** Both spellings of a name: the second, where the width has room for it, after a space. */
 export function DualName({ first, second }: { first: React.ReactNode; second?: string | null }): React.ReactElement {

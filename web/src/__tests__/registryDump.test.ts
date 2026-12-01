@@ -87,7 +87,10 @@ vi.mock('@/hooks/useFeatures', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useFeatures')>()),
   useFeatures: () => ({ data: probe.features, isPending: false }),
 }));
-vi.mock('@/hooks/useOrdersVisible', () => ({ useOrdersVisible: () => probe.ordersVisible }));
+vi.mock('@/hooks/useOrdersVisible', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/useOrdersVisible')>()),
+  useOrdersVisible: () => probe.ordersVisible,
+}));
 
 // The Settings page and the Plugins page's parts, drawn with every section's
 // panel as a named stub, so the dump holds which panel each section draws.
@@ -461,12 +464,17 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(shellDump)).toHaveLength(10);
   });
 
+  it('writes the chat tables', async () => {
+    laterDump.chat = await chatTables();
+    expect(Object.keys(laterDump)).toHaveLength(4);
+  });
+
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
     const onboarding = await onboardingTables();
     const dump = { ...shellDump, ...laterDump, onboarding };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(3);
+    expect(Object.keys(laterDump)).toHaveLength(4);
   });
 });
 
@@ -765,6 +773,264 @@ async function settingsTables() {
   probe.features = [];
 
   return { groups, drawnSections, sectionKeys, searchable, found, views, page, palette };
+}
+
+/** A component's own name, through a memo or a forwardRef. */
+function componentName(component: unknown): string {
+  const c = component as { displayName?: string; name?: string; type?: unknown; render?: { name?: string } } | null;
+  if (!c) return '<none>';
+  return c.displayName ?? (c.name || (c.type ? componentName(c.type) : c.render?.name ?? '<anonymous>'));
+}
+
+const CHAT_NOW = Date.parse('2026-07-14T19:45:00Z');
+
+/** One artifact per type the chat draws, rich enough that its card fills in. */
+const CHAT_SAMPLES: Record<string, Record<string, unknown>> = {
+  stock_prices: {
+    type: 'stock_prices', symbol: 'ACME', price_currency: 'USD',
+    ohlcv: [
+      { date: '2026-07-10', open: 98, high: 101, low: 97, close: 100, volume: 1200 },
+      { date: '2026-07-13', open: 100, high: 102, low: 99, close: 101.5, volume: 900 },
+      { date: '2026-07-14', open: 101.5, high: 104, low: 100.5, close: 103.25, volume: 1500 },
+    ],
+    stats: { period_change_pct: 3.25, period_high: 104, period_low: 97, avg_volume: 1200, volatility: 1.1, ma_20: 99, ma_50: 95 },
+  },
+  quote: {
+    type: 'quote', as_of: '2026-07-14 14:32:05 ET', as_of_ts: 1784140325000,
+    quotes: [
+      { symbol: 'ACME', name: 'Acme Corp', price: 190.5, change: 1.2, change_percent: 0.63, low: 188, high: 191, open: 189, previous_close: 189.3, volume: 5000000, market_status: 'open', currency: 'USD' },
+      { symbol: 'BETA', name: 'Beta Inc', price: 51.2, change: -0.4, change_percent: -0.78, low: 50.9, high: 52, market_status: 'open', currency: 'USD' },
+    ],
+  },
+  company_overview: {
+    type: 'company_overview', symbol: 'ACME.HK', name: '甲公司', nameEn: 'Acme Holdings', currency: 'HKD', reportedCurrency: 'CNY',
+    quote: { price: 436.6, change: -3.4, changePct: -0.77, marketCap: 4.1e12, open: 440, previousClose: 440, dayLow: 430, dayHigh: 441, yearLow: 300, yearHigh: 500 },
+  },
+  market_indices: {
+    type: 'market_indices',
+    indices: { '^GSPC': { name: 'S&P 500', ohlcv: [{ close: 5000 }, { close: 5100 }], stats: { period_change_pct: 1.5 } } },
+  },
+  sector_performance: {
+    type: 'sector_performance',
+    sectors: [{ sector: 'Technology', changePercentage: 2.1 }, { sector: 'Energy', changePercentage: -0.8 }],
+  },
+  market_overview: {
+    type: 'market_overview', region: 'us', date: '2026-07-14',
+    indices: { type: 'market_indices', indices: { '^GSPC': { name: 'S&P 500', ohlcv: [{ close: 5000 }, { close: 5100 }], stats: { period_change_pct: 1.5 } } } },
+    sectors: { type: 'sector_performance', sectors: [{ sector: 'Technology', changePercentage: 2.1 }] },
+  },
+  sec_filing: {
+    type: 'sec_filing', symbol: 'ACME', filing_type: '10-K', filing_date: '2026-02-01', period_end: '2025-12-31', cik: '0000001',
+    sections_extracted: 5, recent_8k_count: 2, source_url: 'https://www.sec.gov/acme', has_earnings_call: true,
+  },
+  stock_screener: {
+    type: 'stock_screener', count: 2, filters: { Sector: 'Technology', 'Mkt Cap >': '$10.00B' },
+    results: [
+      { symbol: 'ACME', companyName: 'Acme Corp', price: 186.26, marketCap: 4.53e12, change: 1.7 },
+      { symbol: 'BETA', companyName: 'Beta Inc', price: 51.2, marketCap: 838.2e9, change: -0.42 },
+    ],
+  },
+  options_chain: {
+    type: 'options_chain', underlying: 'ZZZZ', contract_type: 'call', currency: 'USD', as_of_ts: 1784140325000,
+    results: [
+      { ticker: 'O:ZZZZ261120C00330000', contract_type: 'call', strike_price: 330, expiration_date: '2026-11-20', session: { close: 15, change: -3.9, change_percent: -20.8, volume: 9, last_updated: '2026-07-14 09:50:02', stale: false } },
+      { ticker: 'O:ZZZZ261120C00332500', contract_type: 'call', strike_price: 332.5, expiration_date: '2026-11-20', session: { close: 17.48, change: 0, change_percent: 0, volume: 14, last_updated: '2026-07-13 16:10:02', stale: true } },
+    ],
+  },
+  market_movers: {
+    type: 'market_movers', direction: 'gainers', as_of_ts: 1784140325000,
+    results: [{ symbol: 'ACME', name: 'Acme Corp', price: 10, change: 1, change_percent: 11.1, volume: 1000, currency: 'USD' }],
+  },
+  automations: {
+    type: 'automations', mode: 'list', total: 1,
+    automations: [{ automation_id: 'a1', name: 'Morning check', status: 'active', trigger_type: 'cron', schedule: '0 9 * * 1-5', next_run_at: '2026-07-15T13:00:00Z' }],
+  },
+  preview_url: { type: 'preview_url', url: 'https://preview.example.com/', port: 3000, command: 'npm run dev', title: 'App' },
+  artifact_comment: { type: 'artifact_comment', artifact_id: 'art-1', comment_id: 'cmt-1', number: 1 },
+  web_search: {
+    type: 'web_search', query: 'acme guidance',
+    results: [{ title: 'Result 1', url: 'https://example1.com/page' }, { title: 'Result 2', url: 'https://example2.com/page' }],
+  },
+  order_receipt: { type: 'order_receipt', status: 'filled', symbol: 'ACME', side: 'buy', quantity: 1 },
+  message_delivery: { type: 'message_delivery', status: 'sent', platform: 'slack', address: '#general' },
+};
+
+const TOOL_ARG_SETS: (Record<string, unknown> | undefined)[] = [
+  undefined,
+  {},
+  {
+    symbol: 'nvda', symbols: ['AAPL', 'MSFT'], underlying: 'spy', direction: 'losers', action: 'unwatch', timeframe: '1hour',
+    query: 'q', pattern: 'p*', url: 'https://example.com/x', description: 'desc', name: 'nm', timeout: 5, source: '/a/b.txt',
+  },
+  { symbol: 'AAPL', direction: 'gainers', action: 'watch', symbols: ['A'], timeframe: 'weird' },
+  { action: 'cancel' },
+  { targets: [{ symbol: 'A' }] },
+  { file_path: '/home/workspace/notes/a.md' },
+];
+
+async function chatTables() {
+  const cardsModule = await import('@/pages/ChatAgent/components/charts/InlineArtifactCards');
+  const { INLINE_ARTIFACT_MAP, INLINE_ARTIFACT_TOOLS, isInlineArtifactReady, chartSymbolOf, openCardTarget } = cardsModule;
+  const { artifactPanel } = await import('@/pages/ChatAgent/components/charts/panelArtifacts');
+  const toolDisplay = await import('@/pages/ChatAgent/components/toolDisplayConfig');
+  const { projectMessageContent } = await import('@/pages/ChatAgent/components/messageList/contentProjection');
+  const { detailPanelWidth } = await import('@/pages/ChatAgent/components/filePanel/detailWidth');
+  const { CardColumn } = await import('@/pages/ChatAgent/components/charts/TermCard');
+  const { TermPanel } = await import('@/pages/ChatAgent/components/charts/TermPanel');
+  const { USER_DATA_FILES } = await import('@/pages/ChatAgent/utils/agentPaths');
+  const t = i18n.t.bind(i18n) as unknown as Parameters<typeof toolDisplay.getDisplayName>[1];
+  const sortedKeys = <T,>(record: Record<string, T>) => Object.keys(record).sort();
+
+  const cardTypes = sortedKeys(INLINE_ARTIFACT_MAP);
+  const cards = Object.fromEntries(cardTypes.map((type) => [type, componentName(INLINE_ARTIFACT_MAP[type])]));
+  const toolGates = [...INLINE_ARTIFACT_TOOLS].sort();
+
+  const readyTools: (string | null)[] = [...toolGates, 'unknown_tool', 'mcp__acme__get_quote', '', null];
+  const readyArtifacts: [string, unknown][] = [
+    ...cardTypes.map((type): [string, unknown] => [type, { type }]),
+    ['unknown_a', { type: 'unknown_a' }], ['unknown_b', { type: 'unknown_b' }],
+    ['untyped', {}], ['null', null], ['string', 'quote'],
+  ];
+  const ready = Object.fromEntries(readyTools.map((tool) => [
+    String(tool),
+    readyArtifacts.filter(([, artifact]) => isInlineArtifactReady(tool, artifact)).map(([name]) => name),
+  ]));
+
+  const chartSamples: Record<string, Record<string, unknown> | null> = {
+    quote: { type: 'quote', symbol: 'aapl' },
+    quoteVenue: { type: 'quote', symbol: '600519.SH' },
+    stockPrices: { type: 'stock_prices', symbol: 'NVDA' },
+    stockPricesNoSymbol: { type: 'stock_prices' },
+    companyOverview: { type: 'company_overview', symbol: 'AAPL' },
+    malformed: { type: 'quote', symbol: 42 },
+    notATicker: { type: 'quote', symbol: 'not a ticker!!' },
+    unknown: { type: 'unknown_a', symbol: 'AAPL' },
+    none: null,
+  };
+  const charts = Object.fromEntries(Object.entries(chartSamples).map(([name, artifact]) => {
+    const went: string[] = [];
+    openCardTarget(artifact, (spec) => went.push(`chart:${spec.symbol}`), () => went.push('result'));
+    openCardTarget(artifact, null, () => went.push('result'));
+    return [name, { symbol: chartSymbolOf(artifact), opens: went }];
+  }));
+
+  const panelTypes = [...new Set([...cardTypes, 'unknown_a'])].sort();
+  const panelSamples = (type: string): [string, Record<string, unknown> | undefined, Record<string, unknown> | undefined][] => [
+    ['bare', { type }, undefined],
+    ['sample', CHAT_SAMPLES[type] ?? { type }, undefined],
+    ['rows', { type, quotes: [{ symbol: 'A' }], results: [{ symbol: 'A' }] }, undefined],
+    ['overviewError', { type, region: 'xx' }, undefined],
+    ['withArgs', { type, status: 'failed' }, { target: 'slack:#general', files: ['a.txt'] }],
+  ];
+  const panels = Object.fromEntries(panelTypes.map((type) => [
+    type,
+    Object.fromEntries(panelSamples(type).map(([name, artifact, args]) => [name, componentName(artifactPanel(artifact, args))])),
+  ]));
+  panels['<undefined>'] = { none: componentName(artifactPanel(undefined)) };
+
+  const toolNames = [
+    ...sortedKeys(toolDisplay.TOOL_DISPLAY_CONFIG),
+    'unknown_tool', 'mcp__acme__get_quote', 'Task', 'BashOutput',
+  ];
+  const tools: Record<string, unknown> = {};
+  for (const name of toolNames) {
+    const entry = (toolDisplay.TOOL_DISPLAY_CONFIG as Record<string, { displayName: string; i18nKey: string; icon: unknown }>)[name];
+    tools[name] = {
+      entry: entry ? { displayName: entry.displayName, i18nKey: entry.i18nKey, icon: iconName(entry.icon) } : null,
+      icon: iconName(toolDisplay.getToolIcon(name)),
+      displayName: toolDisplay.getDisplayName(name),
+      displayNameT: toolDisplay.getDisplayName(name, t),
+      preparing: toolDisplay.getPreparingText(name, 2000, t),
+      category: toolDisplay.categorizeTool(name, undefined),
+      byArgs: TOOL_ARG_SETS.map((args) => {
+        const call = args ? { args } : undefined;
+        return {
+          inProgress: toolDisplay.getInProgressText(name, call, undefined),
+          inProgressT: toolDisplay.getInProgressText(name, call, t),
+          active: toolDisplay.getActiveLabel(name, call, undefined),
+          activeT: toolDisplay.getActiveLabel(name, call, t),
+          summary: toolDisplay.getCompletedSummary(name, call, undefined),
+          summaryT: toolDisplay.getCompletedSummary(name, call, t),
+          rowTitle: toolDisplay.getCompletedRowTitle(name, call, undefined),
+          rowTitleT: toolDisplay.getCompletedRowTitle(name, call, t),
+          icon: iconName(toolDisplay.getToolIcon(name, args)),
+        };
+      }),
+    };
+  }
+  const userDataPaths = [
+    ...Object.entries(USER_DATA_FILES).flatMap(([dir, files]) => files.map((file) => `/home/workspace/${dir}/${file}`)),
+    '/home/workspace/.agents/user/automations/morning.json',
+  ];
+  const userData = Object.fromEntries(userDataPaths.flatMap((filePath) => ['Read', 'Write'].map((tool) => [
+    `${tool} ${filePath}`,
+    {
+      displayName: toolDisplay.getDisplayName(tool, undefined, { file_path: filePath }),
+      displayNameT: toolDisplay.getDisplayName(tool, t, { file_path: filePath }),
+      rowTitle: toolDisplay.getCompletedRowTitle(tool, { args: { file_path: filePath } }),
+      icon: iconName(toolDisplay.getToolIcon(tool, { file_path: filePath })),
+    },
+  ])));
+
+  const foldRoles = Object.fromEntries(cardTypes.map((type) => {
+    const message = {
+      id: 'a0', role: 'assistant', content: 'Done.', contentType: 'text',
+      contentSegments: [{ type: 'tool_call', toolCallId: 't1', order: 0 }, { type: 'text', content: 'Done.', order: 1 }],
+      reasoningProcesses: {},
+      toolCallProcesses: {
+        t1: {
+          toolName: 'some_tool',
+          toolCall: { id: 't1', name: 'some_tool', args: {} },
+          toolCallResult: { artifact: CHAT_SAMPLES[type] ?? { type } },
+          order: 0,
+        },
+      },
+    } as unknown as Parameters<typeof projectMessageContent>[0];
+    const projection = projectMessageContent(message);
+    const block = projection.blocks.find((b) => b.type === 'compact_artifact');
+    return [type, block ? projection.roles.get(block.key) ?? null : '<no card>'];
+  }));
+
+  const widthTools = ['some_tool', 'Read', 'Task', 'task'];
+  const widthTypes: (string | undefined)[] = [...panelTypes, undefined];
+  const widths: Record<string, number> = { '<no record>': detailPanelWidth(null) };
+  for (const type of widthTypes) {
+    for (const toolName of widthTools) {
+      const record = { toolName, toolCallResult: type ? { artifact: { type } } : {} } as unknown as Parameters<typeof detailPanelWidth>[0];
+      widths[`${String(type)} ${toolName}`] = detailPanelWidth(record);
+    }
+  }
+
+  // Each card and panel as drawn from its sample, at a fixed time.
+  const drawnCards: Record<string, string> = {};
+  const drawnPanels: Record<string, string> = {};
+  vi.useFakeTimers({ toFake: ['Date'], now: CHAT_NOW });
+  try {
+    for (const type of cardTypes) {
+      const Card = INLINE_ARTIFACT_MAP[type];
+      const artifact = CHAT_SAMPLES[type] ?? { type };
+      try {
+        const { container } = render(withShell(createElement(CardColumn, null, createElement(Card, { artifact, onClick: () => {} })), '/chat/t/t1'));
+        drawnCards[type] = stableIds(container.innerHTML);
+      } catch (error) {
+        drawnCards[type] = `<threw ${(error as Error).message}>`;
+      }
+      cleanup();
+      const Panel = artifactPanel(artifact);
+      if (!Panel) continue;
+      try {
+        const { container } = render(withShell(createElement(TermPanel, null, createElement(Panel, { data: artifact })), '/chat/t/t1'));
+        drawnPanels[type] = stableIds(container.innerHTML);
+      } catch (error) {
+        drawnPanels[type] = `<threw ${(error as Error).message}>`;
+      }
+      cleanup();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+
+  return { cards, toolGates, ready, charts, panels, tools, userData, foldRoles, widths, drawnCards, drawnPanels };
 }
 
 async function pluginsTables() {

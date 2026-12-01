@@ -2,11 +2,13 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { formatCalendarDay, formatCalendarMonthDay, grouped2 } from '@/lib/format';
-import { indexRows, sectorRows, text, unwrapMarketOverview, type IndexRow, type InlineCardProps } from './cardReaders';
+import { indexRows, sectorRows, unwrapMarketOverview, type IndexRow } from './marketReaders';
+import { text, type InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { FreshnessBadge } from './FreshnessBadge';
-import { TermBars, TermCard, TermChange, TermDivider } from './TermCard';
+import { TermBars, TermCard, TermDivider } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from './TermMarks';
 import { commonFreshness } from './termFreshness';
-import { TermTable } from './TermTable';
+import { TermTable } from '@/pages/ChatAgent/components/charts/TermTable';
 
 /** The header's freshness: what the rows share, said once. */
 function indexFreshness(rows: IndexRow[]): React.ReactElement | undefined {

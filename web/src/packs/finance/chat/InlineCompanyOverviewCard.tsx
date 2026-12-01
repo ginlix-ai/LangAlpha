@@ -5,11 +5,12 @@ import { useLocale } from '@/hooks/useLocale';
 import { fixed2 } from '@/lib/format';
 import { asQuoteTier } from '@/lib/freshness';
 import { deriveOverviewQuote, type CompanyOverviewArtifact } from '@/lib/quotes/overview';
-import type { InlineCardProps } from './cardReaders';
-import { extendedHoursLabel, marketStatusLabel } from './cardWords';
+import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import { extendedHoursLabel, marketStatusLabel } from './marketWords';
 import { DualName, PriceHero } from './PriceHero';
-import { TermCard, TermRange, TermTag } from './TermCard';
-import { useCardNarrow } from './termContext';
+import { TermCard, TermRange, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
+import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
+import { TermLogo } from './TermMarks';
 
 export function InlineCompanyOverviewCard({ artifact, onClick }: InlineCardProps): React.ReactElement | null {
   const { t } = useTranslation();
@@ -26,7 +27,7 @@ export function InlineCompanyOverviewCard({ artifact, onClick }: InlineCardProps
   return (
     <TermCard
       title={dualName.primary}
-      symbol={symbol}
+      logo={<TermLogo symbol={symbol} />}
       keep={narrow && dualName.named ? 'sub' : 'title'}
       // The ticker first: the shortest and most useful of the three, the
       // second spelling after it gives way before it does. A phone has room

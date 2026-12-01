@@ -1,17 +1,18 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  TrendingUp, Building2, BarChart3, PieChart, Search, Globe,
-  FilePlus, FileText, FilePen, FolderSearch, SquareChevronRight, Wrench,
-  Newspaper, Brain, User, FileBarChart, Clock, ClipboardList, Zap, Settings, Terminal,
-  Sparkles, BookText, BookMarked, HardDrive, BookPlus, PenLine, Eye, Plug, Send, Contact, AlarmClock, Activity,
-  Layers, ArrowUpDown, Copy, LayoutDashboard,
+  Search, Globe, FilePlus, FileText, FilePen, FolderSearch, SquareChevronRight, Wrench,
+  Newspaper, Brain, User, Clock, ClipboardList, Zap, Settings, Terminal,
+  Sparkles, BookText, BookMarked, HardDrive, BookPlus, Plug, Send, Contact, AlarmClock, Activity,
+  Copy, LayoutDashboard,
 } from 'lucide-react';
+import toolParts from 'virtual:packs/chatTools';
+import { mergeLookup } from '@/packs/merge';
+import type { InProgressWords, ToolCallArgs, ToolDisplayEntry } from '@/packs/slots/chat';
 import { AGENT_PATH_TRAITS } from '../utils/agentPathTraits';
 import {
   classifyAgentPath, topicFromMemoryKey, type AgentPathInfo, type AgentPathKind, type UserDataEntity,
 } from '../utils/agentPaths';
 import { directToolDisplayName, parseDirectToolName, summarizeDirectToolArgs } from '../utils/directTools';
-import { INTERVAL_LABEL } from '@/lib/bars';
 import { LARGE_TOOL_RESULTS_PREFIX } from './filePanel/fileMeta';
 import { messagingAppName, platformOf } from './messaging/messageDelivery';
 import { quietArg, wakeupArgCount, wakeupArgListed } from '../session/wakeupArgs';
@@ -20,25 +21,6 @@ import { bashFailed, laStepOf, type LaStep } from '../utils/laCommand';
 import { laActiveLabel, laCompletedTitle, laStepObject, type LaNames } from './laStepLabels';
 import type { ArtifactRecord } from './ToolCallDetailView';
 import type { LiveState } from './messageList/activityTypes';
-
-interface ToolDisplayEntry {
-  displayName: string;
-  i18nKey: string;
-  icon: LucideIcon;
-}
-
-interface ToolCallArgs {
-  symbol?: string;
-  query?: string;
-  pattern?: string;
-  url?: string;
-  file_path?: string;
-  filePath?: string;
-  description?: string;
-  name?: string;
-  action?: string;
-  [key: string]: unknown;
-}
 
 interface ToolCall {
   args?: ToolCallArgs;
@@ -59,37 +41,10 @@ interface NotTruncatedResult {
 
 type ParseTruncatedResult = TruncatedResultParsed | NotTruncatedResult;
 
-export const TOOL_DISPLAY_CONFIG: Record<string, ToolDisplayEntry> = {
-  // Market Data
-  get_daily_prices:         { displayName: 'Daily Prices',         i18nKey: 'stockPrices',         icon: TrendingUp },
-  // Legacy name (pre-rename) — kept for SSE replay of historical threads
-  get_stock_daily_prices:   { displayName: 'Stock Prices',         i18nKey: 'stockPrices',         icon: TrendingUp },
-  get_company_overview:     { displayName: 'Company Overview',     i18nKey: 'companyOverview',     icon: Building2 },
-  get_quote:                { displayName: 'Live Quotes',          i18nKey: 'liveQuotes',          icon: Zap },
-  get_market_overview:      { displayName: 'Market Overview',      i18nKey: 'marketOverview',      icon: BarChart3 },
-  // Legacy names (pre-consolidation) — kept for SSE replay of historical threads
-  get_market_indices:       { displayName: 'Market Indices',       i18nKey: 'marketIndices',       icon: BarChart3 },
-  get_sector_performance:   { displayName: 'Sector Performance',   i18nKey: 'sectorPerformance',   icon: PieChart },
-  screen_stocks:            { displayName: 'Stock Screener',       i18nKey: 'stockScreener',       icon: Search },
-  get_options_chain:        { displayName: 'Options Chain',        i18nKey: 'optionsChain',        icon: Layers },
-  get_market_movers:        { displayName: 'Market Movers',        i18nKey: 'marketMovers',        icon: ArrowUpDown },
-  // Market watch (live price injection) — one tool, action="watch"/"unwatch"
-  watch_market:             { displayName: 'Watch Market',         i18nKey: 'watchMarket',         icon: Eye },
+/** How the transcript names the tools every build has. A pack names its own through `virtual:packs/chatTools`. */
+const BASE_TOOLS = {
   // The agent's own follow-ups: set, cancel or list them, or end a check quietly
   schedule_wakeup:          { displayName: 'Wakeups',              i18nKey: 'scheduleWakeup',      icon: AlarmClock },
-  // SEC
-  get_sec_filing:           { displayName: 'SEC Filing',           i18nKey: 'secFiling',           icon: FileBarChart },
-  // Web search / news
-  get_entity_news:          { displayName: 'Entity News',          i18nKey: 'entityNews',          icon: Newspaper },
-  search_tickers:           { displayName: 'Ticker Search',        i18nKey: 'tickerSearch',        icon: Search },
-  // Fundamentals (MCP)
-  get_financial_statements: { displayName: 'Financial Statements', i18nKey: 'financialStatements', icon: FileBarChart },
-  get_financial_ratios:     { displayName: 'Financial Ratios',     i18nKey: 'financialRatios',     icon: FileBarChart },
-  get_growth_metrics:       { displayName: 'Growth Metrics',       i18nKey: 'growthMetrics',       icon: TrendingUp },
-  get_historical_valuation: { displayName: 'Valuation History',    i18nKey: 'valuationHistory',    icon: BarChart3 },
-  // Price Data (MCP)
-  get_stock_data:           { displayName: 'Stock Data',           i18nKey: 'stockData',           icon: TrendingUp },
-  get_asset_data:           { displayName: 'Asset Data',           i18nKey: 'assetData',           icon: TrendingUp },
   // User Data: retired tools, kept so threads that called them still render
   get_user_data:            { displayName: 'User Data',            i18nKey: 'userData',            icon: User },
   update_user_data:         { displayName: 'Update Data',          i18nKey: 'updateData',          icon: User },
@@ -115,17 +70,22 @@ export const TOOL_DISPLAY_CONFIG: Record<string, ToolDisplayEntry> = {
   check_automations:        { displayName: 'Automations',          i18nKey: 'automations',         icon: Clock },
   create_automation:        { displayName: 'Create Automation',    i18nKey: 'createAutomation',    icon: Zap },
   manage_automation:        { displayName: 'Manage Automation',    i18nKey: 'manageAutomation',    icon: Settings },
-  // Chart drawing. The two annotation tools are retired; older threads still
-  // hold their calls, which keep these rows.
-  draw_chart_annotation:    { displayName: 'Annotate Chart',       i18nKey: 'annotateChart',       icon: PenLine },
-  manage_chart_annotations: { displayName: 'Manage Annotations',   i18nKey: 'manageAnnotations',   icon: Settings },
-  manage_chart_layers:      { displayName: 'Manage Chart Layers',  i18nKey: 'manageChartLayers',   icon: Settings },
   // Messaging
   send_message:             { displayName: 'Send Message',         i18nKey: 'sendMessage',         icon: Send },
   list_message_targets:     { displayName: 'Message Targets',      i18nKey: 'messageTargets',      icon: Contact },
   // Drawn as the widget itself; named only on the line shown before it draws.
   ShowWidget:               { displayName: 'Widget',               i18nKey: 'showWidget',          icon: LayoutDashboard },
-};
+} satisfies Record<string, ToolDisplayEntry>;
+
+export const TOOL_DISPLAY_CONFIG: Readonly<Record<string, ToolDisplayEntry>> = mergeLookup<ToolDisplayEntry>(
+  'tool display',
+  BASE_TOOLS,
+  toolParts.map(({ pack, part }) => ({ pack, entries: part.tools })),
+);
+
+function toolEntry(toolName: string): ToolDisplayEntry | undefined {
+  return Object.hasOwn(TOOL_DISPLAY_CONFIG, toolName) ? TOOL_DISPLAY_CONFIG[toolName] : undefined;
+}
 
 // Single source of truth for "what tool name indicates a file
 // write/edit/read?" — these are the only tool decorators registered in the
@@ -234,18 +194,15 @@ function displayNameOf(info: CallInfo | null, rawToolName: string, t: TFn | unde
   }
   const direct = directToolDisplayName(rawToolName, artifactOf(context));
   if (direct) return direct;
-  const config = TOOL_DISPLAY_CONFIG[rawToolName];
+  const config = toolEntry(rawToolName);
   if (t && config?.i18nKey) return t(`toolArtifact:tool.${config.i18nKey}`);
   return config?.displayName || rawToolName;
 }
 
 /** Title-case fallback when no `t` is supplied (tests, server-rendered logs). */
 function entityLabel(entity: UserDataEntity): string {
-  if (entity === 'portfolio') return 'Portfolio';
-  if (entity === 'watchlist') return 'Watchlist';
-  if (entity === 'automations') return 'Automations';
   if (entity === 'user') return 'Account';
-  return 'Preference';
+  return entity.charAt(0).toUpperCase() + entity.slice(1);
 }
 
 /** A subagent spawn, under either spelling the stream has used for it. */
@@ -281,7 +238,7 @@ export function getToolIcon(rawToolName: string, args?: ToolCallArgs, root?: str
   const glyph = info && info.kind !== 'la' ? pathIcon(info, FILE_WRITE_TOOLS.has(rawToolName)) : null;
   if (glyph) return glyph;
   if (parseDirectToolName(rawToolName)) return Plug;
-  return TOOL_DISPLAY_CONFIG[rawToolName]?.icon || Wrench;
+  return toolEntry(rawToolName)?.icon || Wrench;
 }
 
 export function getInProgressText(rawToolName: string, toolCall: ToolCall | undefined, t?: TFn, root?: string | null): string {
@@ -289,7 +246,7 @@ export function getInProgressText(rawToolName: string, toolCall: ToolCall | unde
 }
 
 function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: ToolCallArgs | undefined, t?: TFn): string {
-  const tr = t ? (key: string, opts?: Record<string, unknown>) => t(`toolArtifact:inProgress.${key}`, opts) : null;
+  const tr: InProgressWords = t ? (key, opts) => t(`toolArtifact:inProgress.${key}`, opts) : null;
 
   // Path-aware variants for store-backed paths, and an `la` step. These
   // short-circuit the generic Read/Write/Edit/Bash branches below.
@@ -369,58 +326,15 @@ function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: Tool
       : (tr?.('processing') ?? 'processing...');
   }
 
+  const own = toolEntry(rawToolName)?.inProgress;
+  if (own) return own(args, tr);
+
   switch (rawToolName) {
-    case 'get_daily_prices':
-    case 'get_stock_daily_prices':
-      return args?.symbol
-        ? (tr?.('fetchingSymbolPrices', { symbol: args.symbol }) ?? `fetching ${args.symbol} prices...`)
-        : (tr?.('fetchingPrices') ?? 'fetching prices...');
-    case 'get_company_overview':
-      return args?.symbol
-        ? (tr?.('analyzingSymbol', { symbol: args.symbol }) ?? `analyzing ${args.symbol}...`)
-        : (tr?.('analyzing') ?? 'analyzing...');
-    case 'get_quote': {
-      const symbols = Array.isArray(args?.symbols)
-        ? (args.symbols as unknown[]).filter((s): s is string => typeof s === 'string').join(', ')
-        : '';
-      return symbols
-        ? (tr?.('fetchingSymbolQuotes', { symbols }) ?? `quoting ${symbols}...`)
-        : (tr?.('fetchingQuotes') ?? 'fetching quotes...');
-    }
-    case 'get_market_overview':
-      return tr?.('fetchingMarketOverview') ?? 'fetching market overview...';
-    case 'get_market_indices':
-      return tr?.('fetchingMarketIndices') ?? 'fetching market indices...';
-    case 'get_sector_performance':
-      return tr?.('fetchingSectorData') ?? 'fetching sector data...';
-    case 'screen_stocks':
-      return tr?.('screeningStocks') ?? 'screening stocks...';
-    case 'get_options_chain':
-      return args?.underlying
-        ? (tr?.('fetchingSymbolOptions', { symbol: args.underlying }) ?? `fetching ${args.underlying} options...`)
-        : (tr?.('fetchingOptions') ?? 'fetching options...');
-    case 'get_market_movers':
-      if (args?.direction === 'losers') return tr?.('fetchingLosers') ?? 'fetching top losers...';
-      return tr?.('fetchingGainers') ?? 'fetching top gainers...';
-    case 'watch_market': {
-      if (args?.action === 'unwatch') return tr?.('unwatchingMarket') ?? 'stopping market watch...';
-      if (args?.action === 'cancel') return tr?.('cancellingPriceTargets') ?? 'cancelling price targets...';
-      // Targets stand apart from the watch, so a call that sets only targets
-      // starts no watch, and one with neither only reads the state.
-      const has = (key: string) => { const v = args?.[key]; return Array.isArray(v) && v.length > 0; };
-      if (has('symbols')) return tr?.('watchingMarket') ?? 'starting market watch...';
-      if (has('targets')) return tr?.('settingPriceTargets') ?? 'setting price targets...';
-      return tr?.('checkingMarketWatch') ?? 'checking market watch...';
-    }
     case 'schedule_wakeup':
       if (quietArg(args)) return wakeupWords(t, 'endingQuietly', 'ending the check...');
       if (wakeupArgListed(args, 'triggers')) return wakeupWords(t, 'settingWakeups', 'setting wakeups...');
       if (wakeupArgListed(args, 'cancel')) return wakeupWords(t, 'cancellingWakeups', 'cancelling wakeups...');
       return wakeupWords(t, 'checkingWakeups', 'checking wakeups...');
-    case 'get_sec_filing':
-      return args?.symbol
-        ? (tr?.('fetchingSymbolFiling', { symbol: args.symbol }) ?? `fetching ${args.symbol} filing...`)
-        : (tr?.('fetchingFiling') ?? 'fetching filing...');
     case 'Glob': {
       const pattern = args?.pattern;
       return pattern
@@ -496,8 +410,6 @@ function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: Tool
       return args?.action
         ? (tr?.('actionAutomation', { action: args.action }) ?? `${args.action} automation...`)
         : (tr?.('managingAutomation') ?? 'managing automation...');
-    case 'manage_chart_layers':
-      return tr?.('updatingChartLayers') ?? 'updating chart layers...';
     case 'send_message': {
       const app = messagingAppName(platformOf(args?.target));
       return app
@@ -510,10 +422,6 @@ function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: Tool
       return tr?.('processing') ?? 'processing...';
   }
 }
-
-/** Tools that act on one chart instance. The annotation tools are retired,
- *  but older threads still hold their calls. */
-const CHART_INSTANCE_TOOLS = new Set(['manage_chart_layers', 'draw_chart_annotation', 'manage_chart_annotations']);
 
 /**
  * The object a settled row names, as its pill. `t` names Home for an `la`
@@ -545,14 +453,8 @@ export function getCompletedSummary(toolName: string, toolCall: ToolCall | undef
       return info.rawPath.split('/').pop()?.replace(/\.json$/, '') || null;
     }
   }
-  // Chart calls: headline reads "NVDA · 1D" — the chart instance the call
-  // targets. `timeframe` defaults to 1day server-side, so a missing arg means 1D.
-  // INTERVAL_LABEL is the shared chart interval→label map (chartConstants).
-  if (CHART_INSTANCE_TOOLS.has(toolName)) {
-    if (!args.symbol) return null;
-    const tf = (args.timeframe as string) || '1day';
-    return `${String(args.symbol).toUpperCase()} · ${INTERVAL_LABEL[tf] ?? tf}`;
-  }
+  const own = toolEntry(toolName)?.summary;
+  if (own) return own(args);
   // Direct MCP tools: the collapsed line masks account ids; the detail view does not.
   if (parseDirectToolName(toolName)) return summarizeDirectToolArgs(args);
   // The app a send was addressed to. With no target it went to the turn's own

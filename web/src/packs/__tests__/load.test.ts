@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LayoutDashboard } from 'lucide-react';
-import { mergeSlot } from '../merge';
+import type { ChatPart, ChatPanelsPart, ChatToolsPart } from '../slots/chat';
+import { mergeLookup, mergeSlot } from '../merge';
 import { PackClash } from '../types';
 import type { ShellPart } from '../slots/shell';
 import type { PackSection, PackSetting, SettingsMetaPart, SettingsPart } from '../slots/settings';
@@ -15,7 +16,9 @@ import type { WelcomeOfferPart } from '../slots/welcomeOffer';
  * rather than in front of a user.
  */
 
-const SLOTS = ['shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer'] as const;
+const SLOTS = [
+  'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
+] as const;
 
 afterEach(() => {
   for (const slot of SLOTS) vi.doUnmock(`virtual:packs/${slot}`);
@@ -37,8 +40,11 @@ describe('the selected packs', () => {
         import('@/pages/Onboarding/registry/welcome'),
         import('@/pages/Onboarding/engine/introScenes'),
         import('@/pages/Onboarding/welcome/useWelcomeOffer'),
+        import('@/pages/ChatAgent/components/charts/InlineArtifactCards'),
+        import('@/pages/ChatAgent/components/charts/panelArtifacts'),
+        import('@/pages/ChatAgent/components/toolDisplayConfig'),
       ]),
-    ).resolves.toHaveLength(11);
+    ).resolves.toHaveLength(14);
   });
 
   it('register a scene for every intro step', async () => {
@@ -81,6 +87,18 @@ describe('mergeSlot', () => {
   it('refuses an anchor that names nothing', () => {
     expect(() => mergeSlot('t', ['a'], [{ pack: 'p', place: { after: 'zz' }, entry: 'b' }], key))
       .toThrow('t: p places "b" next to "zz", which nothing holds');
+  });
+});
+
+describe('mergeLookup', () => {
+  it("joins base's entries and each pack's", () => {
+    expect(mergeLookup('t', { a: 1 }, [{ pack: 'p', entries: { b: 2 } }, { pack: 'q', entries: undefined }])).toEqual({ a: 1, b: 2 });
+  });
+
+  it('refuses a key base or another pack holds, naming both owners', () => {
+    expect(() => mergeLookup('t', { a: 1 }, [{ pack: 'p', entries: { a: 2 } }])).toThrow('t: "a" is claimed by base and by p');
+    expect(() => mergeLookup('t', {}, [{ pack: 'p', entries: { b: 1 } }, { pack: 'q', entries: { b: 2 } }]))
+      .toThrow('t: "b" is claimed by p and by q');
   });
 });
 
@@ -285,3 +303,41 @@ describe('a pack that clashes in onboarding', () => {
   });
 });
 
+describe('a pack that clashes in the chat', () => {
+  function packs(cards: [string, ChatPart][], panels: [string, ChatPanelsPart][] = [], tools: [string, ChatToolsPart][] = []) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/chat', () => ({ default: cards.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/chatPanels', () => ({ default: panels.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/chatTools', () => ({ default: tools.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const Card = () => null;
+  const tool = { displayName: 'Mine', i18nKey: 'mine', icon: LayoutDashboard };
+
+  it('fails the cards on a type base or another pack holds', async () => {
+    packs([['p', { cards: { web_search: { Inline: Card } } }]]);
+    await expect(import('@/pages/ChatAgent/components/charts/InlineArtifactCards')).rejects.toThrow('inline cards: "web_search" is claimed by base and by p');
+    packs([['p', { cards: { mine: { Inline: Card } } }], ['q', { cards: { mine: { Inline: Card } } }]]);
+    await expect(import('@/pages/ChatAgent/components/charts/InlineArtifactCards')).rejects.toThrow('inline cards: "mine" is claimed by p and by q');
+  });
+
+  it('fails the cards on a tool another card draws', async () => {
+    packs([['p', { cards: { mine: { Inline: Card, tools: ['WebSearch'] } } }]]);
+    await expect(import('@/pages/ChatAgent/components/charts/InlineArtifactCards')).rejects.toThrow('card tools: "WebSearch" is claimed by base and by p');
+    packs([['p', { cards: { a: { Inline: Card, tools: ['get_x'] } } }], ['q', { cards: { b: { Inline: Card, tools: ['get_x'] } } }]]);
+    await expect(import('@/pages/ChatAgent/components/charts/InlineArtifactCards')).rejects.toThrow('card tools: "get_x" is claimed by p and by q');
+  });
+
+  it('fails the panels on a type base or another pack holds', async () => {
+    packs([], [['p', { panels: { automations: { Panel: Card } } }]]);
+    await expect(import('@/pages/ChatAgent/components/charts/panelArtifacts')).rejects.toThrow('detail panels: "automations" is claimed by base and by p');
+    packs([], [['p', { panels: { mine: { Panel: Card } } }], ['q', { panels: { mine: { Panel: Card } } }]]);
+    await expect(import('@/pages/ChatAgent/components/charts/panelArtifacts')).rejects.toThrow('detail panels: "mine" is claimed by p and by q');
+  });
+
+  it('fails the tool names on one base or another pack holds', async () => {
+    packs([], [], [['p', { tools: { Bash: tool } }]]);
+    await expect(import('@/pages/ChatAgent/components/toolDisplayConfig')).rejects.toThrow('tool display: "Bash" is claimed by base and by p');
+    packs([], [], [['p', { tools: { get_x: tool } }], ['q', { tools: { get_x: tool } }]]);
+    await expect(import('@/pages/ChatAgent/components/toolDisplayConfig')).rejects.toThrow('tool display: "get_x" is claimed by p and by q');
+  });
+});

@@ -4,12 +4,13 @@ import { compactNumberFixed2, grouped } from '@/lib/format';
 import { deriveOverviewQuote, type CompanyOverviewArtifact, type ShortInterest } from '@/lib/quotes/overview';
 import { useLocale } from '@/hooks/useLocale';
 import { CashFlowChart, EarningsSurpriseChart, MarginsChart, QuarterlyRevenueChart, RevenueBreakdownChart } from './CompanyCharts';
-import { ratingCounts } from './cardReaders';
-import { formatPct, marketStatusLabel, performancePoints } from './cardWords';
+import { ratingCounts } from './marketReaders';
+import { formatPct, marketStatusLabel, performancePoints } from './marketWords';
 import { OverviewQuote } from './InlineCompanyOverviewCard';
 import { MarketLink } from './marketLinks';
-import { TermBars, TermCard, TermKV, TermTag } from './TermCard';
-import { TermPanelHead } from './TermPanel';
+import { TermBars, TermCard, TermKV, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermPanelHead } from '@/pages/ChatAgent/components/charts/TermPanel';
+import { TermLogo } from './TermMarks';
 
 /** Defers rendering until the element scrolls into view (with 200px pre-load margin) */
 function LazyChart({ height, children, root }: { height: number; children: React.ReactNode; root?: React.RefObject<HTMLDivElement | null> }): React.ReactElement {
@@ -67,7 +68,7 @@ export const CompanyOverviewCard = memo(function CompanyOverviewCard({ data, scr
     <>
       <TermPanelHead
         title={dualName.named ? symbol : dualName.primary}
-        symbol={symbol}
+        logo={<TermLogo symbol={symbol} />}
         sub={dualName.named ? [dualName.primary, dualName.secondary].filter(Boolean).join(' · ') : undefined}
         aside={<MarketLink symbol={data.symbol} />}
       />

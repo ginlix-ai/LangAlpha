@@ -3,11 +3,13 @@ import { useTranslation } from 'react-i18next';
 import { formatMoney, quotePlaces } from '@/lib/bars';
 import { compactNumberFixed2 } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
-import { readScreener, type PanelProps, type ScreenerRow } from './cardReaders';
+import { readScreener, type ScreenerRow } from './marketReaders';
+import type { PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { FilterChip } from './InlineScreenerCard';
 import { MarketLink } from './marketLinks';
-import { TermCard, TermChange } from './TermCard';
-import { SortTable, type SortColumn } from './TermTable';
+import { TermCard } from '@/pages/ChatAgent/components/charts/TermCard';
+import { TermChange } from './TermMarks';
+import { SortTable, type SortColumn } from '@/pages/ChatAgent/components/charts/TermTable';
 
 /** The screener card a size up: every filter, every row, and every column a row fills. */
 export function StockScreenerTable({ data }: PanelProps): React.ReactElement {
