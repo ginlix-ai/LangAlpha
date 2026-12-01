@@ -8,9 +8,13 @@ parses, and carries the feed vocabulary the agent needs.
 
 import re
 
+import pytest
 import yaml
 
 from ptc_agent.agent.prompts import get_loader
+
+#: Market watch, its prompt row and its skill are finance's.
+pytestmark = pytest.mark.pack("finance")
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 

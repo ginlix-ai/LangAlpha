@@ -144,7 +144,8 @@ def _graph_build_of(model_name: str, client: Any) -> dict[str, Any]:
     }
 
 
-def capture(model_name: str) -> dict[str, Any]:
+def capture(model_name: str, *, graph_build: bool = True) -> dict[str, Any]:
+    """The model's pin; without ``graph_build``, its client and request alone."""
     from src.llms.llm import create_llm
 
     with patch.dict(os.environ):
@@ -154,18 +155,31 @@ def capture(model_name: str) -> dict[str, Any]:
             client = create_llm(model_name, api_key="sk-request-lock")
         except Exception as e:  # noqa: BLE001 - which error a model raises is part of the pin
             return {"client_error": type(e).__name__}
-        return {
+        pin = {
             "client": type(client).__name__,
             "metadata": {k: v for k, v in sorted((client.metadata or {}).items()) if k != "lc_versions"},
-            "graph_build": _graph_build_of(model_name, client),
-            "request": _request_of(client),
         }
+        if graph_build:
+            pin["graph_build"] = _graph_build_of(model_name, client)
+        pin["request"] = _request_of(client)
+        return pin
 
 
 def current_pins() -> dict[str, Any]:
     return {name: capture(name) for name in sorted(json.loads(MANIFEST.read_text()))}
 
 
+@pytest.mark.parametrize("model_name", sorted(json.loads(MANIFEST.read_text())))
+def test_every_catalog_model_resolves_and_sends_what_it_did(model_name):
+    """The client and the request hold whatever packs run."""
+    pins = json.loads(LOCK_PATH.read_text())
+    assert model_name in pins, "a new catalog model: run python -m tests.unit.llms.test_request_lock"
+    pinned = {key: value for key, value in pins[model_name].items() if key != "graph_build"}
+    assert capture(model_name, graph_build=False) == pinned
+
+
+# The graph build was locked with finance: its tools, middleware and prompt.
+@pytest.mark.pack("finance")
 @pytest.mark.parametrize("model_name", sorted(json.loads(MANIFEST.read_text())))
 def test_every_catalog_model_resolves_builds_and_sends_what_it_did(model_name):
     pins = json.loads(LOCK_PATH.read_text())

@@ -74,8 +74,9 @@ async def test_a_release_drops_the_hold_with_the_park(mock_db_connection, mock_c
     await outbox.release_deferred_notifications(mock_db_connection, "t-1")
 
     sql = _sql(mock_cursor)
+    silent = alert_table().silent_types_sql
     assert (
-        "SET next_retry_at = CASE WHEN o.hook_type IN ('command_notice')"
+        f"SET next_retry_at = CASE WHEN o.hook_type IN {silent}"
         " THEN o.next_retry_at ELSE NOW() END,"
         " payload = o.payload - 'steered_run_id'"
     ) in sql
@@ -92,10 +93,20 @@ async def test_a_release_never_makes_a_next_turn_command_notice_due(
     await outbox.release_deferred_notifications(mock_db_connection, "t-1")
 
     sql = _sql(mock_cursor)
-    assert "'command_report_back'" in sql and "'command_notice'" in sql
+    silent = alert_table().silent_types_sql
+    assert "'command_report_back'" in sql and "'command_notice'" in silent
     assert (
-        "AND (o.hook_type NOT IN ('command_notice') OR o.payload ? 'steered_run_id')"
+        f"AND (o.hook_type NOT IN {silent} OR o.payload ? 'steered_run_id')"
     ) in sql
+
+
+@pytest.mark.pack("finance")
+def test_a_release_makes_a_market_alert_due_where_finance_runs():
+    """A market target's notice wakes its thread, so a turn's ending makes
+    it due; a command's notice alone is held for the next turn. Where
+    finance does not run, nothing could deliver a market alert, so it is
+    held too."""
+    assert alert_table().silent_types_sql == "('command_notice')"
 
 
 @pytest.mark.asyncio

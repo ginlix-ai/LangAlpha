@@ -29,6 +29,10 @@ from ptc_agent.agent.middleware.runtime_context import (
 )
 from ptc_agent.agent.middleware.runtime_context.state import STATE_BASELINE
 from src.packs.finance.market_clock import MARKET_CLOCK
+from tests.unit.packs.deployment import runs
+
+#: The market session line and the sessions a gap counts are finance's calendar.
+finance = pytest.mark.pack("finance")
 
 # A Wednesday, 13:00 ET: the US market is open, so the session line has a
 # same-day close to name and the weekend branches stay out of it.
@@ -46,6 +50,11 @@ SLACK_RULES = (
 REWORDED_SLACK_RULES = (
     "Surface slack: plain text only, one message per answer, and no widgets."
 )
+
+
+def _on_calendar(*lines: str) -> list[str]:
+    """``lines`` where finance runs, whose calendar states them; nothing elsewhere."""
+    return list(lines) if runs("finance") else []
 
 
 async def _row(*, now: datetime = NOW, state: dict | None = None, **kwargs):
@@ -114,8 +123,11 @@ class TestTheRowIsFactForm:
     async def test_it_carries_the_opening_time_and_the_session_as_facts(self):
         text = (await _row(timezone="America/New_York", preferred_market="US")).content
 
-        assert "1:00 PM EDT, Wednesday, September 9, 2026" in text
-        assert "US: regular hours, closes Wed 16:00 ET" in text
+        for fact in (
+            "1:00 PM EDT, Wednesday, September 9, 2026",
+            *_on_calendar("US: regular hours, closes Wed 16:00 ET"),
+        ):
+            assert fact in text
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -154,14 +166,15 @@ class TestTheRowIsFactForm:
         ).content
 
         assert "**" not in text
-        assert text.splitlines()[:5] == [
+        lines = [
             "1:00 PM EDT, Wednesday, September 9, 2026 (America/New_York)",
-            "US: regular hours, closes Wed 16:00 ET",
-            "1d since your last turn (1 US session closed in between)",
+            *_on_calendar("US: regular hours, closes Wed 16:00 ET"),
+            "1d since your last turn" + "".join(_on_calendar(" (1 US session closed in between)")),
             "Surface `web`, started by automation",
-            # The delivery rules are a paragraph, not a fifth unlabelled line.
+            # The delivery rules are a paragraph, not one more unlabelled line.
             "",
         ]
+        assert text.splitlines()[: len(lines)] == lines
 
 
 class TestTheGapSinceTheLastTurn:
@@ -185,6 +198,7 @@ class TestTheGapSinceTheLastTurn:
 
         assert "15m since your last turn" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_long_gap_counts_the_sessions_that_closed_inside_it(self):
         """Five days back is a Friday, and Labor Day sits in the middle, so the
@@ -195,6 +209,7 @@ class TestTheGapSinceTheLastTurn:
 
         assert "5d since your last turn (2 US sessions closed in between)" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_one_closed_session_is_singular(self):
         text = (
@@ -213,6 +228,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
     repeat the model reads on every later call, so it is written only when the
     state moved, or when the gap line is telling the model to re-fetch."""
 
+    @finance
     @pytest.mark.asyncio
     async def test_the_first_turn_of_a_thread_states_it(self):
         """Nothing earlier said it, so it has to be said here."""
@@ -220,6 +236,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: regular hours, closes Wed 16:00 ET" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_an_unchanged_line_under_the_threshold_drops(self):
         first = await _row(preferred_market="US")
@@ -236,6 +253,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
             "5:00 PM UTC, Wednesday, September 9, 2026"
         ]
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_zone_change_under_the_threshold_states_the_line_again(self):
         """The same phase reads as a different hour in another zone, so the
@@ -253,6 +271,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
         assert "US: regular hours" in text
         assert _provenance(first)["zone"] == "Europe/London"
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_compaction_that_took_every_row_states_the_line_again(self):
         """An unchanged line is a repeat only of a line the model can still read."""
@@ -267,6 +286,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: regular hours" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_thread_with_no_row_in_view_states_the_line(self):
         """A thread from before rows existed has no session line to repeat."""
@@ -276,6 +296,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: regular hours" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_line_that_moved_is_stated_again(self):
         """Ten minutes that cross 16:00 ET turn regular hours into after-hours."""
@@ -289,6 +310,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: after-hours, next open Thu 09:30 ET" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_the_whole_line_decides_not_the_session_name(self):
         """Friday midnight ET stays CLOSED across the boundary, but the reason
@@ -306,6 +328,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US: closed (weekend), next open Mon 09:30 ET" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_market_change_states_the_line_even_in_the_same_phase(self):
         """US and HK are both closed at 5 PM UTC on a weekday evening in HK terms
@@ -321,6 +344,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "HK:" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_the_same_market_under_the_threshold_still_drops(self):
         first = await _row(preferred_market="US")
@@ -334,6 +358,7 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
 
         assert "US:" not in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_blind_build_takes_the_market_the_identity_block_states(self):
         """A profile read that did not answer is not a US user."""
@@ -360,18 +385,21 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
         assert "Asia/Shanghai" in text
         assert "UTC" not in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_blind_build_with_no_epoch_falls_to_the_default(self):
         text = (await _row(preferred_market=None)).content
 
         assert "US:" in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_subagent_has_no_market_line(self):
         text = (await _row(preferred_market=None, is_subagent=True)).content
 
         assert "US:" not in text
 
+    @finance
     @pytest.mark.asyncio
     async def test_the_gap_line_brings_an_unchanged_line_back(self):
         """When the model is told to re-fetch, the state it should re-fetch
@@ -851,7 +879,7 @@ class TestTheDeliveryRulesRideWhenTheyAreNews:
         assert "rules_key" not in _provenance(message)
         assert message.content.strip().splitlines() == [
             "1:00 PM EDT, Wednesday, September 9, 2026 (America/New_York)",
-            "US: regular hours, closes Wed 16:00 ET",
+            *_on_calendar("US: regular hours, closes Wed 16:00 ET"),
         ]
 
     @pytest.mark.asyncio

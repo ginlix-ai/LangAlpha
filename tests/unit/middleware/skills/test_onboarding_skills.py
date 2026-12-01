@@ -25,6 +25,9 @@ from ptc_agent.agent.middleware.skills.registry import (
     skills_outside_sandbox,
 )
 
+#: Both skills are finance's.
+pytestmark = pytest.mark.pack("finance")
+
 # The user wrote nothing: the app opened the conversation for them. Import
 # from the brokerage, then propose three, one of them built on the day's
 # market brief that rides the message.

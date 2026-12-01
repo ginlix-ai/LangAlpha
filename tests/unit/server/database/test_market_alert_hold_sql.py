@@ -113,9 +113,10 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_a_bounded_number_of
 
     # Only an alert that wakes its thread, one that never does is never due,
     # and a command's report, a type a build before commands kills.
-    assert where.startswith(
-        "o.status = 'dead' AND o.hook_type IN ('market_target', 'wakeup', 'command_report_back')"
-    )
+    revived = alert_table().revived_types_sql
+    assert "'wakeup'" in revived and "'command_report_back'" in revived
+    assert "'command_notice'" not in revived
+    assert where.startswith(f"o.status = 'dead' AND o.hook_type IN {revived}")
     assert f"{_flat(outbox._ALERT_REVIVALS_SQL)} < %(max)s" in where
     assert _flat(alert_table().revived_owed_sql) in where
     assert mock_cursor.execute.call_args.args[1] == {
@@ -123,6 +124,13 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_a_bounded_number_of
         "window": 86400,
         "max": 2,
     }
+
+
+@pytest.mark.pack("finance")
+def test_the_revive_sweep_revives_a_market_target_where_finance_runs():
+    """Its executor runs here, so a dead one still owed is worth a wake;
+    where finance does not run nothing could deliver it."""
+    assert alert_table().revived_types_sql == "('market_target', 'wakeup', 'command_report_back')"
 
 
 @pytest.mark.asyncio

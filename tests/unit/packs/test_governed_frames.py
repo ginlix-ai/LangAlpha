@@ -209,6 +209,7 @@ def test_a_made_up_familys_governed_tools_and_rule_are_its_curation():
         assert connector_families.withheld_by(member, "place") is None
 
 
+@pytest.mark.pack("finance")
 @pytest.mark.parametrize("brokerage", [b.name for b in BROKERAGES])
 def test_the_registry_governs_as_finances_order_map_says(brokerage):
     tools = sorted(frozenset().union(*capabilities._CURATION[brokerage].values()))

@@ -19,6 +19,9 @@ from src.server.database.order_attempts import consume_attempt, refuse_unasked_a
 from src.server.services.brokerage_orders import Failure
 from src.server.services.trading_permission import TRADING_AGREEMENT_VERSION
 
+#: The order ledger and its approval switches are finance's.
+pytestmark = pytest.mark.pack("finance")
+
 ATTEMPT = "11111111-1111-4111-8111-111111111111"
 
 

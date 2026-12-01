@@ -14,6 +14,9 @@ from src.server.services.wakeups.price_reading import last_and_base
 from src.tools.wakeups.price import PriceAsk, already_met, plan_price, price_spec
 from src.tools.wakeups.schedule import Refused, check_trigger
 
+#: A price wakeup, its monitor and its readings are finance's.
+pytestmark = pytest.mark.pack("finance")
+
 NY = ZoneInfo("America/New_York")
 IN_SESSION = datetime(2026, 10, 6, 11, 0, tzinfo=NY)
 

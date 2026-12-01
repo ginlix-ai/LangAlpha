@@ -26,6 +26,9 @@ from src.server.services.mcp_validation import CheckFailure, SignInNeeded, check
 from tests.conftest import create_test_app
 from tests.unit.server.mcp_builders import checks_pass, passing
 
+#: Brokerages, their consent groups and order modes are finance's connector rules.
+finance = pytest.mark.pack("finance")
+
 
 def _row(name="remote_server", **overrides):
     base = {
@@ -1352,6 +1355,7 @@ async def test_a_switch_on_a_server_that_is_gone_is_a_404(client, checks):
     toggled.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_configured_brokerage_without_its_connection_asks_for_one(client, checks):
     """A row whose connection is gone answers the same 409 as one never made,
@@ -2508,6 +2512,7 @@ async def test_unknown_brokerage_is_not_a_way_to_create_a_row(client):
     created.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_brokerage_sign_in_saves_the_row_at_our_address():
     """The callback's write: our definition, switched on, on the callback's
@@ -2532,11 +2537,20 @@ async def test_a_brokerage_sign_in_saves_the_row_at_our_address():
     "name, builtins, insert_error, status, detail",
     [
         ("not_a_broker", set(), None, 404, "Unknown brokerage"),
-        ("robinhood", {"robinhood"}, None, 409, "built-in"),
+        pytest.param("robinhood", {"robinhood"}, None, 409, "built-in", marks=finance),
         # The cap and a duplicate are the DB layer's to enforce under its lock;
         # the callback must hear them rather than a 500.
-        ("robinhood", set(), "Maximum of 50 ... reached", 409, "Maximum"),
-        ("robinhood", set(), "MCP catalog server 'robinhood' already exists", 409, "already exists"),
+        pytest.param(
+            "robinhood", set(), "Maximum of 50 ... reached", 409, "Maximum", marks=finance
+        ),
+        pytest.param(
+            "robinhood",
+            set(),
+            "MCP catalog server 'robinhood' already exists",
+            409,
+            "already exists",
+            marks=finance,
+        ),
     ],
 )
 async def test_a_brokerage_sign_in_reports_a_row_it_cannot_save(
@@ -2697,6 +2711,7 @@ class TestCapabilitiesInForceAndCapabilitiesRemembered:
         assert response.granted_capabilities is None
         assert response.remembered_capabilities is None
 
+    @finance
     def test_a_group_whose_requirement_was_declined_is_not_drawn_granted(self):
         """The badges read the grant, so it has to be the one the relay enforces:
         live orders stored without account access are refused, and drawn off."""
@@ -2792,6 +2807,7 @@ def _written(update) -> dict:
     return update.await_args.kwargs["updates"]
 
 
+@finance
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asked", ["ptc", "both"])
 async def test_binding_refuses_a_live_order_override_off_the_direct_path(client, asked):
@@ -2821,6 +2837,7 @@ async def test_binding_accepts_a_live_order_override_that_says_direct(client):
     assert _written(update) == {"tool_binding": {"trading_order_place": "direct"}}
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_a_retained_disallowed_entry_does_not_lock_the_row(client):
     """A map stored before the clamp existed is not this request's doing: an
@@ -2843,6 +2860,7 @@ async def test_binding_a_retained_disallowed_entry_does_not_lock_the_row(client)
     }
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_an_edit_heals_a_retained_entry_it_never_mentions(client):
     """A delta naming one tool still heals the row: the clamped entry the
@@ -3007,6 +3025,7 @@ async def test_binding_heals_from_the_row_read_under_the_lock(client):
     assert calls == ["lock:test-user-123", "read:locked"]
 
 
+@finance
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "status, expected",
@@ -3043,6 +3062,7 @@ async def test_binding_validates_against_the_row_when_the_connection_is_dead(
     assert resp.status_code == expected, resp.json()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_a_live_connection_outranks_the_row_url(client):
     """The converse: the row says moomoo but the token in force is robinhood's,
@@ -3101,6 +3121,7 @@ async def test_binding_refuses_direct_on_a_legacy_sse_row(client):
     update.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", [True, False])
 async def test_binding_writes_the_order_approval_switch(client, value):
@@ -3131,6 +3152,7 @@ async def test_binding_writes_the_order_approval_switch(client, value):
     assert resp.json()["order_approval"]["live"] is value
 
 
+@finance
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["live", "staged"])
 async def test_binding_refuses_unasking_while_the_trading_permission_asks(
@@ -3149,6 +3171,7 @@ async def test_binding_refuses_unasking_while_the_trading_permission_asks(
     update.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_refuses_unsent_unasked_orders_in_a_mode_switched_on(client):
     """An order let through while its mode did not ask, and still waiting
@@ -3177,6 +3200,7 @@ async def test_binding_refuses_unsent_unasked_orders_in_a_mode_switched_on(clien
     assert "conn" in refuse.await_args.kwargs
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_switching_asking_off_refuses_nothing(client):
     row = _row("moomoo", url=MOOMOO_URL, tool_binding={}, order_approval={"paper": True})
@@ -3190,6 +3214,7 @@ async def test_binding_switching_asking_off_refuses_nothing(client):
     refuse.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_stores_only_the_modes_someone_set(client):
     """A default nobody chose is not written down, so a later change to it
@@ -3204,6 +3229,7 @@ async def test_binding_stores_only_the_modes_someone_set(client):
     assert update.await_args.kwargs["updates"]["order_approval"] == {"paper": True}
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_merges_one_mode_into_the_stored_map(client):
     """The body is a delta over the modes, so a page flipping paper cannot put
@@ -3228,6 +3254,7 @@ async def test_binding_merges_one_mode_into_the_stored_map(client):
     }
 
 
+@finance
 @pytest.mark.asyncio
 async def test_binding_folds_the_boolean_the_column_used_to_hold(client):
     """A row untouched since the column was one switch names no modes at all.
@@ -3278,6 +3305,7 @@ async def test_a_binding_write_that_says_nothing_about_approval_leaves_it_alone(
 # ---------------------------------------------------------------------------
 
 
+@finance
 @pytest.mark.asyncio
 async def test_tools_carry_the_paths_each_may_take(client):
     """``allowed`` is the set the write path accepts, so the page disables

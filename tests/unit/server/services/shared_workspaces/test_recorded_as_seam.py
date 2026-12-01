@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.unit.packs.deployment import runs
 from src.server.database.shared_workspaces import HolderNotAPerson, is_holder
 from src.server.services.shared_workspaces.access import Seat
 from src.server.services.turn_runtime import TurnRoute
@@ -352,7 +353,9 @@ async def test_a_shared_turns_gate_and_usage_follow_while_the_person_stays_the_s
     assert [c["user_id"] for c in seen.of("collector")] == ([] if stopped else [ACCOUNT])
     # The person acting, wherever the run names or acts for someone.
     assert seen.of("run_row") == [{"user_id": SENDER, "named": SENDER}]
-    for kind in ("standing", "creator", "feed", "session", "orders", "tools"):
+    # The order ledger is finance's, opened for the turn where finance runs.
+    orders = ("orders",) if runs("finance") else ()
+    for kind in ("standing", "creator", "feed", "session", *orders, "tools"):
         assert [c["user_id"] for c in seen.of(kind)] == [SENDER], kind
     assert started["metadata"]["user_id"] == SENDER
 

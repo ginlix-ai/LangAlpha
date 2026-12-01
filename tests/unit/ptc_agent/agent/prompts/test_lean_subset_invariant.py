@@ -13,6 +13,7 @@ import pytest
 
 from ptc_agent.agent.prompts import guidance_template_vars, init_loader
 from ptc_agent.agent.subagents import SubagentCompiler, SubagentRegistry
+from tests.unit.packs.deployment import runs
 
 # Text lean is permitted to introduce, because the steering genuinely inverts
 # between tiers rather than merely expanding. Every entry costs the drift
@@ -20,7 +21,15 @@ from ptc_agent.agent.subagents import SubagentCompiler, SubagentRegistry
 # Keep this list near-empty.
 EITHER_OR_ALLOWLIST: list[str] = []
 
-SUBAGENTS = ["research", "general-purpose", "data-prep", "equity-analyst", "report-builder"]
+#: Finance's subagents, which only a session running finance can render.
+FINANCE_SUBAGENTS = ("data-prep", "equity-analyst")
+_SUBAGENT_NAMES = ["research", "general-purpose", *FINANCE_SUBAGENTS, "report-builder"]
+SUBAGENTS = [
+    pytest.param(name, marks=pytest.mark.pack("finance"))
+    if name in FINANCE_SUBAGENTS
+    else name
+    for name in _SUBAGENT_NAMES
+]
 
 _STUB_TOOL_SETS = {
     n: [SimpleNamespace(name=n)]
@@ -88,13 +97,8 @@ def _significant(text: str) -> Counter:
 
 # "+scratchpad" renders the surface with the feature on; the bare name is the
 # flag-off render every user gets by default.
-SURFACES = [
-    "ptc",
-    "ptc+scratchpad",
-    "chief-of-staff",
-    "chief-of-staff+scratchpad",
-    *SUBAGENTS,
-]
+_MAIN_SURFACES = ["ptc", "ptc+scratchpad", "chief-of-staff", "chief-of-staff+scratchpad"]
+SURFACES = [*_MAIN_SURFACES, *SUBAGENTS]
 
 
 @pytest.mark.parametrize("surface", SURFACES)
@@ -122,5 +126,11 @@ class TestLeanSubset:
 def test_at_least_one_surface_actually_differs():
     """Guards against the invariant passing vacuously — if no fence is wired,
     lean == detailed everywhere and the subset check proves nothing."""
-    differing = [s for s in SURFACES if len(set(_render_pair(s))) > 1]
+    finance = runs("finance")
+    rendered = [
+        s
+        for s in [*_MAIN_SURFACES, *_SUBAGENT_NAMES]
+        if finance or s not in FINANCE_SUBAGENTS
+    ]
+    differing = [s for s in rendered if len(set(_render_pair(s))) > 1]
     assert differing, "no surface renders lean differently from detailed"

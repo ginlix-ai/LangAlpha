@@ -33,6 +33,9 @@ _WRITER_PATH = (
 # (sha, body, byte_len, content_type) tuples.
 _STORE_PATH = "src.server.database.provenance_bodies.store_result_bodies"
 
+#: SEC filings and market data are finance's sources (its provenance extractors).
+finance = pytest.mark.pack("finance")
+
 
 def _make_request(name, args, tool_call_id="call-1"):
     return SimpleNamespace(
@@ -235,6 +238,7 @@ def test_web_search_body_is_per_item_hash_consistent(middleware):
         )
 
 
+@finance
 def test_sec_filing_body_is_per_filing_hash_consistent(middleware):
     filing_a = {"filing_date": "2026-01-01", "source_url": "https://sec.test/1"}
     filing_b = {"filing_date": "2026-02-01", "source_url": "https://sec.test/2"}
@@ -262,6 +266,7 @@ def test_sec_filing_body_is_per_filing_hash_consistent(middleware):
         )
 
 
+@finance
 def test_sec_single_filing_body_is_artifact_hash_consistent(middleware):
     """The single-filing branch (10-K/10-Q) hashes the whole artifact; the body
     must be that same artifact value."""
@@ -299,6 +304,7 @@ def test_web_fetch_body_is_content_hash_consistent(middleware):
     )
 
 
+@finance
 def test_market_data_body_shared_across_symbols(middleware):
     """One market call may yield several symbol rows; each carries the same
     fingerprinted body (the single result they all came from)."""

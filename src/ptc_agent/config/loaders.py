@@ -340,8 +340,10 @@ def load_from_dict(
     # agent_config.yaml serves a deployment with or without a pack: a name
     # only a pack this deployment does not run defines is left out, and a
     # name nothing defines is a mistake.
-    known_names = set(builtin_subagents()) | set(subagent_definitions)
     elsewhere = absent_subagents()
+    # A definition of such a name patches a subagent that is not here, so it
+    # defines nothing (``SubagentRegistry``).
+    known_names = set(builtin_subagents()) | (set(subagent_definitions) - elsewhere)
     for name in subagents_enabled:
         if name not in known_names and name not in elsewhere:
             available = ", ".join(sorted(known_names))

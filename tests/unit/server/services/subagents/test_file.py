@@ -15,6 +15,7 @@ from ptc_agent.agent.subagents.merge import BaseSubagent
 from ptc_agent.core.sandbox.livefs_mount import CallContext
 from src.server.services.subagents.rules import changed_fields
 from src.server.services.subagents.file import SubagentFile, render_subagent
+from tests.unit.packs.deployment import runs
 from tests.unit.server.services.subagents._fakes import THREAD, USER, research_base, views
 
 pytestmark = pytest.mark.asyncio
@@ -205,7 +206,8 @@ async def test_memory_saves_from_the_file_and_reads_back_as_on_or_off(world, bac
         # A copy carries every key the file leaves out from the subagent it names.
         ("research", "model-a", ["web"]),
         # Naming no subagent, the name is ignored and the defaults apply.
-        ("nobody", None, ["web", "market_data", "code", "shell"]),
+        # finance adds its market_data word where it runs.
+        ("nobody", None, ["web", *(["market_data"] if runs("finance") else []), "code", "shell"]),
     ],
 )
 async def test_a_new_file_naming_another_subagent_is_a_copy_of_it(world, backend, named, model, tools):

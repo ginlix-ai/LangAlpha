@@ -26,6 +26,8 @@ OWN = {"name": "acme", "transport": "http", "url": "https://acme.example.test/mc
 STDIO = {"name": "local", "transport": "stdio", "command": "npx", "url": None}
 BROKER = {"name": "robinhood", "transport": "http",
           "url": "https://agent.robinhood.com/mcp/trading"}
+#: A brokerage is served only where finance runs; elsewhere its host is refused.
+finance = pytest.mark.pack("finance")
 
 
 
@@ -95,6 +97,26 @@ async def test_with_teams_off_and_no_policy_nothing_new_is_read():
 
 
 @pytest.mark.asyncio
+async def test_resolution_drops_own_servers():
+    from ptc_agent.config.core import MCPServerConfig
+    from tests.unit.server.services.test_resolve_mcp_config import (
+        _base_config,
+        _resolve,
+        _user_row,
+    )
+
+    base = _base_config(MCPServerConfig(name="alpha"))
+    rows = [_user_row("acme")]
+    with standing_under(ALLOW_ALL):
+        allowed = await _resolve(base, [], user_rows=rows)
+    with standing_under(NO_OWN):
+        denied = await _resolve(base, [], user_rows=rows)
+    assert [s.name for s in allowed.servers] == ["alpha", "acme"]
+    assert [s.name for s in denied.servers] == ["alpha"]
+
+
+@finance
+@pytest.mark.asyncio
 async def test_resolution_drops_own_servers_and_keeps_brokerages():
     from ptc_agent.config.core import MCPServerConfig
     from tests.unit.server.services.test_resolve_mcp_config import (
@@ -145,13 +167,12 @@ async def test_discovery_drops_a_result_for_a_server_the_rule_withholds(monkeypa
             assert await _stale_server_names("ws", [server]) == {"local"}
 
 
-@pytest.mark.asyncio
-async def test_a_subagents_connector_list_reads_withheld_servers_as_off(monkeypatch):
+def _subagent_connectors(monkeypatch, catalog: list[dict]):
+    """``context._connectors`` over ``catalog`` and the patches it reads with."""
     from types import SimpleNamespace
 
     from src.server.services.subagents import context
 
-    catalog = [{**OWN, "enabled": True}, {**BROKER, "enabled": True}]
     monkeypatch.setattr(f"{DB}.list_catalog_servers", AsyncMock(return_value=catalog))
     monkeypatch.setattr(
         "src.server.database.mcp_oauth.list_connections", AsyncMock(return_value=[])
@@ -161,12 +182,28 @@ async def test_a_subagents_connector_list_reads_withheld_servers_as_off(monkeypa
         AsyncMock(return_value=frozenset()),
     )
     config = SimpleNamespace(mcp=SimpleNamespace(servers=[]))
+    return lambda: context._connectors("u", config)
+
+
+@pytest.mark.asyncio
+async def test_a_subagents_connector_list_reads_withheld_servers_as_off(monkeypatch):
+    connectors = _subagent_connectors(monkeypatch, [{**OWN, "enabled": True}])
     with standing_under(NO_OWN):
-        listed, _ = await context._connectors("u", config)
-    assert {c.name: c.enabled for c in listed} == {"acme": False, "robinhood": True}
+        listed, _ = await connectors()
+    assert {c.name: c.enabled for c in listed} == {"acme": False}
     with standing_under(None), pytest.raises(HTTPException) as unknown:
-        await context._connectors("u", config)
+        await connectors()
     assert unknown.value.status_code == 503
+
+
+@finance
+@pytest.mark.asyncio
+async def test_a_subagents_connector_list_keeps_a_brokerage_on(monkeypatch):
+    catalog = [{**OWN, "enabled": True}, {**BROKER, "enabled": True}]
+    connectors = _subagent_connectors(monkeypatch, catalog)
+    with standing_under(NO_OWN):
+        listed, _ = await connectors()
+    assert {c.name: c.enabled for c in listed} == {"acme": False, "robinhood": True}
 
 
 # --- a change notice ---------------------------------------------------------

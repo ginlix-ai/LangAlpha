@@ -435,10 +435,20 @@ async def _read(timezone_name: str = "UTC", **reads) -> str | None:
 
 
 @pytest.mark.asyncio
-async def test_a_read_that_fails_answers_none_so_the_next_turn_asks_again():
+@pytest.mark.parametrize(
+    "read",
+    [
+        "get_workspaces_for_user",
+        "get_recent_threads_for_user",
+        "list_settled_since",
+        # The holdings section is finance's, read where finance runs.
+        pytest.param("get_user_portfolio", marks=pytest.mark.pack("finance")),
+    ],
+)
+async def test_a_read_that_fails_answers_none_so_the_next_turn_asks_again(read):
     """A partial block would freeze as the truth and file a row once the
     missing part came back."""
-    assert await _read(get_user_portfolio=AsyncMock(side_effect=RuntimeError)) is None
+    assert await _read(**{read: AsyncMock(side_effect=RuntimeError)}) is None
 
 
 @pytest.mark.asyncio

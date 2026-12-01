@@ -18,6 +18,9 @@ _WRITER_PATH = (
     "ptc_agent.agent.middleware.provenance.middleware.get_stream_writer"
 )
 
+#: SEC filings and market data are finance's sources (its provenance extractors).
+finance = pytest.mark.pack("finance")
+
 
 def _make_request(name, args, tool_call_id="call-1"):
     return SimpleNamespace(
@@ -183,6 +186,7 @@ async def test_web_fetch_error_artifact_not_recorded(middleware):
     assert emitted == []
 
 
+@finance
 @pytest.mark.asyncio
 async def test_sec_multi_filing_extraction(middleware):
     artifact = {
@@ -212,6 +216,7 @@ async def test_sec_multi_filing_extraction(middleware):
     assert {e["title"] for e in emitted} == {"TESTCO"}
 
 
+@finance
 @pytest.mark.asyncio
 async def test_sec_single_filing_top_level_source_url(middleware):
     artifact = {
@@ -234,6 +239,7 @@ async def test_sec_single_filing_top_level_source_url(middleware):
     assert emitted[0]["provider"] == "edgar"
 
 
+@finance
 @pytest.mark.asyncio
 async def test_market_data_identifier_from_symbol(middleware):
     emitted = []
@@ -254,6 +260,7 @@ async def test_market_data_identifier_from_symbol(middleware):
     assert event["detail"] == "daily_prices"
 
 
+@finance
 @pytest.mark.asyncio
 async def test_market_data_kind_distinguishes_tools_on_same_symbol(middleware):
     """Two different market tools on the same ticker carry different `detail`
@@ -277,6 +284,7 @@ async def test_market_data_kind_distinguishes_tools_on_same_symbol(middleware):
     assert prices[0]["detail"] == "daily_prices"
 
 
+@finance
 @pytest.mark.asyncio
 async def test_market_data_one_event_per_index(middleware):
     emitted = []
@@ -294,6 +302,7 @@ async def test_market_data_one_event_per_index(middleware):
     assert {e["detail"] for e in emitted} == {"market_overview"}
 
 
+@finance
 @pytest.mark.asyncio
 async def test_market_data_one_event_per_symbol_list(middleware):
     """get_quote's `symbols` list arg gets the same per-ticker treatment as
@@ -311,6 +320,7 @@ async def test_market_data_one_event_per_symbol_list(middleware):
     assert {e["detail"] for e in emitted} == {"quote"}
 
 
+@finance
 @pytest.mark.asyncio
 async def test_market_data_no_symbol_falls_back_to_tool_name(middleware):
     emitted = []
@@ -782,6 +792,7 @@ async def test_null_writer_is_noop(middleware):
 # ----- error-result guard: don't attest a source the tool never returned ----
 
 
+@finance
 @pytest.mark.asyncio
 async def test_market_error_artifact_not_recorded(middleware):
     # Market tools catch failures and return {"error": ...} with a success
@@ -1014,6 +1025,7 @@ async def test_web_fetch_captures_redacted_args(middleware):
     assert emitted[0]["args"]["authorization"] == "[redacted]"
 
 
+@finance
 @pytest.mark.asyncio
 async def test_sec_filing_captures_redacted_args(middleware):
     artifact = {
@@ -1032,6 +1044,7 @@ async def test_sec_filing_captures_redacted_args(middleware):
     assert emitted[0]["args"]["token"] == "[redacted]"
 
 
+@finance
 @pytest.mark.asyncio
 async def test_market_data_captures_redacted_args(middleware):
     emitted = []

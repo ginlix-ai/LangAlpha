@@ -91,6 +91,7 @@ def test_registry_description_mirrors_frontmatter(name, shipped_skill_md):
     assert frontmatter["description"] == builtin_skills()[name].description, name
 
 
+@pytest.mark.pack("finance")  # order-execution is finance's skill
 def test_order_execution_is_main_agent_guidance_only():
     skill = builtin_skills()["order-execution"]
     assert skill.tool_names == ()

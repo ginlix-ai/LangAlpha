@@ -27,6 +27,8 @@ from tests.unit.ptc_agent.agent._subagent_baseline import baseline_text
 # vendor host; the name stays neutral to show the name plays no part.
 BROKER_URL = BROKERAGES[0].url
 SERVERS = {"srv_market": None, "srv_notes": "https://example.com/mcp", "srv_broker": BROKER_URL}
+#: Brokerages are a class of server finance names, so its switch sorts servers only where finance runs.
+finance = pytest.mark.pack("finance")
 
 
 def _config() -> AgentConfig:
@@ -149,8 +151,8 @@ class TestAllowedServers:
         ("connectors", "brokerages", "allowed"),
         [
             (True, "on", None),
-            (False, "on", {"srv_broker"}),
-            (True, "off", {"srv_market", "srv_notes"}),
+            pytest.param(False, "on", {"srv_broker"}, marks=finance),
+            pytest.param(True, "off", {"srv_market", "srv_notes"}, marks=finance),
             (False, "off", set()),
         ],
     )
@@ -171,10 +173,10 @@ class TestAllowedServers:
         ("registry", "connectors", "brokerages", "allowed"),
         [
             # No brokerage connected: brokerages off still restricts, to the rest.
-            (_Registry({"srv_market": None}), True, "off", {"srv_market"}),
+            pytest.param(_Registry({"srv_market": None}), True, "off", {"srv_market"}, marks=finance),
             (_Registry({"srv_market": None}), False, "on", set()),
             (None, False, "on", set()),
-            (None, True, "off", set()),
+            pytest.param(None, True, "off", set(), marks=finance),
         ],
         ids=["no-broker-off", "no-broker-connectors-off", "no-registry-a", "no-registry-b"],
     )
@@ -187,6 +189,16 @@ class TestAllowedServers:
         build.tools(_defn("limited", connectors=connectors, brokerages=brokerages))
         assert build.limits == [frozenset(allowed)]
 
+    def test_one_code_and_shell_pair_per_set(self):
+        build = _Build(_Registry(SERVERS))
+        first = build.tools(_defn("a", connectors=False, brokerages="off"))
+        second = build.tools(_defn("b", connectors=False, brokerages="off"))
+
+        assert build.limits == [frozenset()]
+        assert second["execute_code"] is first["execute_code"]
+        assert second["bash"] is first["bash"]
+
+    @finance
     def test_one_code_and_shell_pair_per_distinct_set(self):
         build = _Build(_Registry(SERVERS))
         first = build.tools(_defn("a", connectors=False, brokerages="off"))
@@ -236,6 +248,7 @@ def _guide(registry, **fields) -> tuple[str, str]:
 
 
 class TestToolGuide:
+    @finance
     def test_it_lists_only_the_allowed_servers(self):
         prompt, roster = _guide(_Registry(SERVERS), brokerages="off")
         assert "<tool_guide>" in prompt
@@ -255,7 +268,7 @@ class TestToolGuide:
         [
             (_Registry(SERVERS), False, "off"),
             (_Registry({"srv_market": None}), False, "on"),
-            (None, True, "off"),
+            pytest.param(None, True, "off", marks=finance),
         ],
         ids=["all-off", "only-kind-off", "no-registry"],
     )

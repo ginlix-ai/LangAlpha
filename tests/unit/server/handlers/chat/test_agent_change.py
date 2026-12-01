@@ -230,6 +230,7 @@ async def test_a_call_claude_code_holds_is_cancelled_for_a_turn_on_another_model
     assert await cancel_tool_calls_it_lacks(other, "thread-1", user_id="user-1", by_name=False) == []
 
 
+@pytest.mark.pack("finance")  # an order attempt is finance's to refuse
 @pytest.mark.asyncio
 async def test_an_order_card_claude_code_holds_is_refused_when_a_turn_on_another_model_cancels_it(refused):
     """No answer reaches the card once its call is cancelled, so its attempt

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.server.services.connector_families import UNSERVED_REASON
 from src.server.services.egress.direct_tools import DirectMCPBinding
 from src.server.services.trading_permission import TRADING_AGREEMENT_VERSION
 
@@ -13,6 +14,8 @@ LIVE = "trading_order_place"
 PAPER_ORDER = "sim_trade_input_order"
 PAPER_READ = "sim_trade_position_list"
 HEADER_TOOL = "search_docs"
+#: A brokerage's groups, order modes and approval switches are finance's.
+finance = pytest.mark.pack("finance")
 
 
 def _row(url: str, **fields) -> dict:
@@ -49,7 +52,7 @@ def _connected(
     )
 
 
-def _header(monkeypatch, tool_binding: dict):
+def _header(monkeypatch, tool_binding: dict, reads: list | None = None):
     """A row that authenticates with its own headers: no connection, no consent,
     and an uncurated address, so its bindings are the row's alone."""
 
@@ -57,6 +60,8 @@ def _header(monkeypatch, tool_binding: dict):
         return None
 
     async def _get_catalog_server(user_id, name):
+        if reads is not None:
+            reads.append(name)
         return _row(HEADER_URL, tool_binding=dict(tool_binding))
 
     monkeypatch.setattr(
@@ -67,6 +72,7 @@ def _header(monkeypatch, tool_binding: dict):
     )
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_call_bound_before_the_row_gated_it_is_refused(monkeypatch):
     """The interrupt is wired from the stamp made at turn start, so a turn that
@@ -78,6 +84,7 @@ async def test_a_call_bound_before_the_row_gated_it_is_refused(monkeypatch):
     assert reason and "approval" in reason
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_call_the_turn_already_gated_is_not_refused_again(monkeypatch):
     """The stamp is the turn's own answer. A gated call is stopped by the
@@ -87,6 +94,7 @@ async def test_a_call_the_turn_already_gated_is_not_refused_again(monkeypatch):
     assert await binding.check("moomoo", LIVE, True) is None
 
 
+@finance
 @pytest.mark.asyncio
 async def test_every_call_reads_the_row_once(monkeypatch):
     """Consent, binding and gate all come off one read, so a position list pays
@@ -98,6 +106,7 @@ async def test_every_call_reads_the_row_once(monkeypatch):
     assert reads == ["moomoo"]
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_curated_direct_tool_passes_with_nothing_stored_on_the_row(monkeypatch):
     """An untouched row is the common case: the paper group binds direct on its
@@ -107,6 +116,7 @@ async def test_a_curated_direct_tool_passes_with_nothing_stored_on_the_row(monke
     assert await binding.check("moomoo", PAPER_READ, False) is None
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_paper_order_is_ungated_by_default_and_gated_when_asked(monkeypatch):
     """The switch is per mode now. A paper order runs without a stop unless
@@ -123,6 +133,7 @@ async def test_a_paper_order_is_ungated_by_default_and_gated_when_asked(monkeypa
     assert reason and "approval" in reason
 
 
+@finance
 @pytest.mark.asyncio
 @pytest.mark.parametrize("level", ["plan_first", "autonomous"])
 async def test_a_live_order_the_trading_permission_stopped_asking_about_is_not_refused(
@@ -136,6 +147,7 @@ async def test_a_live_order_the_trading_permission_stopped_asking_about_is_not_r
     assert await binding.check("moomoo", LIVE, False) is None
 
 
+@finance
 @pytest.mark.asyncio
 async def test_lowering_the_trading_permission_mid_turn_refuses_the_ungated_call(
     monkeypatch,
@@ -153,6 +165,7 @@ async def test_lowering_the_trading_permission_mid_turn_refuses_the_ungated_call
     assert reason and "now needs your approval" in reason
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_connection_can_keep_asking_under_a_level_that_does_not(monkeypatch):
     _connected(
@@ -161,6 +174,29 @@ async def test_a_connection_can_keep_asking_under_a_level_that_does_not(monkeypa
     binding = DirectMCPBinding(user_id="u1")
     reason = await binding.check("moomoo", LIVE, False)
     assert reason and "now needs your approval" in reason
+
+
+@pytest.mark.asyncio
+async def test_every_call_to_a_plain_server_reads_the_row_once(monkeypatch):
+    """The same for a server no pack claims: the binding and the gate come
+    off one read."""
+    reads: list[str] = []
+    _header(monkeypatch, {HEADER_TOOL: "direct"}, reads)
+    binding = DirectMCPBinding(user_id="u1")
+    assert await binding.check("docs", HEADER_TOOL, False) is None
+    assert reads == ["docs"]
+
+
+@pytest.mark.asyncio
+async def test_a_host_whose_pack_does_not_run_is_refused_as_unserved(
+    monkeypatch, without_finance
+):
+    """Nothing here serves it by either path, so the refusal does not send
+    the call back to the sandbox."""
+    _connected(monkeypatch, [])
+    binding = DirectMCPBinding(user_id="u1")
+    reason = await binding.check("moomoo", PAPER_READ, False)
+    assert reason == f"moomoo: {UNSERVED_REASON}"
 
 
 @pytest.mark.asyncio

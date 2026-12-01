@@ -5,6 +5,8 @@ analyst-only equity-analyst is in neither its compiled roster nor the summary
 its prompt advertises, which both come from the same lookup.
 """
 
+import pytest
+
 from ptc_agent.agent.subagents import SubagentRegistry, builtin_subagents
 from ptc_agent.config.agent import SubagentConfig
 
@@ -29,6 +31,7 @@ def test_a_lookup_with_no_role_keeps_every_enabled_subagent():
     assert _roster(SubagentRegistry(), None) == ALL
 
 
+@pytest.mark.pack("finance")
 def test_a_yaml_override_keeps_the_builtins_roles():
     """The YAML cannot say which roles get a subagent, so reshaping the
     equity-analyst must not hand it to the Chief of Staff."""

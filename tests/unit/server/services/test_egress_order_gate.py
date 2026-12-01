@@ -29,6 +29,9 @@ from src.server.services.egress.relay import open_upstream, prepare_relay
 from src.server.services.egress.relay_jwt import RelayClaims
 from src.server.services.mcp_oauth.lifecycle import AccessToken
 
+#: The order gate is finance's, and with no finance a brokerage's host is refused.
+pytestmark = pytest.mark.pack("finance")
+
 SECRET = "unit-test-relay-secret-0000000000"
 OTHER_SECRET = "unit-test-relay-secret-1111111111"
 

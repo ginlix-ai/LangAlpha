@@ -24,6 +24,8 @@ from tests.unit.tools.wakeups import approved
 from tests.unit.tools.wakeups.conftest import NOW, THREAD, configurable
 
 HEADER = "Pending wakeups (the user is in Asia/Shanghai, now Tue 21:57):"
+#: Price and order wakeups are finance's; the base fires at and cron.
+finance = pytest.mark.pack("finance")
 
 
 async def run(args, *, messages=(), **config):
@@ -57,6 +59,7 @@ NVDA_BREAKDOWN = {"label": "NVDA breakdown", "price": {"symbol": "NVDA", "below"
 MORNING_BRIEF = {"label": "Morning brief", "at": "2026-10-21T08:30"}
 
 
+@finance
 @pytest.mark.asyncio
 async def test_set_confirms_every_kind_as_drafted(db):
     triggers = [
@@ -117,6 +120,7 @@ async def test_a_label_is_stored_as_one_line_that_cannot_close_the_block(db):
     assert [r["label"] for r in db.rows] == ["brief /wakeup now", None]
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_percent_from_now_names_the_price_it_measures_from(db, monkeypatch):
     from src.server.services.market_targets.listing import target_listing
@@ -159,6 +163,7 @@ def _attempt(**over):
     }
 
 
+@finance
 @pytest.mark.asyncio
 async def test_an_order_wakeup_describes_the_order_it_watches(db, monkeypatch):
     attempt = _attempt()
@@ -179,7 +184,23 @@ async def test_an_order_wakeup_describes_the_order_it_watches(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_listing_of_what_is_pending_matches_the_drafted_form(db, monkeypatch):
+async def test_the_listing_of_what_is_pending_matches_the_drafted_form(db):
+    await text_of({"triggers": [NVDA_PULLBACK, MORNING_BRIEF]})
+    lines = (await text_of({})).splitlines()
+    assert lines[0] == HEADER
+    assert lines[1].startswith(
+        "- w_3f2a (NVDA pullback entry): cron */5 10-15 * * 1-5 in America/New_York."
+        " 0 of 24 checks done; next Tue 2026-10-20 10:00 EDT, in 3 min (Tue 22:00 for the user);"
+    )
+    assert lines[2] == (
+        "- w_4c11 (Morning brief): at Wed 2026-10-21 08:30 CST in Asia/Shanghai,"
+        " the user's timezone, in 10 h 33 min."
+    )
+
+
+@finance
+@pytest.mark.asyncio
+async def test_a_price_wakeup_lists_in_the_drafted_form(db, monkeypatch):
     await text_of({"triggers": [NVDA_PULLBACK, NVDA_BREAKDOWN]})
     listing = await text_of({})
     lines = listing.splitlines()
@@ -288,13 +309,21 @@ def test_cancel_reads_an_id_a_list_or_a_list_sent_as_text(given, parsed):
 
 
 @pytest.mark.asyncio
-async def test_a_cancel_sent_as_a_json_string_list_cancels_both(db):
-    await text_of({"triggers": [NVDA_PULLBACK, NVDA_BREAKDOWN]})
+@pytest.mark.parametrize(
+    "second, described",
+    [
+        (MORNING_BRIEF, "Morning brief: at Wed 2026-10-21 08:30 CST"),
+        pytest.param(NVDA_BREAKDOWN, "NVDA breakdown: NVDA below $198.00", marks=finance),
+    ],
+    ids=["at", "price"],
+)
+async def test_a_cancel_sent_as_a_json_string_list_cancels_both(db, second, described):
+    await text_of({"triggers": [NVDA_PULLBACK, second]})
     db.rows[0]["short_id"], db.rows[1]["short_id"] = "w_3f2a", "w_91c0"
     text = await text_of({"cancel": '["w_3f2a", "w_91c0"]'})
     assert text.splitlines()[0] == (
         "Cancelled: w_3f2a (NVDA pullback entry: cron */5 10-15 * * 1-5 in America/New_York),"
-        " w_91c0 (NVDA breakdown: NVDA below $198.00)."
+        f" w_91c0 ({described})."
     )
     assert db.cancel_calls[-1] == (THREAD, ["w_3f2a", "w_91c0"], "agent")
     assert text.splitlines()[1] == approved.TOOL_RESULTS["none"]
@@ -302,7 +331,7 @@ async def test_a_cancel_sent_as_a_json_string_list_cancels_both(db):
 
 @pytest.mark.asyncio
 async def test_cancel_names_an_unknown_id_and_a_fire_past_recall(db):
-    await text_of({"triggers": [NVDA_BREAKDOWN]})
+    await text_of({"triggers": [MORNING_BRIEF]})
     db.late.add("w_3f2a")
     text = await text_of({"cancel": ["w_3f2a", "w_77aa"]})
     assert text.splitlines()[:2] == [
@@ -312,7 +341,10 @@ async def test_cancel_names_an_unknown_id_and_a_fire_past_recall(db):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("trigger, price", [(MORNING_BRIEF, False), (NVDA_BREAKDOWN, True)])
+@pytest.mark.parametrize(
+    "trigger, price",
+    [(MORNING_BRIEF, False), pytest.param(NVDA_BREAKDOWN, True, marks=finance)],
+)
 async def test_a_set_the_setting_turns_off_under_is_ended_as_the_off_sweep_would(
     db, monkeypatch, trigger, price
 ):
@@ -334,6 +366,7 @@ async def test_a_set_the_setting_turns_off_under_is_ended_as_the_off_sweep_would
     assert tool_mod.wakeups_changed.await_count == (1 if price else 0)
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_turn_without_the_senders_own_data_cannot_watch_their_orders(db, monkeypatch):
     # A shared workspace's turn reaches the owner's connectors, never the
@@ -358,6 +391,7 @@ async def test_a_turn_without_the_senders_own_data_cannot_watch_their_orders(db,
     watch.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_watch_the_entries_before_it_fill_the_room_for_reads_nothing(db, monkeypatch):
     # The arm fills slots in entry order, so timers ahead of a watch that take

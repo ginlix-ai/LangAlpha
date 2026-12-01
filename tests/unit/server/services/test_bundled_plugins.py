@@ -79,7 +79,7 @@ class TestListing:
             bundles_dir, "market", manifest=_manifest("market"),
             mcp={"mcpServers": {"price": {"type": "stdio", "command": "uv"}}},
         )
-        _write_skill(bundle, "dcf-model")
+        _write_skill(bundle, "xlsx")  # a registered skill: the listing links it
         (info,) = await list_bundled()
         assert (info.name, info.version, info.source_type) == (
             "market", "1.2.3", "bundled",
@@ -90,7 +90,7 @@ class TestListing:
         # Non-string keywords are dropped rather than failing the whole row.
         assert info.keywords == ["finance"]
         assert [(c.kind, c.name) for c in info.components] == [
-            ("mcp", "price"), ("skill", "dcf-model"),
+            ("mcp", "price"), ("skill", "xlsx"),
         ]
 
     def test_the_skill_directories_are_the_skills(self, bundles_dir):
@@ -218,15 +218,20 @@ class TestTheShippedBundlesAreIntact:
         )
 
     def test_no_two_bundles_claim_the_same_component(self):
+        from ptc_agent.agent.middleware.skills.registry import absent_skills
         from src.server.services.plugins.bundled import component_owners
 
+        # A pack's skill where it does not run is no bundle's, so not counted.
+        left_out = absent_skills()
         claimed_servers, claimed_skills = [], []
         for bundle in bundle_reader.bundles():
             claimed_servers += list(bundle.servers)
             skills = bundle.path / "skills"
             if skills.is_dir():
                 claimed_skills += [
-                    d.name for d in skills.iterdir() if (d / "SKILL.md").is_file()
+                    d.name
+                    for d in skills.iterdir()
+                    if (d / "SKILL.md").is_file() and d.name not in left_out
                 ]
 
         owners = component_owners()
@@ -326,9 +331,9 @@ class TestAnUnreadableBundleCannotSilentlyReEnableItself:
         # The ordinary skills-only bundle. Absent is an answer; unreadable is
         # not, and conflating them is what this whole class is about.
         bundle = _write(bundles_dir, "research", manifest=_manifest("research"))
-        _write_skill(bundle, "dcf-model")
+        _write_skill(bundle, "valuation")
         _, skills = self._owners(bundles_dir).owned_by({"research"})
-        assert skills == frozenset({"dcf-model"})
+        assert skills == frozenset({"valuation"})
 
     def test_one_broken_bundle_does_not_block_a_disable_on_another(
         self, bundles_dir

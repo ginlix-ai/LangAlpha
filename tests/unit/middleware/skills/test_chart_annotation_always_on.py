@@ -24,6 +24,9 @@ from tests.unit.ptc_agent.agent.prompts.test_lean_subset_invariant import (
 )
 
 ANNOTATION_TOOLS = {"manage_chart_layers"}
+#: The chart-annotation skill and the prompt line naming chart layers are
+#: finance's.
+finance = pytest.mark.pack("finance")
 
 
 def test_no_skill_gates_the_layer_tool():
@@ -32,6 +35,7 @@ def test_no_skill_gates_the_layer_tool():
     assert not ANNOTATION_TOOLS & gated
 
 
+@finance
 def test_the_skill_lists_the_tools_its_switch_removes():
     from src.tools.chart_annotation import CHART_LAYER_TOOLS
 
@@ -41,7 +45,7 @@ def test_the_skill_lists_the_tools_its_switch_removes():
     assert set(listed["tools"]) == ANNOTATION_TOOLS
 
 
-@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("enabled", [pytest.param(True, marks=finance), False])
 def test_main_prompts_point_at_chart_layers_only_when_bound(enabled):
     loader = get_loader()
     ptc = loader.get_system_prompt(chart_annotation_enabled=enabled)

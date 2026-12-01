@@ -32,6 +32,8 @@ from src.server.services.mcp_validation import CheckFailure, SignInNeeded
 from tests.unit.server.mcp_builders import checks_pass, passing, resolved_mcp
 
 NOW = datetime.now(timezone.utc)
+#: A brokerage row, written by its connect flow, is finance's.
+finance = pytest.mark.pack("finance")
 USER = "test-user-123"
 
 
@@ -553,13 +555,35 @@ async def test_list_surfaces_oauth_status_on_inherited_rows(client):
     revoked one is not in that set: the resolver drops it, so the row reaches
     this list as a plain header row. A row no connection claims never carries
     it."""
+    by_name = await _listed_with_a_lapsed_connection(client, "signed_in")
+    assert by_name["signed_in"]["origin"] == "user"
+    assert by_name["signed_in"]["oauth_status"] == "needs_reauth"
+    assert by_name["signed_in"]["status"] == "pending"
+    assert by_name["plain_remote"]["oauth_status"] is None
+    assert by_name["plain_remote"]["editable"] is True
+
+
+@finance
+@pytest.mark.asyncio
+async def test_a_brokerage_row_is_not_editable_in_the_workspace(client):
+    """A brokerage's row is written by its connect flow on Plugins, so the
+    workspace offers no edit for it."""
+    by_name = await _listed_with_a_lapsed_connection(client, "robinhood")
+    assert by_name["robinhood"]["oauth_status"] == "needs_reauth"
+    assert by_name["robinhood"]["editable"] is False
+    assert by_name["plain_remote"]["editable"] is True
+
+
+async def _listed_with_a_lapsed_connection(client, name: str) -> dict:
+    """The workspace list over ``name``, whose connection needs a repair,
+    beside a plain row no connection claims."""
     ws = _ws()
     base = _agent_config([])
-    connected = _user_server(name="robinhood")
+    connected = _user_server(name=name)
     plain = _user_server(name="plain_remote")
     resolved = resolved_mcp(
         inherited=[connected, plain],
-        oauth_status={"robinhood": "needs_reauth"},
+        oauth_status={name: "needs_reauth"},
     )
     with (
         patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
@@ -568,16 +592,7 @@ async def test_list_surfaces_oauth_status_on_inherited_rows(client):
         patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
     ):
         resp = await client.get(f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers")
-
-    by_name = {s["name"]: s for s in resp.json()["servers"]}
-    assert by_name["robinhood"]["origin"] == "user"
-    assert by_name["robinhood"]["oauth_status"] == "needs_reauth"
-    assert by_name["robinhood"]["status"] == "pending"
-    assert by_name["plain_remote"]["oauth_status"] is None
-    # A brokerage's row is written by its connect flow on Plugins, so the
-    # workspace offers no edit for it.
-    assert by_name["robinhood"]["editable"] is False
-    assert by_name["plain_remote"]["editable"] is True
+    return {s["name"]: s for s in resp.json()["servers"]}
 
 
 @pytest.mark.asyncio
@@ -1301,6 +1316,7 @@ async def test_edit_builtin_409(client):
     apply.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_edit_brokerage_409(client):
     """A brokerage's row is written by its connect flow on Plugins, which owns

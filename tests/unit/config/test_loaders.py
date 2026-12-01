@@ -239,6 +239,33 @@ class TestLoadFromDictSubagents:
             r.levelname for r in caplog.records if "data-prep" in r.getMessage()
         ] == ["WARNING"]
 
+    def test_a_definition_of_an_absent_packs_subagent_defines_nothing(self, deploy, caplog):
+        """A definition patches the pack's subagent, so with the pack off the
+        name is still left out of the enabled list, not taken as the operator's own."""
+        data = _full_config_dict(subagents={
+            "enabled": ["general-purpose", "data-prep"],
+            "definitions": {"data-prep": {"model": "m-deploy"}},
+        })
+
+        deploy()
+        with caplog.at_level("WARNING", logger="ptc_agent.config.loaders"):
+            config = load_from_dict(data)
+        assert config.subagents.enabled == ["general-purpose"]
+        assert [
+            r.levelname for r in caplog.records if "data-prep" in r.getMessage()
+        ] == ["WARNING"]
+
+        deploy("finance")
+        config = load_from_dict(data)
+        assert config.subagents.enabled == ["general-purpose", "data-prep"]
+        assert config.subagents.definitions["data-prep"].model == "m-deploy"
+
+    def test_a_name_nothing_defines_still_raises_with_no_pack(self, deploy):
+        deploy()
+        data = _full_config_dict(subagents={"enabled": ["nonexistent-agent"]})
+        with pytest.raises(ValueError, match="not defined"):
+            load_from_dict(data)
+
     def test_user_defined_subagent(self):
         """User can define and enable custom subagents."""
         data = _full_config_dict(subagents={

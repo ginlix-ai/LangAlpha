@@ -28,6 +28,9 @@ from src.packs.finance.market_clock import (
     sessions_closed_between,
 )
 
+#: Finance's own code, and the turn calendar its agent part installs.
+pytestmark = pytest.mark.pack("finance")
+
 ET = ZoneInfo("America/New_York")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 HONG_KONG = ZoneInfo("Asia/Hong_Kong")

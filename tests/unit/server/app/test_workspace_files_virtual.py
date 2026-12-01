@@ -27,7 +27,7 @@ from src.server.app.workspace_files._shared import (
     _virtual_files_in_scope,
 )
 from src.packs.finance import profile_io
-from src.server.services import workspace_files
+from src.server.services import user_data_io, workspace_files
 from src.server.services.automations import file as automations_file
 from tests.unit.server.services.automations.file._support import _row
 
@@ -42,14 +42,26 @@ WORKSPACE = {
 }
 ROOT = "/home/workspace"
 AUTOMATIONS = ".agents/user/automations/morning-brief.json"
+PREFERENCE = ".agents/user/profile/preference.json"
 PORTFOLIO = ".agents/user/profile/portfolio.json"
-PROFILE = [
-    PORTFOLIO,
-    ".agents/user/profile/watchlist.json",
-    ".agents/user/profile/preference.json",
-    ".agents/user/profile/user.json",
-]
+# The profile's files as the session serves them: the base's and any a
+# running pack adds.
+PROFILE = [f".agents/user/profile/{name}" for name in UserDataBackend.files]
 CATALOG = {**dict.fromkeys(PROFILE, UserDataBackend), AUTOMATIONS: AutomationsBackend}
+#: The portfolio file is finance's.
+finance = pytest.mark.pack("finance")
+# Each profile file a read case reads: the io module and call holding its
+# rows, the rows of a user with none, and the file they render to.
+PROFILE_READS = {
+    PREFERENCE: (
+        user_data_io,
+        "fetch_preferences_for_user",
+        None,
+        '{\n  "risk_preference": {},\n  "investment_preference": {},\n  "agent_preference": {}\n}',
+    ),
+    PORTFOLIO: (profile_io, "fetch_portfolio_for_user", [], '{\n  "holdings": []\n}'),
+}
+EACH_PROFILE_READ = [PREFERENCE, pytest.param(PORTFOLIO, marks=finance)]
 
 
 @pytest.fixture
@@ -113,8 +125,14 @@ async def test_a_listing_that_cannot_read_the_names_still_shows_the_rest(monkeyp
 async def test_a_reference_resolves_to_an_automation_only_while_it_is_there(filed):
     assert await _present_virtual_file(AUTOMATIONS, USER)
     assert not await _present_virtual_file(".agents/user/automations/gone.json", USER)
-    assert await _present_virtual_file(PORTFOLIO, USER)
+    assert await _present_virtual_file(PREFERENCE, USER)
     assert not await _present_virtual_file("notes.md", USER)
+
+
+@finance
+@pytest.mark.asyncio
+async def test_a_reference_resolves_to_finances_profile_file(filed):
+    assert await _present_virtual_file(PORTFOLIO, USER)
 
 
 @pytest.mark.asyncio
@@ -200,23 +218,33 @@ async def test_the_panel_finds_no_automation_under_a_name_none_has(workspace, mo
     assert (exc.value.status_code, exc.value.detail) == (404, "File not found")
 
 
+@pytest.mark.parametrize("path", EACH_PROFILE_READ)
 @pytest.mark.asyncio
-async def test_the_panel_reads_a_profile_file_as_the_agent_does(workspace, monkeypatch):
-    fetch = AsyncMock(return_value=[])
-    monkeypatch.setattr(profile_io, "fetch_portfolio_for_user", fetch)
+async def test_the_panel_reads_a_profile_file_as_the_agent_does(workspace, monkeypatch, path):
+    module, call, rows, rendered = PROFILE_READS[path]
+    fetch = AsyncMock(return_value=rows)
+    monkeypatch.setattr(module, call, fetch)
 
-    result = await _read(PORTFOLIO)
+    result = await _read(path)
 
-    assert (result["content"], result["source"]) == ('{\n  "holdings": []\n}', "user_data_backend")
+    assert (result["content"], result["source"]) == (rendered, "user_data_backend")
     fetch.assert_awaited_once_with(USER)
 
 
-@pytest.mark.parametrize(("path", "route"), [(AUTOMATIONS, AutomationsBackend), (PORTFOLIO, UserDataBackend)])
+@pytest.mark.parametrize(
+    ("path", "route"),
+    [
+        (AUTOMATIONS, AutomationsBackend),
+        (PREFERENCE, UserDataBackend),
+        pytest.param(PORTFOLIO, UserDataBackend, marks=finance),
+    ],
+)
 @pytest.mark.asyncio
 async def test_a_failed_read_answers_with_its_routes_message(workspace, monkeypatch, path, route):
     down = AsyncMock(side_effect=RuntimeError("database down"))
     monkeypatch.setattr(automations_file.auto_db, "get_automation_file", down)
-    monkeypatch.setattr(profile_io, "fetch_portfolio_for_user", down)
+    for module, call, _rows, _rendered in PROFILE_READS.values():
+        monkeypatch.setattr(module, call, down)
 
     with pytest.raises(HTTPException) as exc:
         await _read(path)
@@ -253,7 +281,7 @@ async def _download(path: str):
 
 
 @pytest.mark.parametrize("status", ["running", "stopped"])
-@pytest.mark.parametrize("path", [AUTOMATIONS, PORTFOLIO])
+@pytest.mark.parametrize("path", [AUTOMATIONS, *EACH_PROFILE_READ])
 @pytest.mark.asyncio
 async def test_the_panel_downloads_a_data_file_as_the_agent_reads_it(
     workspace, held_elsewhere, monkeypatch, path, status
@@ -261,8 +289,10 @@ async def test_the_panel_downloads_a_data_file_as_the_agent_reads_it(
     held_elsewhere(status)
     row = _row()
     monkeypatch.setattr(automations_file.auto_db, "get_automation_file", AsyncMock(return_value=row))
-    monkeypatch.setattr(profile_io, "fetch_portfolio_for_user", AsyncMock(return_value=[]))
-    rendered = {AUTOMATIONS: automations_file._render(row)[0], PORTFOLIO: '{\n  "holdings": []\n}'}
+    rendered = {AUTOMATIONS: automations_file._render(row)[0]}
+    for at, (module, call, rows, text) in PROFILE_READS.items():
+        monkeypatch.setattr(module, call, AsyncMock(return_value=rows))
+        rendered[at] = text
 
     response = await _download(path)
 
@@ -378,13 +408,13 @@ async def test_a_server_held_file_is_not_probed_and_the_files_after_it_keep_thei
     result = await crud.delete_workspace_files(
         workspace_id=WORKSPACE_ID,
         x_user_id=USER,
-        body=crud.DeleteFilesRequest(paths=[SUBAGENT_FILES[0], "notes.md", PORTFOLIO, "report.md"]),
+        body=crud.DeleteFilesRequest(paths=[SUBAGENT_FILES[0], "notes.md", PREFERENCE, "report.md"]),
     )
 
     assert probe.await_args.args[1] == [f"{ROOT}/notes.md", f"{ROOT}/report.md"]
     assert result["deleted"] == ["notes.md", "report.md"]
     assert result["errors"] == [
         {"path": SUBAGENT_FILES[0], "detail": _virtual_file(SUBAGENT_FILES[0]).undeletable},
-        {"path": PORTFOLIO, "detail": UserDataBackend.undeletable},
+        {"path": PREFERENCE, "detail": UserDataBackend.undeletable},
     ]
     sandbox.execute_bash_command.assert_awaited_once_with(f"rm -f {ROOT}/notes.md {ROOT}/report.md")

@@ -27,9 +27,9 @@ USER = "user-1"
 
 def _deployment() -> SubagentsConfig:
     return SubagentsConfig(
-        enabled=["research", "data-prep", "macro"],
+        enabled=["research", "report-builder", "macro"],
         definitions={
-            "data-prep": SubagentConfig(description="Data desk", tools=["execute_code", "filesystem"]),
+            "report-builder": SubagentConfig(description="Report desk", tools=["execute_code", "filesystem"]),
             "macro": SubagentConfig(description="Macro desk", model="m-deploy"),
         },
     )
@@ -156,10 +156,10 @@ async def test_a_user_with_no_rows_compiles_what_the_deployment_alone_would(
 @pytest.mark.parametrize(
     ("requested", "enabled"),
     [
-        (None, ("data-prep", "macro", "macro-desk")),
-        ([], ("data-prep", "macro", "macro-desk")),
+        (None, ("report-builder", "macro", "macro-desk")),
+        ([], ("report-builder", "macro", "macro-desk")),
         # A name the user switched off stays off even when a stored request names it.
-        (["research", "macro-desk", "data-prep"], ("macro-desk", "data-prep")),
+        (["research", "macro-desk", "report-builder"], ("macro-desk", "report-builder")),
     ],
 )
 async def test_the_roster_is_the_users_enabled_list_narrowed_by_the_request(
@@ -174,7 +174,7 @@ async def test_the_roster_is_the_users_enabled_list_narrowed_by_the_request(
 async def test_a_user_who_turns_every_subagent_off_gets_none(rows, plugin_rows):
     rows += [
         _override("research", "builtin:research", enabled=False),
-        _override("data-prep", "builtin:data-prep", enabled=False),
+        _override("report-builder", "builtin:report-builder", enabled=False),
         _override("macro", "deployment:macro", enabled=False),
     ]
     deployment = _deployment()
@@ -211,7 +211,7 @@ async def test_a_plugins_subagent_joins_under_its_plugin_key_while_the_plugin_is
 
     resolved = await _resolve()
 
-    assert resolved.enabled == ("research", "data-prep", "macro", "desk")
+    assert resolved.enabled == ("research", "report-builder", "macro", "desk")
     assert resolved.definitions["desk"].reasoning_effort == "high"
     assert "quiet" not in resolved.definitions
 

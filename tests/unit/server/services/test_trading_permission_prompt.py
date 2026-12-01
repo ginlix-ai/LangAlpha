@@ -39,6 +39,9 @@ from src.server.services.trading_rule import (
     with_trading_rule,
 )
 
+#: The trading rule the agent is told is finance's.
+pytestmark = pytest.mark.pack("finance")
+
 AUTONOMOUS = TradingPermission.AUTONOMOUS
 STILL_ASKS = "still stop for the user's approval"
 AUTONOMY = "**Full autonomy.**"

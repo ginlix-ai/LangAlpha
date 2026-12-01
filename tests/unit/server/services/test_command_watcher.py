@@ -337,6 +337,9 @@ async def test_a_failed_trace_read_leaves_the_row_and_its_trace_for_the_next_pas
     h.calls.discard.assert_not_called()
 
 
+#: A job's chart layers are taken by finance's command outbox.
+finance = pytest.mark.pack("finance")
+
 _ENTRY = {
     "workspace_id": "22222222-2222-2222-2222-222222222222",
     "chart_id": "NVDA:1day", "symbol": "NVDA", "timeframe": "1day",
@@ -360,6 +363,7 @@ def writer():
         yield w_
 
 
+@finance
 @pytest.mark.asyncio
 async def test_an_ended_jobs_layers_are_stored_by_its_finalize_then_streamed(writer):
     """A handed-off job's chart layers are validated when it is settled, in
@@ -389,6 +393,7 @@ async def test_an_ended_jobs_layers_are_stored_by_its_finalize_then_streamed(wri
     assert writer.call_args.args[0]["payload"]["op"] == "add"
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_settle_that_loses_its_finalize_stores_and_streams_nothing(writer):
     """A stopper and the watcher racing, or a retry of a settle that already
@@ -416,6 +421,7 @@ def test_a_settled_rows_published_layers_reach_its_command_report():
     assert command_report(row).chart_layers == [_ENTRY]
 
 
+@finance
 @pytest.mark.asyncio
 async def test_staging_is_total_so_a_broken_outbox_still_ends_the_command(writer):
     """``stage_outbox`` never raises: the read-back says it failed, and the

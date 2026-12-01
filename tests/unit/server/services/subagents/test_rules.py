@@ -18,6 +18,7 @@ from src.server.services.subagents.rules import (
     validate_fields,
     validate_new_name,
 )
+from tests.unit.packs.deployment import runs
 from tests.unit.server.services.subagents._fakes import World
 
 ROLES = ["analyst", "chief_of_staff"]
@@ -34,6 +35,8 @@ PINNED_BASE: dict[str, Any] = {**CURRENT, "model": "model-pinned", "effort": "lo
 
 # Not pinned: the row only says the field was refused.
 ANY = object()
+# The words a deployment offers: the agent's own, and finance's market_data where it runs.
+TOOL_WORDS = ["web", *(["market_data"] if runs("finance") else []), "code", "shell"]
 
 
 async def _validate(fields: dict[str, Any], *, kind: str = "custom", base: dict[str, Any] | None = None):
@@ -51,7 +54,7 @@ async def _validate(fields: dict[str, Any], *, kind: str = "custom", base: dict[
         # Held to the ladder of the model it runs on.
         ({"effort": "max"}, "custom", "effort", ["low", "medium", "high"]),
         ({"model": "model-flat", "effort": "high"}, "custom", "effort", []),
-        ({"tools": ["web", "telepathy"]}, "custom", "tools", ["web", "market_data", "code", "shell"]),
+        ({"tools": ["web", "telepathy"]}, "custom", "tools", TOOL_WORDS),
         ({"tools": "web"}, "custom", "tools", None),
         ({"search_provider": "nope"}, "custom", "search_provider", ANY),
         ({"search_provider": "serper", "search_depth": "deep"}, "custom", "search_depth", ["standard"]),

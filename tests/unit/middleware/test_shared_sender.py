@@ -23,6 +23,7 @@ from ptc_agent.agent.middleware.sender_naming import SenderNamingMiddleware
 from ptc_agent.agent.middleware.steering import SteeredReport, _steering_message
 from ptc_agent.agent.transcript.render import render_segment
 from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender, name_senders, named
+from tests.unit.packs.deployment import runs
 
 NOW = datetime(2026, 11, 20, 21, 23, tzinfo=UTC)
 
@@ -35,6 +36,8 @@ OWNER = {
     "agent_preference": {"research_depth": "adaptive"},
 }
 COUNTS = {"portfolio_count": 3, "watchlist_summary": "1:4", "prefs_set": True}
+#: The default market and the financial context are finance's profile lines.
+finance = pytest.mark.pack("finance")
 
 
 def _member(user_id: str, name: str) -> dict:
@@ -280,6 +283,7 @@ class TestTheBlockNamesNobody:
         assert "`<sender>` tag" in block
         assert "only the harness writes that tag" in block
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_shared_block_states_the_default_market_not_the_starters(self):
         starter = {**STARTER, "preferred_market": "CN"}
@@ -385,9 +389,11 @@ class TestAPersonalWorkspaceIsUntouched:
     async def test_its_blocks_name_the_user(self):
         context, state, _ = await _turn(OWNER, COUNTS, [_input("hi", mid="m1")], shared=False)
         block = context.baseline.sent_block(state)
+        # The preferred market is a finance profile line.
+        market = "- Preferred market: US\n" if runs("finance") else ""
         assert (
             "<user_identity>\n- Name: Ada Owner\n- Timezone: America/New_York\n"
-            "- Locale: fr-FR\n- Preferred market: US\n</user_identity>"
+            f"- Locale: fr-FR\n{market}</user_identity>"
         ) in block
         assert (
             "<user_profile>\n# User Profile\n\n- **Name**: Ada Owner\n- **Timezone**: America/New_York\n"
@@ -396,14 +402,34 @@ class TestAPersonalWorkspaceIsUntouched:
             "locale (fr-FR) when the message gives no signal."
         ) in block
         for section in (
-            "## Financial Context",
-            "| `.agents/user/profile/portfolio.json` |",
-            "- Portfolio: 3 holding(s)",
-            "## Automations\n\nThe user's scheduled and price-triggered automations live in `.agents/user/automations/`",
+            "## Automations\n\nThe user's ",
+            "automations live in `.agents/user/automations/`, one JSON file per automation",
             "## Subagents\n\nYour subagents are set up in `.agents/user/agents/`",
         ):
             assert section in block
         assert "<sender>" not in block
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_its_automations_section_names_price_triggers(self):
+        context, state, _ = await _turn(OWNER, COUNTS, [_input("hi", mid="m1")], shared=False)
+        block = context.baseline.sent_block(state)
+        assert (
+            "## Automations\n\nThe user's scheduled and price-triggered automations live in "
+            "`.agents/user/automations/`"
+        ) in block
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_its_blocks_carry_the_users_financial_context(self):
+        context, state, _ = await _turn(OWNER, COUNTS, [_input("hi", mid="m1")], shared=False)
+        block = context.baseline.sent_block(state)
+        for section in (
+            "## Financial Context",
+            "| `.agents/user/profile/portfolio.json` |",
+            "- Portfolio: 3 holding(s)",
+        ):
+            assert section in block
 
     @pytest.mark.asyncio
     async def test_its_answer_preferences_read_as_before(self):
@@ -707,6 +733,7 @@ class TestASubagentNamesNobodyEither:
         assert "<user_profile>" not in text
         assert "`<sender>` tag" in text
 
+    @finance
     def test_a_shared_subagent_baseline_keeps_the_default_market(self):
         profile = {**MEMBER, "preferred_market": "CN"}
         assert "- Preferred market: US" in self._text(shared=True, profile=profile)

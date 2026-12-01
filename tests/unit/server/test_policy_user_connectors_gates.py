@@ -24,6 +24,8 @@ POLICY = "src.server.services.policy"
 NO_OWN = merge(None, PolicyLayer.model_validate({"user_connectors": False}))
 OWN_URL = "https://acme.example.test/mcp"
 BROKER_URL = "https://mcp.moomoo.com/mcp"
+#: A brokerage is served only where finance runs; elsewhere its host is refused.
+finance = pytest.mark.pack("finance")
 REFUSAL = (
     "No call was made: your organization does not allow the user's own "
     "connectors, so this one is withheld. Tell the user."
@@ -66,7 +68,20 @@ async def test_adding_an_own_server_is_refused_before_anything_is_checked(
     placed.assert_not_awaited()
 
 
-async def test_adding_one_at_a_brokerage_or_while_allowed_goes_on():
+async def test_adding_one_while_allowed_goes_on():
+    from src.server.services.mcp_saves import CatalogAdd
+
+    placed = AsyncMock()
+    with patch("src.server.services.mcp_saves.refuse_unplaceable", placed):
+        with standing_under(ALLOW_ALL):
+            await CatalogAdd(
+                "u", McpServerInput(name="acme", transport="http", url=OWN_URL)
+            ).refuse()
+    placed.assert_awaited_once()
+
+
+@finance
+async def test_adding_one_at_a_brokerage_goes_on():
     from src.server.services.mcp_saves import CatalogAdd
 
     placed = AsyncMock()
@@ -76,22 +91,24 @@ async def test_adding_one_at_a_brokerage_or_while_allowed_goes_on():
                 "u", McpServerInput(name="mine", transport="http", url=BROKER_URL)
             ).refuse()
         asked.assert_not_awaited()
-        with standing_under(ALLOW_ALL):
-            await CatalogAdd(
-                "u", McpServerInput(name="acme", transport="http", url=OWN_URL)
-            ).refuse()
-    assert placed.await_count == 2
+    placed.assert_awaited_once()
 
 
 # --- importing ---------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("policy", "status"), [(NO_OWN, 403), (None, 503)])
-async def test_an_import_is_refused_whole(policy, status):
+@pytest.mark.parametrize(
+    "beside",
+    # A brokerage beside an own server does not carry the import through.
+    [OWN_URL, pytest.param(BROKER_URL, marks=finance)],
+    ids=["own", "brokerage"],
+)
+async def test_an_import_is_refused_whole(policy, status, beside):
     from src.server.services.mcp_import import refuse_user_connector_import
 
     parsed = [
-        ParsedMcpServer("a", "a", False, {"url": BROKER_URL}),
+        ParsedMcpServer("a", "a", False, {"url": beside}),
         ParsedMcpServer("b", "b", False, {"command": "npx"}),
     ]
     with standing_under(policy), pytest.raises(HTTPException) as refused:
@@ -99,6 +116,7 @@ async def test_an_import_is_refused_whole(policy, status):
     _refused(refused, status)
 
 
+@finance
 async def test_an_import_of_brokerages_alone_reads_nothing():
     from src.server.services.mcp_import import refuse_user_connector_import
 
@@ -168,6 +186,7 @@ async def test_turning_one_on_is_refused_and_off_is_not(policy, status):
     switch.assert_awaited_once_with("u", "acme", False)
 
 
+@finance
 async def test_turning_on_a_brokerage_is_the_trading_rules():
     from src.server.services import mcp_catalog
 
@@ -231,6 +250,7 @@ async def test_connecting_one_is_refused_before_anything_is_dialled(policy, stat
     started.assert_not_awaited()
 
 
+@finance
 async def test_connecting_a_brokerage_goes_on():
     from src.server.services.mcp_oauth import connect
 
@@ -263,17 +283,38 @@ def _plans():
 async def test_a_plugins_own_servers_are_skipped_with_the_reason(policy):
     from src.server.services.plugins.mcp import withhold_own_connectors
 
-    plans = _plans()
+    plans = _plans()[:2]
     with standing_under(policy):
         await withhold_own_connectors("u", plans)
-    assert [p.installable for p in plans] == [False, False, True]
-    reasons = {p.skip_reason for p in plans[:2]}
+    assert [p.installable for p in plans] == [False, False]
+    reasons = {p.skip_reason for p in plans}
     if policy is NO_OWN:
         assert reasons == {"your organization does not allow your own connectors"}
     else:
         assert reasons and all("could not be read" in r for r in reasons)
 
 
+@finance
+@pytest.mark.parametrize("policy", [NO_OWN, None], ids=["denied", "unknown"])
+async def test_a_plugins_brokerage_lands_beside_its_skipped_own_servers(policy):
+    from src.server.services.plugins.mcp import withhold_own_connectors
+
+    plans = _plans()
+    with standing_under(policy):
+        await withhold_own_connectors("u", plans)
+    assert [p.installable for p in plans] == [False, False, True]
+
+
+async def test_while_allowed_a_plugins_own_servers_are_installable():
+    from src.server.services.plugins.mcp import withhold_own_connectors
+
+    plans = _plans()[:2]
+    with standing_under(ALLOW_ALL):
+        await withhold_own_connectors("u", plans)
+    assert all(p.installable for p in plans)
+
+
+@finance
 async def test_a_plugin_with_no_own_server_reads_nothing():
     from src.server.services.plugins.mcp import withhold_own_connectors
 
@@ -287,13 +328,12 @@ async def test_a_plugin_with_no_own_server_reads_nothing():
     assert all(p.installable for p in plans)
 
 
-async def test_the_fan_out_reports_withheld_servers_and_leaves_the_install_reconcilable(
-    monkeypatch,
-):
+async def _fan_out(monkeypatch, plans, checked):
+    """``fan_out_servers`` under ``NO_OWN``: its report, and the create it
+    would have written with."""
     from src.server.models.plugin import InstallReport
     from src.server.services import mcp_import
     from src.server.services.plugins import server_fanout
-    from src.server.services.plugins.checks import CheckedServers
 
     @asynccontextmanager
     async def connection():
@@ -311,13 +351,34 @@ async def test_the_fan_out_reports_withheld_servers_and_leaves_the_install_recon
     created = AsyncMock(return_value={"enabled": True})
     monkeypatch.setattr(server_fanout, "create_catalog_server", created)
 
-    plans = _plans()
-    checked = CheckedServers.of(
-        [McpServerInput(name="my_broker", transport="http", url=BROKER_URL)]
-    )
     report = InstallReport()
     with standing_under(NO_OWN):
         await server_fanout.fan_out_servers("u", "plug", plans, report, checked=checked)
+    return report, created
+
+
+async def test_the_fan_out_reports_withheld_servers_and_leaves_the_install_reconcilable(
+    monkeypatch,
+):
+    from src.server.services.plugins.checks import CheckedServers
+
+    report, created = await _fan_out(monkeypatch, _plans()[:2], CheckedServers.of([]))
+    by_key = {c.key: c for c in report.components}
+    assert (by_key["acme"].status, by_key["acme"].withheld) == ("skipped", True)
+    assert (by_key["local"].status, by_key["local"].withheld) == ("skipped", True)
+    created.assert_not_awaited()
+    # Lifting the rule must still find the package worth reconciling.
+    assert not report.landed_whole
+
+
+@finance
+async def test_the_fan_out_creates_a_brokerage_beside_withheld_servers(monkeypatch):
+    from src.server.services.plugins.checks import CheckedServers
+
+    checked = CheckedServers.of(
+        [McpServerInput(name="my_broker", transport="http", url=BROKER_URL)]
+    )
+    report, created = await _fan_out(monkeypatch, _plans(), checked)
     by_key = {c.key: c for c in report.components}
     assert (by_key["acme"].status, by_key["acme"].withheld) == ("skipped", True)
     assert (by_key["local"].status, by_key["local"].withheld) == ("skipped", True)
@@ -410,6 +471,7 @@ async def test_a_direct_call_to_an_own_server_is_refused_with_the_reason(monkeyp
         assert await binding.check("acme", "read") != REFUSAL
 
 
+@finance
 async def test_a_direct_call_to_a_brokerage_is_not_asked(monkeypatch):
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from tests.unit.server.services.test_direct_tool_approval_gate import (

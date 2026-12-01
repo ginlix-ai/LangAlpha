@@ -9,6 +9,7 @@ model's own and no result follows it: reading it that way changes nothing.
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.tools import StructuredTool
@@ -60,12 +61,18 @@ def _after_model_order(stack: list) -> list[type]:
     return [type(m) for m in reversed(hooks)]
 
 
-def test_the_approval_and_order_hooks_run_ahead_of_any_after_model_hook_that_writes_a_message():
+def test_the_approval_hook_runs_ahead_of_any_after_model_hook_that_writes_a_message():
     order = _after_model_order(_main_stack())
-    assert StandingApprovalMiddleware in order and OrderGovernanceMiddleware in order
+    assert StandingApprovalMiddleware in order
+    assert set(order[: order.index(StandingApprovalMiddleware)]) <= {SystemPinMiddleware}
+
+
+@pytest.mark.pack("finance")  # the order hook is finance's
+def test_the_order_hook_runs_ahead_of_any_after_model_hook_that_writes_a_message():
+    order = _after_model_order(_main_stack())
+    assert OrderGovernanceMiddleware in order
     ahead = order[: order.index(OrderGovernanceMiddleware)]
     assert set(ahead) <= {StandingApprovalMiddleware, SystemPinMiddleware}
-    assert set(order[: order.index(StandingApprovalMiddleware)]) <= {SystemPinMiddleware}
 
 
 def test_the_plan_close_out_runs_last_so_its_jump_back_to_the_model_skips_no_hook():

@@ -118,8 +118,13 @@ class TestClaudeCodeImport:
                 "Read, Edit, MultiEdit, Grep, LS, NotebookEdit", [], set(), id="file-tools-only",
             ),
             pytest.param(
-                ["market_data", "Bash"], ["market_data", "code", "shell"], set(),
+                ["web", "Bash"], ["web", "code", "shell"], set(),
                 id="our-words-and-theirs",
+            ),
+            # A pack's word is ours only where the pack runs.
+            pytest.param(
+                ["market_data", "Bash"], ["market_data", "code", "shell"], set(),
+                id="a-packs-word-and-theirs", marks=pytest.mark.pack("finance"),
             ),
             pytest.param(
                 ["Bash", "BashOutput", "KillShell"], ["code", "shell"], set(),

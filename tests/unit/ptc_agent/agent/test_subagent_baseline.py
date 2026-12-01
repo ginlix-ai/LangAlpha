@@ -114,8 +114,14 @@ class TestBaseline:
             text = baseline_text(_compile(_context()))
         assert "<user_profile>" in text and "Dana" in text and "terse" in text
         assert "Styled HTML" not in text
-        assert "<user_identity>" in text and "Preferred market: UK" in text
+        assert "<user_identity>" in text
         assert "<workspace>" not in text
+
+    @pytest.mark.pack("finance")
+    def test_states_the_preferred_market_finance_adds_to_the_identity(self):
+        with _in_task():
+            text = baseline_text(_compile(_context()))
+        assert "Preferred market: UK" in text
 
     def test_withholds_the_trading_permission(self):
         # A subagent is bound no order tools, so a trading level would describe

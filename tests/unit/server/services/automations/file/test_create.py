@@ -33,6 +33,8 @@ from tests.unit.server.services.automations.file._support import (
 )
 
 NEW_FILE = AutomationFile(NEW_FILE_NAME)
+#: A price trigger is finance's, fired by its price monitor.
+finance = pytest.mark.pack("finance")
 
 
 class TestCreate:
@@ -52,7 +54,11 @@ class TestCreate:
         ("entry", "kind"),
         [
             ({"next_run_at": "2030-10-01T09:00:00"}, "once"),
-            ({"trigger_config": {"symbol": "AAPL", "conditions": [{"type": "price_below", "value": 200}]}}, "price"),
+            pytest.param(
+                {"trigger_config": {"symbol": "AAPL", "conditions": [{"type": "price_below", "value": 200}]}},
+                "price",
+                marks=finance,
+            ),
         ],
     )
     @pytest.mark.asyncio
@@ -91,25 +97,29 @@ class TestCreate:
         [
             ({"cron_expression": "0 9 * * *", "status": "paused"}, ", paused"),
             ({"next_run_at": "2030-10-01T09:00:00"}, f"; next run {NEXT_RUN_LOCAL}"),
-            (
+            pytest.param(
                 {"trigger_config": {"symbol": "AAPL", "conditions": [{"type": "price_below", "value": 200}]}},
                 "; watching AAPL as a US stock",
+                marks=finance,
             ),
             # The market is the listing's own, not every stock's US.
-            (
+            pytest.param(
                 {"trigger_config": {"symbol": "600519.SH", "conditions": [{"type": "price_below", "value": 1500}]}},
                 "; watching 600519.SH as a CN stock",
+                marks=finance,
             ),
             # A dotted class share is the US listing its dashed spelling names.
-            (
+            pytest.param(
                 {"trigger_config": {"symbol": "BRK.B", "conditions": [{"type": "price_below", "value": 500}]}},
                 "; watching BRK-B as a US stock",
+                marks=finance,
             ),
-            (
+            pytest.param(
                 {"trigger_config": {"symbol": "PETR4.SA", "conditions": [{"type": "price_below", "value": 40}]}},
                 "; watching PETR4.SA as a stock on an unknown venue",
+                marks=finance,
             ),
-            (
+            pytest.param(
                 {
                     "trigger_config": {
                         "symbol": "HSI",
@@ -118,6 +128,7 @@ class TestCreate:
                     }
                 },
                 "; watching HSI as an HK index",
+                marks=finance,
             ),
         ],
         ids=[

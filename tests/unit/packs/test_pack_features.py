@@ -61,7 +61,8 @@ def _config(monkeypatch, **overrides) -> None:
     monkeypatch.setattr(features, "get_infrastructure_config", lambda: cfg)
 
 
-def test_finance_places_its_flags_where_the_catalog_listed_them():
+def test_finance_places_its_flags_where_the_catalog_listed_them(deploy):
+    deploy("finance")
     catalog = feature_catalog()
     assert tuple(catalog) == WITH_FINANCE
     by_key = {**features._OWN, **{p.spec.key: p.spec for p in finance_features()}}

@@ -52,6 +52,8 @@ ASKS_ALL = {"live": True, "paper": True, "staged": True}
 ASKS_NOTHING = {"live": False, "paper": False, "staged": False}
 #: An untouched row under the default level: real money asks, paper does not.
 UNTOUCHED = {"live": True, "paper": False, "staged": True}
+#: The brokerages, their groups and order modes are finance's connector rules.
+finance = pytest.mark.pack("finance")
 
 
 def _answer(resolved) -> tuple[str, str, bool]:
@@ -64,6 +66,7 @@ def _asks(plan) -> frozenset[str]:
     return frozenset(t for t, r in plan.by_tool.items() if r.approval)
 
 
+@finance
 def test_group_default_binds_paper_trading_direct_and_the_rest_ptc():
     plan = resolve_plan(MOOMOO, ALL, BindingInputs())
     assert "sim_trade_account_list" in plan.direct
@@ -72,12 +75,14 @@ def test_group_default_binds_paper_trading_direct_and_the_rest_ptc():
     assert resolve_tool(MOOMOO, "trade_account_list", BindingInputs()).binding == "ptc"
 
 
+@finance
 def test_consent_still_gates_what_the_plan_covers():
     plan = resolve_plan(MOOMOO, ("paper_trading",), BindingInputs())
     assert "sim_trade_account_list" in plan.direct
     assert "trading_order_place" not in plan.by_tool
 
 
+@finance
 def test_precedence_override_beats_preset_beats_group():
     inputs = BindingInputs(
         overrides={"sim_trade_account_list": "direct"},
@@ -93,6 +98,7 @@ def test_precedence_override_beats_preset_beats_group():
     assert cleared.by_tool["sim_trade_input_order"].source == "policy"
 
 
+@finance
 @pytest.mark.parametrize("stale", ["order_direct", "no_such_preset"])
 def test_a_stored_preset_the_resolver_does_not_know_means_group_defaults(stale):
     """``order_direct`` used to be the switch's off position and may still sit
@@ -105,6 +111,7 @@ def test_a_stored_preset_the_resolver_does_not_know_means_group_defaults(stale):
     assert _answer(plan.by_tool["trading_order_place"]) == ("direct", "policy", True)
 
 
+@finance
 def test_ptc_only_preset_sends_everything_it_can_through_the_sandbox():
     """Everything the policy allows into the sandbox, which is now every tool
     that mutates no order: a paper order is pinned direct the same way a live
@@ -116,6 +123,7 @@ def test_ptc_only_preset_sends_everything_it_can_through_the_sandbox():
     assert all(r.binding == "ptc" for t, r in plan.by_tool.items() if t not in orders)
 
 
+@finance
 def test_both_keeps_a_wrapper_and_a_json_tool():
     inputs = BindingInputs(overrides={"sim_trade_account_list": "both"})
     plan = resolve_plan(MOOMOO, ALL, inputs)
@@ -123,6 +131,7 @@ def test_both_keeps_a_wrapper_and_a_json_tool():
     assert "sim_trade_account_list" not in plan.sandbox_excluded
 
 
+@finance
 @pytest.mark.parametrize(
     "approval",
     [
@@ -163,6 +172,7 @@ def test_an_order_tool_is_always_bound_directly(
     assert tool in plan.sandbox_excluded
 
 
+@finance
 @pytest.mark.parametrize("spelling", ["TRADING_ORDER_PLACE", " Trading_Order_Place ", "\ttrading_order_place\n"])
 @pytest.mark.parametrize("stored", ["ptc", "both"])
 def test_a_recased_or_padded_live_order_key_cannot_slip_past_the_clamp(spelling, stored):
@@ -174,6 +184,7 @@ def test_a_recased_or_padded_live_order_key_cannot_slip_past_the_clamp(spelling,
     assert validate_overrides(MOOMOO, {spelling: stored})
 
 
+@finance
 def test_the_clamp_falls_back_to_the_group_default_not_to_ptc():
     """The floor it replaces could only push a tool one way. The clamp answers
     with whatever the group says its default is, so it holds in either
@@ -184,6 +195,7 @@ def test_the_clamp_falls_back_to_the_group_default_not_to_ptc():
     assert (resolved.binding, resolved.source) == ("direct", "policy")
 
 
+@finance
 def test_every_group_default_is_one_of_its_allowed_bindings():
     for group in GROUPS:
         assert group.default_binding in group.allowed_bindings, group.key
@@ -194,6 +206,7 @@ def test_every_group_default_is_one_of_its_allowed_bindings():
         )
 
 
+@finance
 def test_a_read_filed_under_a_rung_group_is_not_clamped():
     """The pin is per tool, not per group, because ``paper_trading`` mixes
     three mutating tools with five reads and ``order_preview`` persists
@@ -216,6 +229,7 @@ def test_a_read_filed_under_a_rung_group_is_not_clamped():
     assert allowed_bindings(None, "no_such_tool") == ALL_BINDINGS
 
 
+@finance
 @pytest.mark.parametrize("vendor,tool", ORDER_TOOLS)
 @pytest.mark.parametrize("stored", ["ptc", "both"])
 def test_the_write_path_refuses_an_order_override_off_the_direct_path(
@@ -230,6 +244,7 @@ def test_the_write_path_refuses_an_order_override_off_the_direct_path(
     assert validate_overrides(MOOMOO, {PAPER_READ: stored}) is None
 
 
+@finance
 def test_a_live_order_asks_and_at_a_level_that_skips_only_its_own_switch_stops_it():
     """The gate rides on the order map and is keyed by mode, so at a level that
     lets real money skip approval, a switch that stops asking about live orders
@@ -258,6 +273,7 @@ def test_a_live_order_asks_and_at_a_level_that_skips_only_its_own_switch_stops_i
     )
 
 
+@finance
 @pytest.mark.parametrize("stored", ["ptc", "both"])
 def test_a_stored_path_around_the_gate_collapses_back(stored):
     """``both`` would keep a wrapper as the way around the stop and ``ptc``
@@ -270,6 +286,7 @@ def test_a_stored_path_around_the_gate_collapses_back(stored):
     assert "trading_order_place" in plan.sandbox_excluded
 
 
+@finance
 def test_a_paper_order_is_direct_and_asks_only_when_the_row_says_so():
     """A simulated account cannot touch real money, so the mode's default is
     not to ask. Pinned direct all the same: the ledger and the receipt want
@@ -282,6 +299,7 @@ def test_a_paper_order_is_direct_and_asks_only_when_the_row_says_so():
     assert "sim_trade_input_order" in _asks(asked)
 
 
+@finance
 def test_a_staged_instruction_is_direct_and_asks_by_default():
     """IBKR calls an instruction not a live order, and it is not one, but it
     is written into the real account. The mode asks by default, and at a level
@@ -305,6 +323,7 @@ def test_a_staged_instruction_is_direct_and_asks_by_default():
     assert off.direct == plan.direct
 
 
+@finance
 def test_ibkr_live_orders_take_the_direct_path_and_ask_beside_its_staged_ones():
     """Both IBKR rungs are real money, and each keeps its own switch."""
     vendor = "ibkr"
@@ -324,6 +343,7 @@ def test_ibkr_live_orders_take_the_direct_path_and_ask_beside_its_staged_ones():
     assert _asks(off) == {STAGED_ORDER[1], "delete_order_instruction"}
 
 
+@finance
 def test_an_untouched_row_asks_for_real_money_and_not_for_paper():
     for vendor, tools in _ORDER_TOOLS.items():
         for tool, entry in tools.items():
@@ -332,6 +352,7 @@ def test_an_untouched_row_asks_for_real_money_and_not_for_paper():
             assert untouched.order.approval is UNTOUCHED[entry.mode.value], f"{vendor}.{tool}"
 
 
+@finance
 def test_only_the_modes_a_vendor_has_are_offered():
     assert order_modes(MOOMOO) == (OrderMode.LIVE, OrderMode.PAPER)
     assert order_modes("robinhood") == (OrderMode.LIVE,)
@@ -340,6 +361,7 @@ def test_only_the_modes_a_vendor_has_are_offered():
     assert order_modes(None) == ()
 
 
+@finance
 class TestOrderApprovalMap:
     """What the column holds, filled out under the user's level."""
 
@@ -460,6 +482,12 @@ def test_row_inputs_read_the_untouched_defaults():
     inputs = inputs_from_row(row)
     assert inputs.overrides == {"x": "direct"}
     assert inputs.preset is None
+
+
+@finance
+def test_row_inputs_read_the_untouched_order_approval():
+    row = {"tool_binding": {"x": "direct"}, "binding_preset": ""}
+    inputs = inputs_from_row(row)
     # Absent means an untouched row: one written before the column was a map
     # is gated exactly where a fresh one is.
     assert inputs.order_approval == UNTOUCHED
@@ -468,6 +496,7 @@ def test_row_inputs_read_the_untouched_defaults():
     )
 
 
+@finance
 def test_an_unchanged_stored_entry_is_not_this_requests_doing():
     """A disallowed entry that was stored before the clamp existed must not
     lock the row: resubmitting it unchanged passes, asking for it afresh does
@@ -481,6 +510,7 @@ def test_an_unchanged_stored_entry_is_not_this_requests_doing():
     assert "direct tool call" in (validate_overrides(MOOMOO, stored) or "")
 
 
+@finance
 def test_the_stored_map_drops_what_the_clamp_overrules():
     """What gets written carries no entry the resolver would answer ``policy``
     to, folded the way ``allowed_bindings`` folds, so a recased key goes too."""
@@ -536,6 +566,7 @@ def test_a_new_fold_collision_is_refused_but_a_stored_one_does_not_lock_the_row(
     assert "same tool" in (validate_overrides(MOOMOO, changed, stored=stored) or "")
 
 
+@finance
 def test_a_recased_override_for_a_denied_tool_is_not_reported_as_reachable():
     """Consent carries the curated spelling; an override key need not. The plan
     has to drop both, or the tools page offers a binding for a tool the relay
@@ -546,6 +577,7 @@ def test_a_recased_override_for_a_denied_tool_is_not_reported_as_reachable():
     assert not any(fold_tool_name(t) == "sim_trade_input_order" for t in plan.direct)
 
 
+@finance
 class TestUnclassifiedAtACuratedVendor:
     """A tool a brokerage publishes that no capability group names.
 

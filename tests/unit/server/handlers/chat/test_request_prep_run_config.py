@@ -156,6 +156,16 @@ class TestBuildGraphConfig:
         config = self._build()
         assert "checkpoint_id" not in config["configurable"]
 
+    def test_a_packs_job_env_rides_configurable(self):
+        """What the running packs add to the turn's job environment reaches its
+        sandbox jobs from here, never the prompt."""
+        from ptc_agent.agent.tools.command_handoff import JOB_ENV_KEY
+
+        config = self._build(job_env={"PACK_VIEW": "1"})
+
+        assert config["configurable"][JOB_ENV_KEY] == {"PACK_VIEW": "1"}
+
+    @pytest.mark.pack("finance")
     def test_the_user_chart_views_ride_configurable(self):
         """Never the prompt: the turn's sandbox jobs read them from here."""
         import json

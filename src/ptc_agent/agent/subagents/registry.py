@@ -8,7 +8,7 @@ from dataclasses import replace
 import structlog
 
 from ptc_agent.agent.roles import ALL_ROLES, AgentRole
-from ptc_agent.agent.subagents.builtins import builtin_subagents
+from ptc_agent.agent.subagents.builtins import absent_subagents, builtin_subagents
 from ptc_agent.agent.subagents.definition import CODE_SECTIONS, SubagentDefinition
 from ptc_agent.config.agent import SubagentConfig
 
@@ -72,11 +72,22 @@ class SubagentRegistry:
 
         # 2. Load the deployment's definitions; one with a built-in's name
         #    changes only the fields it sets.
+        absent = absent_subagents()
         for name, cfg in (user_definitions or {}).items():
             builtin = self._definitions.get(name)
             if builtin is not None:
                 logger.info("deployment definition patches builtin", name=name)
                 self._definitions[name] = _patched(builtin, cfg)
+                continue
+            if name in absent:
+                # A patch of a subagent whose pack does not run here has
+                # nothing to lay over, and is not a subagent of the operator's
+                # own. A warning, since an operator's own subagent that carries
+                # such a name is otherwise silently missing.
+                logger.warning(
+                    "deployment definition names an absent pack's subagent; left out",
+                    name=name,
+                )
                 continue
 
             self._definitions[name] = SubagentDefinition(

@@ -21,6 +21,7 @@ from ptc_agent.agent.claude_code.runtime import TURN_KEY
 from ptc_agent.agent.claude_code.tools_bridge import tool_specs
 from ptc_agent.config.agent import Admitted
 from src.llms.llm import create_llm
+from tests.unit.packs.deployment import runs
 
 
 @tool("Bash")
@@ -270,6 +271,7 @@ def test_a_claude_code_turn_can_answer_comments_on_a_file():
     assert "reply_to_comment" in {t.name for t in _built().turn(_RUN).spec.tools}
 
 
+@pytest.mark.pack("finance")  # the order gate is finance's
 def test_a_claude_code_turn_waits_for_the_user_on_a_call_that_places_an_order():
     """An order is put to the user before it runs, so its call waits for the user's answer."""
     from langchain_core.tools import StructuredTool
@@ -304,6 +306,7 @@ def test_a_claude_code_turn_waits_for_the_user_on_a_call_that_places_an_order():
     assert "OrderGovernanceMiddleware.after_model" in path
 
 
+@pytest.mark.pack("finance")
 @pytest.mark.asyncio
 async def test_a_claude_code_turn_refuses_the_order_cards_a_later_run_cut_off():
     """A message sent over an order card cuts its call off, and nothing will
@@ -362,7 +365,8 @@ CLI_DESCRIPTION_CAP = 4096
 def test_every_tool_description_reaches_claude_whole(role):
     """A description past the CLI's cap would read differently than on any other turn."""
     specs = tool_specs(_built(role=role).turn(_RUN).spec.tools)
-    assert len(specs) > 20
+    # Enough that a dropped tool would show: finance adds its data tools to the agent's own.
+    assert len(specs) > (20 if runs("finance") else 15)
     assert {s["name"]: len(s["description"]) for s in specs if len(s["description"]) > CLI_DESCRIPTION_CAP} == {}
 
 

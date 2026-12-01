@@ -30,6 +30,8 @@ from ptc_agent.agent.subagents.tool_sets import default_custom_tools, tool_word_
 from ptc_agent.config.agent import SubagentConfig, SubagentsConfig
 
 OFFERED = tuple(builtin_subagents())
+#: Finance's subagents and tool words, there only where the pack runs.
+finance = pytest.mark.pack("finance")
 
 
 def _bases(**yaml: SubagentConfig) -> dict[str, BaseSubagent]:
@@ -243,10 +245,18 @@ def test_brokerages_take_only_a_known_level(value, expected):
     assert apply_override(builtin_subagents()["research"], {"brokerages": value}).brokerages == expected
 
 
-def test_an_override_reaches_only_the_fields_a_user_may_edit():
+@pytest.mark.parametrize(
+    "name",
+    [
+        "research",
+        # Kept from the Chief of Staff, so a row naming that role must not add it.
+        pytest.param("equity-analyst", marks=finance),
+    ],
+)
+def test_an_override_reaches_only_the_fields_a_user_may_edit(name):
     """``roles`` and the role template are the base's; a row naming them, or
     a description, must not reshape it."""
-    base = builtin_subagents()["equity-analyst"]
+    base = builtin_subagents()[name]
 
     defn = apply_override(base, {
         "preferred_connectors": ["sec"],
@@ -267,6 +277,7 @@ def test_an_override_reaches_only_the_fields_a_user_may_edit():
 # ---------------------------------------------------------------------------
 
 
+@finance
 def test_the_four_tool_words_bind_these_tool_sets():
     assert tool_word_sets() == {
         "web": "web_search",
@@ -283,10 +294,11 @@ def test_the_four_tool_words_bind_these_tool_sets():
         (["web_search", "filesystem"], ["web"], ["web_search", "filesystem"]),
         # A newly bound set goes after the base's own.
         (["web_search", "filesystem"], ["web", "code"], ["web_search", "filesystem", "execute_code"]),
-        (
+        pytest.param(
             ["execute_code", "filesystem", "bash", "finance", "web_search"],
             ["web"],
             ["filesystem", "web_search"],
+            marks=finance,
         ),
         # Sets no word switches stay whatever the words say.
         (["think", "execute_code", "todo"], [], ["think", "todo"]),
@@ -298,8 +310,9 @@ def test_a_users_tools_replace_only_the_switchable_sets(base_tools, words, expec
     assert apply_override(_base_with(base_tools), {"tools": words}).tools == expected
 
 
-def test_a_non_list_tools_value_keeps_the_bases_tools():
-    base = builtin_subagents()["data-prep"]
+@pytest.mark.parametrize("name", ["research", pytest.param("data-prep", marks=finance)])
+def test_a_non_list_tools_value_keeps_the_bases_tools(name):
+    base = builtin_subagents()[name]
     assert apply_override(base, {"tools": None}).tools == base.tools
 
 
@@ -318,12 +331,21 @@ def test_turning_code_on_or_off_moves_every_code_section_with_it(name, words, co
     assert {s: sections[s] for s in CODE_SECTIONS} == dict.fromkeys(CODE_SECTIONS, code_on)
 
 
-def test_tools_that_keep_code_leave_the_bases_own_sections():
-    """data-prep runs code but keeps its visualizations section off; dropping
-    a different tool must not switch it back on."""
-    base = builtin_subagents()["data-prep"]
+@pytest.mark.parametrize(
+    ("name", "words"),
+    [
+        # Keeps its data processing section off.
+        ("report-builder", ["code"]),
+        # Keeps its visualizations section off.
+        pytest.param("data-prep", ["code", "shell"], marks=finance),
+    ],
+)
+def test_tools_that_keep_code_leave_the_bases_own_sections(name, words):
+    """A built-in that runs code but keeps a code section off: dropping a
+    different tool must not switch it back on."""
+    base = builtin_subagents()[name]
 
-    assert apply_override(base, {"tools": ["code", "shell"]}).sections == base.sections
+    assert apply_override(base, {"tools": words}).sections == base.sections
 
 
 NARROWED = "Your tools here are narrower than this role was written for"
@@ -339,23 +361,27 @@ def _prompt(defn: SubagentDefinition) -> str:
 @pytest.mark.parametrize(
     ("defn", "narrowed"),
     [
-        (builtin_subagents()["research"], False),
+        # Built when the test runs: a pack's subagent is there only while it runs.
+        (lambda: builtin_subagents()["research"], False),
         # Web off: its role prompt still names WebSearch.
-        (apply_override(builtin_subagents()["research"], {"tools": []}), True),
+        (lambda: apply_override(builtin_subagents()["research"], {"tools": []}), True),
         # Adding a tool takes nothing away.
-        (apply_override(builtin_subagents()["research"], {"tools": ["web", "code"]}), False),
+        (lambda: apply_override(builtin_subagents()["research"], {"tools": ["web", "code"]}), False),
         # Shell off: its role prompt still runs scripts through Bash.
-        (apply_override(builtin_subagents()["data-prep"], {"tools": ["code"]}), True),
-        (custom_definition(_custom("macro-desk")), False),
+        pytest.param(
+            lambda: apply_override(builtin_subagents()["data-prep"], {"tools": ["code"]}), True,
+            marks=finance,
+        ),
+        (lambda: custom_definition(_custom("macro-desk")), False),
         # The shared tool guide is written for the default set.
-        (custom_definition(_custom("macro-desk", tools=["web", "market_data", "code"])), True),
+        (lambda: custom_definition(_custom("macro-desk", tools=["web", "market_data", "code"])), True),
         # A package's instructions are written for the tools its file names.
-        (_plugin_base("toolkit", "reader", tools=["web"]).definition, False),
-        (apply_override(_plugin_base("toolkit", "reader", tools=["web"]).definition, {"tools": []}), True),
+        (lambda: _plugin_base("toolkit", "reader", tools=["web"]).definition, False),
+        (lambda: apply_override(_plugin_base("toolkit", "reader", tools=["web"]).definition, {"tools": []}), True),
     ],
 )
 def test_a_prompt_says_a_tool_may_be_missing_only_when_settings_took_one_away(defn, narrowed):
-    assert (NARROWED in _prompt(defn)) is narrowed
+    assert (NARROWED in _prompt(defn())) is narrowed
 
 
 # ---------------------------------------------------------------------------
@@ -443,6 +469,17 @@ def test_a_role_the_subagent_is_not_available_to_leaves_it_out_of_that_roster():
 
 
 def test_memory_is_on_for_the_builtins_that_take_open_ended_work():
+    memory = {name: defn.memory for name, defn in builtin_subagents().items()}
+
+    assert {name: memory[name] for name in ("research", "general-purpose", "report-builder")} == {
+        "research": False,
+        "general-purpose": True,
+        "report-builder": False,
+    }
+
+
+@finance
+def test_memory_is_on_for_finances_analyst_and_off_for_its_data_prep():
     assert {name: defn.memory for name, defn in builtin_subagents().items()} == {
         "research": False,
         "general-purpose": True,
@@ -490,10 +527,10 @@ def test_a_yaml_definition_without_memory_keeps_the_default_its_name_has(name, m
 
 def test_the_roster_is_the_offered_bases_in_order_then_the_users_own():
     resolved = merge_subagents(
-        _bases(), ("data-prep", "research"), [_custom("zeta"), _custom("alpha")]
+        _bases(), ("report-builder", "research"), [_custom("zeta"), _custom("alpha")]
     )
 
-    assert resolved.enabled == ("data-prep", "research", "zeta", "alpha")
+    assert resolved.enabled == ("report-builder", "research", "zeta", "alpha")
     # A base the operator did not offer is in neither the roster nor the definitions.
     assert "general-purpose" not in resolved.definitions
 
@@ -535,8 +572,8 @@ def test_per_workspace_rows_are_not_merged_yet():
 @pytest.mark.parametrize(
     ("requested", "enabled", "dropped"),
     [
-        (None, ("research", "data-prep", "macro-desk"), []),
-        ([], ("research", "data-prep", "macro-desk"), []),
+        (None, ("research", "general-purpose", "macro-desk"), []),
+        ([], ("research", "general-purpose", "macro-desk"), []),
         # The request keeps its own order; names off the roster are dropped, not fatal.
         (["macro-desk", "gone", "research", "macro-desk"], ("macro-desk", "research"), ["gone"]),
         # Nor can a request bring back a subagent the user switched off.
@@ -545,7 +582,7 @@ def test_per_workspace_rows_are_not_merged_yet():
 )
 def test_a_request_narrows_the_roster_to_the_names_it_shares(requested, enabled, dropped):
     resolved = merge_subagents(
-        _bases(), ("research", "data-prep", "report-builder"),
+        _bases(), ("research", "general-purpose", "report-builder"),
         [_custom("macro-desk"), _override("report-builder", "builtin:report-builder", enabled=False)],
     )
 

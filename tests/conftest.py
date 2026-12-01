@@ -9,6 +9,8 @@ pytest_plugins = [
     "tests.integration.sandbox.metrics.conftest",
     # deploy, without_finance, installing: running other packs or parts.
     "tests.unit.packs.deployment",
+    # sample_feature: a feature of the test's own in the catalog.
+    "tests.unit.config.catalog",
 ]
 
 import inspect
@@ -37,6 +39,23 @@ if os.environ.get("LANGALPHA_TEST_TRACING") != "1":
 # never layers a gitignored overlay such as ``config.development.yaml`` over
 # the committed YAML: tests run on the configuration CI runs on.
 os.environ["APP_ENV"] = ""
+
+# LANGALPHA_TEST_PACKS runs the session as a deployment of other packs: a
+# comma-separated list, empty for none; unset leaves config.yaml's list. It
+# is set before anything loads the packs, since some state is built from them
+# at import, so it holds for the whole session and in every xdist worker,
+# which inherit the variable and run this file again. Tests marked
+# ``pack(...)`` with a pack it leaves out are skipped
+# (``tests/unit/packs/deployment.py``).
+_test_packs = os.environ.get("LANGALPHA_TEST_PACKS")
+if _test_packs is not None:
+    import src.config.settings as _settings  # noqa: E402
+    import src.packs as _packs  # noqa: E402
+
+    _session_packs = tuple(name.strip() for name in _test_packs.split(",") if name.strip())
+    _settings.get_packs = lambda: _session_packs
+    _packs.get_packs = _settings.get_packs
+    _packs.load_packs.cache_clear()
 
 # Tests build the agent the server builds: with what the configured packs add
 # to it. A test of the agent alone installs nothing for its own duration.

@@ -126,6 +126,7 @@ async def test_an_order_mixed_into_an_otherwise_plain_answer_is_still_an_order(w
     assert refusal.detail["type"] == "order_decision_forbidden"
 
 
+@pytest.mark.pack("finance")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("principal", NOT_A_COMPUTER)
 async def test_no_token_answers_a_thread_whose_order_waits(world, principal):

@@ -86,25 +86,42 @@ def _could_answer(route, other) -> bool:
     return route.path_regex.match(_sample(other.path)) is not None
 
 
-def test_no_base_route_and_pack_route_can_answer_the_same_request():
-    """Pack routes are included after the server's own, so an overlap would be
-    settled silently in the base route's favour, whichever was meant."""
-    from src.server.app.setup import app
-
-    pack_modules = {
-        route.endpoint.__module__
-        for pack in load_packs()
+def _pack_routes(of) -> list:
+    return [
+        route
+        for pack in of
         if pack.server is not None and pack.server.http is not None
         for router in pack.server.http().routers
         for route in router.routes
-    }
+    ]
+
+
+@pytest.mark.pack("finance")
+def test_a_packs_routes_come_after_every_base_route():
+    from src.server.app.setup import app
+
+    pack_modules = {route.endpoint.__module__ for route in _pack_routes(load_packs())}
     routes = [r for r in app.routes if hasattr(r, "endpoint")]
     of_a_pack = [r.endpoint.__module__ in pack_modules for r in routes]
-    assert any(of_a_pack), "the default config lists a pack with routes"
+    assert any(of_a_pack), "the session runs a pack with routes"
     first = of_a_pack.index(True)
     assert all(of_a_pack[first:]), "a pack's routes come after every base route"
 
-    base, added = routes[:first], routes[first:]
+
+def test_no_base_route_and_pack_route_can_answer_the_same_request():
+    """Pack routes are included after the server's own, so an overlap would be
+    settled silently in the base route's favour, whichever was meant. Every
+    pack on disk is checked, whichever the session runs."""
+    from src.server.app.setup import app
+
+    added = _pack_routes(packs.available_packs().values())
+    assert added, "a pack on disk has routes"
+    pack_modules = {route.endpoint.__module__ for route in added}
+    base = [
+        r
+        for r in app.routes
+        if hasattr(r, "endpoint") and r.endpoint.__module__ not in pack_modules
+    ]
     overlaps = [
         f"{sorted(getattr(b, 'methods', None) or ['WS'])} {b.path} and {p.path}"
         for p in added

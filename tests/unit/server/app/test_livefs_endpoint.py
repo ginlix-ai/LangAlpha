@@ -262,7 +262,8 @@ async def test_a_read_leaves_gzip_and_any_cdn_its_body_and_strong_etag(client, t
         ("/api/v1/workspaces/w/files/download", True),
         ("/api/v1/drive/personal/content", True),
         ("/api/v1/drive/personal/entries", False),
-        ("/api/v1/market-data/logos/AAPL", True),
+        # Finance's logo route asks for it, where finance runs.
+        pytest.param("/api/v1/market-data/logos/AAPL", True, marks=pytest.mark.pack("finance")),
         ("/api/v1/livefsx/read", False),
         ("/api/v1/threads", False),
     ],

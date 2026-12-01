@@ -10,9 +10,17 @@ import pytest
 from ptc_agent.agent.middleware.skills import SkillsMiddleware
 from ptc_agent.agent.middleware.skills.registry import build_effective_skill_registry
 from src.server.handlers.chat.request_prep import turn_skill_names
+from tests.unit.packs.deployment import runs
 from src.server.services.user_skills import shared_computer_withheld
 
-OWN_DATA = {"portfolio-diagnosis", "dashboard-page", "onboarding", "x-api"}
+_FINANCE = runs("finance")
+# Declared by the bundles every deployment reads, finance's own bundle adding
+# portfolio-diagnosis where finance runs.
+OWN_DATA = {"dashboard-page", "onboarding", "x-api"} | (
+    {"portfolio-diagnosis"} if _FINANCE else set()
+)
+# The ones the registry knows: all finance's skills, so none without it.
+REGISTERED = {"portfolio-diagnosis", "dashboard-page", "onboarding"} if _FINANCE else set()
 
 
 def test_bundles_declare_the_skills_that_need_own_data():
@@ -24,7 +32,7 @@ def test_registry_and_slash_commands_leave_them_out():
     personal = build_effective_skill_registry()
     shared = build_effective_skill_registry(withheld=OWN_DATA)
     registered = OWN_DATA & set(personal)
-    assert registered == {"portfolio-diagnosis", "dashboard-page", "onboarding"}
+    assert registered == REGISTERED
     assert set(personal) - set(shared) == registered
     # A skill that requires one still stays; only the withheld one goes.
     assert "interactive-dashboard" in shared

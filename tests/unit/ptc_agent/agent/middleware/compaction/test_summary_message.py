@@ -141,8 +141,10 @@ def test_event_hands_back_skills_whose_body_was_summarized():
     from ptc_agent.agent.middleware.compaction.summarize import Summary
 
     raw = _turns(3)
+    # A base skill: a pack's skill has no file to read back where the pack
+    # does not run, so a summary leaves it out there.
     raw[0] = HumanMessage(
-        content='go\n<loaded-skill name="dcf-model" mid="h1">steps</loaded-skill>', id="h1"
+        content='go\n<loaded-skill name="docx" mid="h1">steps</loaded-skill>', id="h1"
     )
     event = build_summary_event(
         Summary("the summary", "model", raw[:4]),
@@ -156,7 +158,7 @@ def test_event_hands_back_skills_whose_body_was_summarized():
     assert parse_summary_message(message) == "the summary"
     assert "covers turns 1 to 2" in message.content
     assert message.content.endswith("Read its `.agents/skills/<name>/SKILL.md` again.")
-    assert "`dcf-model`" in message.content
+    assert "`docx`" in message.content
 
 
 def test_a_summarizer_carries_the_user_s_skill_names():

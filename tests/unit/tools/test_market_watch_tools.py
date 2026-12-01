@@ -12,6 +12,9 @@ from src.tools.market_watch.tool import _spellings, watch_market
 from src.tools.wakeups.price import PriceAsk, already_met, plan_price
 from src.tools.wakeups.schedule import Refused, check_trigger
 
+#: The market watch tool and price wakeups are finance's.
+pytestmark = pytest.mark.pack("finance")
+
 _MOD = "src.tools.market_watch.tool"
 _CFG = {"configurable": {"thread_id": "t-1"}}
 

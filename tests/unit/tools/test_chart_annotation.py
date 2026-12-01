@@ -11,6 +11,9 @@ from src.server.models.chart_layer import ChartRef, LayerRef
 from src.tools.chart_annotation.schemas import ManageChartLayersArgs
 from src.tools.chart_annotation.tools import manage_chart_layers
 
+#: The chart-layer tool and its drawing guide are finance's.
+pytestmark = pytest.mark.pack("finance")
+
 
 # --------------------------------------------------------------------------- #
 # Helpers

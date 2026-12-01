@@ -3,7 +3,8 @@
 The body handed to ``store_result_body`` is the ``canonical`` string from
 ``fingerprint_result_with_body(value)`` — the exact string hashed into
 ``result_sha256`` — after passing through ``_redact_body``. So for content carrying NO secret value and NO
-``gxsa_/gxsr_`` sandbox token (SEC filings, market-data snapshots, static docs —
+``gxsa_/gxsr_`` sandbox token (fetched pages, search hits, SEC filings,
+market-data snapshots, static docs —
 the very content the GLOBAL dedup store exists to share across users/threads),
 redaction is the identity and ``sha256(stored_body) == result_sha256`` exactly.
 
@@ -40,13 +41,18 @@ _STORE_PATH = "src.server.database.provenance_bodies.store_result_bodies"
 
 # An armed redactor, exactly like production: secret VALUES configured. These are
 # deliberately obvious non-secrets (just long enough to clear the redactor's >=8
-# char gate) so they don't trip secret scanners; none appears in the clean SEC /
-# market payloads below, so a correct redactor leaves those bodies byte-identical.
+# char gate) so they don't trip secret scanners; none appears in the clean
+# payloads below, so a correct redactor leaves those bodies byte-identical.
 _VAULT_SECRETS = {
     "FMP_API_KEY": "fake-fmp-key-for-tests-only",
     "OPENAI_API_KEY": "fake-openai-key-for-tests-only",
     "GITHUB_TOKEN": "fake-github-token-for-tests-only",
 }
+
+
+#: SEC filings and market data are finance's sources; each test also runs on a
+#: base source, so the store's invariant holds with no pack.
+finance = pytest.mark.pack("finance")
 
 
 def _armed_middleware() -> ProvenanceMiddleware:
@@ -126,6 +132,25 @@ def _sec_artifact(text: str) -> dict:
     }
 
 
+def _filing(text: str, tool_call_id: str = "call-1"):
+    """A 10-Q filing whose text is ``text``: one source, the filing."""
+    request = _make_request("get_sec_filing", {"symbol": "AAPL"}, tool_call_id)
+    return request, _result(artifact=_sec_artifact(text))
+
+
+def _page(text: str, tool_call_id: str = "call-1"):
+    """A fetched page whose content is ``text``: one source, the page."""
+    request = _make_request("WebFetch", {"url": "https://docs.test/aapl-10q"}, tool_call_id)
+    return request, _result(content=text)
+
+
+#: A source carrying a document's text, as (request, result) for that text.
+_DOCUMENTS = [
+    pytest.param(_page, id="web-page"),
+    pytest.param(_filing, id="sec-filing", marks=finance),
+]
+
+
 _MARKET_SNAPSHOT = {
     "symbol": "AAPL",
     "as_of": "2024-08-02T20:00:00Z",
@@ -137,17 +162,43 @@ _MARKET_SNAPSHOT = {
     "change_pct": -4.82,
 }
 
+_SEARCH_HIT = {
+    "url": "https://example.com/aapl-close",
+    "title": "Apple shares close lower",
+    "snippet": "AAPL closed at 219.86, down 4.82% on volume of 105.6M.",
+    "published": "2024-08-02",
+}
+
+
+def _snapshot(record: dict):
+    """A market-data call whose artifact is ``record``."""
+    return _make_request("get_daily_prices", {"symbol": "AAPL"}), _result(artifact=record)
+
+
+def _search(record: dict):
+    """A web search whose one hit is ``record``."""
+    return _make_request("WebSearch", {"query": "AAPL close"}), _result(
+        artifact={"results": [record]}
+    )
+
+
+#: A source whose body is one JSON record, as (carrier, record).
+_RECORDS = [
+    pytest.param(_search, _SEARCH_HIT, id="search-hit"),
+    pytest.param(_snapshot, _MARKET_SNAPSHOT, id="market-snapshot", marks=finance),
+]
+
 
 # ---------------------------------------------------------------------------
 # Safe frequent path: stored body hashes EXACTLY to result_sha256.
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("document", _DOCUMENTS)
 @pytest.mark.asyncio
-async def test_sec_filing_body_hashes_to_sha():
-    """A small 10-Q filing (no secrets): the body persisted under `sha` hashes to `sha`."""
-    req = _make_request("get_sec_filing", {"symbol": "AAPL"})
-    _, store = await _run(_armed_middleware(), req, _result(artifact=_sec_artifact(_SEC_TEXT)))
+async def test_a_document_body_hashes_to_sha(document):
+    """A small document (no secrets): the body persisted under `sha` hashes to `sha`."""
+    _, store = await _run(_armed_middleware(), *document(_SEC_TEXT))
 
     calls = _stored(store)
     assert len(calls) == 1
@@ -158,29 +209,28 @@ async def test_sec_filing_body_hashes_to_sha():
     assert "[REDACTED" not in body  # armed redactor left clean content untouched
 
 
+@pytest.mark.parametrize("carrier, record", _RECORDS)
 @pytest.mark.asyncio
-async def test_market_snapshot_body_hashes_to_sha():
-    """A market-data snapshot (no secrets): stored body is the canonical artifact and hashes to `sha`."""
-    req = _make_request("get_daily_prices", {"symbol": "AAPL"})
-    _, store = await _run(_armed_middleware(), req, _result(artifact=_MARKET_SNAPSHOT))
+async def test_a_record_body_hashes_to_sha(carrier, record):
+    """A JSON record (no secrets): stored body is the canonical record and hashes to `sha`."""
+    _, store = await _run(_armed_middleware(), *carrier(record))
 
     sha, body, size, _ = _stored(store)[0]
-    assert body == _canonical(_MARKET_SNAPSHOT)
+    assert body == _canonical(record)
     assert hashlib.sha256(body.encode("utf-8")).hexdigest() == sha
     assert "[REDACTED" not in body
 
 
+@pytest.mark.parametrize("document", _DOCUMENTS)
 @pytest.mark.asyncio
-async def test_large_sec_filing_full_body_hashes_to_sha():
-    """A >64 KiB filing: the middleware hands the FULL canonical body to the store
+async def test_a_large_document_full_body_hashes_to_sha(document):
+    """A >64 KiB document: the middleware hands the FULL canonical body to the store
     (the head/spill split happens INSIDE store_result_body), so the persisted body
     still hashes to `sha`. The spilled full body is the verifier's ground truth."""
     big_text = "MD&A. " + ("Quarterly revenue grew across all segments. " * 4000)
-    art = _sec_artifact(big_text)
-    assert len(_canonical(art["filings"][0]).encode("utf-8")) > RESULT_BODY_MAX_BYTES
+    assert len(big_text.encode("utf-8")) > RESULT_BODY_MAX_BYTES
 
-    req = _make_request("get_sec_filing", {"symbol": "AAPL"})
-    _, store = await _run(_armed_middleware(), req, _result(artifact=art))
+    _, store = await _run(_armed_middleware(), *document(big_text))
 
     sha, body, size, _ = _stored(store)[0]
     # Full body handed off (not a 64 KiB head) and still hash-consistent.
@@ -194,16 +244,14 @@ async def test_large_sec_filing_full_body_hashes_to_sha():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("document", _DOCUMENTS)
 @pytest.mark.asyncio
-async def test_same_static_doc_dedups_to_one_sha_across_turns():
-    """The same static filing fetched in two separate turns yields the same sha, so
+async def test_same_static_doc_dedups_to_one_sha_across_turns(document):
+    """The same static document fetched in two separate turns yields the same sha, so
     ON CONFLICT collapses it to a single stored body (the whole point of the store)."""
-    req1 = _make_request("get_sec_filing", {"symbol": "AAPL"}, tool_call_id="turn-1")
-    req2 = _make_request("get_sec_filing", {"symbol": "AAPL"}, tool_call_id="turn-2")
-
-    _, s1 = await _run(_armed_middleware(), req1, _result(artifact=_sec_artifact(_SEC_TEXT)))
+    _, s1 = await _run(_armed_middleware(), *document(_SEC_TEXT, "turn-1"))
     # Independently-constructed identical content (fresh dict, different turn).
-    _, s2 = await _run(_armed_middleware(), req2, _result(artifact=_sec_artifact(_SEC_TEXT)))
+    _, s2 = await _run(_armed_middleware(), *document(_SEC_TEXT, "turn-2"))
 
     sha1, body1, _, _ = _stored(s1)[0]
     sha2, body2, _, _ = _stored(s2)[0]
@@ -211,27 +259,27 @@ async def test_same_static_doc_dedups_to_one_sha_across_turns():
     assert body1 == body2
 
 
+@pytest.mark.parametrize("document", _DOCUMENTS)
 @pytest.mark.asyncio
-async def test_different_content_gets_different_sha():
+async def test_different_content_gets_different_sha(document):
     """Content that differs by one sentence must NOT collide on the dedup key."""
-    art_a = _sec_artifact(_SEC_TEXT)
-    art_b = _sec_artifact(_SEC_TEXT + " Subsequent event: a cash dividend was declared.")
-    req = _make_request("get_sec_filing", {"symbol": "AAPL"})
-
-    _, sa = await _run(_armed_middleware(), req, _result(artifact=art_a))
-    _, sb = await _run(_armed_middleware(), req, _result(artifact=art_b))
+    _, sa = await _run(_armed_middleware(), *document(_SEC_TEXT))
+    _, sb = await _run(
+        _armed_middleware(),
+        *document(_SEC_TEXT + " Subsequent event: a cash dividend was declared."),
+    )
     assert _stored(sa)[0][0] != _stored(sb)[0][0]
 
 
+@pytest.mark.parametrize("carrier, record", _RECORDS)
 @pytest.mark.asyncio
-async def test_dict_key_order_does_not_change_sha():
-    """Canonicalization sorts keys, so the same snapshot with shuffled key order
+async def test_dict_key_order_does_not_change_sha(carrier, record):
+    """Canonicalization sorts keys, so the same record with shuffled key order
     dedups to the same body — a real risk since upstream JSON ordering is unstable."""
-    shuffled = dict(reversed(list(_MARKET_SNAPSHOT.items())))
-    req = _make_request("get_daily_prices", {"symbol": "AAPL"})
+    shuffled = dict(reversed(list(record.items())))
 
-    _, s1 = await _run(_armed_middleware(), req, _result(artifact=_MARKET_SNAPSHOT))
-    _, s2 = await _run(_armed_middleware(), req, _result(artifact=shuffled))
+    _, s1 = await _run(_armed_middleware(), *carrier(record))
+    _, s2 = await _run(_armed_middleware(), *carrier(shuffled))
     assert _stored(s1)[0][0] == _stored(s2)[0][0]
 
 
@@ -242,11 +290,11 @@ async def test_dict_key_order_does_not_change_sha():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("document", _DOCUMENTS)
 @pytest.mark.asyncio
-async def test_sandbox_token_in_body_is_redacted_and_diverges():
-    art = _sec_artifact(_SEC_TEXT + " internal token=gxsa_abc123DEF456ghi789")
-    req = _make_request("get_sec_filing", {"symbol": "AAPL"})
-    _, store = await _run(_armed_middleware(), req, _result(artifact=art))
+async def test_sandbox_token_in_body_is_redacted_and_diverges(document):
+    text = _SEC_TEXT + " internal token=gxsa_abc123DEF456ghi789"
+    _, store = await _run(_armed_middleware(), *document(text))
 
     sha, body, _, _ = _stored(store)[0]
     assert "gxsa_abc123DEF456ghi789" not in body
@@ -255,12 +303,12 @@ async def test_sandbox_token_in_body_is_redacted_and_diverges():
     assert hashlib.sha256(body.encode("utf-8")).hexdigest() != sha
 
 
+@pytest.mark.parametrize("document", _DOCUMENTS)
 @pytest.mark.asyncio
-async def test_configured_secret_value_in_body_is_redacted_and_diverges():
+async def test_configured_secret_value_in_body_is_redacted_and_diverges(document):
     secret = _VAULT_SECRETS["FMP_API_KEY"]
-    art = _sec_artifact(_SEC_TEXT + f" debug apikey={secret} end")
-    req = _make_request("get_sec_filing", {"symbol": "AAPL"})
-    _, store = await _run(_armed_middleware(), req, _result(artifact=art))
+    text = _SEC_TEXT + f" debug apikey={secret} end"
+    _, store = await _run(_armed_middleware(), *document(text))
 
     sha, body, _, _ = _stored(store)[0]
     assert secret not in body

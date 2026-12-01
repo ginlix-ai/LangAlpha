@@ -15,6 +15,9 @@ from src.server.services.market_targets import delivery, inline
 from src.server.services.report_back import steer
 from src.server.services.report_back.notify_turn import NotOwed
 
+#: Market targets and their notices are finance's.
+pytestmark = pytest.mark.pack("finance")
+
 _MT_DB = "src.server.database.market_targets"
 _OUTBOX = "src.server.database.runs.outbox"
 _BY_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"

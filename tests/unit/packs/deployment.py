@@ -9,6 +9,24 @@ a test of the agent rather than of a deployment.
 
 The root ``conftest.py`` registers this module as a plugin, so every test
 can ask for these fixtures by name.
+
+Sessions. The suite runs as the deployment ``config.yaml`` names, or as the
+one ``LANGALPHA_TEST_PACKS`` names (comma-separated, empty for none), which
+is fixed for the session::
+
+    uv run pytest tests/unit/                          # config.yaml's packs
+    LANGALPHA_TEST_PACKS= uv run pytest tests/unit/    # no pack
+
+CI runs both. A deployment with no pack is a working agent, so a test passes
+in both sessions unless it is about a pack: mark one that asserts what a pack
+adds (its tools, routes, subagents, skills, wakeup kinds, or the whole
+product's agent or prompt) ``@pytest.mark.pack("finance")``, at the narrowest
+level that holds (a param, a test, a class, or the module's ``pytestmark``),
+and it is skipped in a session that does not run that pack. A generic test
+that only uses a pack's names as its example derives its expectation from
+what the session runs instead. A test that runs packs for its own duration
+with ``deploy`` is not marked: it carries its own. ``runs`` answers whether
+the deployment runs a pack, for a generic test whose expectation differs.
 """
 
 from __future__ import annotations
@@ -42,6 +60,14 @@ def _running(names: tuple[str, ...], on_disk: Sequence[Pack] | None) -> Iterator
             packs.load_packs.cache_clear()
 
 
+def runs(name: str) -> bool:
+    """Whether the deployment the test runs as (the session's, or one
+    ``deploy`` set) runs the pack ``name``. For a generic test whose
+    expectation differs with what the deployment runs; a test about the pack
+    is marked instead."""
+    return name in packs.get_packs()
+
+
 @pytest.fixture
 def deploy() -> Iterator[Callable[..., None]]:
     """``deploy(*names, on_disk=None)`` runs the packs ``names`` until the
@@ -67,3 +93,31 @@ def installing() -> Iterator[Callable[..., None]]:
     before = parts.installed(), parts.absent()
     yield parts.install
     parts.install(before[0], absent=before[1])
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Skips an item marked ``pack(...)`` with a pack this session does not run.
+
+    A skip rather than a deselect, so a session's report counts what it left
+    out and why.
+    """
+    running = set(packs.get_packs())
+    on_disk = packs.available_packs()
+    for item in items:
+        for mark in item.iter_markers("pack"):
+            if not mark.args:
+                raise pytest.UsageError(f"{item.nodeid}: pack() names no pack")
+            for name in mark.args:
+                # A typo would otherwise skip the test in every session.
+                if name not in on_disk:
+                    raise pytest.UsageError(
+                        f"{item.nodeid}: pack({name!r}) names no pack on disk"
+                    )
+            missing = [name for name in mark.args if name not in running]
+            if missing:
+                item.add_marker(
+                    pytest.mark.skip(
+                        reason=f"needs the {missing[0]} pack, which this session does not run"
+                    )
+                )
+                break

@@ -300,6 +300,10 @@ class DirectMCPBinding:
         vendor, granted = identity
         # Judged on the address the call dials, as the relay judges it.
         url = connection.server_url if connection is not None else row.get("url")
+        # A host whose pack does not run here: nothing serves it, by either
+        # path, so the call is not offered back to the sandbox.
+        if connector_families.unserved(url) is not None:
+            return f"{server}: {connector_families.UNSERVED_REASON}"
         if refusal := await gate.own_server(url, server=server, tool=tool):
             return refusal
         denied = connector_families.denied_tools(vendor, granted)

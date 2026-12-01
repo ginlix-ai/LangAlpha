@@ -50,6 +50,9 @@ from src.server.utils.egress_guard import PinnedTarget
 from src.server.utils.egress_guard import pin_public_url as real_pin_public_url
 from tests.conftest import create_test_app
 
+#: A brokerage grant's policy is finance's; with no finance its host is refused.
+finance = pytest.mark.pack("finance")
+
 # ---------------------------------------------------------------------------
 # Invented fixtures data (never copied from production)
 # ---------------------------------------------------------------------------
@@ -713,6 +716,7 @@ class TestGrantAuthorization:
         assert resp.status_code == 200
         assert env.vendor.sends == 1
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_brokerage_grant_with_no_policy_is_refused(self, env, client):
         """The fail-open hole the denylist inversion opened, closed here.
@@ -750,6 +754,7 @@ class TestGrantAuthorization:
         assert resp.status_code == 200
         assert env.vendor.sends == 1
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_missing_policy_does_not_break_discovery(self, env, client):
         """Only tools/call is gated, and the rest of the session has to survive.

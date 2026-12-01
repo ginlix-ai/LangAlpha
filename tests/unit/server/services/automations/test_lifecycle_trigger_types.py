@@ -35,6 +35,11 @@ def _home(monkeypatch):
     monkeypatch.setattr(lifecycle, "_home", AsyncMock(return_value=HOME))
 
 
+def test_the_base_fires_cron_and_once(without_finance):
+    assert lifecycle.trigger_types() == ("cron", "once")
+
+
+@pytest.mark.pack("finance")
 def test_finance_fires_price_after_the_base_types():
     assert lifecycle.trigger_types() == ("cron", "once", "price")
 

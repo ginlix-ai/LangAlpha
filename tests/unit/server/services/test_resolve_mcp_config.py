@@ -25,6 +25,9 @@ from src.server.services.mcp_config import (
 from src.server.services.mcp_discovery import mcp_discovery_fingerprint
 from src.server.services.plugins.bundled import ComponentOwners
 
+#: A brokerage's curated denial is finance's connector rule.
+finance = pytest.mark.pack("finance")
+
 
 def _entries(resolved, origin, state):
     """One partition of the resolved entry table, in resolver order."""
@@ -369,6 +372,7 @@ class TestResolveInheritedLayer:
         by_name = {s.name: s for s in resolved.servers}
         assert by_name["acme"].oauth_connection_id == "conn-1"
 
+    @finance
     async def test_the_policy_follows_the_address_not_the_row_name(self):
         """The identity bug this whole surface turns on, at the hiding half.
 
@@ -424,6 +428,7 @@ class TestResolveInheritedLayer:
         denied = {e.name: e.denied_tools for e in resolved.entries}["moomoo"]
         assert denied is None
 
+    @finance
     async def test_a_brokerage_with_no_recorded_consent_denies_its_curation(self):
         base = _base_config(MCPServerConfig(name="alpha"))
         resolved = await _resolve(

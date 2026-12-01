@@ -18,6 +18,9 @@ from httpx import ASGITransport, AsyncClient
 from tests.conftest import create_test_app
 
 pytestmark = pytest.mark.asyncio
+#: The feed's gate is finance's ``a_share_pack`` feature; with no finance no
+#: user is eligible, so only the downgrade is a deployment's own behaviour.
+finance = pytest.mark.pack("finance")
 
 CN_ARTICLE = {
     "id": "ts-abc",
@@ -87,6 +90,7 @@ def _user_db(pack: bool, locale: str):
     return prefs, user
 
 
+@finance
 async def test_eligible_user_gets_tushare_feed(client):
     source = AsyncMock()
     source.get_news.return_value = {"results": [CN_ARTICLE], "count": 1, "next_cursor": None}
@@ -205,8 +209,8 @@ async def test_other_providers_not_gated(client):
 @pytest.mark.parametrize(
     "accept_language,eligible",
     [
-        ("zh-CN,zh;q=0.9,en;q=0.8", True),
-        ("zh", True),
+        pytest.param("zh-CN,zh;q=0.9,en;q=0.8", True, marks=finance),
+        pytest.param("zh", True, marks=finance),
         ("en-US,en;q=0.9", False),
         (None, False),
     ],
@@ -262,7 +266,7 @@ async def test_db_locale_wins_over_accept_language(client):
     get_source.assert_not_called()
 
 
-@pytest.mark.parametrize("pack", [True, False])
+@pytest.mark.parametrize("pack", [pytest.param(True, marks=finance), False])
 async def test_tushare_article_by_id_is_gated(client, pack):
     """A ts- id reaches only eligible users; everyone else gets the unknown-id
     404 before any cache or source read, so the gate doesn't confirm the id."""

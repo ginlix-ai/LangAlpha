@@ -174,6 +174,7 @@ class TestSubagentPromptFeatureGating:
         result = compiler.compile(_base_path_defn())
         assert "watch_market" not in result["system_prompt"]
 
+    @pytest.mark.pack("finance")
     def test_watch_market_present_when_flag_on(self):
         compiler = _compiler(config=_config(features={"market_watch": True}))
         result = compiler.compile(_base_path_defn())
@@ -200,6 +201,7 @@ class TestSubagentPromptFeatureGating:
         assert "get_quote" not in prompt
         assert "ShowWidget" not in prompt
 
+    @pytest.mark.pack("finance")
     def test_finance_tier_present_when_bound(self):
         compiler = _compiler(config=_config(features={"market_watch": False}))
         prompt = compiler.compile(_base_path_defn(tools=["execute_code", "finance"]))["system_prompt"]

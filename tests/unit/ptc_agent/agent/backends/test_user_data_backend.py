@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from decimal import Decimal
+from typing import NamedTuple
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -49,6 +50,65 @@ IO = "src.server.services.profile_files.io"
 # with one mock, so it sets every file's rows in one place.
 FINANCE_IO = "src.packs.finance.profile_files.io"
 LOCK = "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))"
+#: The portfolio and watchlist files are finance's.
+finance = pytest.mark.pack("finance")
+
+
+class _File(NamedTuple):
+    """A profile file as the save flow reaches it: the io calls that read,
+    parse, plan and write its rows, so one case runs against the base's file
+    and a pack's alike."""
+
+    name: str
+    fetch: str
+    serialize: str
+    parse: str
+    plan: str
+    write: str
+    body: str
+    # Makes the next save's plan one that writes and deletes nothing.
+    writes: Callable[[MagicMock], None]
+
+    @property
+    def path(self) -> str:
+        return f"{PREFIX}{self.name}"
+
+
+def _portfolio_writes(io: MagicMock) -> None:
+    io.diff_portfolio.return_value = MagicMock(deletes=[])
+
+
+def _preferences_write(io: MagicMock) -> None:
+    io.parse_preferences.return_value = {"risk_preference": {}}
+    io.preferences_equal.return_value = False
+
+
+PORTFOLIO = _File(
+    PORTFOLIO_FILE,
+    "fetch_portfolio_for_user",
+    "serialize_portfolio",
+    "parse_portfolio",
+    "diff_portfolio",
+    "write_portfolio_diff",
+    '{"holdings":[]}',
+    _portfolio_writes,
+)
+PREFERENCES = _File(
+    PREFERENCE_FILE,
+    "fetch_preferences_for_user",
+    "serialize_preferences",
+    "parse_preferences",
+    "preferences_equal",
+    "write_preferences",
+    '{"risk_preference": {}}',
+    _preferences_write,
+)
+# The save flow is the route's: each case runs on the base's file in every
+# session and on finance's portfolio where finance runs.
+EVERY_FILE = pytest.mark.parametrize(
+    "file",
+    [pytest.param(PREFERENCES, id="preference"), pytest.param(PORTFOLIO, id="portfolio", marks=finance)],
+)
 
 
 class _Conn:
@@ -185,9 +245,13 @@ class TestRouting:
         assert backend.root_prefix.endswith("/")
 
     def test_filename_recognized(self, backend):
+        assert backend._filename(PREFERENCE_PATH) == PREFERENCE_FILE
+        assert backend._filename(USER_PATH) == USER_FILE
+
+    @finance
+    def test_finances_filenames_recognized(self, backend):
         assert backend._filename(PORTFOLIO_PATH) == PORTFOLIO_FILE
         assert backend._filename(WATCHLIST_PATH) == WATCHLIST_FILE
-        assert backend._filename(PREFERENCE_PATH) == PREFERENCE_FILE
 
     def test_filename_unknown_returns_none(self, backend):
         assert backend._filename(f"{PREFIX}other.json") is None
@@ -204,22 +268,24 @@ class TestRouting:
 
 class TestRead:
     @pytest.mark.asyncio
-    async def test_every_read_is_fresh(self, mock_io, backend):
+    @EVERY_FILE
+    async def test_every_read_is_fresh(self, mock_io, backend, file):
         """A second Read in the turn shows rows changed since the first one, and
         moves the version a later write is checked against."""
-        ts = datetime(2026, 5, 17, 8, 34, 11, tzinfo=timezone.utc)
-        mock_io.fetch_portfolio_for_user = AsyncMock(return_value=[_portfolio_row(ts)])
-        mock_io.serialize_portfolio = MagicMock(
-            side_effect=[{"__version__": "v1"}, {"__version__": "v2"}]
+        # The rows reach only the serializer, which this case stands in for.
+        fetch = AsyncMock(return_value=MagicMock(name="rows"))
+        setattr(mock_io, file.fetch, fetch)
+        setattr(
+            mock_io, file.serialize, MagicMock(side_effect=[{"__version__": "v1"}, {"__version__": "v2"}])
         )
         mock_io.serialize_json = MagicMock(side_effect=['{"holdings": []}', '{"holdings": [1]}'])
 
-        result_a = await backend.aread_range(PORTFOLIO_PATH)
-        result_b = await backend.aread_range(PORTFOLIO_PATH)
+        result_a = await backend.aread_range(file.path)
+        result_b = await backend.aread_range(file.path)
 
         assert (result_a, result_b) == ('{"holdings": []}', '{"holdings": [1]}')
-        assert mock_io.fetch_portfolio_for_user.await_count == 2
-        assert backend._read_cache["portfolio.json"].version == "v2"
+        assert fetch.await_count == 2
+        assert backend._read_cache[file.name].version == "v2"
 
     @pytest.mark.asyncio
     async def test_read_unknown_file_returns_none(self, backend):
@@ -244,65 +310,72 @@ class TestWrite:
         with pytest.raises(UserDataValidationError) as exc:
             await backend.awrite_text(f"{PREFIX}other.json", "{}")
         assert "can't be created" in exc.value.hint
-        assert "watchlist.json" in exc.value.hint
+        for name in UserDataBackend.files:
+            assert name in exc.value.hint
 
     @pytest.mark.asyncio
-    async def test_write_without_prior_read_rejected(self, backend, mock_io, conn):
+    @EVERY_FILE
+    async def test_write_without_prior_read_rejected(self, backend, mock_io, conn, file):
         """No Read in this run → read_required, naming what starts a new run.
         The agent's payload carries no version, so the backend must have
         served the file at least once to know what version to compare to."""
         with pytest.raises(UserDataValidationError) as exc:
-            await backend.awrite_text(PORTFOLIO_PATH, '{"holdings":[]}')
+            await backend.awrite_text(file.path, file.body)
 
         assert exc.value.error_type == "read_required"
         assert "since this run started" in exc.value.hint
         assert conn.outcome is None
-        mock_io.write_portfolio_diff.assert_not_awaited()
+        getattr(mock_io, file.write).assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_write_version_conflict_when_db_moved(self, backend, mock_io, conn):
+    @EVERY_FILE
+    async def test_write_version_conflict_when_db_moved(self, backend, mock_io, conn, file):
         """Read serves version A; DB moves to B; Write detects the mismatch
         under the profile lock."""
-        _serve(mock_io, "v1")
-        await backend.aread_range(PORTFOLIO_PATH)
-        _serve(mock_io, "v2-moved")
+        _serve(mock_io, "v1", file=file.name)
+        await backend.aread_range(file.path)
+        _serve(mock_io, "v2-moved", file=file.name)
+        file.writes(mock_io)
 
         with pytest.raises(UserDataValidationError) as exc:
-            await backend.awrite_text(PORTFOLIO_PATH, '{"holdings":[]}')
+            await backend.awrite_text(file.path, file.body)
 
         assert exc.value.error_type == "version_conflict"
         assert exc.value.hint == (
-            f"{PORTFOLIO_PATH} changed since your last Read, so this write could undo that change. "
-            f"Read({PORTFOLIO_PATH}) again and reapply your change."
+            f"{file.path} changed since your last Read, so this write could undo that change. "
+            f"Read({file.path}) again and reapply your change."
         )
-        # One key for the user's three files, so a save of one waits on the others.
+        # One key for every file of the folder, so a save of one waits on the others.
         assert conn.lock_keys() == [("userdata:profile:user-1",)]
-        mock_io.diff_portfolio.assert_not_called()
-        mock_io.write_portfolio_diff.assert_not_awaited()
+        getattr(mock_io, file.plan).assert_not_called()
+        getattr(mock_io, file.write).assert_not_awaited()
         assert conn.outcome == "rolled back"
         # Cache is invalidated on conflict so retries fetch fresh data
-        assert PORTFOLIO_FILE not in backend._read_cache
+        assert file.name not in backend._read_cache
 
     @pytest.mark.asyncio
-    async def test_one_agents_read_never_vouches_for_anothers_write(self, backend, mock_io, conn):
+    @EVERY_FILE
+    async def test_one_agents_read_never_vouches_for_anothers_write(self, backend, mock_io, conn, file):
         """The main agent read v1, the rows moved, then a subagent sharing the
         route read v2. The main agent's Write, made from v1, conflicts rather
         than landing over a change it never saw, and the subagent's Read
         still stands behind the subagent's own Write."""
-        _serve(mock_io, "v1")
-        await backend.aread_range(PORTFOLIO_PATH)
-        _serve(mock_io, "v2")
-        await _as_subagent("research:1", backend.aread_range(PORTFOLIO_PATH))
-        mock_io.diff_portfolio.return_value = MagicMock(deletes=[])
+        _serve(mock_io, "v1", file=file.name)
+        await backend.aread_range(file.path)
+        _serve(mock_io, "v2", file=file.name)
+        await _as_subagent("research:1", backend.aread_range(file.path))
+        file.writes(mock_io)
+        write = getattr(mock_io, file.write)
 
         with pytest.raises(UserDataValidationError) as exc:
-            await backend.awrite_text(PORTFOLIO_PATH, '{"holdings":[]}')
+            await backend.awrite_text(file.path, file.body)
 
         assert exc.value.error_type == "version_conflict"
-        mock_io.write_portfolio_diff.assert_not_awaited()
-        assert await _as_subagent("research:1", backend.awrite_text(PORTFOLIO_PATH, '{"holdings":[]}')) is True
-        mock_io.write_portfolio_diff.assert_awaited_once()
+        write.assert_not_awaited()
+        assert await _as_subagent("research:1", backend.awrite_text(file.path, file.body)) is True
+        write.assert_awaited_once()
 
+    @finance
     @pytest.mark.asyncio
     async def test_write_happy_path_invalidates_cache(self, backend, mock_io, conn):
         _serve(mock_io, "v1")
@@ -324,6 +397,7 @@ class TestWrite:
         mock_io.write_portfolio_diff.assert_awaited_once_with(conn.cursor_obj, diff, USER)
         assert conn.outcome == "committed"
 
+    @finance
     @pytest.mark.asyncio
     async def test_write_after_a_partial_read_may_not_delete_rows(self, backend, mock_io, conn):
         _serve(mock_io, "v1", content='{\n"holdings": []\n}')
@@ -340,6 +414,7 @@ class TestWrite:
         mock_io.write_portfolio_diff.assert_not_awaited()
         assert conn.outcome == "rolled back"
 
+    @finance
     @pytest.mark.asyncio
     async def test_a_write_that_deletes_nothing_needs_no_whole_read(self, backend, mock_io, conn):
         _serve(mock_io, "v1", content='{\n"holdings": []\n}')
@@ -349,6 +424,7 @@ class TestWrite:
         assert await backend.awrite_text(PORTFOLIO_PATH, '{"holdings":[]}') is True
         mock_io.write_portfolio_diff.assert_awaited_once()
 
+    @finance
     @pytest.mark.asyncio
     async def test_watchlist_deletes_name_each_list_and_item(self, backend, mock_io, conn):
         _serve(mock_io, "v1", content='{\n"watchlists": []\n}', file=WATCHLIST_FILE)
@@ -365,48 +441,51 @@ class TestWrite:
         mock_io.write_watchlist_diff.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_a_parse_refusal_points_at_the_readme_and_writes_nothing(self, backend, mock_io, conn):
-        _serve(mock_io, "v1")
-        await backend.aread_range(PORTFOLIO_PATH)
-        mock_io.parse_portfolio.side_effect = UserDataValidationError(
-            "schema_error", "portfolio.json", "holdings[0].quantity", "must be >= 0"
+    @EVERY_FILE
+    async def test_a_parse_refusal_points_at_the_readme_and_writes_nothing(self, backend, mock_io, conn, file):
+        _serve(mock_io, "v1", file=file.name)
+        await backend.aread_range(file.path)
+        getattr(mock_io, file.parse).side_effect = UserDataValidationError(
+            "schema_error", file.name, "holdings[0].quantity", "must be >= 0"
         )
 
         with pytest.raises(UserDataValidationError) as exc:
-            await backend.awrite_text(PORTFOLIO_PATH, '{"holdings":[]}')
+            await backend.awrite_text(file.path, file.body)
 
         assert exc.value.readme == README_PATH
         assert exc.value.message.endswith(f"See {README_PATH} for the fields and examples.")
-        mock_io.write_portfolio_diff.assert_not_awaited()
+        getattr(mock_io, file.write).assert_not_awaited()
         # Refused before the save read or locked anything.
         assert conn.outcome is None
         assert conn.lock_keys() == []
         # Only a conflict spends the Read; a refused write may be fixed and retried.
-        assert PORTFOLIO_FILE in backend._read_cache
+        assert file.name in backend._read_cache
 
     @pytest.mark.asyncio
-    async def test_db_exception_is_a_server_error_not_the_agents(self, backend, mock_io, conn):
-        _serve(mock_io, "v1")
-        await backend.aread_range(PORTFOLIO_PATH)
-        mock_io.diff_portfolio.return_value = MagicMock(deletes=[])
-        mock_io.write_portfolio_diff.side_effect = RuntimeError("duplicate key")
+    @EVERY_FILE
+    async def test_db_exception_is_a_server_error_not_the_agents(self, backend, mock_io, conn, file):
+        _serve(mock_io, "v1", file=file.name)
+        await backend.aread_range(file.path)
+        file.writes(mock_io)
+        getattr(mock_io, file.write).side_effect = RuntimeError("duplicate key")
 
         with pytest.raises(UserDataValidationError) as exc:
-            await backend.awrite_text(PORTFOLIO_PATH, '{"holdings":[]}')
+            await backend.awrite_text(file.path, file.body)
 
         assert exc.value.error_type == "server_error"
         assert "don't add test entries" in exc.value.hint
         assert conn.outcome == "rolled back"
 
     @pytest.mark.asyncio
-    async def test_a_value_the_column_cannot_hold_is_the_contents_problem(self, backend, mock_io, conn):
-        _serve(mock_io, "v1")
-        await backend.aread_range(PORTFOLIO_PATH)
-        mock_io.diff_portfolio.return_value = MagicMock(deletes=[])
-        mock_io.write_portfolio_diff.side_effect = StringDataRightTruncation("value too long for (Sell all TSLA)")
+    @EVERY_FILE
+    async def test_a_value_the_column_cannot_hold_is_the_contents_problem(self, backend, mock_io, conn, file):
+        _serve(mock_io, "v1", file=file.name)
+        await backend.aread_range(file.path)
+        file.writes(mock_io)
+        getattr(mock_io, file.write).side_effect = StringDataRightTruncation("value too long for (Sell all TSLA)")
 
         with pytest.raises(UserDataValidationError) as exc:
-            await backend.awrite_text(PORTFOLIO_PATH, '{"holdings":[]}')
+            await backend.awrite_text(file.path, file.body)
 
         assert exc.value.error_type == "schema_error"
         assert "(StringDataRightTruncation)" in exc.value.hint
@@ -449,6 +528,7 @@ class TestPreferenceWrite:
         mock_io.write_preferences.assert_awaited_once_with(conn.cursor_obj, values, current, USER)
         prefs_cache.assert_awaited_once_with(USER)
         assert seen == ["committed"]
+        assert PREFERENCE_FILE not in backend._read_cache
 
     @pytest.mark.asyncio
     async def test_a_structured_value_is_written_in_its_stored_spelling(
@@ -520,33 +600,37 @@ class TestEdit:
         assert "File not found" in result["error"]
 
     @pytest.mark.asyncio
-    async def test_edit_identical_strings_rejected(self, backend):
-        result = await backend.aedit_text(PORTFOLIO_PATH, "x", "x")
+    @EVERY_FILE
+    async def test_edit_identical_strings_rejected(self, backend, file):
+        result = await backend.aedit_text(file.path, "x", "x")
         assert result["success"] is False
 
     @pytest.mark.asyncio
-    async def test_edit_string_not_found(self, mock_io, backend):
-        mock_io.fetch_portfolio_for_user = AsyncMock(return_value=[])
-        mock_io.serialize_portfolio = MagicMock(return_value={"__version__": "v1", "holdings": []})
+    @EVERY_FILE
+    async def test_edit_string_not_found(self, mock_io, backend, file):
+        setattr(mock_io, file.fetch, AsyncMock(return_value=[]))
+        setattr(mock_io, file.serialize, MagicMock(return_value={"__version__": "v1", "holdings": []}))
         mock_io.serialize_json = MagicMock(return_value='{"__version__":"v1"}')
 
-        result = await backend.aedit_text(PORTFOLIO_PATH, "missing-string", "replacement")
+        result = await backend.aedit_text(file.path, "missing-string", "replacement")
         assert result["success"] is False
         assert "String not found" in result["error"]
 
     @pytest.mark.asyncio
-    async def test_edit_user_data_error_returns_failure_dict(self, backend, mock_io, conn):
-        _serve(mock_io, "v1", content='{"holdings":[{"quantity": "1"}]}')
-        mock_io.parse_portfolio.side_effect = UserDataValidationError(
-            error_type="schema_error", file="portfolio.json", field_path="root", hint="bad",
+    @EVERY_FILE
+    async def test_edit_user_data_error_returns_failure_dict(self, backend, mock_io, conn, file):
+        _serve(mock_io, "v1", content='{"holdings":[{"quantity": "1"}]}', file=file.name)
+        getattr(mock_io, file.parse).side_effect = UserDataValidationError(
+            error_type="schema_error", file=file.name, field_path="root", hint="bad",
         )
 
-        result = await backend.aedit_text(PORTFOLIO_PATH, '"1"', '"-1"')
+        result = await backend.aedit_text(file.path, '"1"', '"-1"')
 
         assert result["success"] is False
-        assert result["error"].startswith("schema_error:portfolio.json:root: bad")
+        assert result["error"].startswith(f"schema_error:{file.name}:root: bad")
         assert result["error"].endswith(f"See {README_PATH} for the fields and examples.")
 
+    @finance
     @pytest.mark.asyncio
     async def test_an_edit_without_a_read_is_checked_against_the_file_it_edited(self, backend, mock_io, conn):
         """old_string has to match the live file, so the Edit carries that
@@ -571,10 +655,17 @@ class TestGlobGrep:
     @pytest.mark.asyncio
     async def test_glob_matches_known_files(self, backend):
         results = await backend.aglob_paths("*.json", PREFIX)
-        assert PORTFOLIO_PATH in results
-        assert WATCHLIST_PATH in results
         assert PREFERENCE_PATH in results
         assert USER_PATH in results
+        # The running packs' files beside the base's, each once.
+        assert sorted(results) == sorted(f"{PREFIX}{name}" for name in UserDataBackend.files)
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_glob_matches_finances_files(self, backend):
+        results = await backend.aglob_paths("*.json", PREFIX)
+        assert PORTFOLIO_PATH in results
+        assert WATCHLIST_PATH in results
         assert len(results) == 4
 
     @pytest.mark.asyncio
@@ -582,25 +673,37 @@ class TestGlobGrep:
         results = await backend.aglob_paths("*.json", "/home/workspace/other")
         assert results == []
 
+    @staticmethod
+    def _contents(mock_io, contents: dict[str, str]) -> None:
+        """Each file renders to ``contents[kind]``, by the serializer that
+        rendered it, whatever order a search reads the files in."""
+        for kind in ("portfolio", "watchlist", "preferences", "user"):
+            # serialize_* must include __version__ since _read_serialized
+            # extracts it from the payload before serializing to JSON.
+            setattr(mock_io, f"serialize_{kind}", MagicMock(return_value={"__version__": "v1", "kind": kind}))
+        mock_io.serialize_json = MagicMock(side_effect=lambda payload: contents.get(payload["kind"], "{}"))
+
     @pytest.mark.asyncio
     async def test_grep_finds_pattern(self, mock_io, backend):
-        mock_io.fetch_portfolio_for_user = AsyncMock(return_value=[])
-        mock_io.fetch_watchlist_for_user = AsyncMock(return_value=([], {}))
-        mock_io.fetch_preferences_for_user = AsyncMock(return_value=None)
-        mock_io.fetch_user_for_user = AsyncMock(return_value=None)
-        # serialize_* must include __version__ since _read_serialized extracts
-        # it from the payload before serializing to JSON.
-        mock_io.serialize_portfolio = MagicMock(return_value={"__version__": "v1"})
-        mock_io.serialize_watchlist = MagicMock(return_value={"__version__": "v1"})
-        mock_io.serialize_preferences = MagicMock(return_value={"__version__": "v1"})
-        mock_io.serialize_user = MagicMock(return_value={"__version__": "v1"})
-        # Return JSON content with a pattern in the portfolio file only
-        mock_io.serialize_json = MagicMock(side_effect=[
-            '{"holdings":[{"symbol":"AAPL"}]}',
-            '{"watchlists":[]}',
-            '{"prefs":{}}',
-            '{"name":null}',
-        ])
+        self._contents(mock_io, {"preferences": '{"sectors":["ZEPH"]}', "user": '{"name":null}'})
+
+        # A name the README's examples never use.
+        results = await backend.agrep_rich("ZEPH", path=PREFIX)
+
+        assert results == [PREFERENCE_PATH]
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_grep_finds_pattern_in_finances_files(self, mock_io, backend):
+        self._contents(
+            mock_io,
+            {
+                "portfolio": '{"holdings":[{"symbol":"AAPL"}]}',
+                "watchlist": '{"watchlists":[]}',
+                "preferences": '{"prefs":{}}',
+                "user": '{"name":null}',
+            },
+        )
 
         results = await backend.agrep_rich("AAPL", path=PREFIX)
         # Only portfolio.json matched
@@ -618,9 +721,15 @@ class TestReadme:
     async def test_read_returns_schema_doc(self, backend):
         content = await backend.aread_text(README_PATH)
         assert content == _README_CONTENT
+        assert "user.json" in content
+        assert "preference.json" in content
+
+    @finance
+    @pytest.mark.asyncio
+    async def test_read_documents_finances_files(self, backend):
+        content = await backend.aread_text(README_PATH)
         assert "portfolio.json" in content
         assert "watchlist.json" in content
-        assert "preference.json" in content
 
     @pytest.mark.asyncio
     async def test_read_does_not_touch_db(self, backend):
@@ -649,15 +758,14 @@ class TestReadme:
     async def test_glob_star_includes_readme(self, backend):
         results = await backend.aglob_paths("*", PREFIX)
         assert README_PATH in results
-        assert PORTFOLIO_PATH in results
-        assert WATCHLIST_PATH in results
-        assert PREFERENCE_PATH in results
+        for name in UserDataBackend.files:
+            assert f"{PREFIX}{name}" in results
 
     @pytest.mark.asyncio
     async def test_glob_json_excludes_readme(self, backend):
         results = await backend.aglob_paths("*.json", PREFIX)
         assert README_PATH not in results
-        assert len(results) == 4
+        assert len(results) == len(UserDataBackend.files)
 
     @pytest.mark.asyncio
     async def test_aread_range_works(self, backend):

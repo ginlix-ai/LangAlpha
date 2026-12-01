@@ -23,6 +23,8 @@ from libs.chartkit.tests.samples import sample  # the layer contract's samples, 
 WS = "00000000-0000-4000-8000-00000000aaaa"
 _CONFIG = {"configurable": {"workspace_id": WS}}
 _ADD = "src.tools.chart_annotation.layers.add_layers"
+#: Chart layers are finance's: its part publishes what a job's outbox holds.
+finance = pytest.mark.pack("finance")
 
 
 @pytest.fixture(autouse=True)
@@ -73,6 +75,7 @@ _CODE_CALL = {"type": "tool_call", "name": "ExecuteCode", "args": {"code": "c.pu
 _BASH_CALL = {"type": "tool_call", "name": "Bash", "args": {"command": "python3 x.py"}, "id": "b1"}
 
 
+@finance
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("build", "call", "head"),
@@ -88,6 +91,7 @@ async def test_a_run_that_published_returns_the_read_back_and_the_layers(store, 
     store.assert_awaited_once()
 
 
+@finance
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("build", "call", "head"),
@@ -113,6 +117,7 @@ async def test_a_run_that_published_nothing_is_unchanged(store, build, call):
     store.assert_not_awaited()
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_refused_layer_leaves_no_artifact_entry(store):
     bad = sample("intraday")
@@ -128,6 +133,7 @@ async def test_a_refused_layer_leaves_no_artifact_entry(store):
     assert "chart_layers" not in msg.artifact
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_layer_the_store_refuses_is_told_and_the_output_kept():
     """A publish never fails the call: the run's output stands and the
@@ -141,6 +147,7 @@ async def test_a_layer_the_store_refuses_is_told_and_the_output_kept():
     assert "chart_layers" not in msg.artifact
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_run_read_at_its_deadline_stop_publishes_too(store):
     """A subagent's run that ended between its last wait and the stop is read
@@ -157,6 +164,7 @@ async def test_a_run_read_at_its_deadline_stop_publishes_too(store):
     assert msg.artifact["chart_layers"][0]["layer_id"] == "spy-orb"
 
 
+@finance
 @pytest.mark.asyncio
 async def test_a_run_stopped_at_its_deadline_publishes_what_it_wrote_once(store):
     """A run still going when its clock runs out is stopped; what it

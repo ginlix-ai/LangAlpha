@@ -2,7 +2,7 @@
 
 A turn runs in its workspace's folder, but the user tier -- memory, memo,
 workflows, profile, automations -- is mounted at the computer root, and a
-relative name such as ``.agents/user/profile/portfolio.json`` folds onto it.
+relative name such as ``.agents/user/profile/preference.json`` folds onto it.
 A search from the folder has to treat those files as files at that name:
 Glob matches them as the sandbox glob matches the disk, dot-names included,
 and Grep walks to them as rg walks the disk, skipping a dot-name below the
@@ -65,6 +65,7 @@ from ptc_agent.core.sandbox.files import aglob_files
 from ptc_agent.core.sandbox.glob_runtime import agent_glob_pattern
 from ptc_agent.core.sandbox.grep_render import GrepLine
 from src.server.services.subagents import file as subagents_file
+from tests.unit.packs.deployment import runs
 
 ROOT = "/home/workspace"
 FOLDER = f"{ROOT}/Home"
@@ -73,13 +74,14 @@ USER = "user-1"
 WORKSPACE = "ws-1"
 
 PROFILE = f"{ROOT}/.agents/user/profile/"
-PROFILE_FILES = {
-    f"{PROFILE}README.md",
-    f"{PROFILE}portfolio.json",
-    f"{PROFILE}watchlist.json",
-    f"{PROFILE}preference.json",
-    f"{PROFILE}user.json",
-}
+
+
+def _profile_files() -> set[str]:
+    """The profile folder as the session serves it: the README, the base's
+    files and any a running pack adds. The cases search the base's two,
+    ``preference.json`` holding ZEPH and ``user.json`` MSFT."""
+    return {f"{PROFILE}README.md", *(f"{PROFILE}{name}" for name in UserDataBackend.files)}
+
 AUTOMATIONS = f"{ROOT}/.agents/user/automations/"
 USER_MEMORY = f"{ROOT}/.agents/user/memory/memory.md"
 MEMO = f"{ROOT}/.agents/user/memo/q1-thesis.md"
@@ -91,7 +93,7 @@ WORKSPACE_MEMORY = f"{WORKSPACE_MEMORY_ROOT}memory.md"
 ON_DISK = f"{FOLDER}/report.md"
 
 # What a Grep for ZEPH finds in the routes, once it reaches them.
-ROUTE_HITS = {f"{PROFILE}portfolio.json", USER_MEMORY, f"{AUTOMATIONS}daily-brief.json"}
+ROUTE_HITS = {f"{PROFILE}preference.json", USER_MEMORY, f"{AUTOMATIONS}daily-brief.json"}
 
 
 def _envelope(content: str) -> dict[str, str]:
@@ -178,15 +180,13 @@ def profile_rows(monkeypatch) -> dict[str, AsyncMock]:
     """The profile's rows, each file fetched by a ``fetch`` of its own, so a
     test can tell which files a search fetched."""
     contents = {
-        "portfolio.json": '{"holdings": [{"symbol": "ZEPH"}]}',
-        "watchlist.json": '{"symbols": ["MSFT"]}',
-        "preference.json": '{"risk": "moderate"}',
-        "user.json": '{"timezone": "UTC"}',
+        "preference.json": '{"focus": ["ZEPH"]}',
+        "user.json": '{"timezone": "UTC", "employer": "MSFT"}',
     }
     fetches: dict[str, AsyncMock] = {}
-    for name, content in contents.items():
-        file = UserDataBackend.files[name]
-        fetches[name] = AsyncMock(return_value=content)
+    # A file a running pack adds is served too, holding no hit.
+    for name, file in UserDataBackend.files.items():
+        fetches[name] = AsyncMock(return_value=contents.get(name, "{}"))
         monkeypatch.setattr(file, "fetch", fetches[name])
         monkeypatch.setattr(file, "render", lambda rows: (rows, "v1"))
     return fetches
@@ -280,7 +280,7 @@ class TestGlobFromTheFolder:
     async def test_a_computer_tier_spelling_reaches_its_route(self, files):
         found = await _glob(files, ".agents/user/profile/*")
 
-        assert set(found) == PROFILE_FILES
+        assert set(found) == _profile_files()
 
     @pytest.mark.asyncio
     async def test_every_route_at_the_computer_root_is_reached_by_its_spelling(
@@ -310,7 +310,7 @@ class TestGlobFromTheFolder:
 
     @pytest.mark.asyncio
     async def test_a_pattern_from_a_parent_spells_the_rest(self, files):
-        assert set(await _glob(files, "profile/*", ".agents/user")) == PROFILE_FILES
+        assert set(await _glob(files, "profile/*", ".agents/user")) == _profile_files()
         assert await _glob(files, "memory/*", ".agents/user") == [USER_MEMORY]
         assert await _glob(files, "user/memo/*", ".agents") == [MEMO]
 
@@ -318,13 +318,13 @@ class TestGlobFromTheFolder:
     async def test_the_computer_root_spells_from_the_root(self, files):
         found = await _glob(files, ".agents/user/profile/*", ROOT)
 
-        assert PROFILE_FILES <= set(found)
+        assert _profile_files() <= set(found)
 
     @pytest.mark.asyncio
     async def test_the_routes_own_folder_is_unchanged(self, files, sandbox):
         found = await _glob(files, "*", ".agents/user/profile")
 
-        assert set(found) == PROFILE_FILES
+        assert set(found) == _profile_files()
         sandbox.aglob_paths.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -341,7 +341,7 @@ class TestGlobFromTheFolder:
 
     @pytest.mark.asyncio
     async def test_a_literal_prefix_goes_through_a_link(self, files):
-        json_files = PROFILE_FILES - {f"{PROFILE}README.md"} | {
+        json_files = _profile_files() - {f"{PROFILE}README.md"} | {
             f"{AUTOMATIONS}daily-brief.json"
         }
 
@@ -401,23 +401,23 @@ class TestGlobListsEachFileOnce:
         """With the file mount linked into the folder, the sandbox lists a
         route's file under the folder too; the route's copy is kept."""
         sandbox.aglob_paths = AsyncMock(
-            return_value=[f"{FOLDER}/.agents/user/profile/portfolio.json", ON_DISK]
+            return_value=[f"{FOLDER}/.agents/user/profile/preference.json", ON_DISK]
         )
 
         found = await _glob(files, ".agents/user/profile/*")
 
-        assert set(found) == PROFILE_FILES | {ON_DISK}
+        assert set(found) == _profile_files() | {ON_DISK}
         assert len(found) == len(set(found))
 
     @pytest.mark.asyncio
     async def test_the_roots_link_to_the_mount_yields_to_the_route(
         self, files, sandbox
     ):
-        sandbox.aglob_paths = AsyncMock(return_value=[f"{PROFILE}portfolio.json"])
+        sandbox.aglob_paths = AsyncMock(return_value=[f"{PROFILE}preference.json"])
 
         found = await _glob(files, "*", ".agents/user")
 
-        assert found.count(f"{PROFILE}portfolio.json") == 1
+        assert found.count(f"{PROFILE}preference.json") == 1
 
 
 class TestGrepWalksAsRg:
@@ -452,7 +452,7 @@ class TestGrepWalksAsRg:
             ".agents/**",
             ".agents/user/profile/*",
             "**/profile/*",
-            "portfolio.json",
+            "preference.json",
         ],
     )
     async def test_a_filter_that_names_no_dot_folder_does_not_bring_it_back(
@@ -472,7 +472,7 @@ class TestGrepWalksAsRg:
         the filter matches the folder's own name. The sandbox then also
         shows the folder's link to the mount, which yields to the route."""
         sandbox.agrep_rich.return_value = [
-            f"{FOLDER}/.agents/user/profile/portfolio.json"
+            f"{FOLDER}/.agents/user/profile/preference.json"
         ]
 
         found = await _grep(files, "ZEPH", glob=glob)
@@ -490,10 +490,10 @@ class TestGrepWalksAsRg:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "path", [".agents/user/profile", ".agents/user/profile/portfolio.json"]
+        "path", [".agents/user/profile", ".agents/user/profile/preference.json"]
     )
     async def test_a_path_at_a_route_or_one_of_its_files_searches_it(self, files, path):
-        assert await _grep(files, "ZEPH", path) == [f"{PROFILE}portfolio.json"]
+        assert await _grep(files, "ZEPH", path) == [f"{PROFILE}preference.json"]
 
     @pytest.mark.asyncio
     async def test_a_hit_rg_shows_under_the_folders_link_stands_at_the_route(
@@ -502,11 +502,11 @@ class TestGrepWalksAsRg:
         """rg's own hits stand, a route's file among them printed at the
         route's root, and no route of the computer's is read for them."""
         sandbox.agrep_rich.return_value = [
-            f"{FOLDER}/.agents/user/profile/portfolio.json",
+            f"{FOLDER}/.agents/user/profile/preference.json",
             ON_DISK,
         ]
 
-        assert await _grep(files, "ZEPH") == [PORTFOLIO, ON_DISK]
+        assert await _grep(files, "ZEPH") == [PREFERENCE, ON_DISK]
         assert _computer_routes_read(route_greps) == []
 
 
@@ -602,14 +602,14 @@ class TestGrepFilterMatchesFromTheFolder:
     @pytest.mark.parametrize(
         ("path", "glob", "found"),
         [
-            (".agents", ".agents/user/profile/w*", f"{PROFILE}watchlist.json"),
-            (".agents/user", ".agents/user/profile/w*", f"{PROFILE}watchlist.json"),
-            (".agents/user", "/.agents/user/profile/w*", f"{PROFILE}watchlist.json"),
-            (".agents/user", "**/profile/w*", f"{PROFILE}watchlist.json"),
+            (".agents", ".agents/user/profile/u*", f"{PROFILE}user.json"),
+            (".agents/user", ".agents/user/profile/u*", f"{PROFILE}user.json"),
+            (".agents/user", "/.agents/user/profile/u*", f"{PROFILE}user.json"),
+            (".agents/user", "**/profile/u*", f"{PROFILE}user.json"),
             (
                 ".agents/user/profile",
-                ".agents/user/profile/w*",
-                f"{PROFILE}watchlist.json",
+                ".agents/user/profile/u*",
+                f"{PROFILE}user.json",
             ),
             (".agents/user/memory", ".agents/user/memory/*.md", USER_MEMORY),
         ],
@@ -623,9 +623,9 @@ class TestGrepFilterMatchesFromTheFolder:
     @pytest.mark.parametrize(
         ("path", "glob"),
         [
-            (".agents", "user/profile/w*"),
-            (".agents/user", "profile/w*"),
-            (".agents/user/profile", "profile/w*"),
+            (".agents", "user/profile/u*"),
+            (".agents/user", "profile/u*"),
+            (".agents/user/profile", "profile/u*"),
             (".agents/user/memory", "memory/*.md"),
         ],
     )
@@ -640,7 +640,7 @@ class TestGrepFilterMatchesFromTheFolder:
     @pytest.mark.parametrize(
         ("path", "found"),
         [
-            (".agents/user/profile/portfolio.json", f"{PROFILE}portfolio.json"),
+            (".agents/user/profile/preference.json", f"{PROFILE}preference.json"),
             (".agents/user/memory/memory.md", USER_MEMORY),
         ],
     )
@@ -654,10 +654,10 @@ class TestGrepFilterMatchesFromTheFolder:
     @pytest.mark.parametrize(
         ("glob", "found"),
         [
-            ("{**/.agents,**/profile/w*}", [f"{PROFILE}watchlist.json"]),
-            ("{.agents,w*}", [f"{PROFILE}watchlist.json"]),
-            ("{.agents,.agents/user/profile/w*}", []),
-            ("{.agents,/.agents/user/profile/w*}", []),
+            ("{**/.agents,**/profile/u*}", [f"{PROFILE}user.json"]),
+            ("{.agents,u*}", [f"{PROFILE}user.json"]),
+            ("{.agents,.agents/user/profile/u*}", []),
+            ("{.agents,/.agents/user/profile/u*}", []),
         ],
     )
     async def test_a_path_outside_the_folder_is_matched_whole(
@@ -666,7 +666,7 @@ class TestGrepFilterMatchesFromTheFolder:
         """The computer root is no name in the folder, so rg, which runs in
         the folder for it, matches what it finds there by the whole path, as
         it matches ``../data/a.csv``: once a filter brings back the dot
-        folder, ``**/profile/*`` or ``w*`` match, a filter anchored at the
+        folder, ``**/profile/*`` or ``u*`` match, a filter anchored at the
         folder cannot, and neither can one whose leading ``/`` rg reads as
         the folder."""
         assert await _grep(files, "ZEPH|MSFT", ROOT, glob=glob) == found
@@ -678,11 +678,11 @@ class TestGrepFilterMatchesFromTheFolder:
     @pytest.mark.parametrize(
         ("glob", "found"),
         [
-            (".agents/user/profile/w*", [f"{PROFILE}watchlist.json"]),
-            ("/.agents/user/profile/w*", [f"{PROFILE}watchlist.json"]),
-            ("**/profile/w*", [f"{PROFILE}watchlist.json"]),
-            ("user/profile/w*", []),
-            (f"{PROFILE}w*", []),
+            (".agents/user/profile/u*", [f"{PROFILE}user.json"]),
+            ("/.agents/user/profile/u*", [f"{PROFILE}user.json"]),
+            ("**/profile/u*", [f"{PROFILE}user.json"]),
+            ("user/profile/u*", []),
+            (f"{PROFILE}u*", []),
         ],
     )
     async def test_the_roots_agents_matches_from_the_root(
@@ -706,10 +706,10 @@ class TestGrepFilterMatchesFromTheFolder:
 
         for path in (".agents", f"{ROOT}/.agents"):
             found = await _grep(
-                files, "ZEPH|MSFT", path, glob=".agents/user/profile/w*"
+                files, "ZEPH|MSFT", path, glob=".agents/user/profile/u*"
             )
 
-            assert found == [f"{PROFILE}watchlist.json"]
+            assert found == [f"{PROFILE}user.json"]
 
 
 class TestGrepSkipsDotNamesInsideARoute:
@@ -775,23 +775,23 @@ class TestGrepFromAboveARoute:
 
     @pytest.mark.asyncio
     async def test_the_filter_reads_the_hit_in_every_output_mode(self, files):
-        portfolio = ".agents/user/profile/portfolio.json"
+        preference = ".agents/user/profile/preference.json"
         lines = await _grep(
-            files, "ZEPH|MSFT", ".agents/user", glob=portfolio, output_mode="content"
+            files, "ZEPH|MSFT", ".agents/user", glob=preference, output_mode="content"
         )
         counts = await _grep(
-            files, "ZEPH|MSFT", ".agents/user", glob=portfolio, output_mode="count"
+            files, "ZEPH|MSFT", ".agents/user", glob=preference, output_mode="count"
         )
 
         assert lines == [
-            f'{PROFILE}portfolio.json:1:{{"holdings": [{{"symbol": "ZEPH"}}]}}'
+            f'{PROFILE}preference.json:1:{{"focus": ["ZEPH"]}}'
         ]
-        assert counts == [(f"{PROFILE}portfolio.json", 1)]
+        assert counts == [(f"{PROFILE}preference.json", 1)]
 
     @pytest.mark.asyncio
     async def test_the_routes_own_folder_is_unchanged(self, files, sandbox):
         assert await _grep(files, "ZEPH", ".agents/user/profile") == [
-            f"{PROFILE}portfolio.json"
+            f"{PROFILE}preference.json"
         ]
         sandbox.agrep_rich.assert_not_awaited()
 
@@ -816,11 +816,11 @@ class TestGrepFromAboveARoute:
     async def test_the_roots_link_to_the_mount_yields_to_the_route(
         self, files, sandbox
     ):
-        sandbox.agrep_rich.return_value = [f"{PROFILE}portfolio.json", ON_DISK]
+        sandbox.agrep_rich.return_value = [f"{PROFILE}preference.json", ON_DISK]
 
         found = await _grep(files, "ZEPH", ".agents/user")
 
-        assert found.count(f"{PROFILE}portfolio.json") == 1
+        assert found.count(f"{PROFILE}preference.json") == 1
         assert ON_DISK in found
 
     @pytest.mark.asyncio
@@ -850,8 +850,8 @@ class TestSearchSkipsWhatCannotMatch:
         assert await _glob(files, "**/*.csv", ".agents/user") == []
         listing.assert_not_awaited()
 
-        assert await _glob(files, "**/watchlist.json", ".agents/user") == [
-            f"{PROFILE}watchlist.json"
+        assert await _glob(files, "**/user.json", ".agents/user") == [
+            f"{PROFILE}user.json"
         ]
         listing.assert_awaited_once()
 
@@ -869,31 +869,35 @@ class TestSearchSkipsWhatCannotMatch:
     async def test_a_filter_fetches_only_the_files_it_can_match(
         self, files, profile_rows
     ):
-        found = await _grep(files, "ZEPH|MSFT", ".agents/user", glob="watchlist.json")
+        found = await _grep(files, "ZEPH|MSFT", ".agents/user", glob="user.json")
 
-        assert found == [f"{PROFILE}watchlist.json"]
-        profile_rows["watchlist.json"].assert_awaited_once()
-        profile_rows["portfolio.json"].assert_not_awaited()
-        profile_rows["preference.json"].assert_not_awaited()
+        assert found == [f"{PROFILE}user.json"]
+        profile_rows["user.json"].assert_awaited_once()
+        for name, fetch in profile_rows.items():
+            if name != "user.json":
+                fetch.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_a_filter_in_the_routes_own_folder_fetches_only_what_it_matches(
         self, files, profile_rows
     ):
-        found = await _grep(files, "ZEPH|MSFT", ".agents/user/profile", glob="w*")
+        found = await _grep(files, "ZEPH|MSFT", ".agents/user/profile", glob="u*")
 
-        assert found == [f"{PROFILE}watchlist.json"]
-        profile_rows["portfolio.json"].assert_not_awaited()
-        profile_rows["preference.json"].assert_not_awaited()
+        assert found == [f"{PROFILE}user.json"]
+        for name, fetch in profile_rows.items():
+            if name != "user.json":
+                fetch.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_a_path_at_one_file_searches_that_file_alone(
         self, files, profile_rows
     ):
-        found = await _grep(files, "ZEPH|MSFT", ".agents/user/profile/portfolio.json")
+        found = await _grep(files, "ZEPH|MSFT", ".agents/user/profile/preference.json")
 
-        assert found == [f"{PROFILE}portfolio.json"]
-        profile_rows["watchlist.json"].assert_not_awaited()
+        assert found == [f"{PROFILE}preference.json"]
+        for name, fetch in profile_rows.items():
+            if name != "preference.json":
+                fetch.assert_not_awaited()
         assert await _grep(files, "ZEPH", ".agents/user/profile/missing.json") == []
 
 
@@ -937,10 +941,9 @@ class TestGlobInsideARoute:
         """Glob is not rg: ``[^p]`` is a ``^`` or a ``p``."""
         found = await _glob(files, "[^p]*.json", ".agents/user/profile")
 
-        assert sorted(found) == [
-            f"{PROFILE}portfolio.json",
-            f"{PROFILE}preference.json",
-        ]
+        # finance's portfolio.json is the other such name, where it runs.
+        portfolio = [f"{PROFILE}portfolio.json"] if runs("finance") else []
+        assert sorted(found) == [*portfolio, f"{PROFILE}preference.json"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -952,7 +955,7 @@ class TestGlobInsideARoute:
 
 # What a Grep for ZEPH or the memo's text finds below `.agents/user`.
 USER_TIER_HITS = ROUTE_HITS | {MEMO}
-PORTFOLIO = f"{PROFILE}portfolio.json"
+PREFERENCE = f"{PROFILE}preference.json"
 DAILY_BRIEF = f"{AUTOMATIONS}daily-brief.json"
 
 
@@ -968,7 +971,7 @@ class TestGrepFilterAsRgReadsIt:
         ("glob", "found"),
         [
             ("!*.json", {USER_MEMORY, MEMO}),
-            ("!*.md", {PORTFOLIO, DAILY_BRIEF}),
+            ("!*.md", {PREFERENCE, DAILY_BRIEF}),
             ("!memory", USER_TIER_HITS - {USER_MEMORY}),
             ("!memory/", USER_TIER_HITS - {USER_MEMORY}),
             ("!**/memory/**", USER_TIER_HITS - {USER_MEMORY}),
@@ -977,18 +980,18 @@ class TestGrepFilterAsRgReadsIt:
             ("!memory.md/", USER_TIER_HITS),
             ("!", set()),
             ("*.{md,json}", USER_TIER_HITS),
-            ("{portfolio.json,.agents/user/memo/*}", {MEMO}),
+            ("{preference.json,.agents/user/memo/*}", {MEMO}),
             (".agents/user/{memo,memory}/*", {MEMO, USER_MEMORY}),
             ("[^p]*.json", {DAILY_BRIEF}),
             ("[!p]*.json", {DAILY_BRIEF}),
             ("{,d}*.json", {DAILY_BRIEF}),
             ("memory.md}", {USER_MEMORY}),
-            ("*.json ", {PORTFOLIO, DAILY_BRIEF}),
+            ("*.json ", {PREFERENCE, DAILY_BRIEF}),
             ("#*.json", USER_TIER_HITS),
         ],
     )
     async def test_route_files_meet_it_as_files_on_disk(self, files, glob, found):
-        """``/memory`` and the alternative ``portfolio.json`` are anchored at
+        """``/memory`` and the alternative ``preference.json`` are anchored at
         the folder, where no such file is. A trailing space is dropped, an
         empty alternative is no alternative, a ``}`` outside braces is
         dropped, and a ``#`` comment is no filter, as rg reads them."""
@@ -1001,10 +1004,10 @@ class TestGrepFilterAsRgReadsIt:
     @pytest.mark.parametrize(
         ("path", "glob", "found"),
         [
-            (".agents/user/profile", "!profile", [PORTFOLIO]),
+            (".agents/user/profile", "!profile", [PREFERENCE]),
             (".agents/user/memory", "!memory", [USER_MEMORY]),
             (".agents/user/memory", "!.agents", [USER_MEMORY]),
-            (".agents/user/profile/portfolio.json", "!*.json", [PORTFOLIO]),
+            (".agents/user/profile/preference.json", "!*.json", [PREFERENCE]),
         ],
     )
     async def test_a_negated_filter_never_skips_the_path(
@@ -1031,16 +1034,25 @@ class TestGrepFilterAsRgReadsIt:
         assert _computer_routes_read(route_greps) == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            # README.md holds "timezone" in user.json's own section.
+            pytest.param("ZEPH|timezone", id="base"),
+            # README.md holds MSFT only in finance's watchlist example.
+            pytest.param("ZEPH|MSFT", id="finance", marks=pytest.mark.pack("finance")),
+        ],
+    )
     async def test_a_file_a_negated_filter_skips_is_never_fetched(
-        self, files, profile_rows
+        self, files, profile_rows, pattern
     ):
         found = await _grep(
-            files, "ZEPH|MSFT", ".agents/user/profile", glob="!portfolio.json"
+            files, pattern, ".agents/user/profile", glob="!preference.json"
         )
 
-        assert found == [f"{PROFILE}README.md", f"{PROFILE}watchlist.json"]
-        profile_rows["portfolio.json"].assert_not_awaited()
-        profile_rows["watchlist.json"].assert_awaited_once()
+        assert found == [f"{PROFILE}README.md", f"{PROFILE}user.json"]
+        profile_rows["preference.json"].assert_not_awaited()
+        profile_rows["user.json"].assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_a_folder_a_negated_filter_skips_is_never_read(
@@ -1064,13 +1076,13 @@ class TestGrepFilterAsRgReadsIt:
         sandbox.agrep_rich.return_value = ["rg: error parsing glob"]
 
         assert await _grep(
-            files, "ZEPH", ".agents/user/profile/portfolio.json", glob=glob
+            files, "ZEPH", ".agents/user/profile/preference.json", glob=glob
         ) == ["rg: error parsing glob"]
         assert await _grep(files, "ZEPH", ".agents/user", glob=glob) == [
             "rg: error parsing glob"
         ]
         assert [call.kwargs["path"] for call in sandbox.agrep_rich.await_args_list] == [
-            PORTFOLIO,
+            PREFERENCE,
             f"{ROOT}/.agents/user",
         ]
         for fetch in profile_rows.values():
@@ -1104,7 +1116,7 @@ class TestGrepFilterTokensAsRg14:
                 "{" + ",".join(f"q{n}" for n in range(300)) + ",memory}.md",
                 {USER_MEMORY},
             ),
-            ("{d,p,q}{a,o,x}{i,r,x}{l,t,x}{y,f,x}*", {PORTFOLIO, DAILY_BRIEF}),
+            ("{d,p,q}{a,r,x}{i,e,x}{l,f,x}{y,e,x}*", {PREFERENCE, DAILY_BRIEF}),
         ],
     )
     async def test_route_files_meet_it_as_rg_14_does(self, files, glob, found):
@@ -1124,14 +1136,14 @@ class TestGrepTypeAsRg:
     @pytest.mark.parametrize(
         ("file_type", "glob", "found"),
         [
-            ("json", None, {PORTFOLIO, DAILY_BRIEF}),
+            ("json", None, {PREFERENCE, DAILY_BRIEF}),
             ("md", None, {USER_MEMORY, MEMO}),
             ("all", None, USER_TIER_HITS),
             ("make", None, set()),
             ("json", "*.md", {USER_MEMORY, MEMO}),
-            ("json", "!*.md", {PORTFOLIO, DAILY_BRIEF}),
+            ("json", "!*.md", {PREFERENCE, DAILY_BRIEF}),
             ("json", "!*.json", set()),
-            ("md", "!portfolio.json", {USER_MEMORY, MEMO}),
+            ("md", "!preference.json", {USER_MEMORY, MEMO}),
         ],
     )
     async def test_route_files_meet_it_as_files_on_disk(
@@ -1157,7 +1169,7 @@ class TestGrepTypeAsRg:
 
     @pytest.mark.asyncio
     async def test_a_file_the_path_names_is_searched_whatever_the_type(self, files):
-        assert await _grep(files, "ZEPH", PORTFOLIO, type="md") == [PORTFOLIO]
+        assert await _grep(files, "ZEPH", PREFERENCE, type="md") == [PREFERENCE]
 
     @pytest.mark.asyncio
     async def test_a_type_that_selects_no_fixed_name_fetches_nothing(
@@ -1168,7 +1180,7 @@ class TestGrepTypeAsRg:
             fetch.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("path", [PORTFOLIO, ".agents/user"])
+    @pytest.mark.parametrize("path", [PREFERENCE, ".agents/user"])
     async def test_a_type_rg_does_not_know_gets_rgs_answer(
         self, files, sandbox, profile_rows, automations, path
     ):
@@ -1242,11 +1254,11 @@ class TestGrepKeepsRgsOwnHits:
     async def test_a_hit_rg_gives_stands_when_the_route_fails_to_read(
         self, files, sandbox, profile_rows
     ):
-        profile_rows["portfolio.json"].side_effect = RuntimeError("database down")
-        sandbox.agrep_rich.return_value = [PORTFOLIO]
+        profile_rows["preference.json"].side_effect = RuntimeError("database down")
+        sandbox.agrep_rich.return_value = [PREFERENCE]
 
         assert sorted(await _grep(files, "ZEPH", ".agents/user")) == sorted(ROUTE_HITS)
-        profile_rows["portfolio.json"].assert_awaited_once()
+        profile_rows["preference.json"].assert_awaited_once()
 
 
 class TestGlobThroughTheFolderSpelling:
@@ -1264,20 +1276,20 @@ class TestGlobThroughTheFolderSpelling:
     async def test_either_name_finds_it_from_anywhere(self, files, path, pattern):
         found = await _glob(files, pattern, path)
 
-        assert sorted(found) == sorted(PROFILE_FILES - {f"{PROFILE}README.md"})
+        assert sorted(found) == sorted(_profile_files() - {f"{PROFILE}README.md"})
 
     @pytest.mark.asyncio
     async def test_a_hit_the_sandbox_gives_at_the_link_is_listed_once(
         self, files, sandbox
     ):
         sandbox.aglob_paths = AsyncMock(
-            return_value=[f"{FOLDER}/.agents/user/profile/portfolio.json"]
+            return_value=[f"{FOLDER}/.agents/user/profile/preference.json"]
         )
 
         found = await _glob(files, f"{FOLDER}/.agents/user/profile/*.json")
 
-        assert found[0] == PORTFOLIO
-        assert sorted(found) == sorted(f for f in PROFILE_FILES if f.endswith(".json"))
+        assert found[0] == PREFERENCE
+        assert sorted(found) == sorted(f for f in _profile_files() if f.endswith(".json"))
 
 
 class TestGlobMatchesNamesAsTheDiskGlob:
@@ -1904,7 +1916,7 @@ class TestGlobInARouteMatchesTheDisk:
 
 CLIMBING_PATTERNS = (
     "missing/../.agents/user/profile/*.json",
-    "missing/../.agents/user/profile/portfolio.json",
+    "missing/../.agents/user/profile/preference.json",
     "report.md/../.agents/memory/*.md",
     "data/../.agents/user/profile/*.json",
     "sub/../*.md",
@@ -1969,7 +1981,7 @@ RG_PATHS = (
     ".agents/user",
     ".agents/user/memory",
     ".agents/user/profile",
-    ".agents/user/profile/portfolio.json",
+    ".agents/user/profile/preference.json",
 )
 # No filter, every rule rg's filter goes by, and the readings of rg it was
 # checked against. Nested braces and a `}` outside braces are left out:
@@ -2019,8 +2031,8 @@ RG_FILTERS = (
     ".agents/**",
     ".agents/user/**",
     "**/profile/*",
-    "!**/profile/w*",
-    "!portfolio.json",
+    "!**/profile/u*",
+    "!preference.json",
     "!profile",
     "!user/",
     "{a,b}{.md,.json}",

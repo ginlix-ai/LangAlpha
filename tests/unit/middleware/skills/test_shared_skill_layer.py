@@ -11,6 +11,8 @@ from ptc_agent.agent.middleware.skills.registry import (
 from ptc_agent.core.sandbox.assets import _collect_local_skill_names
 
 LAYER = "research-conventions"
+#: The layer, the skills that read it and dashboard-page are finance's.
+pytestmark = pytest.mark.pack("finance")
 
 
 def _dependents() -> list[str]:

@@ -36,6 +36,8 @@ LIVE_RUN_ID = "33333333-3333-3333-3333-333333333333"
 TASK_RUN_ID = "44444444-4444-4444-4444-444444444444"
 
 FORK = ForkSpec(from_turn=2, checkpoint_id="ckpt-1", branch_tip="ckpt-tip")
+#: The orders a fork refuses are finance's; with no finance nothing is refused.
+finance = pytest.mark.pack("finance")
 
 
 @pytest.fixture(autouse=True)
@@ -66,6 +68,7 @@ async def _start(conn):
     )
 
 
+@finance
 @pytest.mark.asyncio
 async def test_refusal_follows_the_guards_and_precedes_the_truncation(
     mock_connection, mock_cursor

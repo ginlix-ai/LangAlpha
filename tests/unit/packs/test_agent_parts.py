@@ -48,10 +48,13 @@ from ptc_agent.agent.subagents.definition import SubagentDefinition
 from ptc_agent.agent.subagents.tool_sets import tool_set_order, tool_word_sets
 from ptc_agent.agent.tools.command_handoff import _published
 from ptc_agent.core.sandbox.jobs.protocol import Outbox
-from src.packs import TurnIds, turn_inputs
+from src.packs import TurnIds, agent_parts, turn_inputs
 from src.packs.finance.agent import AGENT as FINANCE
 from src.packs.finance.profile import TRADING_KEYS
 from tests.unit.llms.test_request_lock import _graph_build_of
+
+#: What the session's finance pack adds to the agent, asserted only where it runs.
+finance = pytest.mark.pack("finance")
 
 MARKET_DATA = [
     "get_quote",
@@ -160,6 +163,11 @@ def test_an_agent_with_no_part_installed_has_none_of_finances_tools(installing):
 
 
 def test_the_tests_build_the_agent_with_the_configured_packs():
+    assert parts.installed() == agent_parts()
+
+
+@finance
+def test_the_tests_build_the_agent_with_finances_tools():
     assert [part.name for part in parts.installed()] == ["finance"]
     assert {"get_sec_filing", *MARKET_DATA} <= set(_tools())
 
@@ -191,6 +199,7 @@ def test_a_part_cannot_take_the_name_of_one_of_the_agents_own_tool_sets():
 
 
 def test_a_refused_install_leaves_the_parts_installed_before(installing):
+    installing((FINANCE,))
     clash = AgentPart(name="probe", forwarded_artifacts=lambda: {"chart_layer": ()})
 
     with pytest.raises(ValueError, match="'probe'.*'chart_layer'.*'finance'"):
@@ -261,6 +270,7 @@ def _orders() -> tuple[list[str], list[str], list[str]]:
     return list(builtin_subagents()), list(tool_word_sets()), list(tool_set_order())
 
 
+@finance
 def test_finances_subagents_and_tool_words_sit_where_they_always_have():
     """The roster's order reaches the main agent, and the set order is the
     order general-purpose's tools reach its model."""
@@ -296,6 +306,7 @@ def test_with_no_part_installed_the_subagents_are_the_agents_own(installing):
     assert not {"data-prep", "equity-analyst"} & set(SubagentRegistry().list_all())
 
 
+@finance
 def test_finances_subagents_are_the_ones_its_pack_defines():
     from src.packs.finance.subagents import SUBAGENTS
 
@@ -357,6 +368,7 @@ AGENTS_OWN_SKILLS = [
 ]
 
 
+@finance
 def test_finances_skills_sit_where_the_model_has_always_read_them():
     assert list(builtin_skills()) == [
         "onboarding",
@@ -605,11 +617,12 @@ def _build(**config: Any) -> SimpleNamespace:
     )
 
 
+@finance
 def test_the_main_agents_tools_keep_the_order_the_model_has_cached():
     assert _build().tools == DEFAULT_TOOLS
 
 
-@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("on", [pytest.param(True, marks=finance), False])
 def test_market_watch_binds_its_tool_and_rows_only_where_the_feature_is_on(on):
     build = _build(features={"market_watch": on})
 
@@ -617,6 +630,7 @@ def test_market_watch_binds_its_tool_and_rows_only_where_the_feature_is_on(on):
     assert ("MarketWatchMiddleware" in build.middleware) is on
 
 
+@finance
 def test_the_filing_tool_waits_for_the_computer_and_the_rest_do_not():
     """It writes the filing's text into the workspace."""
     build = _build(features={"market_watch": True})
@@ -644,6 +658,7 @@ def test_with_no_part_installed_no_build_has_the_chart_tool(installing):
     assert "manage_chart_layers" not in _build().tools
 
 
+@finance
 def test_the_chart_tool_sits_where_it_always_has_and_no_subagent_gets_it():
     """A drawing is part of the reply the user sees."""
     build = _build()
@@ -677,6 +692,7 @@ def test_a_shared_set_cannot_be_gated_on_a_skill(installing):
 def test_a_subagents_lane_forwards_finances_chart_layers_only_with_finance(
     installing,
 ):
+    installing((FINANCE,))
     assert set(forwarded_artifacts()) == {"file_operation", "chart_layer"}
     assert "layer" not in forwarded_artifacts()["chart_layer"]
 
@@ -710,6 +726,7 @@ async def test_with_no_part_installed_an_ended_jobs_result_is_unchanged(installi
     assert after is artifact
 
 
+@finance
 @pytest.mark.asyncio
 async def test_finance_adds_the_layers_a_job_drew_to_its_result():
     from src.tools.chart_annotation.layers import Published
@@ -833,6 +850,7 @@ def test_the_agent_library_alone_puts_only_the_consent_gate_around_a_direct_tool
     assert "order-execution" not in build.skills
 
 
+@finance
 def test_the_middleware_of_a_build_with_an_order_tool_keeps_its_order():
     build = _direct_build(
         [_ORDER], part_inputs={"finance": MagicMock()}, features={"market_watch": True}
@@ -851,6 +869,7 @@ def test_a_guard_that_is_no_direct_tool_guard_is_refused(installing):
         _direct_build([_QUOTE])
 
 
+@finance
 def test_finances_order_gate_sits_just_outside_the_consent_gate():
     """So a consent refusal is an answer the gate records."""
     build = _direct_build([_ORDER, _QUOTE], part_inputs={"finance": MagicMock()})
@@ -868,7 +887,8 @@ def test_without_a_ledger_finance_puts_no_gate_around_direct_tools():
 
 
 @pytest.mark.parametrize(
-    ("tools", "kept"), [([_ORDER, _QUOTE], True), ([_QUOTE], False), ([], False)]
+    ("tools", "kept"),
+    [pytest.param([_ORDER, _QUOTE], True, marks=finance), ([_QUOTE], False), ([], False)],
 )
 def test_the_order_guide_is_kept_exactly_where_a_direct_tool_places_an_order(
     tools, kept
@@ -878,6 +898,7 @@ def test_the_order_guide_is_kept_exactly_where_a_direct_tool_places_an_order(
     assert ("order-execution" in build.skills) is kept
 
 
+@finance
 def test_a_claude_code_turn_holds_finances_order_calls_and_abandons_their_cards():
     from tests.unit.ptc_agent.agent.claude_code.test_agent import _RUN, _built
 
@@ -957,6 +978,7 @@ def _prompt_part(name: str, folder: Path | None = None, **fields: Any) -> AgentP
     return AgentPart(name=name, **fields)
 
 
+@finance
 def test_finances_defaults_reach_a_component_rendered_on_its_own():
     guide = get_loader().get_component("tool_guide")
 
@@ -1116,6 +1138,7 @@ async def test_with_no_part_installed_a_turn_has_no_session_and_no_market(
     assert "market" not in _identity_block(stack)
 
 
+@finance
 @pytest.mark.asyncio
 async def test_finance_gives_the_turn_its_market_calendar():
     calendar = turn_calendar()
@@ -1173,6 +1196,7 @@ def test_with_no_part_installed_the_profile_is_the_agents_own(installing):
     assert turn_keys() == ()
 
 
+@finance
 def test_finance_gives_the_profile_its_lines_and_its_turn_keys():
     block = render_user_profile(_PROFILE, _COUNTS, main_agent_steering=True)
     fields = ProfileSnapshot(_PROFILE, _COUNTS, preferred_market="US").fields()
@@ -1302,6 +1326,28 @@ def test_an_override_of_an_absent_packs_server_is_not_the_operators_own(deploy):
 
     deploy("finance")
     assert "price_data" in {server.name for server in create_mcp_config(data).servers}
+
+
+def test_a_definition_named_after_an_absent_packs_subagent_is_left_out(deploy):
+    from structlog.testing import capture_logs
+
+    from ptc_agent.config.agent import SubagentConfig
+
+    definitions = {"data-prep": SubagentConfig(model="m-deploy")}
+
+    deploy()
+    with capture_logs() as logs:
+        without = SubagentRegistry(user_definitions=definitions)
+    assert without.get("data-prep") is None
+    assert "data-prep" not in without.list_all()
+    assert [log["log_level"] for log in logs if log.get("name") == "data-prep"] == ["warning"]
+
+    # With finance running, the same definition patches its built-in.
+    deploy("finance")
+    patched = SubagentRegistry(user_definitions=definitions).get("data-prep")
+    assert patched is not None
+    assert patched.model == "m-deploy"
+    assert patched.description == builtin_subagents()["data-prep"].description
 
 
 def test_with_no_pack_running_no_finance_skill_reaches_a_computer_or_a_listing(

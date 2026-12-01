@@ -11,8 +11,10 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import create_test_app
+from tests.unit.config.catalog import SAMPLE
 
 USER_ID = "test-user-123"  # matches create_test_app's auth override
+
 
 
 def _prefs(overrides=None):
@@ -33,7 +35,7 @@ async def features_client():
 
 class TestGetFeatures:
     @pytest.mark.asyncio
-    async def test_lists_catalog_with_effective_state(self, features_client):
+    async def test_lists_catalog_with_effective_state(self, features_client, sample_feature):
         with patch(
             "src.server.services.features.get_user_preferences",
             new=AsyncMock(return_value=_prefs()),
@@ -41,7 +43,26 @@ class TestGetFeatures:
             resp = await features_client.get("/api/v1/features")
         assert resp.status_code == 200
         by_key = {f["key"]: f for f in resp.json()["features"]}
-        mw = by_key["market_watch"]
+        mw = by_key[SAMPLE]
+        assert mw["enabled"] is False  # opt_in: off until the user opts in
+        assert mw["gate"] == "opt_in"
+        assert mw["min_tier"] is None
+        assert mw["user_override"] is None
+        assert mw["label"] and mw["description"]
+        assert mw["category"] == "chat"
+        assert mw["guide"]["on_if"] and mw["guide"]["off_if"] and mw["guide"]["cost"]
+
+    @pytest.mark.pack("finance")
+    @pytest.mark.asyncio
+    async def test_finance_lists_market_watch_under_chat_with_its_guide(
+        self, features_client
+    ):
+        with patch(
+            "src.server.services.features.get_user_preferences",
+            new=AsyncMock(return_value=_prefs()),
+        ):
+            resp = await features_client.get("/api/v1/features")
+        mw = {f["key"]: f for f in resp.json()["features"]}["market_watch"]
         assert mw["enabled"] is False  # opt_in: off until the user opts in
         assert mw["gate"] == "opt_in"
         assert mw["min_tier"] is None
@@ -51,7 +72,7 @@ class TestGetFeatures:
         assert mw["guide"]["on_if"] and mw["guide"]["off_if"] and mw["guide"]["cost"]
 
     @pytest.mark.asyncio
-    async def test_kill_switched_feature_is_omitted(self, features_client):
+    async def test_kill_switched_feature_is_omitted(self, features_client, sample_feature):
         """Deployment ``enabled: false`` hides every surface — the list must
         not advertise a toggle that can never turn on."""
         from src.config.features import FeatureGate, SystemFlag
@@ -67,46 +88,46 @@ class TestGetFeatures:
             resp = await features_client.get("/api/v1/features")
         assert resp.status_code == 200
         assert all(
-            f["key"] != "market_watch" for f in resp.json()["features"]
+            f["key"] != SAMPLE for f in resp.json()["features"]
         )
 
     @pytest.mark.asyncio
-    async def test_user_override_wins_and_is_reported(self, features_client):
+    async def test_user_override_wins_and_is_reported(self, features_client, sample_feature):
         with patch(
             "src.server.services.features.get_user_preferences",
-            new=AsyncMock(return_value=_prefs({"market_watch": True})),
+            new=AsyncMock(return_value=_prefs({SAMPLE: True})),
         ):
             resp = await features_client.get("/api/v1/features")
-        mw = {f["key"]: f for f in resp.json()["features"]}["market_watch"]
+        mw = {f["key"]: f for f in resp.json()["features"]}[SAMPLE]
         assert mw["enabled"] is True
         assert mw["user_override"] is True
         assert mw["gate"] == "opt_in"
 
     @pytest.mark.asyncio
-    async def test_an_override_for_a_retired_feature_is_inert(self, features_client):
+    async def test_an_override_for_a_retired_feature_is_inert(self, features_client, sample_feature):
         """A feature leaves the catalog while users still hold overrides for it."""
         with patch(
             "src.server.services.features.get_user_preferences",
             new=AsyncMock(
-                return_value=_prefs({"retired_feature": False, "market_watch": True})
+                return_value=_prefs({"retired_feature": False, SAMPLE: True})
             ),
         ):
             resp = await features_client.get("/api/v1/features")
         assert resp.status_code == 200
         by_key = {f["key"]: f for f in resp.json()["features"]}
         assert "retired_feature" not in by_key
-        assert by_key["market_watch"]["enabled"] is True
+        assert by_key[SAMPLE]["enabled"] is True
 
 
 class TestPutFeatureOverride:
     @pytest.mark.asyncio
-    async def test_sets_override_and_returns_new_state(self, features_client):
+    async def test_sets_override_and_returns_new_state(self, features_client, sample_feature):
         upsert = AsyncMock(return_value={})
         invalidate = AsyncMock()
         with (
             patch(
                 "src.server.services.features.get_user_preferences",
-                new=AsyncMock(side_effect=[_prefs(), _prefs({"market_watch": True})]),
+                new=AsyncMock(side_effect=[_prefs(), _prefs({SAMPLE: True})]),
             ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch(
@@ -115,18 +136,18 @@ class TestPutFeatureOverride:
             ),
         ):
             resp = await features_client.put(
-                "/api/v1/features/market_watch", json={"enabled": True}
+                f"/api/v1/features/{SAMPLE}", json={"enabled": True}
             )
         assert resp.status_code == 200
-        mw = {f["key"]: f for f in resp.json()["features"]}["market_watch"]
+        mw = {f["key"]: f for f in resp.json()["features"]}[SAMPLE]
         assert mw["enabled"] is True
         upsert.assert_awaited_once_with(
-            USER_ID, other_preference={"feature_overrides": {"market_watch": True}}
+            USER_ID, other_preference={"feature_overrides": {SAMPLE: True}}
         )
         invalidate.assert_awaited_once_with(USER_ID)
 
     @pytest.mark.asyncio
-    async def test_setting_one_keeps_a_retired_features_override(self, features_client):
+    async def test_setting_one_keeps_a_retired_features_override(self, features_client, sample_feature):
         """Stored data is left alone: the bag is rewritten whole, retired keys too."""
         upsert = AsyncMock(return_value={})
         with (
@@ -141,23 +162,23 @@ class TestPutFeatureOverride:
             ),
         ):
             resp = await features_client.put(
-                "/api/v1/features/market_watch", json={"enabled": True}
+                f"/api/v1/features/{SAMPLE}", json={"enabled": True}
             )
         assert resp.status_code == 200
         upsert.assert_awaited_once_with(
             USER_ID,
             other_preference={
-                "feature_overrides": {"retired_feature": False, "market_watch": True}
+                "feature_overrides": {"retired_feature": False, SAMPLE: True}
             },
         )
 
     @pytest.mark.asyncio
-    async def test_clearing_last_override_deletes_the_key(self, features_client):
+    async def test_clearing_last_override_deletes_the_key(self, features_client, sample_feature):
         upsert = AsyncMock(return_value={})
         with (
             patch(
                 "src.server.services.features.get_user_preferences",
-                new=AsyncMock(side_effect=[_prefs({"market_watch": True}), _prefs()]),
+                new=AsyncMock(side_effect=[_prefs({SAMPLE: True}), _prefs()]),
             ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch(
@@ -166,7 +187,7 @@ class TestPutFeatureOverride:
             ),
         ):
             resp = await features_client.put(
-                "/api/v1/features/market_watch", json={"enabled": None}
+                f"/api/v1/features/{SAMPLE}", json={"enabled": None}
             )
         assert resp.status_code == 200
         # Emptied dict is written as None so the DB layer deletes the field.
@@ -182,7 +203,7 @@ class TestPutFeatureOverride:
         assert resp.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_non_opt_gate_403s(self, features_client):
+    async def test_non_opt_gate_403s(self, features_client, sample_feature):
         from src.config.features import FeatureGate, SystemFlag
 
         locked = SystemFlag(enabled=True, gate=FeatureGate.NONE, min_tier=None)
@@ -190,7 +211,7 @@ class TestPutFeatureOverride:
             "src.server.services.features.system_flag", lambda key: locked
         ):
             resp = await features_client.put(
-                "/api/v1/features/market_watch", json={"enabled": True}
+                f"/api/v1/features/{SAMPLE}", json={"enabled": True}
             )
         assert resp.status_code == 403
 
@@ -272,25 +293,25 @@ class TestOrganizationTier:
 
     @pytest.mark.asyncio
     async def test_an_org_off_is_listed_as_the_orgs_and_refuses_the_users_toggle(
-        self, features_client
+        self, features_client, sample_feature
     ):
         upsert = AsyncMock()
         with (
             patch(
                 "src.server.services.account.account_for",
-                new=AsyncMock(return_value=self._member(market_watch=False)),
+                new=AsyncMock(return_value=self._member(sample=False)),
             ),
             patch(
                 "src.server.services.features.get_user_preferences",
-                new=AsyncMock(return_value=_prefs({"market_watch": True})),
+                new=AsyncMock(return_value=_prefs({SAMPLE: True})),
             ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
         ):
             listed = await features_client.get("/api/v1/features")
             put = await features_client.put(
-                "/api/v1/features/market_watch", json={"enabled": True}
+                f"/api/v1/features/{SAMPLE}", json={"enabled": True}
             )
-        mw = {f["key"]: f for f in listed.json()["features"]}["market_watch"]
+        mw = {f["key"]: f for f in listed.json()["features"]}[SAMPLE]
         assert mw["enabled"] is False
         assert mw["set_by_organization"] is True
         assert put.status_code == 403
@@ -312,7 +333,7 @@ class TestOrganizationTier:
 
     @pytest.mark.asyncio
     async def test_an_unknown_account_lists_every_feature_off_and_keeps_the_toggle(
-        self, features_client
+        self, features_client, sample_feature
     ):
         """Off, whatever the gate; the user's own setting is still theirs to save."""
         upsert = AsyncMock()
@@ -323,14 +344,14 @@ class TestOrganizationTier:
             ),
             patch(
                 "src.server.services.features.get_user_preferences",
-                new=AsyncMock(return_value=_prefs({"market_watch": True})),
+                new=AsyncMock(return_value=_prefs({SAMPLE: True})),
             ),
             patch("src.server.services.features.upsert_user_preferences", new=upsert),
             patch("src.server.services.features.invalidate_user_prefs_cache", new=AsyncMock()),
         ):
             listed = await features_client.get("/api/v1/features")
             put = await features_client.put(
-                "/api/v1/features/market_watch", json={"enabled": True}
+                f"/api/v1/features/{SAMPLE}", json={"enabled": True}
             )
         assert listed.status_code == 200
         assert not any(f["enabled"] for f in listed.json()["features"])

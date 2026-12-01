@@ -788,6 +788,7 @@ async def test_forward_custom_sends_file_operation_as_path_only_artifact() -> No
     }
 
 
+@pytest.mark.pack("finance")  # a chart layer is finance's artifact to forward
 @pytest.mark.asyncio
 async def test_forward_custom_sends_a_published_chart_layer() -> None:
     """A layer a subagent's code published is stored already; the open chart
