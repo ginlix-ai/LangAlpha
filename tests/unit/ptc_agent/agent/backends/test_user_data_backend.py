@@ -29,7 +29,7 @@ from ptc_agent.agent.backends.user_data import (
     README_FILE,
     USER_FILE,
     UserDataBackend,
-    _README_CONTENT,
+    readme,
 )
 from ptc_agent.agent.middleware.background_subagent.context import current_background_agent_id
 from ptc_agent.core.sandbox.livefs_mount import CallContext
@@ -720,7 +720,7 @@ class TestReadme:
     @pytest.mark.asyncio
     async def test_read_returns_schema_doc(self, backend):
         content = await backend.aread_text(README_PATH)
-        assert content == _README_CONTENT
+        assert content == readme()
         assert "user.json" in content
         assert "preference.json" in content
 
@@ -732,6 +732,12 @@ class TestReadme:
         assert "watchlist.json" in content
 
     @pytest.mark.asyncio
+    async def test_a_pack_that_does_not_run_leaves_no_section(self, backend, without_finance):
+        content = await backend.aread_text(README_PATH)
+        headings = [line for line in content.splitlines() if line.startswith("## ")]
+        assert headings == ["## user.json", "## preference.json"]
+
+    @pytest.mark.asyncio
     async def test_read_does_not_touch_db(self, backend):
         """README is static — no DB calls even if the io layer is broken."""
         with patch(IO) as mock_io, patch(FINANCE_IO, mock_io):
@@ -739,7 +745,7 @@ class TestReadme:
             mock_io.fetch_watchlist_for_user = AsyncMock(side_effect=AssertionError("DB hit"))
             mock_io.fetch_preferences_for_user = AsyncMock(side_effect=AssertionError("DB hit"))
             content = await backend.aread_text(README_PATH)
-        assert content == _README_CONTENT
+        assert content == readme()
 
     @pytest.mark.asyncio
     async def test_write_rejected(self, backend):

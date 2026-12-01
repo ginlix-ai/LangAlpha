@@ -20,6 +20,7 @@ from src.server.services.profile_files import (
     PREFERENCE_FILE,
     USER_FILE,
     profile_files,
+    readme_sections,
     unserved,
 )
 
@@ -76,109 +77,9 @@ The user's own account. `locale` is the language answers default to, and
 | locale               | no | string \\| null | 20  | e.g. `en-US`, `zh-CN`. |
 | onboarding_completed | no | boolean         | —   | Set `true` when onboarding is done. |
 
-## portfolio.json
+"""
 
-```json
-{
-  "holdings": [
-    {
-      "symbol": "AAPL",
-      "instrument_type": "stock",
-      "exchange": "NASDAQ",
-      "name": "Apple Inc.",
-      "quantity": "100",
-      "average_cost": "150.25",
-      "currency": "USD",
-      "account_name": "Main",
-      "notes": "Long-term hold",
-      "first_purchased_at": "2024-01-15"
-    }
-  ]
-}
-```
-
-Rows are matched by `(symbol, instrument_type, account_name)`. To update a
-position, edit the row in place. To add one, append a new object. To remove,
-delete the object from the array.
-
-| Field | Required | Type | Max | Notes |
-|-------|----------|------|-----|-------|
-| symbol             | yes | string  | 50  | Ticker, no whitespace. |
-| instrument_type    | yes | string  | 30  | e.g. `stock`, `etf`, `crypto`, `bond`. |
-| quantity           | yes | decimal | —   | Non-negative. |
-| average_cost       | no  | decimal | —   | Non-negative cost basis per unit. |
-| exchange           | no  | string  | 50  | e.g. `NASDAQ`. |
-| name               | no  | string  | 255 | Display name. |
-| currency           | no  | string  | 10  | ISO code (`USD`, `CNY`). A new row defaults to its listing's; a held row keeps its own. |
-| account_name       | no  | string \\| null | 100 | Lets the same symbol exist in multiple accounts. |
-| notes              | no  | string  | —   | Free-form. |
-| first_purchased_at | no  | date    | —   | `YYYY-MM-DD`. |
-
-Decimal fields (`quantity`, `average_cost`) accept either a JSON number or a
-JSON string. Strings are emitted on read and preferred on write for
-high-precision values across `DECIMAL(18,8)` storage. The row also carries a
-server-managed `metadata` object that is not exposed here; treat the JSON
-you see as the agent-editable portion of the row.
-
-## watchlist.json
-
-```json
-{
-  "watchlists": [
-    {
-      "name": "Tech",
-      "description": "Large-cap tech",
-      "is_default": true,
-      "items": [
-        {
-          "symbol": "AAPL",
-          "instrument_type": "stock",
-          "exchange": "NASDAQ",
-          "name": "Apple Inc.",
-          "notes": "",
-          "alert_settings": {}
-        },
-        {
-          "symbol": "MSFT",
-          "instrument_type": "stock",
-          "exchange": "NASDAQ",
-          "name": "Microsoft"
-        }
-      ]
-    }
-  ]
-}
-```
-
-Watchlists are matched by `name`. Items inside each watchlist are matched by
-`(symbol, instrument_type)`.
-
-**Renaming a watchlist is a delete + insert.** If you change a watchlist's
-`name`, the server treats it as deletion of the old list and creation of a new
-one — keep the items array intact in the same write or you will lose them.
-
-**At most one watchlist may have `is_default: true`.**
-
-Watchlist fields:
-
-| Field | Required | Type | Max | Notes |
-|-------|----------|------|-----|-------|
-| name        | yes | string  | 100 | Unique per user. |
-| description | no  | string  | —   | Free-form. |
-| is_default  | no  | boolean | —   | At most one true across all watchlists. |
-| items       | yes | array   | —   | May be empty. |
-
-Item fields (inside `items`):
-
-| Field | Required | Type | Max | Notes |
-|-------|----------|------|-----|-------|
-| symbol          | yes | string | 50  | Ticker. |
-| instrument_type | yes | string | 30  | e.g. `stock`, `etf`. |
-| exchange        | no  | string | 50  | e.g. `NASDAQ`. |
-| name            | no  | string | 255 | Display name. |
-| notes           | no  | string | —   | Free-form. |
-| alert_settings  | no  | object | —   | Reserved for alerts; empty object is fine. |
-
+_README_PREFERENCE = """\
 ## preference.json
 
 ```json
@@ -256,7 +157,21 @@ def _structured_key_rows() -> str:
     )
 
 
-_README_CONTENT = _README_HEAD + _structured_key_rows() + _README_TAIL
+_README_REST = _README_PREFERENCE + _structured_key_rows() + _README_TAIL
+
+
+def readme() -> str:
+    """The folder's README: a section for each file it serves, so a file of a
+    pack that does not run is never documented as one to write."""
+    return _README_HEAD + readme_sections() + _README_REST
+
+
+class _ReadmeOnUse:
+    """The route's ``readme_content`` made where it is read, as its ``files``
+    are, since what runs is known only once the process has loaded its packs."""
+
+    def __get__(self, obj: object, owner: type | None = None) -> str:
+        return readme()
 
 
 class UserDataBackend(DbJsonRoute):
@@ -265,7 +180,7 @@ class UserDataBackend(DbJsonRoute):
 
     directory = SandboxLayout.USER_PROFILE_DIR
     files = FilesOnUse(profile_files)
-    readme_content = _README_CONTENT
+    readme_content = _ReadmeOnUse()
 
     source = "user_data_backend"
     read_failure = "Failed to read user profile data"

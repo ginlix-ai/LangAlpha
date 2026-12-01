@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Any, NamedTuple
+from typing import Any, ClassVar, NamedTuple
 
 from psycopg.rows import dict_row
 
@@ -64,6 +64,10 @@ async def _drop_caches(user_id: str) -> None:
 class ProfileFile[R, P, C](DbJsonFile[R, P, C]):
     """A file of the profile folder: the lock and the after-commit every one
     of them shares, a pack's included."""
+
+    #: A pack's file's section of the folder's README, which documents only
+    #: the files a deployment serves.
+    readme: ClassVar[str] = ""
 
     async def lock(self, user_id: str, conn: Any) -> None:
         """Same key for every file of the folder, so an in-flight write of
@@ -185,6 +189,8 @@ class _Table(NamedTuple):
     files: Mapping[str, DbJsonFile[Any, Any, Any]]
     # File name -> the pack on disk that adds it and does not run here.
     absent: Mapping[str, str]
+    # The running packs' files' sections of the README, in declared order.
+    readme: str
 
 
 def profile_files() -> Mapping[str, DbJsonFile[Any, Any, Any]]:
@@ -193,6 +199,12 @@ def profile_files() -> Mapping[str, DbJsonFile[Any, Any, Any]]:
     pack order. Every reader sorts the names, so the order only keeps the
     table as the folder has always listed it."""
     return _table(packs.declared("profile_files"), packs.declared("user_data")).files
+
+
+def readme_sections() -> str:
+    """The running packs' sections of the folder's README, one for each file
+    they add, packs in order and each pack's files as it declares them."""
+    return _table(packs.declared("profile_files"), packs.declared("user_data")).readme
 
 
 def unserved(name: str) -> str | None:
@@ -227,6 +239,7 @@ def _table(names: packs.Declared, data: packs.Declared) -> _Table:
             owner[name] = pack_name
     makers = dict(data.running)
     files: dict[str, DbJsonFile[Any, Any, Any]] = {}
+    sections: list[str] = []
     for pack_name, declared in names.running:
         if pack_name not in makers:
             raise PackError(
@@ -239,11 +252,14 @@ def _table(names: packs.Declared, data: packs.Declared) -> _Table:
                 f"and serves {sorted(served)!r}"
             )
         files.update((name, served[name]) for name in declared)
+        sections.extend(getattr(served[name], "readme", "") for name in declared)
     files.update(BASE_FILES)
     listed = {name: at for at, name in enumerate(_ORDER)}
     ordered = sorted(files, key=lambda name: listed.get(name, len(listed)))
     running = {pack_name for pack_name, _ in names.running}
     absent = {name: pack for name, pack in owner.items() if pack not in running}
     return _Table(
-        MappingProxyType({name: files[name] for name in ordered}), MappingProxyType(absent)
+        MappingProxyType({name: files[name] for name in ordered}),
+        MappingProxyType(absent),
+        "".join(sections),
     )
