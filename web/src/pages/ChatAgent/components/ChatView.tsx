@@ -116,6 +116,7 @@ import { usePublishFile } from './chatView/usePublishFile';
 import { DockTurnStatus } from './chatView/DockTurnStatus';
 import { QueuedCommentDeck } from './artifactComments/QueuedCommentDeck';
 import { useDeckComposer } from './artifactComments/useDeckComposer';
+import { packCommentOpeners } from './artifactComments/commentTargets';
 import { useTrayFold } from './chatView/useTrayFold';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { motion, AnimatePresence, type PanInfo } from '@/lib/framer';
@@ -1071,7 +1072,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     browserViewFor,
     linkActions,
     handleOpenArtifactComment,
-    handleOpenChart,
     handleOpenPackTab,
     handleOpenPage,
     detailToolCall,
@@ -1105,7 +1105,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   });
   const deckComposer = useDeckComposer(chatInputRef);
   const openArtifactComment = useMemo(
-    () => ({ file: handleOpenArtifactComment, chart: handleOpenArtifactComment }),
+    () => ({ file: handleOpenArtifactComment, ...packCommentOpeners(handleOpenArtifactComment) }),
     [handleOpenArtifactComment],
   );
   // The queued comments ride above the text box and count as something to
@@ -1340,7 +1340,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onRevealMessage: revealMessage,
     onOpenSources: handleOpenSourcesFromChat,
     onToolCallDetailClick: handleToolCallDetailClick,
-    onOpenChart: handleOpenChart,
     onOpenPackTab: handleOpenPackTab,
     onOpenArtifactComment: handleOpenArtifactComment,
     onOpenSubagentTask: openSubagentTaskFromChat,

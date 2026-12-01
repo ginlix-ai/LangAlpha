@@ -5,7 +5,7 @@
 import type { TFunction } from 'i18next';
 import i18n from '@/i18n';
 import type { ChartElementMark, ChartMark, ChartTime } from '@/types/artifacts';
-import { markPrice } from '../viewers/comments/chart/chartMarks';
+import { markPrice } from './chartMarks';
 
 /** The layer form's parts, read as the wall clock it is (the chart encodes it as UTC). */
 const LAYER_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/;

@@ -2,7 +2,6 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, memo
 import ActivityBlock from '../ActivityBlock';
 import type { ActivityItem } from './activityTypes';
 import { INLINE_ARTIFACT_MAP, openCardTarget } from '../charts/InlineArtifactCards';
-import { InlineChartLayerCard } from '../charts/InlineChartLayerCard';
 import { PILL_ROW_CLASS } from '../charts/pillArtifacts';
 import type { OpenFileHandler } from '../../utils/fileLocation';
 import UserQuestionCard from '../UserQuestionCard';
@@ -38,6 +37,7 @@ import { useMotionSafe } from '@/lib/reducedMotion';
 import { useProseReport } from './proseTyping';
 import { projectContent, blockIsProcess, blockVisible, replyStartKey, streamingTextBlockIndex, type ContentProjection } from './contentProjection';
 import { EMPTY_OBJ } from './types';
+import { packBlockKind } from './blockKinds';
 import type { ContentSegmentRecord, FoldState, SubagentInfo, ToolCallProcessRecord } from './types';
 import type {
   CreateWorkspaceRenderBlock,
@@ -119,8 +119,13 @@ interface TextBlockProps {
  *  did. Nothing is held past the turn either: the hold only applies while the
  *  message streams, so a settle or an error releases it. */
 const HOLDS_FOR_PROSE = new Set<RenderBlock['type']>([
-  'activity', 'subagent_task', 'html_widget', 'compact_artifact', 'chart_layers', 'notification',
+  'activity', 'subagent_task', 'html_widget', 'compact_artifact', 'notification',
 ]);
+
+/** Whether a block waits for the prose above it: a pack's kind says for its own. */
+function holdsForProse(block: RenderBlock): boolean {
+  return block.type === 'pack' ? packBlockKind(block.kind)?.holdsForProse === true : HOLDS_FOR_PROSE.has(block.type);
+}
 
 type RunKind = 'pill' | 'line' | 'subagent' | 'analyst';
 
@@ -225,7 +230,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
     const next = projectContent({
       segments: skip ? segments.slice(skip) : segments,
       reasoningProcesses, toolCallProcesses, isStreaming, isSubagentView, pendingToolCallChunks, widgetDrafts, now, root,
-      cardedCharts: contentProjection?.cardedCharts,
+      leftToReports: contentProjection?.leftToReports,
     }, contentProjection);
     return (next.skipSegments ?? 0) === skip ? next : { ...next, skipSegments: skip };
   }, [contentProjection, segments, reasoningProcesses, toolCallProcesses, isStreaming, isSubagentView, pendingToolCallChunks, widgetDrafts, now, root]);
@@ -284,7 +289,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
       // "revealed" mounted the card beneath it only to take it away again.
       // The report lands before that commit paints, so the wait costs nothing.
       if (b.type === 'text') waiting = revealed[b.key] !== true;
-      else heldForProse[i] = waiting && HOLDS_FOR_PROSE.has(b.type);
+      else heldForProse[i] = waiting && holdsForProse(b);
     }
   }
 
@@ -431,12 +436,13 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
           );
         }
 
-        if (block.type === 'chart_layers') {
-          return (
+        if (block.type === 'pack') {
+          const Block = packBlockKind(block.kind)?.Block;
+          return Block ? (
             <div key={block.key}>
-              <InlineChartLayerCard card={block.card} />
+              <Block card={block.card} />
             </div>
-          );
+          ) : null;
         }
 
         if (block.type === 'notification') {

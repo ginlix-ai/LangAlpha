@@ -3,6 +3,7 @@ import { OrderReceiptCard } from '@/pages/ChatAgent/components/mcp/OrderReceiptC
 import type { ChatPart } from '@/packs/slots/chat';
 import type { PackTarget } from '@/packs/slots/filePanel';
 import { CHART_TAB } from '../chat/chartTabName';
+import { CHART_LAYERS_BLOCK, chartLayersBlock } from '../chat/chartLayersBlock';
 import { chartTabView } from '../chat/chartTabView';
 import { InlineCompanyOverviewCard } from '../chat/InlineCompanyOverviewCard';
 import { InlineMarketIndicesCard, InlineMarketOverviewCard, InlineSectorPerformanceCard } from '../chat/InlineMarketCards';
@@ -46,6 +47,7 @@ const chat: ChatPart = {
     order_receipt: { Inline: OrderReceiptCard, retained: true },
   },
   tabs: { [CHART_TAB]: chartTabView },
+  blocks: { [CHART_LAYERS_BLOCK]: chartLayersBlock },
 };
 
 export default chat;

@@ -536,13 +536,19 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(5);
   });
 
+  it('writes the message block and comment anchor tables', async () => {
+    laterDump.blocks = await blockTables();
+    laterDump.commentAnchors = await commentAnchorTables();
+    expect(Object.keys(laterDump)).toHaveLength(7);
+  });
+
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
     const onboarding = await onboardingTables();
     const { filePanel, ...earlier } = laterDump;
     const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(5);
+    expect(Object.keys(laterDump)).toHaveLength(7);
   });
 });
 
@@ -1449,4 +1455,482 @@ async function pluginsTables() {
     settingsProbe.tradingAllowed = true;
   }
   return { switches, badges, aside };
+}
+
+// --- Message blocks: what the transcript builds from published chart layers, and the comment anchors. ---
+
+type Block = import('@/pages/ChatAgent/components/messageList/buildRenderBlocks').RenderBlock;
+type Projection = import('@/pages/ChatAgent/components/messageList/contentProjection').ContentProjection;
+type Record_ = import('@/pages/ChatAgent/components/messageList/types').MessageRecord;
+type LayerCard = { id: string; key: string | null; workspaceId: string | null; symbol: string; timeframe: string; layers: { layer_id: string; title: string }[] };
+
+/** Where this commit keeps a block's kind and a layer card's content. */
+function blockKindOf(block: Block): string {
+  return block.type === 'pack' ? block.kind : block.type;
+}
+function layerCardOf(block: Block): LayerCard | null {
+  return block.type === 'pack' && block.kind === 'chart_layers' ? (block.card as unknown as LayerCard) : null;
+}
+/** Where this commit plans the report rows' cards. */
+async function reportCardsOf(projected: { message: Record_; turnIndex: number | null }[]) {
+  const { planReportBlocks } = await import('@/pages/ChatAgent/components/messageList/blockKinds');
+  const plan = planReportBlocks(projected as never);
+  return {
+    byReport: Object.fromEntries([...plan.byReport].map(([id, blocks]) => [id, blocks.map((b) => cardShape(b.card as unknown as LayerCard))])),
+    omit: projected.map(({ message }) => [...(plan.leftByMessage.get(message)?.get('chart_layers') ?? [])]),
+    omitOf: (message: Record_) => plan.leftByMessage.get(message),
+  };
+}
+async function chartSurfaceContext() {
+  return (await import('@/packs/finance/chat/ChartSurfaceContext')).ChartSurfaceContext;
+}
+
+function cardShape(card: LayerCard) {
+  return {
+    id: card.id, key: card.key, workspaceId: card.workspaceId, symbol: card.symbol, timeframe: card.timeframe,
+    layers: card.layers.map((l) => `${l.layer_id}@${l.title}`),
+  };
+}
+
+function blockShape(block: Block): Record<string, unknown> {
+  const kind = blockKindOf(block);
+  const card = layerCardOf(block);
+  if (card) return { kind, key: block.key, card: cardShape(card) };
+  switch (block.type) {
+    case 'activity':
+      return { kind, key: block.key, items: block.items.map((i) => `${i.id}:${i._liveState}`) };
+    case 'text':
+      return { kind, key: block.key, text: block.segment.content ?? '' };
+    case 'compact_artifact':
+      return { kind, key: block.key, toolCallId: block.toolCallId, card: block.card };
+    default:
+      return { kind, key: block.key };
+  }
+}
+
+function projectionShape(projection: Projection) {
+  return {
+    blocks: projection.blocks.map(blockShape),
+    roles: Object.fromEntries(projection.roles),
+    nextExpiry: projection.nextExpiry,
+    hasRetained: projection.hasRetained,
+    hasProcess: projection.hasProcess,
+  };
+}
+
+const LAYER_WS = PANEL_WS;
+const layerEntry = (symbol: string, timeframe: string, layerId: string, title: string, over: Record<string, unknown> = {}) => ({
+  chart_id: `${symbol}:${timeframe}`, symbol, timeframe, workspace_id: LAYER_WS,
+  layer_id: layerId, title, summary: `Why ${title}, in words long enough to wrap.`, as_of: '2026-07-10', ...over,
+});
+const doneCall = (id: string, toolName: string, artifact?: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+  toolName, toolCall: { id, name: toolName, args: {} }, isInProgress: false, isComplete: true, isFailed: false,
+  toolCallResult: { content: 'SUCCESS', ...(artifact ? { artifact } : {}) }, _createdAt: CHAT_NOW - 60_000, ...extra,
+});
+const LAYERS_A = [layerEntry('NVDA', '1day', 'channel', 'Rising channel')];
+const LAYERS_B = [
+  layerEntry('NVDA', '1day', 'levels', 'Support levels'),
+  layerEntry('AAPL', '1hour', 'gap', 'Opening gap'),
+  layerEntry('NVDA', '1day', 'channel', 'Rising channel, revised'),
+];
+
+/** Hand-built messages, as the stream and the replay leave them. */
+function blockSamples(): Record<string, Record_> {
+  const message = (id: string, segments: unknown[], tools: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+    id, role: 'assistant', content: '', contentType: 'text', isStreaming: false, turnIndex: 0,
+    contentSegments: segments, reasoningProcesses: {}, toolCallProcesses: tools, ...over,
+  }) as unknown as Record_;
+  const layered = [
+    { type: 'text', content: 'Looking at NVDA.', order: 0 },
+    { type: 'tool_call', toolCallId: 'c1', order: 1 },
+    { type: 'text', content: 'Now the levels and the gap.', order: 2 },
+    { type: 'tool_call', toolCallId: 'c2', order: 3 },
+    { type: 'text', content: 'Done: the channel holds.', order: 4 },
+  ];
+  return {
+    plainText: message('m-plain', [{ type: 'text', content: 'Just words.', order: 0 }], {}),
+    textWithTools: message('m-tools', [
+      { type: 'text', content: 'Checking.', order: 0 },
+      { type: 'tool_call', toolCallId: 'r1', order: 1 },
+      { type: 'tool_call', toolCallId: 'q1', order: 2 },
+      { type: 'text', content: 'Here it is.', order: 3 },
+    ], {
+      r1: doneCall('r1', 'Read'),
+      q1: doneCall('q1', 'get_quote', CHAT_SAMPLES.quote),
+    }),
+    layers: message('m-layers', layered, {
+      c1: doneCall('c1', 'ExecuteCode', { type: 'execute_code', chart_layers: LAYERS_A }),
+      c2: doneCall('c2', 'Bash', { type: 'bash', chart_layers: LAYERS_B }),
+    }),
+    layersNoWorkspace: message('m-nows', layered.slice(0, 2), {
+      c1: doneCall('c1', 'ExecuteCode', { chart_layers: [layerEntry('TSLA', '1week', 'x', 'Loose', { workspace_id: null })] }),
+    }),
+    layersMidStream: message('m-mid', layered.slice(0, 4), {
+      c1: doneCall('c1', 'ExecuteCode', { type: 'execute_code', chart_layers: LAYERS_A }, { _createdAt: CHAT_NOW - 1_000 }),
+      c2: { toolName: 'Bash', toolCall: { id: 'c2', name: 'Bash', args: {} }, isInProgress: true, isComplete: false, _createdAt: CHAT_NOW - 500 },
+    }, { isStreaming: true }),
+  };
+}
+
+type StreamProcessorArgs = Parameters<typeof import('@/pages/ChatAgent/session/stream/processStreamEvent').createStreamEventProcessor>;
+
+/** The same turn as `layers`, built by this build's stream processor from its events. */
+async function streamedLayers() {
+  const { createStreamEventProcessor } = await import('@/pages/ChatAgent/session/stream/processStreamEvent');
+  const queryClient = new QueryClient();
+  const touched: string[] = [];
+  const cache = queryClient.getQueryCache();
+  const unsubscribe = cache.subscribe((e) => {
+    if (e.type === 'updated' || e.type === 'added') touched.push(`${e.type}:${e.type === 'updated' ? e.action.type : ''}:${JSON.stringify(e.query.queryKey)}`);
+  });
+  let messages = [
+    { id: 'u0', role: 'user', content: 'chart it', turnIndex: 0 },
+    { id: 'a1', role: 'assistant', content: '', isStreaming: true, turnIndex: 0, contentSegments: [], reasoningProcesses: {}, toolCallProcesses: {} },
+  ] as unknown as Record_[];
+  const setMessages = (updater: (prev: Record_[]) => Record_[]) => {
+    messages = updater(messages);
+  };
+  const rt = {
+    queryClient, setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
+    currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, currentRunIdRef: { current: null },
+    latestRunIdRef: { current: null }, latestRunEpochRef: { current: 0 }, threadIdRef: { current: 'thread-1' },
+    pendingPTCBackfillRef: { current: new Map() },
+  };
+  const deps = {
+    clearModelStatus: () => {}, refreshMarketWatch: () => {}, refreshWakeups: () => {}, refreshCommands: () => {},
+    armReportBack: () => {}, refreshWorkspaces: () => {}, refreshWorkspaceFolder: null,
+  };
+  const refs = {
+    contentOrderCounterRef: { current: 0 }, currentReasoningIdRef: { current: null }, currentToolCallIdRef: { current: null },
+    subagentStateRefs: {}, steeringAtOrderRef: { current: null }, isReconnect: false,
+  };
+  const process = createStreamEventProcessor(
+    rt as unknown as StreamProcessorArgs[0], deps as unknown as StreamProcessorArgs[1], 'a1',
+    refs as unknown as StreamProcessorArgs[3], () => null,
+  );
+  const send = (event: Record<string, unknown>) => process(event as never);
+  const nvda = { ...LAYERS_A[0], layer: { version: 1, kind: 'overlay', elements: [] } };
+  // A chart already open has read the server's list.
+  queryClient.setQueryData(['chartLayers', LAYER_WS, 'NVDA'], []);
+  const snapshots: Record<string, unknown> = {};
+  const assistant = () => messages.find((m) => m.id === 'a1')!;
+  send({ event: 'message_chunk', content_type: 'text', content: 'Looking at NVDA.', agent: 'main' });
+  send({ event: 'tool_calls', tool_calls: [{ id: 'c1', name: 'ExecuteCode', args: {} }], agent: 'main' });
+  send({ event: 'artifact', agent: 'main', artifact_type: 'chart_layer', artifact_id: 'nvda-channel', payload: { op: 'add', ...nvda } });
+  await flush();
+  send({ event: 'tool_call_result', tool_call_id: 'c1', content: 'SUCCESS', artifact: { type: 'execute_code', chart_layers: LAYERS_A }, agent: 'main' });
+  send({ event: 'message_chunk', content_type: 'text', content: 'Now the levels and the gap.', agent: 'main' });
+  send({ event: 'tool_calls', tool_calls: [{ id: 'c2', name: 'Bash', args: {} }], agent: 'main' });
+  snapshots.midStream = { ...assistant() };
+  send({ event: 'tool_call_result', tool_call_id: 'c2', content: 'SUCCESS', artifact: { type: 'bash', chart_layers: LAYERS_B }, agent: 'main' });
+  send({ event: 'message_chunk', content_type: 'text', content: 'Done: the channel holds.', agent: 'main' });
+  snapshots.settled = { ...assistant(), isStreaming: false };
+  // A background command's report opens the next turn, naming the layers it published.
+  send({
+    event: 'metadata', run_id: 'run-2', turn_index: 1,
+    report_source: { kind: 'command_report', command_id: 'bg-1', tool: 'Bash', description: 'Backtest', status: 'completed', tool_call_id: 'c2', chart_layers: [layerEntry('NVDA', '1day', 'bt', 'Backtest band')] },
+  });
+  await flush();
+  unsubscribe();
+  const report = messages.find((m) => m.id === 'report-run-2');
+  return {
+    snapshots,
+    cache: { touched, nvda: (queryClient.getQueryData(['chartLayers', LAYER_WS, 'NVDA']) as { layer_id: string }[] | undefined)?.map((r) => r.layer_id) ?? null },
+    reportRow: report ? { ...report, timestamp: '<now>' } : null,
+  };
+}
+
+/** The same turn, and a report row that opens the next, as this build's history replay builds them. */
+async function replayedLayers() {
+  const { loadConversationHistory } = await import('@/pages/ChatAgent/session/history/replayHistory');
+  const { buildRuntime, makeDeps, replayOf } = await import('@/pages/ChatAgent/session/history/__tests__/replayHarness');
+  const at = { thread_id: 'thread-1' };
+  const events = [
+    { event: 'user_message', data: { ...at, turn_index: 0, content: 'chart it' } },
+    { event: 'message_chunk', data: { ...at, turn_index: 0, role: 'assistant', content_type: 'text', content: 'Looking at NVDA.' } },
+    { event: 'tool_calls', data: { ...at, turn_index: 0, tool_calls: [{ id: 'c1', name: 'ExecuteCode', args: {} }] } },
+    { event: 'artifact', data: { ...at, turn_index: 0, artifact_type: 'chart_layer', artifact_id: 'nvda-channel', payload: { op: 'add', ...LAYERS_A[0] } } },
+    { event: 'tool_call_result', data: { ...at, turn_index: 0, tool_call_id: 'c1', content: 'SUCCESS', status: 'success', artifact: { type: 'execute_code', chart_layers: LAYERS_A } } },
+    { event: 'message_chunk', data: { ...at, turn_index: 0, role: 'assistant', content_type: 'text', content: 'Now the levels and the gap.' } },
+    { event: 'tool_calls', data: { ...at, turn_index: 0, tool_calls: [{ id: 'c2', name: 'Bash', args: {} }] } },
+    { event: 'tool_call_result', data: { ...at, turn_index: 0, tool_call_id: 'c2', content: 'SUCCESS', status: 'success', artifact: { type: 'bash', chart_layers: LAYERS_B } } },
+    { event: 'message_chunk', data: { ...at, turn_index: 0, role: 'assistant', content_type: 'text', content: 'Done: the channel holds.' } },
+    {
+      event: 'user_message',
+      data: {
+        ...at, turn_index: 1, content: '', query_type: 'system', report_run_id: 'run-2',
+        metadata: { report_source: { kind: 'command_report', command_id: 'bg-1', tool: 'Bash', description: 'Backtest', status: 'completed', tool_call_id: 'c2', chart_layers: [layerEntry('NVDA', '1day', 'bt', 'Backtest band'), layerEntry('MSFT', '1day', 'm', 'MSFT trend')] } },
+      },
+    },
+    { event: 'message_chunk', data: { ...at, turn_index: 1, role: 'assistant', content_type: 'text', content: 'Redrawn.' } },
+    { event: 'tool_calls', data: { ...at, turn_index: 1, tool_calls: [{ id: 'c3', name: 'ExecuteCode', args: {} }] } },
+    { event: 'tool_call_result', data: { ...at, turn_index: 1, tool_call_id: 'c3', content: 'SUCCESS', status: 'success', artifact: { chart_layers: [layerEntry('NVDA', '1day', 'bt', 'Backtest band, final'), layerEntry('AMD', '1day', 'a', 'AMD trend')] } } },
+  ];
+  const { rt, read } = buildRuntime();
+  const api = await import('@/pages/ChatAgent/utils/api');
+  replayProbe.replay = replayOf(events);
+  try {
+    await loadConversationHistory(rt, makeDeps());
+  } finally {
+    replayProbe.replay = null;
+  }
+  void api;
+  return read() as unknown as Record_[];
+}
+
+const replayProbe = vi.hoisted(() => ({ replay: null as null | ((threadId: string, onEvent: (e: Record<string, unknown>) => void) => Promise<void>) }));
+vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/pages/ChatAgent/utils/api')>();
+  return {
+    ...orig,
+    replayThreadHistory: (...args: Parameters<typeof orig.replayThreadHistory>) =>
+      (replayProbe.replay ? replayProbe.replay(args[0], args[1] as never) : orig.replayThreadHistory(...args)),
+  };
+});
+
+/** A record as the dump keeps it: its fields minus what the clock or a counter stamps. */
+function recordShape(record: Record_): Record<string, unknown> {
+  const { timestamp: _t, id, ...rest } = record as Record<string, unknown>;
+  void _t;
+  return { id: typeof id === 'string' ? id.replace(/\d{10,}/g, '<n>') : id, ...rest };
+}
+
+async function blockTables() {
+  const { projectMessageContent, blockVisible, visibleProjection } = await import('@/pages/ChatAgent/components/messageList/contentProjection');
+  const { projectTurns } = await import('@/pages/ChatAgent/components/messageList/turnProjection');
+  const projectOf = (message: Record_, omit?: unknown) => {
+    const projection = projectMessageContent(message, false, null, omit as never);
+    return {
+      ...projectionShape(projection),
+      collapsed: projection.blocks.filter((b) => blockVisible(projection, b, 'collapsed', true)).map((b) => b.key),
+    };
+  };
+  vi.useFakeTimers({ toFake: ['Date'], now: CHAT_NOW });
+  try {
+    const samples = Object.fromEntries(Object.entries(blockSamples()).map(([name, message]) => [name, projectOf(message)]));
+    const streamed = await streamedLayers();
+    const stream = {
+      midStream: projectOf(streamed.snapshots.midStream as Record_),
+      settled: projectOf(streamed.snapshots.settled as Record_),
+      cache: streamed.cache,
+      reportRow: streamed.reportRow,
+    };
+    const replayed = await replayedLayers();
+    const projected = projectTurns(replayed as never) as unknown as { message: Record_; turnIndex: number | null }[];
+    const reports = await reportCardsOf(projected);
+    const history = {
+      records: replayed.map((m) => recordShape(m)),
+      reports: { byReport: reports.byReport, omit: reports.omit },
+      visible: visibleProjection(projected as never, false, null, reports.omitOf as never).map((p) => (p as unknown as { message: Record_ }).message.id),
+      messages: projected.filter(({ message }) => message.role === 'assistant').map(({ message }) => projectOf(message, reports.omitOf(message))),
+    };
+    const drawn = await drawnLayers(replayed);
+    return { samples, stream, history, drawn, send: await layerSend() };
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+/** The transcript drawn whole, and what each layer card's button opens, through this build's right panel. */
+async function drawnLayers(replayed: Record_[]) {
+  const { renderHook } = await import('@testing-library/react');
+  const { default: MessageList } = await import('@/pages/ChatAgent/components/MessageList');
+  const { MessageActionsProvider } = await import('@/pages/ChatAgent/components/messageList/MessageActionsContext');
+  const { WorkspaceProvider } = await import('@/pages/ChatAgent/contexts/WorkspaceContext');
+  const { TranscriptDisplayContext } = await import('@/lib/transcriptDisplay');
+  const { useRightPanel } = await import('@/pages/ChatAgent/components/chatView/useRightPanel');
+  const { getShowLayersRequest, resetLayerViewForTesting } = await import('@/pages/MarketView/stores/layerViewStore');
+  const Surface = await chartSurfaceContext();
+  const messages = [...replayed, blockSamples().layers, blockSamples().layersNoWorkspace];
+  const out: Record<string, unknown> = {};
+  const hosts = {
+    owner: { workspaceId: LAYER_WS, isMobile: false },
+    ownerPhone: { workspaceId: LAYER_WS, isMobile: true },
+    share: { workspaceId: null, isMobile: false },
+  } as const;
+  for (const [host, { workspaceId, isMobile }] of Object.entries(hosts)) {
+    const panel = renderHook(() => useRightPanel({
+      isMobile, workspaceId: workspaceId ?? 'shared', threadId: 't1', isActive: true,
+      containerRef: { current: null }, setFilePanelWorkspaceId: () => {}, messages: [],
+    }), { wrapper: ({ children }: { children: ReactNode }) => withShell(children, '/chat/t/t1') });
+    const went: unknown[] = [];
+    const actions = {
+      onOpenPackTab: (target: never) => {
+        panel.result.current.handleOpenPackTab(target);
+      },
+    };
+    const list = createElement(MessageList, { messages: messages as never });
+    const inWorkspace = workspaceId ? createElement(WorkspaceProvider, { workspaceId, downloadFile: null } as never, list) : list;
+    const tree = createElement(TranscriptDisplayContext.Provider, { value: { turnDisplay: 'lean', streamingMode: 'paragraph' } as never },
+      createElement(MessageActionsProvider, { actions: actions as never } as never, inWorkspace));
+    const { container } = render(withShell(tree, '/chat/t/t1'));
+    await flush();
+    if (host === 'owner') out.html = stableIds(container.innerHTML);
+    const regions = [...container.querySelectorAll('section[aria-label]')];
+    for (const region of regions) {
+      resetLayerViewForTesting();
+      landed = '';
+      const button = region.querySelector('header button') as HTMLElement | null;
+      if (!button) continue;
+      act(() => {
+        fireEvent.click(button);
+      });
+      await flush();
+      const request = getShowLayersRequest();
+      went.push({
+        card: region.getAttribute('aria-label'),
+        button: button.getAttribute('aria-label'),
+        target: panel.result.current.panelTarget,
+        landed: landed || null,
+        show: request ? { key: request.key, layerIds: request.layerIds } : null,
+      });
+    }
+    out[host] = went;
+    cleanup();
+    panel.unmount();
+  }
+  // Beside a live chart the card is a chip.
+  const chips: Record<string, string> = {};
+  for (const [name, surface] of Object.entries({
+    sameChart: { chartPresent: true, activeSymbol: 'NVDA', activeTimeframe: '1day', onJumpToChart: () => {} },
+    otherChart: { chartPresent: true, activeSymbol: 'AAPL', activeTimeframe: '1day', onJumpToChart: () => {} },
+  })) {
+    const list = createElement(MessageList, { messages: [blockSamples().layers] as never });
+    const tree = createElement(Surface.Provider, { value: surface },
+      createElement(TranscriptDisplayContext.Provider, { value: { turnDisplay: 'lean', streamingMode: 'paragraph' } as never },
+        createElement(MessageActionsProvider, { actions: {} } as never, createElement(WorkspaceProvider, { workspaceId: LAYER_WS, downloadFile: null } as never, list))));
+    const { container } = render(withShell(tree, '/market'));
+    await flush();
+    chips[name] = stableIds([...container.querySelectorAll('button[title]')].filter((b) => b.closest('[data-message-id]')).map((b) => b.outerHTML).join('\n'));
+    cleanup();
+  }
+  out.chips = chips;
+  return out;
+}
+
+/** One anchor of each kind a comment can be pinned by, as the API sends it. */
+const ANCHOR_SAMPLES: Record<string, Record<string, unknown>> = {
+  element: { kind: 'element', path: '#main > p', label: 'Intro paragraph', quote: 'Revenue grew' },
+  text: { kind: 'text', quote: 'grew 12%', prefix: 'Revenue ', suffix: ' in Q3', lines: '4' },
+  named: { kind: 'named', label: 'Summary table' },
+  area: { kind: 'area', count: 3, label: 'Header', elements: [{ path: '#a', quote: 'A' }, { path: '#b', quote: 'B' }, { path: '#c', label: 'C' }] },
+  block: { kind: 'block', lines: '14-15', label: 'Results', quote: 'The model holds.' },
+  cells: { kind: 'cells', sheet: 'Model', ranges: [{ range: 'D3:D6', values: '1, 2, 3, 4' }, { range: 'F3:F6' }] },
+  region: { kind: 'region', boxes: [{ x: 0.1, y: 0.2, w: 0.3, h: 0.1, page: 2, quote: 'Figure 3' }] },
+  chartOne: { kind: 'chart', marks: [{ type: 'element', layer: 'channel', layer_title: 'Rising channel', element_kind: 'drawing', element_type: 'segment', element_id: 'upper', element_name: 'Upper rail', index: 0, time: '2026-07-01', price: 182.5 }] },
+  chartRegion: { kind: 'chart', marks: [{ type: 'region', start: '2025-03-03', end: '2025-04-01', low: 100, high: 120.123456789 }] },
+  chartMany: { kind: 'chart', marks: [{ type: 'point', time: '2026-07-02T10:30', price: 181 }, { type: 'region', start: '2026-07-01', end: '2026-07-01', low: 1, high: 2 }] },
+};
+
+/** What a comment on each kind of target is called and where opening it goes, on a desk and a phone. */
+const TARGET_SAMPLES: Record<string, { kind: string; path: string; title: string | null; entry_id?: string }> = {
+  file: { kind: 'file', path: 'reports/q3.md', title: 'Q3 review' },
+  fileUntitled: { kind: 'file', path: 'reports/q3.md', title: null },
+  chart: { kind: 'chart', path: 'NVDA:1day', title: null },
+  chartUnknownTimeframe: { kind: 'chart', path: 'NVDA:9years', title: null },
+  chartBad: { kind: 'chart', path: 'not a chart', title: 'x' },
+  drive: { kind: 'drive', path: 'Reports/q3.pdf', title: 'q3.pdf', entry_id: 'e1' },
+};
+
+async function commentAnchorTables() {
+  const kinds = await import('@/pages/ChatAgent/components/artifactComments/anchorKinds');
+  const { commentFileTitle } = await import('@/pages/ChatAgent/components/artifactComments/artifactCommentSend');
+  const { commentRef } = await import('@/pages/ChatAgent/components/artifactComments/artifactCommentReply');
+  const { useRightPanel } = await import('@/pages/ChatAgent/components/chatView/useRightPanel');
+  const { renderHook } = await import('@testing-library/react');
+  const t = i18n.t.bind(i18n) as unknown as import('i18next').TFunction;
+  const anchors = Object.fromEntries(Object.entries(ANCHOR_SAMPLES).map(([name, raw]) => {
+    const anchor = raw as unknown as import('@/types/api').ArtifactCommentAnchor;
+    const parts = kinds.partEntries(anchor);
+    return [name, {
+      label: kinds.anchorLabel(anchor) ?? null,
+      parts: parts ? parts.map((p) => kinds.partKey(anchor, p)) : null,
+      listsEvery: kinds.listsEvery(anchor),
+      outline: kinds.outlineOf(anchor),
+      partLabels: kinds.partLabels(t, anchor),
+      heading: kinds.draftHeading(t, anchor),
+      phrase: kinds.spotPhrase(t, anchor),
+    }];
+  }));
+  const targets: Record<string, unknown> = {};
+  for (const [name, target] of Object.entries(TARGET_SAMPLES)) {
+    const ref = commentRef({ artifact_id: 'art-1', workspace_id: OTHER_WS, comment_id: 'c7', ...target } as never);
+    const opens: Record<string, unknown> = {};
+    for (const isMobile of [false, true]) {
+      const panel = renderHook(() => useRightPanel({
+        isMobile, workspaceId: PANEL_WS, threadId: 't1', isActive: true,
+        containerRef: { current: null }, setFilePanelWorkspaceId: () => {}, messages: [],
+      }), { wrapper: ({ children }: { children: ReactNode }) => withShell(children, '/chat/t/t1') });
+      landed = '';
+      act(() => panel.result.current.handleOpenArtifactComment(ref));
+      await flush();
+      opens[isMobile ? 'phone' : 'desk'] = { target: panel.result.current.panelTarget, landed: landed || null };
+      panel.unmount();
+      cleanup();
+    }
+    targets[name] = { title: commentFileTitle(target as never), ref, opens };
+  }
+  return { anchors, targets, elsewhere: await elsewhereSamples() };
+}
+
+/** A chart's comments on its ticker's other timeframes, as the comment list reads them. */
+async function elsewhereSamples() {
+  const { renderHook } = await import('@testing-library/react');
+  const { useOtherTimeframes } = await import('@/pages/ChatAgent/components/artifactComments/useOtherTimeframes');
+  const { queryKeys } = await import('@/lib/queryKeys');
+  const record = (path: string, unread: number) => ({ artifact_id: `art-${path}`, kind: 'chart', path, unread, workspace_id: PANEL_WS });
+  const comment = (id: string, number: number) => ({ comment_id: id, number, status: 'open', unread: 0, messages: [{ author: 'user', body: `Note ${id}` }] });
+  const out: Record<string, unknown> = {};
+  for (const [name, target] of Object.entries({
+    chart: { kind: 'chart', path: 'NVDA:1day' },
+    file: { kind: 'file', path: 'NVDA:1day' },
+    badChart: { kind: 'chart', path: 'nope' },
+  })) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const records = [record('NVDA:1day', 0), record('NVDA:1week', 2), record('NVDA:5min', 0), record('NVDA:1hour', 1), record('NVDA:7years', 0)];
+    client.setQueryData(queryKeys.artifacts.chartsOf(PANEL_WS, 'NVDA'), records);
+    for (const r of records) client.setQueryData(queryKeys.artifacts.comments(r.artifact_id), [comment(`${r.path}-a`, 2), comment(`${r.path}-b`, 1)]);
+    const hook = renderHook(() => useOtherTimeframes(PANEL_WS, target as never, { enabled: true, listed: true }), {
+      wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+    });
+    await flush();
+    const { here, unreadIds, comments, failed } = hook.result.current;
+    out[name] = { here, unreadIds, failed, comments: comments.map((c) => `${c.path} ${c.timeframe} ${c.comment.comment_id}`) };
+    hook.unmount();
+  }
+  return out;
+}
+
+/** A send from beside a chart: its view, and a layer the reader asked about, through this build's send path. */
+async function layerSend(): Promise<string[]> {
+  const { useRegisterChartView } = await import('@/components/chart/chartComposer');
+  const { PackChatProviders } = await import('@/pages/ChatAgent/components/chatView/packProviders');
+  const { createSendContext } = await import('@/pages/ChatAgent/components/chatView/sendContext');
+  const { hostSendParts } = await import('@/pages/ChatAgent/components/chatView/hostSendParts');
+  const { sendChatMessageStream } = await import('@/pages/ChatAgent/utils/api/messages');
+  const { layerAskContext } = await import('@/pages/MarketView/utils/layerAsk');
+  const view = { symbol: 'NVDA', timeframe: '1day', theme: 'dark', locale: 'en-US', from: '2026-01-02', to: '2026-07-10', width: 800, height: 400 };
+  function Chart() {
+    useRegisterChartView(() => view as never);
+    return null;
+  }
+  const sendContext = createSendContext();
+  render(createElement(PackChatProviders, { composer: { current: null }, sendContext }, createElement(Chart)));
+  await flush();
+  const parts = hostSendParts(false, [], sendContext.collect());
+  cleanup();
+  const ask = layerAskContext({
+    symbol: 'NVDA', timeframe: '1day', layerId: 'channel', layerTitle: 'Rising channel', summary: 'Higher lows since March.',
+    element: { kind: 'drawing', label: 'Upper rail', note: 'Touches thrice', anchors: [{ time: '2026-07-01', price: 182.5 }] } as never,
+  });
+  panelProbe.on = true;
+  panelProbe.posted = [];
+  try {
+    await sendChatMessageStream('What about this?', 'ws', 't1', {
+      additionalContext: [...parts.contexts, { type: 'chip', ...ask }] as never, ...parts.options, requestKey: 'k-layer',
+    });
+    return panelProbe.posted.map(({ url, body }) => `${url} ${JSON.stringify(body)}`);
+  } finally {
+    panelProbe.on = false;
+  }
 }

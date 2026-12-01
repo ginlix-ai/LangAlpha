@@ -1,6 +1,8 @@
 import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { InlineCardProps, PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
+import type { ContentSegmentRecord, MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
+import type { ProjectedMessage } from '@/pages/ChatAgent/components/messageList/turnProjection';
 import type { PackTabView, PackTarget } from './filePanel';
 
 /**
@@ -26,16 +28,72 @@ export interface CardEntry {
   detailWidth?: DetailWidth;
 }
 
+/** The blocks of one kind a message draws, by the call each run of them sits after. */
+export type BlocksByCall<C> = ReadonlyMap<string, readonly C[]>;
+
+/** The blocks of one kind the report rows of a list draw, and what that leaves each message without. */
+export interface ReportBlocks<C> {
+  /** Under each report row, by the row's message id. */
+  byReport: ReadonlyMap<string, readonly C[]>;
+  /**
+   * For each message of a turn a report row opens, what the row draws in its
+   * place, as the kind's `plan` reads its `omit`: the message leaves it out.
+   */
+  leftByMessage: ReadonlyMap<MessageRecord, ReadonlySet<string>>;
+}
+
+/**
+ * A kind of block a pack draws among a message's own (a chart's published
+ * layers), built from what the message's calls returned. `C` is what one block
+ * holds, which the transcript keeps opaquely and hands back only to this kind.
+ */
+export interface MessageBlockKind<C extends object = object> {
+  /**
+   * The blocks the message's calls make, by the call each run sits after, in
+   * the order the segments give: called on every build of a message, so every
+   * streamed chunk, and a message with none answers null. `segments` are the
+   * message's in order; `omit` names what a report row draws in their place.
+   */
+  plan(
+    segments: readonly ContentSegmentRecord[],
+    toolCallProcesses: Readonly<Record<string, ToolCallProcessRecord | undefined>>,
+    omit: ReadonlySet<string> | undefined,
+  ): BlocksByCall<C> | null;
+  /** The block's key in its message, which keeps one element across rebuilds. */
+  key(content: C): string;
+  /** Whether a rebuild's content draws as the last one did, so the block it had is kept. */
+  same(a: C, b: C): boolean;
+  /** Kept when its turn folds: something the turn produced, not a lookup it made. */
+  retained?: true;
+  /** Waits, while the message streams, for the prose above it to finish typing. */
+  holdsForProse?: true;
+  /** Drawn in the transcript; a report row draws it too, under its line. */
+  Block: ComponentType<{ card: C }>;
+  /**
+   * The blocks under a list's report rows, from what each background
+   * command's report carried (`commandReports` keeps it on the row), or null
+   * when none draws any.
+   */
+  reports?(projected: readonly ProjectedMessage[]): ReportBlocks<C> | null;
+}
+
+/** A block kind for one content type, typed by it: the transcript hands it only content its own `plan` made. */
+export function blockKind<C extends object>(kind: MessageBlockKind<C>): MessageBlockKind {
+  return kind as unknown as MessageBlockKind;
+}
+
 /**
  * What a pack adds to the transcript's cards, from
  * `src/packs/<name>/slots/chat.ts(x)`. Read where the cards are, so its
  * components ride the chat's own chunk. `tabs` is how the chat lays out the
  * pack's file panel tabs (`filePanel` keeps and draws them), read by the owner's
- * chat and a share alike.
+ * chat and a share alike. `blocks` are the kinds of block it adds to a
+ * message, by a name of their own.
  */
 export interface ChatPart {
   cards?: Readonly<Record<string, CardEntry>>;
   tabs?: Readonly<Record<string, PackTabView>>;
+  blocks?: Readonly<Record<string, MessageBlockKind>>;
 }
 
 /** The detail panel an artifact type opens in. */

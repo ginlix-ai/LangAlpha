@@ -414,8 +414,10 @@ export type AreaAnchor = Only<AreaAnchorFields>;
  * be found again after the file changes. The comment's `path` names the file,
  * or the chart a `chart` anchor is on.
  */
-export type ArtifactCommentAnchor =
-  | ElementAnchor | TextAnchor | NamedAnchor | AreaAnchor | BlockAnchor | CellsAnchor | RegionAnchor | ChartAnchor;
+export type ArtifactCommentAnchor = BaseCommentAnchor | ChartAnchor;
+
+/** The anchors base's own viewers pin a comment by; a pack's viewer brings its own (a chart's marks). */
+export type BaseCommentAnchor = ElementAnchor | TextAnchor | NamedAnchor | AreaAnchor | BlockAnchor | CellsAnchor | RegionAnchor;
 
 export interface ArtifactCommentMessage {
   message_id: string;

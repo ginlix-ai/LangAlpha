@@ -9,9 +9,9 @@
  */
 import type { ArtifactCommentAnchor, ChartAnchor, ChartElementMark, ChartMark, ChartTime } from '@/types/artifacts';
 import type { ElementIdentity } from '@/pages/MarketView/utils/chartLayer/elements';
-import { MAX_CHART_MARKS } from '../../html/pageProtocol';
-import { laidMarks } from '../spotKit';
-import type { Edges, Found, SpotPicker, SpotStrategy } from '../spotStrategy';
+import { MAX_CHART_MARKS } from '@/pages/ChatAgent/components/viewers/html/pageProtocol';
+import { laidMarks } from '@/pages/ChatAgent/components/viewers/comments/spotKit';
+import type { Edges, Found, SpotPicker, SpotStrategy } from '@/pages/ChatAgent/components/viewers/comments/spotStrategy';
 import { markKey, markName, markPrice } from './chartMarks';
 
 /**

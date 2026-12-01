@@ -8,14 +8,13 @@ import { opensShareLinksInPanel } from '@/lib/shareLinkOpen';
 import type { ComputerFolders } from '../../utils/agentPaths';
 import { collectRecentWritePaths, collectWriteLog } from '../../utils/fileRefResolver';
 import { useStableHandler } from '@/hooks/useStableHandler';
-import { isValidUuid } from '../../utils/uuid';
+import { commentTargetKind } from '../artifactComments/commentTargets';
 import { clampPanelWidth as clampPanelWidthUtil } from '@/lib/panelUtils';
 import type { Computer } from '@/types/api';
 import type { LinkActions } from '../../contexts/LinkActionsContext';
-import { targetKindName, type ChartTabSpec, type PackTarget, type TabKindName, type UnsequencedTarget } from '../filePanel/types';
+import { targetKindName, type PackTarget, type TabKindName, type UnsequencedTarget } from '../filePanel/types';
 import { packTabView } from '../filePanel/tabViews';
 import type { PreviewData } from '../../hooks/utils/types';
-import { chartParts } from '@/lib/bars/chartId';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
 import { useDriveCommentOpener } from '../artifactComments/driveCommentOpener';
 import { NO_TRANSCRIPTS, useToolCallLookup, type TranscriptMessage } from './toolCallLookup';
@@ -29,12 +28,6 @@ import { useFileDeepLink } from './useFileDeepLink';
 import { useChatBrowser } from './useChatBrowser';
 
 export { nextPanelOverride } from './usePanelLinks';
-
-/**
- * The kind of tab a chart is, for the two asks that still name a chart rather
- * than a pack's target: a chart layer card's and a comment on a chart.
- */
-const CHART_KIND = 'chart';
 
 // Held for a shortcut or a modified click; no intent of their own.
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
@@ -658,25 +651,18 @@ export function useRightPanel({
     landInFilePanel(target);
   }, [isMobile, handleOpenPage, landInFilePanel]);
 
-  /** A chart a chart layer card asks for by name. */
-  const handleOpenChart = useCallback((ask: ChartTabSpec) => {
-    // The workspace comes off an agent artifact; one that is not an id would
-    // stick to the tab and be asked for on every open, so the panel's is used.
-    const spec = ask.workspaceId && !isValidUuid(ask.workspaceId) ? { ...ask, workspaceId: undefined } : ask;
-    handleOpenPackTab({ kind: 'pack', packKind: CHART_KIND, ask: spec });
-  }, [handleOpenPackTab]);
-
   // A Drive file's comment opens where a Drive link does: in the panel's Drive tab, kept.
   const placeDriveComment = useCallback(
     (loc: DriveLocation) => openInPanel({ target: { kind: 'drive', loc }, workspaceId: null }, { pin: true }),
     [openInPanel],
   );
   const openDriveComment = useDriveCommentOpener(placeDriveComment);
-  /** Opens a file beside the chat on one of its comments, a chart's tab on
-   *  one of its, or the panel's Drive tab on a Drive file's. A workspace file's path
-   *  is its own in its workspace, so it is not read against an open file. A
-   *  phone has no tab strip: a chart opens on the market page, at the symbol
-   *  and timeframe the comment is on. */
+  /** Opens a file beside the chat on one of its comments, a pack's kind of
+   *  target on one of its in the tab the pack names (a chart's), or the
+   *  panel's Drive tab on a Drive file's. A workspace file's path is its own
+   *  in its workspace, so it is not read against an open file. A phone has no
+   *  tab strip: a pack's target opens on its kind's page (a chart on the
+   *  market page, at the symbol and timeframe the comment is on). */
   const handleOpenArtifactComment = useCallback((ref: ArtifactCommentRef) => {
     if (ref.kind === 'drive') {
       openDriveComment(ref);
@@ -685,14 +671,14 @@ export function useRightPanel({
     const { workspaceId: fileWorkspaceId, kind, path, commentId } = ref;
     if (!path) return;
     const sibling = fileWorkspaceId && fileWorkspaceId !== workspaceId ? fileWorkspaceId : undefined;
-    if (kind === 'chart') {
-      const chart = chartParts(path);
-      if (!chart) return;
-      // Its owner always: a tab with none draws the panel's workspace, which may be a sibling's.
-      const spec = { symbol: chart.symbol, timeframe: chart.timeframe, workspaceId: fileWorkspaceId };
-      if (!packTabView(CHART_KIND)) return;
-      if (isMobile) handleOpenPage({ kind: 'pack', packKind: CHART_KIND, ask: spec }, commentId);
-      else landInFilePanel({ kind: 'pack', packKind: CHART_KIND, ask: { ...spec, comment: commentId } });
+    if (kind !== 'file') {
+      const target = commentTargetKind(kind);
+      if (!target) return;
+      const place = { path, workspaceId: fileWorkspaceId };
+      const tab = isMobile ? target.opens(place) : target.opens(place, commentId);
+      if (!tab || !packTabView(tab.packKind)) return;
+      if (isMobile) handleOpenPage(tab, commentId);
+      else landInFilePanel(tab);
       return;
     }
     handleOpenFileFromChat(path, sibling, undefined, { rooted: true, pin: true, comment: commentId });
@@ -856,7 +842,6 @@ export function useRightPanel({
     linkActions,
     handleOpenArtifactComment,
     handleOpenShareLink,
-    handleOpenChart,
     handleOpenPackTab,
     handleOpenPage,
     detailToolCall,

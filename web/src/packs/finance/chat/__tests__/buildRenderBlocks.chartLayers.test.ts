@@ -5,9 +5,15 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { buildRenderBlocks, type ChartLayersRenderBlock } from '../buildRenderBlocks';
-import { projectContent, projectMessageContent } from '../contentProjection';
-import type { MessageRecord, ToolCallProcessRecord } from '../types';
+import { buildRenderBlocks, type PackRenderBlock, type RenderBlock } from '@/pages/ChatAgent/components/messageList/buildRenderBlocks';
+import { projectContent, projectMessageContent } from '@/pages/ChatAgent/components/messageList/contentProjection';
+import type { MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
+import type { ChartLayersCard } from '../chartLayerGrouping';
+
+/** A block by what it is: a pack's by its kind. */
+const kindOf = (b: RenderBlock) => (b.type === 'pack' ? b.kind : b.type);
+type CardBlock = PackRenderBlock & { card: ChartLayersCard };
+const isCard = (b: RenderBlock): b is CardBlock => b.type === 'pack' && b.kind === 'chart_layers';
 
 const published = (layerId: string, title: string, over: Record<string, unknown> = {}) => ({
   chart_id: 'NVDA:1day', symbol: 'NVDA', timeframe: '1day', workspace_id: 'ws1',
@@ -32,11 +38,11 @@ describe('buildRenderBlocks, published chart layers', () => {
       toolCallProcesses: { t1: proc('ExecuteCode', [published('a', 'A')]), t2: proc('Bash') },
       isStreaming: false,
     });
-    expect(blocks.map((b) => b.type)).toEqual(['activity', 'chart_layers', 'activity']);
+    expect(blocks.map(kindOf)).toEqual(['activity', 'chart_layers', 'activity']);
     const row = blocks[0];
     expect(row.type === 'activity' && row.items.map((i) => i.id)).toEqual(['t1']);
     const card = blocks[1];
-    expect(card.type === 'chart_layers' && card.card).toMatchObject({ symbol: 'NVDA', timeframe: '1day', workspaceId: 'ws1' });
+    expect(isCard(card) && card.card).toMatchObject({ symbol: 'NVDA', timeframe: '1day', workspaceId: 'ws1' });
   });
 
   it('feeds one card for a chart the turn published on twice, and keeps both rows', () => {
@@ -48,7 +54,7 @@ describe('buildRenderBlocks, published chart layers', () => {
       },
       isStreaming: false,
     });
-    const cards = blocks.flatMap((b) => (b.type === 'chart_layers' ? [b] : []));
+    const cards = blocks.filter(isCard);
     expect(cards).toHaveLength(1);
     expect(cards[0].card.layers.map((l) => l.title)).toEqual(['A', 'B']);
     const rows = blocks.flatMap((b) => (b.type === 'activity' ? b.items.map((i) => i.id) : []));
@@ -60,14 +66,14 @@ describe('buildRenderBlocks, published chart layers', () => {
     const { blocks } = buildRenderBlocks(segs(['t1']), {
       reasoningProcesses: {}, toolCallProcesses: { t1: running }, isStreaming: true, now: 2_000,
     });
-    expect(blocks.map((b) => b.type)).toEqual(['activity']);
+    expect(blocks.map(kindOf)).toEqual(['activity']);
   });
 
   it('draws nothing extra for a call with no layers', () => {
     const { blocks } = buildRenderBlocks(segs(['t1']), {
       reasoningProcesses: {}, toolCallProcesses: { t1: proc('ExecuteCode') }, isStreaming: false,
     });
-    expect(blocks.map((b) => b.type)).toEqual(['activity']);
+    expect(blocks.map(kindOf)).toEqual(['activity']);
   });
 });
 
@@ -77,7 +83,7 @@ describe('a chart two calls published on in parallel', () => {
     segments: segs(['t1', 't2']), reasoningProcesses: {}, toolCallProcesses: { t1, t2 }, isStreaming: false,
   }, prev);
   const cardOf = (projection: ReturnType<typeof projectContent>) =>
-    projection.blocks.find((b): b is ChartLayersRenderBlock => b.type === 'chart_layers')!;
+    projection.blocks.find(isCard)!;
 
   it('lists the second call’s layer once its result lands after the card was drawn', () => {
     const before = project({ ...proc('Bash'), toolCallResult: null } as ToolCallProcessRecord);
@@ -105,7 +111,7 @@ describe('a collapsed turn', () => {
       toolCallProcesses: { t1: proc('ExecuteCode', [published('a', 'A')]) },
     } as unknown as MessageRecord;
     const projection = projectMessageContent(message);
-    const roles = Object.fromEntries(projection.blocks.map((b) => [b.type, projection.roles.get(b.key)]));
+    const roles = Object.fromEntries(projection.blocks.map((b) => [kindOf(b), projection.roles.get(b.key)]));
     expect(roles).toMatchObject({ activity: 'process', chart_layers: 'retain', text: 'text' });
     expect(projection.hasRetained).toBe(true);
   });

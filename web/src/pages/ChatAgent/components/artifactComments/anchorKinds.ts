@@ -1,44 +1,30 @@
 /**
- * What each kind of anchor is to the comment UI, in one table: a new kind
- * does not compile until every facet says what it does for it.
+ * What each kind of anchor is to the comment UI, in one table: a new base
+ * kind does not compile until every facet says what it does for it, and a
+ * pack's viewer brings the facets of its own (`virtual:packs/commentAnchors`).
  */
 import type { TFunction } from 'i18next';
+import anchorParts from 'virtual:packs/commentAnchors';
+import { mergeLookup } from '@/packs/merge';
+import type { AnchorFacets, AnchorHeading } from '@/packs/slots/commentAnchors';
 import type {
-  AreaAnchor, ArtifactCommentAnchor, ArtifactCommentAreaElement, ArtifactCommentCellRange, ArtifactCommentRegionBox, BlockAnchor,
-  CellsAnchor, ChartAnchor, ChartMark, PartEntry, RegionAnchor,
+  AreaAnchor, ArtifactCommentAnchor, ArtifactCommentAreaElement, ArtifactCommentCellRange, ArtifactCommentRegionBox, BaseCommentAnchor,
+  BlockAnchor, CellsAnchor, PartEntry, RegionAnchor,
 } from '@/types/api';
-import { markKey } from '../viewers/comments/chart/chartMarks';
-import { markHeading, markLabel } from './chartMarkLabels';
 import { oneLine } from './commentModel';
 
-type Kind = ArtifactCommentAnchor['kind'];
-type Heading = { label: string; quote: string | null };
+type Kind = BaseCommentAnchor['kind'];
+type Heading = AnchorHeading;
 
 /** The entry each kind that lists its parts lists them by. */
 interface Parts {
   area: ArtifactCommentAreaElement;
   cells: ArtifactCommentCellRange;
   region: ArtifactCommentRegionBox;
-  chart: ChartMark;
 }
 type PartOf<K extends Kind> = K extends keyof Parts ? Parts[K] : never;
 
-interface Facets<A extends ArtifactCommentAnchor, P extends PartEntry = PartEntry> {
-  /** What names the spot in a line: its label, or where cells are. */
-  place(anchor: A): string | undefined;
-  /** The entries it lists its parts by, in its order, when it lists every part it holds; else null. */
-  partEntries(anchor: A): P[] | null;
-  /** What tells one of its parts from another, whatever a part has gained since it was listed (a picture). */
-  partKey(part: P): string;
-  /** Each part by a short name, for a spot that is a list of parts. */
-  partLabels(anchor: A, t: TFunction): string[] | null;
-  /** A new comment's spot as its box names it, and what it holds under the name. */
-  heading(t: TFunction, anchor: A): Heading;
-  /** Where a comment is, as its card's spot line says it. */
-  phrase(t: TFunction, anchor: A): string;
-  /** How the layer outlines it: as one element, each part of a list, or not at all (words are marked in the page). */
-  outline: 'one' | 'list' | 'words';
-}
+type Facets<A extends ArtifactCommentAnchor, P extends PartEntry = PartEntry> = AnchorFacets<A, P>;
 
 /** Cells by where they are, as a sheet names them: "Model!D3:D6, F3:F6", or the ranges alone in a CSV. */
 function cellsPlace(anchor: CellsAnchor): string {
@@ -87,12 +73,6 @@ function regionHeading(t: TFunction, a: RegionAnchor): Heading {
     label: box.page ? t('pageViewer:comments.onPage', { page: box.page }) : t('pageViewer:comments.onBox'),
     quote: t('chat.artifactComments.message.quote', { quote: box.quote }),
   };
-}
-
-/** Marks on a chart: one by its heading, several by how many. */
-function chartPhrase(t: TFunction, a: ChartAnchor): string {
-  const [mark] = a.marks;
-  return a.marks.length === 1 && mark ? markHeading(t, mark) : t('pageViewer:comments.partsTitle', { count: a.marks.length });
 }
 
 const onLabel = (t: TFunction, label: string) => t('pageViewer:comments.onLabel', { label });
@@ -177,22 +157,31 @@ const KINDS = {
     phrase: regionPhrase,
     outline: 'list',
   },
-  // Marks on a chart are named by where they are, which a line has room
-  // for, and a shape by its layer and its own name; a region's picture
-  // shows the rest.
-  chart: {
-    place: () => undefined,
-    partEntries: (a) => a.marks,
-    partKey: markKey,
-    partLabels: (a, t) => a.marks.map((m) => markLabel(t, m)),
-    heading: (t, a) => ({ label: chartPhrase(t, a), quote: null }),
-    phrase: chartPhrase,
-    outline: 'list',
-  },
 } satisfies { [K in Kind]: Facets<Extract<ArtifactCommentAnchor, { kind: K }>, PartOf<K>> };
 
+/** Base's kinds and each selected pack's; a kind two of them claim fails at load. */
+const ALL_KINDS = mergeLookup<AnchorFacets>(
+  'comment anchors',
+  KINDS as unknown as Readonly<Record<string, AnchorFacets>>,
+  anchorParts.map(({ pack, part }) => ({ pack, entries: part.anchors })),
+);
+
+/**
+ * An anchor of a kind no viewer in this build pins by (a pack's this build
+ * does not carry): a spot named by nothing, listing no parts, never outlined.
+ */
+const UNKNOWN: AnchorFacets = {
+  place: () => undefined,
+  ...UNLISTED,
+  partLabels: () => null,
+  heading: (t) => ({ label: onElement(t), quote: null }),
+  phrase: (t) => onElement(t),
+  outline: 'words',
+};
+
 function facets<A extends ArtifactCommentAnchor>(anchor: A): Facets<A> {
-  return KINDS[anchor.kind] as unknown as Facets<A>;
+  const kind: string = anchor.kind;
+  return (Object.hasOwn(ALL_KINDS, kind) ? ALL_KINDS[kind] : UNKNOWN) as unknown as Facets<A>;
 }
 
 export function anchorLabel(anchor: ArtifactCommentAnchor): string | undefined {

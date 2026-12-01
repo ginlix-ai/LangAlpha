@@ -1737,20 +1737,6 @@
       "toolCallCompleted": "已完成",
       "toolCallFailed": "已失败"
     },
-    "chartLayerCard": {
-      "name": "{{symbol}} {{interval}} 图层",
-      "showMore": "展开",
-      "showLess": "收起",
-      "open": "打开图表",
-      "openAria": "{{name}}。打开带有这些图层的图表。",
-      "openAriaPricesOnly": "{{name}}。打开图表。",
-      "chipJumpTitle": "将图表切换到 {{symbol}} · {{timeframe}} 以显示这些图层",
-      "chipShownTitle": "已显示在图表上",
-      "chipViewCount_one": "在图表上查看 {{count}} 个图层",
-      "chipViewCount_other": "在图表上查看 {{count}} 个图层",
-      "chipShownCount_one": "图表上有 {{count}} 个图层",
-      "chipShownCount_other": "图表上有 {{count}} 个图层"
-    },
     "duration": {
       "subSecond": "不到 1 秒",
       "seconds": "{{value}} 秒",

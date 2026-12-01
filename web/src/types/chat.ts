@@ -13,7 +13,7 @@ import type { PlanBilled } from '@/api/model';
 import type { CliWait } from '@/lib/claudeCodeQueue';
 import type { DispatchingAgent, ReportOutcome } from './api';
 import type { CommandFailureReason, CommandTool } from './commands';
-import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
+import type { PackCommandReportProvenance } from '@/packs/wire';
 
 // --- Content Segments (discriminated union) ---
 
@@ -569,14 +569,11 @@ export type MessageProvenance =
   /** A background command of the agent's that ended. `toolCallId` is the
    *  call it started from, whose tool card the report opens; null for a
    *  command whose call had no id. */
-  | {
+  | ({
       kind: 'command_report'; tool: CommandTool; description: string | null; status: 'completed' | 'failed' | 'stopped';
       failureReason: CommandFailureReason | null;
       toolCallId: string | null;
-      /** The chart layers it published in the background, drawn under its
-       *  line as the cards an inline call's are. Absent when none. */
-      chartLayers?: PublishedLayer[];
-    };
+    } & PackCommandReportProvenance);
 
 /** One OHLCV bar a chart pick gave the agent. Times are ISO8601. */
 export interface PreviewBar {

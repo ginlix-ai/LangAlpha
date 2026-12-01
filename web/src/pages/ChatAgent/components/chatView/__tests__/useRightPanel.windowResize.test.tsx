@@ -41,7 +41,7 @@ describe('panel width as the window changes', () => {
     const container = document.createElement('div');
     Object.defineProperty(container, 'offsetWidth', { configurable: true, value: 1024 });
     const result = open(container);
-    act(() => result.current.handleOpenChart({ symbol: 'GOOGL' }));
+    act(() => result.current.handleOpenPackTab({ kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL' } }));
     expect(result.current.rightPanelWidth).toBe(850);
 
     resize(container, 600);
@@ -55,7 +55,7 @@ describe('panel width as the window changes', () => {
     const container = document.createElement('div');
     Object.defineProperty(container, 'offsetWidth', { configurable: true, value: 1024 });
     const result = open(container);
-    act(() => result.current.handleOpenChart({ symbol: 'GOOGL' }));
+    act(() => result.current.handleOpenPackTab({ kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL' } }));
     act(() => result.current.handleActiveTabKindChange('chart'));
 
     resize(container, 600);
@@ -70,7 +70,7 @@ describe('panel width as the window changes', () => {
     const container = document.createElement('div');
     Object.defineProperty(container, 'offsetWidth', { configurable: true, value: 1024 });
     const result = open(container);
-    act(() => result.current.handleOpenChart({ symbol: 'GOOGL' }));
+    act(() => result.current.handleOpenPackTab({ kind: 'pack', packKind: 'chart', ask: { symbol: 'GOOGL' } }));
     act(() => result.current.handleActiveTabKindChange('chart'));
 
     resize(container, 600);

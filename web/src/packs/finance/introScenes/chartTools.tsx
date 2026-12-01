@@ -12,12 +12,12 @@ import {
 } from 'lucide-react';
 import { LangAlphaMark } from '@/components/brand/LangAlphaMark';
 import { useLocale } from '@/hooks/useLocale';
-import { chartTitle } from '@/lib/artifactTarget';
+import { chartTitle } from '../chartComments/chartTarget';
 import { relativeTime } from '@/lib/format';
 import { flattenMarkdown } from '@/lib/plainLine';
 import { personLabel } from '@/lib/sharedThreads';
 import { cn } from '@/lib/utils';
-import { markLabel } from '@/pages/ChatAgent/components/artifactComments/chartMarkLabels';
+import { markLabel } from '../chartComments/chartMarkLabels';
 import type { ChartRegionMark } from '@/types/artifacts';
 import { useSceneTime } from '@/pages/Onboarding/engine/introScenes/clock';
 import { Appear, Loader, type PointerScript, pointAt, pressAt } from '@/pages/Onboarding/engine/introScenes/kit';

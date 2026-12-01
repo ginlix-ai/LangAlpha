@@ -3,7 +3,7 @@
  * are the same mark, whatever picture one of them has gained since it was picked.
  */
 import type { ChartMark } from '@/types/artifacts';
-import { clip, MAX_LABEL } from '../spotKit';
+import { clip, MAX_LABEL } from '@/pages/ChatAgent/components/viewers/comments/spotKit';
 
 /** A price as a mark keeps it and the UI names it: six significant digits, as the layer read-back writes prices. */
 export function markPrice(price: number): number {

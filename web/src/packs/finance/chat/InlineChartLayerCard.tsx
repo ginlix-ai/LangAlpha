@@ -22,13 +22,27 @@ import { chartKeyFor } from '@/lib/bars/chartId';
 import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
 import { formatLayerAsOf } from '@/pages/MarketView/utils/layerDisplay';
 
-import { useChartSurface } from '../../contexts/ChartSurfaceContext';
-import { useWorkspaceId } from '../../contexts/WorkspaceContext';
-import { useMessageActions } from '../messageList/MessageActionsContext';
-import type { ChartLayersCard } from '../chartLayerGrouping';
+import { useWorkspaceId } from '@/pages/ChatAgent/contexts/WorkspaceContext';
+import { useMessageActions } from '@/pages/ChatAgent/components/messageList/MessageActionsContext';
+import { isValidUuid } from '@/pages/ChatAgent/utils/uuid';
+import type { ChartAsk } from './chartTabKind';
+import { CHART_TAB } from './chartTabName';
+import { useChartSurface } from './ChartSurfaceContext';
+import type { ChartLayersCard } from './chartLayerGrouping';
+import type { PackTarget } from '@/packs/slots/filePanel';
 
 /** The summary shows this tall before "Show more": about three lines. */
 const CLAMP_LINES = 3;
+
+/**
+ * The chart tab a card asks for. The workspace comes off an agent artifact;
+ * one that is not an id would stick to the tab and be asked for on every
+ * open, so the panel's is used instead.
+ */
+function chartTarget(ask: ChartAsk): PackTarget {
+  const spec = ask.workspaceId && !isValidUuid(ask.workspaceId) ? { ...ask, workspaceId: undefined } : ask;
+  return { kind: 'pack', packKind: CHART_TAB, ask: spec };
+}
 
 const CLAMPED: React.CSSProperties = {
   display: '-webkit-box',
@@ -112,7 +126,7 @@ function LayerRow({ layer }: { layer: PublishedLayer }): React.ReactElement {
 
 export function InlineChartLayerCard({ card }: { card: ChartLayersCard }): React.ReactElement | null {
   const { t } = useTranslation();
-  const { onOpenChart } = useMessageActions();
+  const { onOpenPackTab } = useMessageActions();
   const ctxWorkspaceId = useWorkspaceId();
   const { chartPresent, activeSymbol, activeTimeframe, onJumpToChart } = useChartSurface();
 
@@ -196,9 +210,9 @@ export function InlineChartLayerCard({ card }: { card: ChartLayersCard }): React
           onClick={() => {
             // A share opens the plain prices: the layers are the owner's, and
             // nothing here can read them.
-            if (pricesOnly) return void onOpenChart?.({ symbol, timeframe });
+            if (pricesOnly) return void onOpenPackTab?.(chartTarget({ symbol, timeframe }));
             showLayers();
-            onOpenChart?.({ symbol, timeframe, workspaceId });
+            onOpenPackTab?.(chartTarget({ symbol, timeframe, workspaceId }));
           }}
           {...buttonSlot('outline')}
           aria-label={pricesOnly

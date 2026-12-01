@@ -3,8 +3,6 @@
  * workspace file, a market chart by its id `SYMBOL:timeframe`, which is what
  * its chart layers are keyed by too, or a Drive file by its entry id.
  */
-import { chartParts } from '@/lib/bars/chartId';
-import { INTERVAL_LABEL } from '@/lib/bars/chartConstants';
 import { isAgentNotesPath, parseAgentPath, workspaceRelativePath } from '@/pages/ChatAgent/utils/agentPaths';
 import { AGENT_SYSTEM_DIRS, INTERNAL_DIR } from '@/pages/ChatAgent/utils/agentPaths.generated';
 import type { ArtifactKind, ArtifactTarget } from '@/types/artifacts';
@@ -34,11 +32,4 @@ export function commentable(target: ArtifactTarget, root?: string | null): boole
   const parts = parseAgentPath(target.path, root);
   const first = parts.path.replace(/^\/+/, '').split('/', 1)[0];
   return !MACHINERY.has(first) && !isAgentNotesPath(parts);
-}
-
-/** A chart as a line names it: "NVDA · 1D". */
-export function chartTitle(chartId: string): string {
-  const parts = chartParts(chartId);
-  if (!parts) return chartId;
-  return `${parts.symbol} · ${INTERVAL_LABEL[parts.timeframe] ?? parts.timeframe}`;
 }

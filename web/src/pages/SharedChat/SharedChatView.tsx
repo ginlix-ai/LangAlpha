@@ -13,7 +13,7 @@ import {
   type MessageActions,
 } from '../ChatAgent/components/messageList/MessageActionsContext';
 import FilePanel, { type PanelTarget } from '../ChatAgent/components/FilePanel';
-import { dirTarget, fileTarget, stampTarget, type ChartTabSpec, type PackTarget, type TabKindName } from '../ChatAgent/components/filePanel/types';
+import { dirTarget, fileTarget, stampTarget, type PackTarget, type TabKindName } from '../ChatAgent/components/filePanel/types';
 import { packTabView } from '../ChatAgent/components/filePanel/tabViews';
 import { handOffToggleFocus } from '../ChatAgent/components/filePanel/panelToggleFocus';
 import { WorkspaceProvider } from '../ChatAgent/contexts/WorkspaceContext';
@@ -481,12 +481,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
     setShowFilePanel(true);
     setFilePanelTarget(stampTarget({ ...target, ask: share.ask(target.ask) }, ++filePanelTargetSeq.current));
   }, [authInitialized, isLoggedIn, t]);
-  // A chart layer card still asks for a chart by name.
-  const handleOpenChart = useCallback(
-    (spec: ChartTabSpec) => handleOpenPackTab({ kind: 'pack', packKind: 'chart', ask: spec }),
-    [handleOpenPackTab],
-  );
-
   // Clears only the ask it names, so one landed in between is kept.
   const handleTargetHandled = useCallback((seq?: number) => {
     setFilePanelTarget((prev) => (prev?.seq === seq ? null : prev));
@@ -504,7 +498,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   const readOnlyActions = useMemo<MessageActions>(() => ({
     ...READ_ONLY_MESSAGE_ACTIONS,
     onOpenFile: handleOpenFile,
-    onOpenChart: handleOpenChart,
     onOpenPackTab: handleOpenPackTab,
     // A copy-link share grants allow_files without allow_download, so the
     // deliverable card offers Download only where the share actually permits
@@ -537,7 +530,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
           }
         }
       : undefined,
-  }), [handleOpenFile, handleOpenChart, handleOpenPackTab, canDownload, access, getRecentWritePaths, t]);
+  }), [handleOpenFile, handleOpenPackTab, canDownload, access, getRecentWritePaths, t]);
 
   // Deep link: `?file=<path>` opens that report directly once metadata + file
   // permission are known. One-shot — the share-link target from §1.3b.

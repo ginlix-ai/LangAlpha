@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChartMark, ChartTime } from '@/types/artifacts';
 import type { ElementIdentity } from '@/pages/MarketView/utils/chartLayer/elements';
-import { ViewerPage } from '../../viewerPage';
-import { MAX_CHART_MARKS } from '../../../html/pageProtocol';
+import { ViewerPage } from '@/pages/ChatAgent/components/viewers/comments/viewerPage';
+import { MAX_CHART_MARKS } from '@/pages/ChatAgent/components/viewers/html/pageProtocol';
 import { markKey } from '../chartMarks';
 import { chartSpots, type ChartPlane } from '../chartSpots';
 

@@ -6,6 +6,20 @@
  */
 export interface PackRequestContext {}
 
+/**
+ * What packs add to a background command's report as the wire spells it
+ * (`report_source` of kind `command_report`): what the command did for a pack
+ * after its hand-off, with no stream to carry it. Empty here, filled the same
+ * way as `PackRequestContext`.
+ */
+export interface PackCommandReport {}
+
+/**
+ * The same fields as a report row's provenance keeps them, written by the
+ * pack's message block kind (`MessageBlockKind.reports.read`).
+ */
+export interface PackCommandReportProvenance {}
+
 /** A field with nothing in it is left off the body, as an empty list always was. */
 function carries(value: unknown): boolean {
   return value != null && !(Array.isArray(value) && value.length === 0);

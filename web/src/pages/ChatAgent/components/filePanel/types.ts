@@ -120,19 +120,6 @@ export interface PreviewSpec {
 }
 
 /**
- * What a chart layer card asks a chart with (`MessageActions.onOpenChart`),
- * which the chat turns into an ask for the finance pack's chart tab. The
- * symbol is the identity; the interval is where it starts. `workspaceId` is
- * whose annotations the chart draws, when an artifact names one other than
- * the panel's; absent, the panel's own.
- */
-export interface ChartTabSpec {
-  symbol: string;
-  timeframe?: string;
-  workspaceId?: string;
-}
-
-/**
  * What a Drive tab shows: a place in the person's Drive (a folder, the memo
  * list, the trash, or a file with a memo's view of it), spelled as the Drive
  * page's address spells it. `entryId` is the open file's, learned once it is

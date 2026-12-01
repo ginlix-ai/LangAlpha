@@ -8,14 +8,14 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@/types/chat';
-import type { SSEEvent } from '../../types';
+import type { SSEEvent } from '@/pages/ChatAgent/session/types';
 import { chartLayersKey } from '@/pages/MarketView/utils/chartLayerCache';
 import { chartKeyFor } from '@/lib/bars/chartId';
 import { resetLayerViewForTesting } from '@/pages/MarketView/stores/layerViewStore';
 import type { StoredChartLayer } from '@/pages/MarketView/types/chartLayer';
 import type { ChartLayerArtifactPayload } from '@/pages/MarketView/types/chartLayer';
 import { addPayload } from '@/pages/MarketView/stores/__tests__/layerFixture';
-import { createStreamEventProcessor } from '../processStreamEvent';
+import { createStreamEventProcessor } from '@/pages/ChatAgent/session/stream/processStreamEvent';
 
 type Processor = Parameters<typeof createStreamEventProcessor>;
 

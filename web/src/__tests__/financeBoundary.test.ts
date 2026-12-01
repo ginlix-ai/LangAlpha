@@ -21,6 +21,7 @@ const SRC = path.resolve(__dirname, '..');
  * which turns the shared files importing it into crossings to list.
  */
 const FINANCE_DIRS = [
+  'chartRender',
   'components/chart',
   'components/orders',
   'components/trading',
@@ -62,7 +63,6 @@ const FINANCE_FILES = [
 
 /** Shared file, relative to `src` -> imports of finance modules. */
 const CROSSINGS: Record<string, number> = {
-  'chartRender/ChartRenderApp.tsx': 3,
   'components/CommandPalette/PaletteRow.tsx': 2,
   'components/CommandPalette/PreviewPane.tsx': 5,
   'components/CommandPalette/ResultGroups.tsx': 1,
@@ -77,7 +77,6 @@ const CROSSINGS: Record<string, number> = {
   'lib/appBridge/AppBridge.tsx': 1,
   'lib/appBridge/StreamPump.tsx': 2,
   'lib/appBridge/methods.ts': 3,
-  'lib/artifactTarget.ts': 2,
   'lib/desktopSettings.ts': 3,
   'lib/displayName.ts': 1,
   'lib/freshness.ts': 1,
@@ -88,15 +87,11 @@ const CROSSINGS: Record<string, number> = {
   'pages/Automations/utils/moments.ts': 1,
   'pages/Automations/utils/templates.ts': 1,
   'pages/ChatAgent/components/StatusPanel.tsx': 3,
-  'pages/ChatAgent/components/artifactComments/useOtherTimeframes.ts': 2,
-  'pages/ChatAgent/components/chartLayerGrouping.ts': 3,
-  'pages/ChatAgent/components/charts/InlineChartLayerCard.tsx': 5,
   'pages/ChatAgent/components/charts/InlinePreviewCard.tsx': 1,
   'pages/ChatAgent/components/chatView/threadQuotes.tsx': 5,
   'pages/ChatAgent/components/chatView/threadQuotesContext.ts': 3,
   'pages/ChatAgent/components/chatView/trayFaces.tsx': 1,
   'pages/ChatAgent/components/chatView/trayGlyphs.tsx': 1,
-  'pages/ChatAgent/components/chatView/useRightPanel.ts': 1,
   'pages/ChatAgent/components/filePanel/PinPageButton.tsx': 1,
   'pages/ChatAgent/components/filePanel/PreviewCrumbs.tsx': 1,
   'pages/ChatAgent/components/mcp/OrderApprovalCard.tsx': 5,
@@ -104,17 +99,8 @@ const CROSSINGS: Record<string, number> = {
   'pages/ChatAgent/components/mcp/OrderTicket.tsx': 3,
   'pages/ChatAgent/components/mcp/orderSummary.ts': 4,
   'pages/ChatAgent/components/messageList/WakeupRow.tsx': 1,
-  'pages/ChatAgent/components/messageList/buildRenderBlocks.ts': 1,
-  'pages/ChatAgent/components/messageList/contentProjection.ts': 1,
   'pages/ChatAgent/components/messageList/wakeupRowLabels.ts': 1,
-  'pages/ChatAgent/components/viewers/comments/chart/ChartComments.tsx': 1,
-  'pages/ChatAgent/components/viewers/comments/chart/chartElements.ts': 1,
-  'pages/ChatAgent/components/viewers/comments/chart/chartPictures.ts': 1,
-  'pages/ChatAgent/components/viewers/comments/chart/chartPlane.ts': 7,
-  'pages/ChatAgent/components/viewers/comments/chart/chartSpots.ts': 1,
   'pages/ChatAgent/hooks/workspaceRowActions.ts': 1,
-  'pages/ChatAgent/session/stream/processStreamEvent.ts': 1,
-  'pages/ChatAgent/session/stream/sideChannelArtifact.ts': 2,
   'pages/ChatAgent/utils/selectionBounds.ts': 2,
   'pages/DesktopMenubar/LivenessBadge.tsx': 3,
   'pages/DesktopMenubar/MarketSection.tsx': 6,
@@ -129,8 +115,6 @@ const CROSSINGS: Record<string, number> = {
   'pages/DesktopMenubar/useTrayItems.ts': 4,
   'pages/Onboarding/engine/introScenes/charts.tsx': 1,
   'pages/Settings/panels/DesktopLists.tsx': 1,
-  'types/api.ts': 1,
-  'types/chat.ts': 1,
 };
 
 const SOURCE = /\.(ts|tsx)$/;

@@ -1755,20 +1755,6 @@
       "toolCallCompleted": "completed",
       "toolCallFailed": "failed"
     },
-    "chartLayerCard": {
-      "name": "{{symbol}} {{interval}} layers",
-      "showMore": "Show more",
-      "showLess": "Show less",
-      "open": "Open chart",
-      "openAria": "{{name}}. Open chart with these layers.",
-      "openAriaPricesOnly": "{{name}}. Open chart.",
-      "chipJumpTitle": "Switch the chart to {{symbol}} · {{timeframe}} to show these layers",
-      "chipShownTitle": "Shown on the chart",
-      "chipViewCount_one": "View {{count}} layer on chart",
-      "chipViewCount_other": "View {{count}} layers on chart",
-      "chipShownCount_one": "{{count}} layer on chart",
-      "chipShownCount_other": "{{count}} layers on chart"
-    },
     "duration": {
       "subSecond": "<1s",
       "seconds": "{{value}}s",

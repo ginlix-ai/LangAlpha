@@ -3,8 +3,7 @@
 import type { CommandFailureReason, CommandTool } from './commands';
 import type { ArtifactCommentSendFields, ShareAudience } from './artifacts';
 import type { SharedThreadInfo } from './sharedWorkspaces';
-import type { PackRequestContext } from '@/packs/wire';
-import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
+import type { PackCommandReport, PackRequestContext } from '@/packs/wire';
 
 // --- User ---
 
@@ -810,21 +809,21 @@ export type ReportSource =
       /** The subagent's role. Absent on reports from before it was kept. */
       subagent_type?: string;
     }
-  /** A Bash or ExecuteCode call in this thread that ran on in the background
-   *  and has now ended. Of the stops, only the user's reports. */
-  | {
-      kind: 'command_report'; command_id: string; tool: CommandTool; description?: string | null;
-      status: 'completed' | 'failed' | 'stopped';
-      /** Why a failed one failed; `after_turn_limit` is one stopped an hour
-       *  after its turn ended, which reads as stopped early. */
-      failure_reason?: CommandFailureReason | null;
-      /** The call it started from, whose tool card the report opens; null
-       *  for a command whose call had no id. */
-      tool_call_id?: string | null;
-      /** The chart layers the command published after it was handed off,
-       *  which an inline call's result lists as its own. */
-      chart_layers?: PublishedLayer[] | null;
-    };
+  | CommandReportSource;
+
+/** A Bash or ExecuteCode call in this thread that ran on in the background
+ *  and has now ended. Of the stops, only the user's reports. What it did for
+ *  a pack after its hand-off rides the same object (`PackCommandReport`). */
+export type CommandReportSource = {
+  kind: 'command_report'; command_id: string; tool: CommandTool; description?: string | null;
+  status: 'completed' | 'failed' | 'stopped';
+  /** Why a failed one failed; `after_turn_limit` is one stopped an hour
+   *  after its turn ended, which reads as stopped early. */
+  failure_reason?: CommandFailureReason | null;
+  /** The call it started from, whose tool card the report opens; null
+   *  for a command whose call had no id. */
+  tool_call_id?: string | null;
+} & PackCommandReport;
 
 /** `metadata.fork` on a thread made from another, as far as the web reads it. */
 export interface ThreadForkOrigin {

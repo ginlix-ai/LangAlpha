@@ -9,8 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReportSource } from '@/types/api';
 import { chartLayersKey } from '@/pages/MarketView/utils/chartLayerCache';
 import { chartKeyFor } from '@/lib/bars/chartId';
-import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
+import type { SSEEvent } from '@/pages/ChatAgent/session/types';
+import { createStreamEventProcessor } from '@/pages/ChatAgent/session/stream/processStreamEvent';
 
 type Processor = Parameters<typeof createStreamEventProcessor>;
 

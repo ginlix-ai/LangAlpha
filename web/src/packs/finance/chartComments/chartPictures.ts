@@ -9,7 +9,7 @@ import type { ArtifactCommentRegionBox, ChartMark } from '@/types/artifacts';
 import { chartParts } from '@/lib/bars/chartId';
 import {
   inTurns, PICTURES_AT_ONCE, saveToken, stampOf, writePicture, type PictureSource, type PictureWriter,
-} from '../region/regionPictures';
+} from '@/pages/ChatAgent/components/viewers/comments/region/regionPictures';
 import { boxOn, onArea, type ChartPlane } from './chartSpots';
 
 /** The chart as painted, and how many of its pixels make one of the content's. */

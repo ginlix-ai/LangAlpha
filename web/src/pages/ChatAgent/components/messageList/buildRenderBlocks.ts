@@ -1,4 +1,3 @@
-import { planChartLayerCards, type ChartLayersCard } from '../chartLayerGrouping';
 import { INLINE_ARTIFACT_MAP, INLINE_ARTIFACT_TOOLS, isInlineArtifactReady } from '../charts/InlineArtifactCards';
 import { isPillArtifactType } from '../charts/pillArtifacts';
 import { normalizeSubagentText } from './normalizeSubagentText';
@@ -10,7 +9,7 @@ import { isPlanTool, readPastPlan, type PastPlanOutcome } from './pastPlan';
 import { readArtifactCommentReply, type ArtifactCommentReply } from '../artifactComments/artifactCommentReply';
 import type { PTCAgentProposalState, WidgetDraft } from '@/types/chat';
 import { placeWidgets, widgetSegmentBlock } from './widgetBlocks';
-import type { ChartKey } from '@/lib/bars/chartId';
+import { planPackBlocks, type LeftToReports } from './blockKinds';
 import type { ContentSegmentRecord, ToolCallProcessRecord } from './types';
 import type { ActivityItem, ToolActivityItem, LiveState, ToolCallData, ToolCallResultData } from './activityTypes';
 
@@ -68,14 +67,14 @@ function cardOf(artifact: Record<string, unknown>): ArtifactCard | null {
   return { type, kind: isPillArtifactType(type) ? 'pill' : 'call' };
 }
 /**
- * A chart's layers card, beside the first call of the message that published
- * on the chart. Every publish on it feeds the card, so it is its own block
- * rather than one call's artifact.
+ * A block of a kind a pack adds (a chart's published layers), beside the call
+ * its run starts after. `card` is the kind's own and only it reads it.
  */
-export interface ChartLayersRenderBlock {
-  type: 'chart_layers';
+export interface PackRenderBlock {
+  type: 'pack';
+  kind: string;
   key: string;
-  card: ChartLayersCard;
+  card: object;
 }
 export interface SubagentTaskRenderBlock {
   type: 'subagent_task';
@@ -151,7 +150,7 @@ export type RenderBlock =
   | ActivityRenderBlock
   | TextRenderBlock
   | CompactArtifactRenderBlock
-  | ChartLayersRenderBlock
+  | PackRenderBlock
   | SubagentTaskRenderBlock
   | UserQuestionRenderBlock
   | CreateWorkspaceRenderBlock
@@ -231,7 +230,7 @@ export function buildRenderBlocks(
     preparing,
     now = Date.now(),
     root,
-    cardedCharts,
+    leftToReports,
     widgetDrafts,
   }: {
     reasoningProcesses: Record<string, Record<string, unknown>>;
@@ -248,9 +247,9 @@ export function buildRenderBlocks(
     now?: number;
     /** The computer's own root, so a README read under it is still hidden. */
     root?: string | null;
-    /** Charts whose card this turn draws under its report row: the message
-     *  draws none for them (see `planReportChartCards`). */
-    cardedCharts?: ReadonlySet<ChartKey>;
+    /** What this turn's report rows draw in the message's place, by block
+     *  kind: the message draws none of it (`planReportBlocks`). */
+    leftToReports?: LeftToReports;
     /** ShowWidget calls whose widget is drawn from their arguments (`placeWidgets`). */
     widgetDrafts?: Record<string, WidgetDraft>;
   },
@@ -289,10 +288,9 @@ export function buildRenderBlocks(
         return false;
       });
 
-      // Layers are published from inside ExecuteCode and Bash, whose rows stay
-      // in the timeline. The card for each chart is pinned right after the first
-      // call that published on it, and lists everything published there since.
-      const layerCardPlan = planChartLayerCards(filtered, toolCallProcesses, cardedCharts);
+      // A pack's blocks are made by calls whose rows stay in the timeline, each
+      // run drawn right after the call its kind pins it to.
+      const packPlans = planPackBlocks(filtered, toolCallProcesses, leftToReports);
 
       const blocks: RenderBlock[] = [];
       let pendingItems: ActivityItem[] = [];
@@ -323,12 +321,15 @@ export function buildRenderBlocks(
         }
       };
 
-      // The layer cards that sit beside this call's row, if it is where a chart's card starts.
-      const pushLayerCards = (toolCallId: string) => {
-        const cards = layerCardPlan.get(toolCallId);
-        if (!cards) return;
-        flushActivity();
-        for (const card of cards) blocks.push({ type: 'chart_layers', key: `chart-layers-${card.id}`, card });
+      // The pack blocks that sit beside this call's row, if a run starts after it.
+      const pushPackBlocks = (toolCallId: string) => {
+        if (!packPlans) return;
+        for (const { kind, entry, byCall } of packPlans) {
+          const cards = byCall.get(toolCallId);
+          if (!cards) continue;
+          flushActivity();
+          for (const card of cards) blocks.push({ type: 'pack', kind, key: entry.key(card), card });
+        }
       };
 
       for (const seg of filtered) {
@@ -451,9 +452,9 @@ export function buildRenderBlocks(
           } else {
             pendingItems.push(toolActivity(proc, seg.toolCallId!, 'completed', root));
           }
-          // A call still running has published nothing yet. One that has a
-          // card of its own still has its layers drawn after it.
-          if (!running) pushLayerCards(seg.toolCallId!);
+          // A call still running has made nothing yet. One that has a card of
+          // its own still has a pack's blocks drawn after it.
+          if (!running) pushPackBlocks(seg.toolCallId!);
         } else if (seg.type === 'subagent_task') {
           flushActivity();
           blocks.push({ type: 'subagent_task', key: `subagent-${seg.subagentId}`, segment: seg });

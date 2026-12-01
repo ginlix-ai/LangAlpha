@@ -16,7 +16,6 @@ import { noteLiveRun } from '../latestRun';
 import type { StructuredError } from '@/utils/rateLimitError';
 import { claudeCodeRefusal } from '@/lib/claudeCode';
 import type { AssistantMessage, ChatMessage } from '@/types/chat';
-import { invalidateReportedLayers } from '@/pages/MarketView/utils/chartLayerCache';
 import { CREDIT_STOP_ERROR_TYPE, isDeliveredNotice, isDeliveredReport, isDeliveredSteer } from '@/types/sse';
 import { setStoredThreadId } from '../../hooks/utils/threadStorage';
 import { createAssistantMessage, updateMessage } from '../../hooks/utils/messageHelpers';
@@ -60,7 +59,7 @@ import { BrowserUseWatch } from './browserUse';
 import type { StreamRuntime } from '../runtime';
 import { preapprovedReportBack } from '../../utils/preapprovedCards';
 import { dispatchResultFields } from '../../utils/dispatchResult';
-import { applySideChannelArtifact } from './sideChannelArtifact';
+import { applySideChannelArtifact, applyCommandReport } from './sideChannelArtifact';
 import { pinCapturedImages } from './capturedImages';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
@@ -254,8 +253,8 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
           // The command it reports on has ended, which its tool card shows.
           if (source.kind === 'command_report') {
             deps.refreshCommands();
-            // Layers it published after the hand-off came with no stream.
-            invalidateReportedLayers(rt.queryClient, source.chart_layers);
+            // What it did after the hand-off came with no stream.
+            applyCommandReport(source, rt);
           }
         } else {
           // A wake, attached live, draws its opener row from this frame,
@@ -429,7 +428,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       );
       if (commandReports.length > 0) {
         deps.refreshCommands();
-        for (const source of commandReports) invalidateReportedLayers(rt.queryClient, source.chart_layers);
+        for (const source of commandReports) applyCommandReport(source, rt);
       }
 
       // 1. Roll back old assistant message to the snapshot taken at steering_accepted

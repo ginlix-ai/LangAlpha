@@ -6,8 +6,8 @@ import type { ChartPlane } from '../chartSpots';
 const written: ArtifactCommentRegionBox[] = [];
 let shift = 0;
 
-vi.mock('../../region/regionPictures', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../region/regionPictures')>()),
+vi.mock('@/pages/ChatAgent/components/viewers/comments/region/regionPictures', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/pages/ChatAgent/components/viewers/comments/region/regionPictures')>()),
   // Each upload takes a while, and the chart moves meanwhile.
   writePicture: vi.fn(async (_ws: string, _source: unknown, box: ArtifactCommentRegionBox, name: string) => {
     written.push(box);

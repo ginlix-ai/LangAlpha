@@ -10,6 +10,9 @@ import type { PluginsPart } from '../slots/plugins';
 import type { OnboardingPart, PackWelcome } from '../slots/onboarding';
 import type { IntroScenesPart } from '../slots/introScenes';
 import type { WelcomeOfferPart } from '../slots/welcomeOffer';
+import { blockKind, type MessageBlockKind } from '../slots/chat';
+import type { ChatStreamPart } from '../slots/chatStream';
+import type { AnchorFacets, CommentAnchorsPart, CommentTargetKind } from '../slots/commentAnchors';
 
 /**
  * Every table a pack joins is merged when its module loads, so importing them
@@ -19,7 +22,7 @@ import type { WelcomeOfferPart } from '../slots/welcomeOffer';
 
 const SLOTS = [
   'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
-  'filePanel', 'chatView',
+  'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports',
 ] as const;
 
 afterEach(() => {
@@ -48,8 +51,12 @@ describe('the selected packs', () => {
         import('@/pages/ChatAgent/components/filePanel/tabKinds'),
         import('@/pages/ChatAgent/components/filePanel/tabViews'),
         import('@/pages/ChatAgent/components/chatView/packProviders'),
+        import('@/pages/ChatAgent/components/messageList/blockKinds'),
+        import('@/pages/ChatAgent/session/stream/sideChannelArtifact'),
+        import('@/pages/ChatAgent/components/artifactComments/anchorKinds'),
+        import('@/pages/ChatAgent/components/artifactComments/commentTargets'),
       ]),
-    ).resolves.toHaveLength(17);
+    ).resolves.toHaveLength(21);
   });
 
   it('register a scene for every intro step', async () => {
@@ -407,5 +414,63 @@ describe('a pack that clashes in the file panel', () => {
     await expect(import('@/pages/ChatAgent/components/filePanel/tabViews')).rejects.toThrow('file panel tab views: "file" is claimed by base and by p');
     packs([], [['p', { tabs: { mine: { width: 'surface' } } }], ['q', { tabs: { mine: { width: 'document' } } }]]);
     await expect(import('@/pages/ChatAgent/components/filePanel/tabViews')).rejects.toThrow('file panel tab views: "mine" is claimed by p and by q');
+  });
+});
+
+describe('a pack that clashes in messages or comments', () => {
+  function packs(
+    chat: [string, ChatPart][],
+    stream: [string, ChatStreamPart][] = [],
+    anchors: [string, CommentAnchorsPart][] = [],
+  ) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/chat', () => ({ default: chat.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/chatStream', () => ({ default: stream.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/commentAnchors', () => ({ default: anchors.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const block: MessageBlockKind = blockKind({ plan: () => null, key: () => 'k', same: () => true, Block: () => null });
+  const blocks = (name: string): ChatPart => ({ blocks: { [name]: block } });
+  const facets: AnchorFacets = {
+    place: () => undefined,
+    partEntries: () => null,
+    partKey: () => '',
+    partLabels: () => null,
+    heading: () => ({ label: '', quote: null }),
+    phrase: () => '',
+    outline: 'words',
+  };
+  const target: CommentTargetKind = { title: (path) => path, opens: () => null };
+  const apply = () => {};
+
+  it('fails the message blocks on a kind another pack holds, naming both owners', async () => {
+    const at = '@/pages/ChatAgent/components/messageList/blockKinds';
+    packs([['p', blocks('mine')], ['q', blocks('mine')]]);
+    await expect(import(at)).rejects.toThrow('message blocks: "mine" is claimed by p and by q');
+  });
+
+  it('fails the side-channel artifacts on a type base or another pack holds', async () => {
+    const at = '@/pages/ChatAgent/session/stream/sideChannelArtifact';
+    packs([], [['p', { artifacts: { file_operation: apply } }]]);
+    await expect(import(at)).rejects.toThrow('side-channel artifacts: "file_operation" is claimed by base and by p');
+    packs([], [['p', { artifacts: { mine: apply } }], ['q', { artifacts: { mine: apply } }]]);
+    await expect(import(at)).rejects.toThrow('side-channel artifacts: "mine" is claimed by p and by q');
+  });
+
+  it('fails the comment anchors on a kind base or another pack holds', async () => {
+    const at = '@/pages/ChatAgent/components/artifactComments/anchorKinds';
+    packs([], [], [['p', { anchors: { element: facets } }]]);
+    await expect(import(at)).rejects.toThrow('comment anchors: "element" is claimed by base and by p');
+    packs([], [], [['p', { anchors: { mine: facets } }], ['q', { anchors: { mine: facets } }]]);
+    await expect(import(at)).rejects.toThrow('comment anchors: "mine" is claimed by p and by q');
+  });
+
+  it('fails the comment targets on a kind base or another pack holds', async () => {
+    const at = '@/pages/ChatAgent/components/artifactComments/commentTargets';
+    packs([], [], [['p', { targets: { file: target } }]]);
+    await expect(import(at)).rejects.toThrow('comment targets: "file" is claimed by base and by p');
+    packs([], [], [['p', { targets: { drive: target } }]]);
+    await expect(import(at)).rejects.toThrow('comment targets: "drive" is claimed by base and by p');
+    packs([], [], [['p', { targets: { mine: target } }], ['q', { targets: { mine: target } }]]);
+    await expect(import(at)).rejects.toThrow('comment targets: "mine" is claimed by p and by q');
   });
 });

@@ -1,0 +1,27 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { CommandReportSource } from '@/types/api';
+
+/** What applying a side-channel artifact has to hand. */
+export interface SideChannelContext {
+  queryClient: QueryClient;
+  /** It comes from a reconnect's backlog, which may predate what the reader did since. */
+  replay: boolean;
+}
+
+/**
+ * What a pack does with the stream, from `src/packs/<name>/slots/chatStream.ts`,
+ * read by the stream processor's own chunk.
+ */
+export interface ChatStreamPart {
+  /**
+   * Artifacts about the workspace rather than the transcript (a chart layer
+   * stored), by `artifact_type`: honored from either lane, since a subagent's
+   * change the same workspace. The transcript draws nothing for them.
+   */
+  artifacts?: Readonly<Record<string, (payload: unknown, context: SideChannelContext) => void>>;
+  /**
+   * A background command's report, as it opens a turn or a live turn takes it
+   * in: what it did after its hand-off came with no stream.
+   */
+  reported?(source: CommandReportSource, queryClient: QueryClient): void;
+}

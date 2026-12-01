@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
 import { chartKeyFor } from '@/lib/bars/chartId';
 import { planChartLayerCards, planReportChartCards } from '../chartLayerGrouping';
-import { projectTurns } from '../messageList/turnProjection';
-import type { MessageRecord, ToolCallProcessRecord } from '../messageList/types';
+import { projectTurns } from '@/pages/ChatAgent/components/messageList/turnProjection';
+import type { MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
 
 const pub = (over: Partial<PublishedLayer> = {}): PublishedLayer => ({
   chart_id: 'NVDA:1day',

@@ -1,29 +1,31 @@
 import { render, renderHook, screen, fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { WorkspaceProvider } from '../../../contexts/WorkspaceContext';
-import { ChartSurfaceContext, type ChartSurface } from '../../../contexts/ChartSurfaceContext';
-import { MessageActionsProvider } from '../../messageList/MessageActionsContext';
+import { WorkspaceProvider } from '@/pages/ChatAgent/contexts/WorkspaceContext';
+import { ChartSurfaceContext, type ChartSurface } from '../ChartSurfaceContext';
+import { MessageActionsProvider } from '@/pages/ChatAgent/components/messageList/MessageActionsContext';
 import {
   resetLayerViewForTesting, setLayerHidden, useHiddenLayers, useShowLayersRequest,
 } from '@/pages/MarketView/stores/layerViewStore';
 import { chartKeyFor } from '@/lib/bars/chartId';
 import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
-import type { ChartLayersCard } from '../../chartLayerGrouping';
+import type { ChartLayersCard } from '../chartLayerGrouping';
 import { InlineChartLayerCard } from '../InlineChartLayerCard';
+import type { PackTarget } from '@/packs/slots/filePanel';
 
 const LONG = 'Price has ridden the lower rail of a rising channel since the August low. Three touches of the lower rail held, each followed by a rally; a daily close under it would void the setup and put the gap in play.';
 
-const KEY = chartKeyFor('ws-art', 'NVDA', '1hour')!;
+const WS = '0f4b2c1d-8e3a-4f6b-9c2d-1a7e5b3c9d40';
+const KEY = chartKeyFor(WS, 'NVDA', '1hour')!;
 
 const layer = (layer_id: string, title: string, summary: string, as_of: string): PublishedLayer => ({
-  workspace_id: 'ws-art', chart_id: 'NVDA:1hour', symbol: 'NVDA', timeframe: '1hour', layer_id, title, summary, as_of,
+  workspace_id: WS, chart_id: 'NVDA:1hour', symbol: 'NVDA', timeframe: '1hour', layer_id, title, summary, as_of,
 });
 
 const CARD: ChartLayersCard = {
   id: KEY,
   key: KEY,
-  workspaceId: 'ws-art',
+  workspaceId: WS,
   symbol: 'NVDA',
   timeframe: '1hour',
   layers: [
@@ -35,13 +37,13 @@ const CARD: ChartLayersCard = {
 function renderCard(
   card: ChartLayersCard = CARD,
   surface: Partial<ChartSurface> = {},
-  onOpenChart?: (spec: { symbol: string; timeframe?: string }) => void,
+  onOpenPackTab?: (target: PackTarget) => void,
   workspaceId: string | null = 'ws-ctx',
 ) {
   return render(
     <WorkspaceProvider workspaceId={workspaceId} downloadFile={null}>
       <ChartSurfaceContext.Provider value={{ chartPresent: false, ...surface }}>
-        <MessageActionsProvider actions={onOpenChart ? { onOpenChart } : {}}>
+        <MessageActionsProvider actions={onOpenPackTab ? { onOpenPackTab } : {}}>
           <InlineChartLayerCard card={card} />
         </MessageActionsProvider>
       </ChartSurfaceContext.Provider>
@@ -85,23 +87,30 @@ describe('InlineChartLayerCard', () => {
   });
 
   it('opens the chart tab on this workspace, symbol and timeframe, showing its layers', () => {
-    const onOpenChart = vi.fn();
+    const onOpenPackTab = vi.fn();
     setLayerHidden(KEY, 'a', true);
-    renderCard(CARD, {}, onOpenChart);
+    renderCard(CARD, {}, onOpenPackTab);
     const open = screen.getByRole('button', { name: 'NVDA 1H layers. Open chart with these layers.' });
     expect(open).toHaveClass('tap-target');
     fireEvent.click(open);
-    expect(onOpenChart).toHaveBeenCalledWith({ symbol: 'NVDA', timeframe: '1hour', workspaceId: 'ws-art' });
+    expect(onOpenPackTab).toHaveBeenCalledWith({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA', timeframe: '1hour', workspaceId: WS } });
     expect(renderHook(() => useHiddenLayers(KEY)).result.current.has('a')).toBe(false);
     expect(renderHook(() => useShowLayersRequest()).result.current).toMatchObject({ key: KEY, layerIds: ['a', 'b'] });
   });
 
+  it('leaves off a workspace an artifact names that is not an id, so the panel draws its own', () => {
+    const onOpenPackTab = vi.fn();
+    renderCard({ ...CARD, workspaceId: 'ws-art' }, {}, onOpenPackTab);
+    fireEvent.click(screen.getByRole('button', { name: 'NVDA 1H layers. Open chart with these layers.' }));
+    expect(onOpenPackTab.mock.calls[0][0].ask).toEqual({ symbol: 'NVDA', timeframe: '1hour', workspaceId: undefined });
+  });
+
   it('promises a plain chart on a share, which has no workspace', () => {
-    const onOpenChart = vi.fn();
-    renderCard(CARD, {}, onOpenChart, null);
+    const onOpenPackTab = vi.fn();
+    renderCard(CARD, {}, onOpenPackTab, null);
     fireEvent.click(screen.getByRole('button', { name: 'NVDA 1H layers. Open chart.' }));
     // The owner's workspace and layers stay out of it: a share viewer cannot read them.
-    expect(onOpenChart).toHaveBeenCalledWith({ symbol: 'NVDA', timeframe: '1hour' });
+    expect(onOpenPackTab).toHaveBeenCalledWith({ kind: 'pack', packKind: 'chart', ask: { symbol: 'NVDA', timeframe: '1hour' } });
     expect(renderHook(() => useShowLayersRequest()).result.current).toBeNull();
   });
 

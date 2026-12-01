@@ -25,7 +25,7 @@ import { usePublishFile } from '../../ChatAgent/components/chatView/usePublishFi
 import { useComposerGiveBack } from '../../ChatAgent/components/chatView/useComposerGiveBack';
 import { SubagentTelemetryContext, useHistoryTelemetry } from '../../ChatAgent/components/SubagentTelemetryContext';
 import { CliQueueLine } from '../../ChatAgent/components/CliQueueNotice';
-import { ChartSurfaceContext, type ChartSurface } from '../../ChatAgent/contexts/ChartSurfaceContext';
+import { ChartSurfaceContext, type ChartSurface } from '@/packs/finance/chat/ChartSurfaceContext';
 import { WorkspaceProvider } from '../../ChatAgent/contexts/WorkspaceContext';
 import { computerFolders } from '../../ChatAgent/utils/agentPaths';
 import { useChatMessages } from '../../ChatAgent/hooks/useChatMessages';

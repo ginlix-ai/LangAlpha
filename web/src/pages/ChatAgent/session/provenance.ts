@@ -8,7 +8,9 @@
  * Every key is optional on the wire: rows written before a key existed, and a
  * share's replay, which drops `report_source`, must keep today's rendering.
  */
-import type { ReportSource, ThreadOrigin } from '@/types/api';
+import reportParts from 'virtual:packs/commandReports';
+import type { PackCommandReportProvenance } from '@/packs/wire';
+import type { CommandReportSource, ReportSource, ThreadOrigin } from '@/types/api';
 import type { ChatMessage, MessageProvenance, UserMessage } from '@/types/chat';
 import { messagingAppDomain } from '../components/messaging/messageDelivery';
 
@@ -21,6 +23,13 @@ export interface SenderMetadata {
   origin?: ThreadOrigin;
   /** The surface it arrived on, raw (`web`, `market_view:AAPL`, `telegram`, ...). */
   platform?: string;
+}
+
+/** What a command report's row keeps for the packs, after base's own fields. */
+function packReportFields(source: CommandReportSource): PackCommandReportProvenance {
+  let fields: PackCommandReportProvenance = {};
+  for (const { part } of reportParts) fields = { ...fields, ...part.fields(source) };
+  return fields;
 }
 
 /**
@@ -61,7 +70,7 @@ export function reportRowProvenance(source?: ReportSource): MessageProvenance | 
         status: source.status,
         failureReason: source.failure_reason ?? null,
         toolCallId: source.tool_call_id ?? null,
-        ...(source.chart_layers?.length ? { chartLayers: source.chart_layers } : {}),
+        ...packReportFields(source),
       };
     default:
       return null;
