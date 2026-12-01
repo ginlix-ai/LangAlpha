@@ -9,8 +9,10 @@ with a timer suggested instead.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Literal, Mapping, Optional, Protocol, Tuple
+from zoneinfo import ZoneInfo
 
 from src.config.env import EGRESS_RELAY_SECRET
 from src.config.settings import get_order_reconcile_config
@@ -21,10 +23,51 @@ from src.server.services.brokerage_orders import BrokerOrder
 from src.server.services.brokerage_orders.base import adapter_for
 from src.server.services.brokerage_orders.view import order_view
 from src.server.services.orders.watch import WatchRefused, watch_order
-from src.tools.wakeups.schedule import HORIZON, OrderAsk, Refused, WatchAsk
+from src.tools.wakeups.clock import zone_name
+from src.tools.wakeups.models import OrderTarget
+from src.tools.wakeups.schedule import HORIZON, Refused
 from src.tools.wakeups.wording import BUILD_TOOL_RESULTS, TEMPLATES
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class OrderAsk:
+    """An order entry as written, still owing the order lookup."""
+
+    label: Optional[str]
+    order_id: str
+    timezone: Optional[str]  # only when the entry named one
+
+
+@dataclass(frozen=True)
+class WatchAsk:
+    """An order entry naming where it was read, for an order placed elsewhere:
+    still owing the lookup, and a watch if this thread holds no such order."""
+
+    label: Optional[str]
+    order_id: str
+    timezone: Optional[str]  # only when the entry named one
+    brokerage: str
+    account: str
+
+
+def check_order(
+    order: str | OrderTarget, *, label: Optional[str], zone: ZoneInfo, own_zone: bool
+) -> OrderAsk | WatchAsk:
+    """An order entry as written (the kind's ``check``): its zone is kept
+    only when it named one, since an order's lapse reads on the clock it
+    trades on otherwise."""
+    timezone = zone_name(zone) if own_zone else None
+    if isinstance(order, OrderTarget):
+        return WatchAsk(
+            label=label,
+            order_id=order.id.strip(),
+            timezone=timezone,
+            brokerage=order.brokerage.strip(),
+            account=order.account.strip(),
+        )
+    return OrderAsk(label=label, order_id=order.strip(), timezone=timezone)
 
 
 def readback_on() -> bool:

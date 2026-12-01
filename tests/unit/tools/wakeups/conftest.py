@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.server.database.wakeups.cancel import CancelOutcome
+from src.server.services.wakeups import price_reading
 from src.tools.wakeups import tool as tool_mod
 
 # Tue 2026-10-20 09:57 EDT, which is 21:57 for a user in Asia/Shanghai.
@@ -117,7 +118,7 @@ def db(monkeypatch):
     monkeypatch.setattr(tool_mod, "_flag_on", AsyncMock(return_value=True))
     monkeypatch.setattr(tool_mod, "datetime", _Frozen)
     # No market feed: a level needs no price, and a listing of levels reads none.
-    monkeypatch.setattr(tool_mod.price_reading, "snapshots", AsyncMock(return_value={}))
+    monkeypatch.setattr(price_reading, "snapshots", AsyncMock(return_value={}))
     return fake
 
 

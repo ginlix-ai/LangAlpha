@@ -172,7 +172,6 @@ FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/services/report_back/steer.py": 1,
     "src/server/services/user_data_io.py": 2,
     "src/tools/secretary/activity.py": 1,
-    "src/tools/wakeups/tool.py": 4,
 })
 
 

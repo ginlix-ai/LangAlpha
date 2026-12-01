@@ -9,11 +9,11 @@ only base modules at its top and finance's own code inside each function.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, List
 
-from src.tools.wakeups.kinds import WakeupKind
+from src.tools.wakeups.kinds import SetCall, SetEntry, WakeupKind
 
 if TYPE_CHECKING:
     from src.server.database.wakeups.cancel import CancelOutcome
@@ -66,12 +66,45 @@ async def _order_backstop() -> Mapping[str, int]:
         return {"orders": 0}
 
 
-async def _price_readings(
-    rows: Iterable[Mapping[str, Any]], user_id: Any, now: datetime, *, within: float | None
-) -> Mapping[str, Any]:
-    """The price the monitor reads and the level it fires at, per wakeup."""
-    from src.server.services.wakeups.price_reading import price_readings
+def _check_price(value: Any, **entry: Any) -> Any:
+    from src.tools.wakeups.price import check_price
 
+    return check_price(value, **entry)
+
+
+def _check_order(value: Any, **entry: Any) -> Any:
+    from src.tools.wakeups.orders import check_order
+
+    return check_order(value, **entry)
+
+
+async def _resolve_prices(entries: Sequence[SetEntry], call: SetCall) -> None:
+    from src.packs.finance.wakeups.setting import resolve_prices
+
+    await resolve_prices(entries, call)
+
+
+async def _resolve_orders(entries: Sequence[SetEntry], call: SetCall) -> None:
+    from src.packs.finance.wakeups.setting import resolve_orders
+
+    await resolve_orders(entries, call)
+
+
+async def _price_readings(
+    rows: Iterable[Mapping[str, Any]],
+    user_id: Any,
+    now: datetime,
+    *,
+    within: float | None,
+    lines_only: bool = False,
+) -> Mapping[str, Any]:
+    """The price the monitor reads and the level it fires at, per wakeup. A
+    level's line shows neither, so ``lines_only`` reads only % moves."""
+    from src.server.services.wakeups.price_reading import price_readings
+    from src.tools.wakeups.price import PCT_KINDS
+
+    if lines_only:
+        rows = [r for r in rows if r.get("price_kind") in PCT_KINDS]
     return await price_readings(rows, user_id, now, within=within)
 
 
@@ -178,6 +211,8 @@ def handlers() -> Mapping[str, WakeupKind]:
         # The price monitor fires a price wakeup; the sweep reminds the agent
         # before one lapses, and one past its window has lapsed.
         "price": WakeupKind(
+            check=_check_price,
+            resolve=_resolve_prices,
             changed=price_changed,
             sweep=_claim_lapses,
             readings=_price_readings,
@@ -197,6 +232,8 @@ def handlers() -> Mapping[str, WakeupKind]:
         # The order reconciler fires an order wakeup; the sweep catches what
         # it could not.
         "order": WakeupKind(
+            check=_check_order,
+            resolve=_resolve_orders,
             sweep=_order_backstop,
             out=_order_out,
             notice=_order_notice,

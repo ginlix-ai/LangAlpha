@@ -67,6 +67,7 @@ BUILD_TOOL_RESULTS = {
     "required": "- {path}: required.",
     "generic": "- {path}: {message}.",
     "cron_too_long": "- cron: at most 120 characters.",
+    "kind_unsettable": "- {kind}: this server can't set this kind of wakeup; set a timer instead.",
     "watch_ended": "- order {id}: it has already ended ({status}), so there is nothing to wait for.",
     "watch_failed": "- order {id}: reading it from the brokerage failed; try again, or set a timer to check on it.",
     "watch_no_connection": "- order {id}: no brokerage connection is named {brokerage}; name it as its tools are named.",

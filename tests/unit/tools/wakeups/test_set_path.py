@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.server.services.brokerage_orders.models import BrokerOrder
+from src.server.services.wakeups import price_reading
 from src.tools.wakeups import orders as order_wakeups
 from src.tools.wakeups import tool as tool_mod
 from src.tools.wakeups.call import parse_cancel
@@ -123,7 +124,7 @@ async def test_a_percent_from_now_names_the_price_it_measures_from(db, monkeypat
     listing, _ = target_listing("NVDA")
     snap = {(listing.key, listing.market): {"price": 200.0, "previous_close": 195.0}}
     monkeypatch.setattr(
-        tool_mod.price_reading, "snapshots", AsyncMock(return_value=snap)
+        price_reading, "snapshots", AsyncMock(return_value=snap)
     )
     trigger = {"price": {"symbol": "NVDA", "pct_up": 3, "pct_from": "now"}}
     text = await text_of({"triggers": [trigger]})
@@ -339,7 +340,7 @@ async def test_a_turn_without_the_senders_own_data_cannot_watch_their_orders(db,
     # sender's own brokerage, so watching an order placed elsewhere is refused
     # before anything is read.
     watch = AsyncMock()
-    monkeypatch.setattr(tool_mod.order_wakeups, "watch_spec", watch)
+    monkeypatch.setattr(order_wakeups, "watch_spec", watch)
     text, _artifact, _error = await tool_mod._execute(
         {
             "triggers": [

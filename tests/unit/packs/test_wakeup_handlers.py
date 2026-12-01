@@ -5,7 +5,7 @@ sweeps and hints only for the kinds a running pack fires."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -238,3 +238,63 @@ def test_a_reading_reaches_the_kind_s_line(deploy):
     row = base_row(**{**_PRICE, "price_kind": "pct_up", "price_value": 3.0, "pct_from": "previous_close"})
     line = describe.set_line(row, NOW, "UTC", reading=PriceReading(204.1, 206.0))
     assert "last $204.10, trigger $206.00, 0.93% away" in line
+
+
+# --- setting one ----------------------------------------------------------------
+
+
+@pytest.fixture
+def wakeup_db(monkeypatch):
+    from src.tools.wakeups import tool
+    from tests.unit.tools.wakeups.conftest import FakeWakeups
+
+    fake = FakeWakeups()
+    monkeypatch.setattr(tool.arm_db, "arm_wakeups", fake.arm)
+    monkeypatch.setattr(tool.read_db, "list_pending", fake.list_pending)
+    monkeypatch.setattr(tool, "_flag_on", AsyncMock(return_value=True))
+    return fake
+
+
+async def _set_text(*triggers: dict) -> str:
+    from src.tools.wakeups import tool
+
+    text, _artifact, _error = await tool._execute(
+        {"triggers": list(triggers)}, {"messages": []}, {"thread_id": "t1", "user_id": "u1"}
+    )
+    return text
+
+
+_PRICE_ENTRY = {"price": {"symbol": "NVDA", "below": 1.0}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "price",
+    [WakeupKind(), WakeupKind(check=lambda value, **entry: value)],
+    ids=["no-check", "no-resolve"],
+)
+async def test_a_kind_that_cannot_be_set_is_refused_by_name(made_up, wakeup_db, price):
+    made_up(_pack("sea", {"price": price}, "price"))
+    text = await _set_text(_PRICE_ENTRY)
+    assert text.splitlines()[:2] == [
+        "Not set:",
+        "- price: this server can't set this kind of wakeup; set a timer instead.",
+    ]
+    assert wakeup_db.rows == []
+
+
+@pytest.mark.asyncio
+async def test_with_no_pack_the_tool_sets_timers_and_refuses_a_price_as_the_schema_does(
+    made_up, wakeup_db
+):
+    made_up()
+    text = await _set_text(
+        {"at": (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()},
+        {"cron": "0 9 * * *", "timezone": "UTC"},
+    )
+    assert text.startswith("Set w_3f2a, w_4c11. ")
+    assert [r["kind"] for r in wakeup_db.rows] == ["at", "cron"]
+    assert (await _set_text(_PRICE_ENTRY)).splitlines()[:2] == [
+        "Not set:",
+        "- price: not a field; a trigger takes label, at, cron, until, timezone.",
+    ]

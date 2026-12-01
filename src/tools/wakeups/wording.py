@@ -276,6 +276,7 @@ BUILD_TOOL_RESULTS = {
     "required": "- {path}: required.",
     "generic": "- {path}: {message}.",
     "cron_too_long": "- cron: at most 120 characters.",
+    "kind_unsettable": "- {kind}: this server can't set this kind of wakeup; set a timer instead.",
 }
 
 CANCEL_ARG_REFUSAL = BUILD_TOOL_RESULTS["cancel_arg"]

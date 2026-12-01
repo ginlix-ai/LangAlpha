@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
-from typing import Any, Literal, Optional, Sequence
+from typing import Any, Literal, NamedTuple, Optional, Sequence
 from zoneinfo import ZoneInfo, available_timezones
 
 from croniter import croniter
@@ -25,8 +25,9 @@ from src.tools.wakeups.clock import Zone, clock, user_zone_of, utc, zone_name
 from src.tools.wakeups.describe import quoted_line
 # Read here under these names by the tool and the server.
 from src.tools.wakeups.kinds import BASE_KINDS as BASE_KINDS
+from src.tools.wakeups.kinds import handler
 from src.tools.wakeups.kinds import offered as kinds
-from src.tools.wakeups.models import LABEL_MAX, OrderTarget, trigger_model
+from src.tools.wakeups.models import LABEL_MAX, trigger_model
 from src.tools.wakeups.wording import (
     BUILD_TOOL_RESULTS,
     TEMPLATES,
@@ -42,9 +43,6 @@ HORIZON = timedelta(days=7)
 MIN_CRON_GAP = timedelta(minutes=5)
 MAX_FIRES = 24
 MAX_CRON_CHARS = 120  # the column's width
-
-PRICE_KINDS = ("above", "below", "pct_up", "pct_down")
-PCT_KINDS = ("pct_up", "pct_down")
 
 # Names a model reaches for when it wants to describe a wakeup; each gets the
 # "name a wakeup with label" correction rather than the generic list.
@@ -205,37 +203,13 @@ def plan_cron(
 # --------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class PriceAsk:
-    """A price entry as written, still owing the checks that need a listing
-    and a price."""
+class Checked(NamedTuple):
+    """An entry that passed its checks: its kind, its label, and a timer's
+    finished spec or what a pack kind's ``resolve`` still has to look up."""
 
-    label: Optional[str]
-    symbol: str  # as the model spelled it
     kind: str
-    value: float
-    pct_from: Optional[str]  # tool vocabulary; a % kind's default filled in
-
-
-@dataclass(frozen=True)
-class OrderAsk:
-    """An order entry as written, still owing the order lookup."""
-
     label: Optional[str]
-    order_id: str
-    timezone: Optional[str]  # only when the entry named one
-
-
-@dataclass(frozen=True)
-class WatchAsk:
-    """An order entry naming where it was read, for an order placed elsewhere:
-    still owing the lookup, and a watch if this thread holds no such order."""
-
-    label: Optional[str]
-    order_id: str
-    timezone: Optional[str]  # only when the entry named one
-    brokerage: str
-    account: str
+    value: Any
 
 
 def _error_lines(e: ValidationError, fields: Sequence[str]) -> list[str]:
@@ -266,11 +240,15 @@ def _error_lines(e: ValidationError, fields: Sequence[str]) -> list[str]:
     return lines
 
 
-def check_trigger(
-    raw: Any, now: datetime, user_tz: str
-) -> WakeupSpec | PriceAsk | OrderAsk | WatchAsk:
+def check_trigger(raw: Any, now: datetime, user_tz: str) -> Any:
     """One entry as the model wrote it: a timer's finished spec, or what a
-    price or an order entry still has to look up. Raises `Refused`.
+    pack kind's entry still has to look up (its handler's ask). Raises
+    `Refused`."""
+    return check_entry(raw, now, user_tz).value
+
+
+def check_entry(raw: Any, now: datetime, user_tz: str) -> Checked:
+    """`check_trigger` with the entry's kind and label beside it.
 
     Done by hand rather than by the pydantic model so every refusal is in the
     drafted wording and names its field. A label is stored as one line with
@@ -291,9 +269,7 @@ def check_trigger(
         raise
 
 
-def _check(
-    raw: dict, now: datetime, user_tz: str
-) -> WakeupSpec | PriceAsk | OrderAsk | WatchAsk:
+def _check(raw: dict, now: datetime, user_tz: str) -> Checked:
     """The first group of problems (kind, until, timezone) is reported
     together; after that, the first failure of the entry's own kind is."""
     offered = kinds()
@@ -328,8 +304,10 @@ def _check(
             raise Refused(TEMPLATES["refused_soon"].format(s=text, now=user_now))
         if utc(at) - utc(now) > HORIZON:
             raise Refused(TEMPLATES["refused_horizon"].format(s=text))
-        return WakeupSpec(
-            kind="at", label=t.label, timezone=zone_name(at.tzinfo), schedule=(at,)
+        return Checked(
+            kind,
+            t.label,
+            WakeupSpec(kind="at", label=t.label, timezone=zone_name(at.tzinfo), schedule=(at,)),
         )
 
     if kind == "cron":
@@ -346,48 +324,27 @@ def _check(
             if until <= now:
                 raise Refused(TEMPLATES["refused_until"].format(s=until_raw))
         plan = plan_cron(expr, zone, now, until, until_raw=until_raw)
-        return WakeupSpec(
-            kind="cron",
-            label=t.label,
-            timezone=zone_name(zone),
-            cron=expr,
-            until_at=until,
-            schedule=plan.fires,
-            stop_reason=plan.stop,
+        return Checked(
+            kind,
+            t.label,
+            WakeupSpec(
+                kind="cron",
+                label=t.label,
+                timezone=zone_name(zone),
+                cron=expr,
+                until_at=until,
+                schedule=plan.fires,
+                stop_reason=plan.stop,
+            ),
         )
 
-    if kind == "price":
-        price = t.price
-        price_kinds = [k for k in PRICE_KINDS if getattr(price, k) is not None]
-        if len(price_kinds) != 1:
-            raise Refused(BUILD_TOOL_RESULTS["price_one_kind"])
-        price_kind = price_kinds[0]
-        if price.pct_from and price_kind not in PCT_KINDS:
-            raise Refused(TOOL_RESULTS["refused_pct_from"])
-        return PriceAsk(
-            label=t.label,
-            symbol=price.symbol,
-            kind=price_kind,
-            value=float(getattr(price, price_kind)),
-            pct_from=(price.pct_from or "previous_close")
-            if price_kind in PCT_KINDS
-            else None,
-        )
-
-    order = t.order
-    if isinstance(order, OrderTarget):
-        return WatchAsk(
-            label=t.label,
-            order_id=order.id.strip(),
-            timezone=zone_name(zone) if t.timezone is not None else None,
-            brokerage=order.brokerage.strip(),
-            account=order.account.strip(),
-        )
-    return OrderAsk(
-        label=t.label,
-        order_id=order.strip(),
-        timezone=zone_name(zone) if t.timezone is not None else None,
+    kind_handler = handler(kind)
+    if kind_handler is None or kind_handler.check is None:
+        raise Refused(BUILD_TOOL_RESULTS["kind_unsettable"].format(kind=kind))
+    ask = kind_handler.check(
+        getattr(t, kind), label=t.label, zone=zone, own_zone=t.timezone is not None
     )
+    return Checked(kind, t.label, ask)
 
 
 def refusal_lines(

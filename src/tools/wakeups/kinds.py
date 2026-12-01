@@ -13,17 +13,18 @@ Names only reach the tool (``offered``): building it calls no handler factory.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, List, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Protocol
 
 import src.packs as packs
 from src.packs import PackError, wakeup_kinds
 from src.tools.wakeups.wording import ALL_KINDS
 
 if TYPE_CHECKING:
+    from src.server.database.wakeups.arm import WakeupSpec
     from src.server.database.wakeups.cancel import CancelOutcome
     from src.server.models.wakeup import WakeupOut
     from src.server.services.wakeups.message import WakeNotice
@@ -60,16 +61,67 @@ class LegacyRows(Protocol):
         """End every open row in a workspace; the threads it touched."""
 
 
+@dataclass(eq=False)
+class SetEntry:
+    """One trigger entry of a ``schedule_wakeup`` call on its way to a row.
+
+    ``ask`` is what the kind's ``check`` made of it; its ``resolve`` fills in
+    ``spec``, or ``problems`` when it cannot be set, ``fields`` what the
+    kind's lines read off the row beyond its stored columns, ``reading`` what
+    a set line shows beside it, and ``state`` anything of its own between
+    steps.
+    """
+
+    kind: Optional[str] = None
+    label: Optional[str] = None
+    ask: Any = None
+    spec: Optional[WakeupSpec] = None
+    problems: List[str] = field(default_factory=list)
+    fields: Dict[str, Any] = field(default_factory=dict)
+    reading: Any = None
+    state: Any = None
+
+    def row_of(self, row: Mapping[str, Any]) -> Dict[str, Any]:
+        """``row`` (or a spec read as one) as the renderers read it."""
+        return {**row, **self.fields}
+
+
+@dataclass(frozen=True)
+class SetCall:
+    """What a kind's ``resolve`` reads about the call its entries came in.
+
+    ``entries`` is every entry of the call in the order the arm fills slots
+    in, those of the base kinds and of the kinds before this one in
+    ``pack_kinds`` already resolved. ``own_data`` is whether the turn may
+    read the sender's own accounts, which a shared workspace's turn may not.
+    """
+
+    thread_id: str
+    user_id: Any
+    user_tz: str
+    now: datetime
+    own_data: bool
+    entries: tuple[SetEntry, ...]
+
+
 @dataclass(frozen=True, kw_only=True)
 class WakeupKind:
     """What one pack kind brings, each member optional.
 
+    Setting one: ``check`` reads the entry's field as the schema validated it
+    (``check(value, *, label, zone, own_zone)``, ``own_zone`` whether the
+    entry named its timezone) into the kind's ask, with no I/O, or raises the
+    tool's ``Refused``; ``resolve`` then gets every entry of the kind in a
+    call at once, so it can batch its reads, and the call (``SetCall``). A
+    kind missing either is refused by name.
+
     ``changed`` is told that a thread's rows of the kind changed, best effort.
     ``sweep`` is the kind's share of each sweeper pass, its counts by name.
     ``readings`` reads, for a batch of the kind's armed rows, what the listing
-    shows beside each (``{wakeup_id: reading}``), within a time limit;
-    ``out`` gives the listing's extra fields for a row and its reading (None
-    when none was read). A row past its window shows ``expired_state``.
+    shows beside each (``{wakeup_id: reading}``), within a time limit, and
+    with ``lines_only`` only for the rows whose line shows one; ``out`` gives
+    the listing's extra fields for a row and its reading (None when none was
+    read). A row past its window shows ``expired_state``.
     ``legacy`` serves the kind's rows from before wakeups.
 
     A fire's notice: ``notice`` builds the kind's part of it from the row and
@@ -85,6 +137,8 @@ class WakeupKind:
     The base gives a plain line naming the kind where one is missing.
     """
 
+    check: Callable[..., Any] | None = None
+    resolve: Callable[[Sequence[SetEntry], SetCall], Awaitable[None]] | None = None
     changed: Callable[[str], Awaitable[None]] | None = None
     sweep: Callable[[], Awaitable[Mapping[str, int]]] | None = None
     readings: Callable[..., Awaitable[Mapping[str, Any]]] | None = None
