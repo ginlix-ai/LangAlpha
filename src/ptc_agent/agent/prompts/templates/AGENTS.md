@@ -222,9 +222,10 @@ must render the same at both levels.
 - **`trading_permission` is not a preference.** The agent can write
   `agent_preference` (its profile files, its preference tool), so a level that
   lets orders skip approval cannot live there. It has its own table and
-  endpoint, and the turn runner adds it to the profile when a server the
-  workspace is configured with can place a live order or stage an instruction
-  as a direct tool (`src/server/services/trading_rule.py`). The rule follows
+  endpoint, and the finance pack adds it to the turn's profile (its
+  `turn_profile`, `src/packs/finance/pack.py`) when a server the workspace is
+  configured with can place a live order or stage an instruction as a direct
+  tool (`src/server/services/trading_rule.py`). The rule follows
   the user's settings, not this turn's binding: a lapsed grant, a connection
   waiting on re-auth or order tools the turn budget dropped leave it as it
   was, since a profile that moved with them would reach the model as a

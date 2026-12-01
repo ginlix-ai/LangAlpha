@@ -399,7 +399,8 @@ def phase2(monkeypatch) -> SimpleNamespace:
         return []
 
     monkeypatch.setattr(
-        connect, "refuse_attempts_on_connection_change", _refuse_open_orders
+        "src.server.database.order_attempts.refuse_attempts_on_connection_change",
+        _refuse_open_orders,
     )
     monkeypatch.setattr(connect, "own_description_scope", AsyncMock(return_value=[]))
     monkeypatch.setattr(connect, "drop_descriptions", AsyncMock())

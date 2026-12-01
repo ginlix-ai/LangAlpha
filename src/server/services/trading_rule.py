@@ -76,11 +76,18 @@ def with_trading_rule(
     """
     if rule is None:
         return user_profile
-    profile = {
-        **(user_profile or {}),
+    return {**(user_profile or {}), **profile_keys(rule)}
+
+
+def profile_keys(rule: TradingRule | None) -> dict[str, Any]:
+    """The profile keys that name the rule, in the order the block reads
+    them; none without a rule."""
+    if rule is None:
+        return {}
+    keys: dict[str, Any] = {
         "trading_permission": rule.level.value,
         "trading_settings_url": TRADING_SETTINGS_URL,
     }
     if rule.asks_on:
-        profile["trading_asks_on"] = list(rule.asks_on)
-    return profile
+        keys["trading_asks_on"] = list(rule.asks_on)
+    return keys

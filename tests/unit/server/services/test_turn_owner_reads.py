@@ -24,7 +24,7 @@ OWNER = "user-owner"
 
 @pytest.mark.asyncio
 async def test_the_inputs_bind_the_owners_connectors_and_carry_both_accounts():
-    view = MagicMock(trading_rule=None)
+    view = MagicMock(turn_profile=None)
     manager = MagicMock()
     manager.tool_view.return_value = view
     direct = AsyncMock(return_value=MagicMock(name="direct"))

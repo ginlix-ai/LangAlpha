@@ -34,6 +34,7 @@ from src.server.services.trading_permission import (
 from src.server.services.trading_rule import (
     TRADING_SETTINGS_URL,
     TradingRule,
+    profile_keys,
     trading_rule,
     with_trading_rule,
 )
@@ -338,9 +339,9 @@ async def test_the_ptc_view_carries_the_rule_without_a_tool_snapshot():
         ComputerManager.reset_instance()
 
     assert dict(view.direct_mcp_tools) == {}
-    assert view.trading_rule == TradingRule(AUTONOMOUS, ("moomoo",))
+    assert view.turn_profile == profile_keys(TradingRule(AUTONOMOUS, ("moomoo",)))
     rebuilt = WorkspaceToolView.from_session("ws", session)
-    assert rebuilt.trading_rule == view.trading_rule
+    assert rebuilt.turn_profile == view.turn_profile
 
 
 # ---------------------------------------------------------------------------

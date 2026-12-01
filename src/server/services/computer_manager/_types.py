@@ -18,10 +18,10 @@ from ptc_agent.core.session import Session
 from src.server.services import browser_settings
 from src.server.services.livefs.drive_mount import DriveRuns
 from src.server.services.livefs.tracker import MountTracker
+from src.server.services.turn_profile import NOTHING
 
 if TYPE_CHECKING:
     from src.server.services.computer_manager._bringup import BringUp
-    from src.server.services.trading_rule import TradingRule
 
 
 # This cache stores which projects this process has already materialised on a
@@ -196,10 +196,10 @@ class WorkspaceToolView:
     mcp_config_version: Optional[int]
     mcp_servers: tuple[Any, ...] = ()
     mcp_settled_servers: frozenset[str] = frozenset()
-    # Off the same resolve as the direct tools but not out of them: a server
-    # whose tools no snapshot or grant lets bind still has the settings the
-    # rule describes.
-    trading_rule: Optional["TradingRule"] = None
+    # What the running packs add to the turn's profile, off the same resolve
+    # as the direct tools but not out of them: a server whose tools no
+    # snapshot or grant lets bind still has the settings it describes.
+    turn_profile: Mapping[str, Any] = field(default_factory=lambda: NOTHING)
     #: The organization's connector list this view was resolved from
     #: (``ResolvedMCP.org_digest``); "" when it lists none.
     org_digest: str = ""
@@ -219,7 +219,7 @@ class WorkspaceToolView:
             mcp_settled_servers=frozenset(
                 getattr(session, "mcp_settled_servers", ()) or ()
             ),
-            trading_rule=getattr(session, "trading_rule", None),
+            turn_profile=getattr(session, "turn_profile", None) or NOTHING,
         )
 
     def builtins_superseded(self) -> bool:

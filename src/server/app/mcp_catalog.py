@@ -406,7 +406,7 @@ async def set_binding(
         apply_consent_to_active_grants,
         lock_user_egress_state,
     )
-    from src.server.database.order_attempts import refuse_unasked_attempts
+    from src.server.services import pending_work
     from src.server.services.connector_families import member_for_url
     from src.server.services.mcp_discovery import MAX_TOOLS_PER_SERVER
     from src.server.services.tool_binding import (
@@ -456,7 +456,9 @@ async def set_binding(
                 row.get("order_approval"), body.order_approval
             )
             if turned_on := [mode for mode, asks in body.order_approval.items() if asks]:
-                await refuse_unasked_attempts(user_id, turned_on, server=name, conn=db)
+                await pending_work.approval_turned_on(
+                    user_id, turned_on, server=name, conn=db
+                )
         # The relay dials streamable HTTP, so only an ``http`` row has an
         # address it can reach: a legacy ``sse`` row keeps its sandbox
         # discovery and never earns a grant, so no tool on it can take the

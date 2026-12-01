@@ -459,7 +459,7 @@ async def delete_thread_endpoint(
 
     Permanently deletes the thread and all associated data due to CASCADE constraints.
     """
-    from src.server.database.order_attempts import refuse_attempts_on_thread_delete
+    from src.server.services import pending_work
     from src.server.services.thread_mutation import (
         MutationConflict,
         MutationUnavailable,
@@ -491,9 +491,9 @@ async def delete_thread_endpoint(
             await delete_thread_ending_commands(
                 thread_id,
                 # Before the delete and on its session: nothing is left that
-                # could answer or spend an order still waiting in this thread,
-                # and a refusal outliving a failed delete fails closed.
-                before_delete=lambda conn: refuse_attempts_on_thread_delete(
+                # could answer or spend work still waiting in this thread, and
+                # a refusal outliving a failed delete fails closed.
+                before_delete=lambda conn: pending_work.thread_deleted(
                     thread_id, conn=conn
                 ),
             )

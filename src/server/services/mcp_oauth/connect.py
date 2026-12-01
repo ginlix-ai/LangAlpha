@@ -57,7 +57,6 @@ from src.server.database.mcp_servers import (
     get_catalog_server,
     list_catalog_servers,
 )
-from src.server.database.order_attempts import refuse_attempts_on_connection_change
 from src.server.database.pool import get_db_connection
 from src.server.database.workspace import get_running_workspace_ids_for_user
 from src.server.database.org_keys import org_connector_id
@@ -67,7 +66,7 @@ from src.server.services.brokerage_capabilities import (
     required_groups,
     vendor_for_url,
 )
-from src.server.services import connector_families, mcp_saves
+from src.server.services import connector_families, mcp_saves, pending_work
 from src.server.services.connector_families import Preset
 from src.server.services.mcp_apply import schedule_proactive_apply
 from src.server.services.mcp_config import same_consented_url
@@ -1555,8 +1554,8 @@ async def complete_callback(
                     conn=db,
                 )
                 await apply_consent_to_active_grants(connection_id, conn=db)
-                # The exchange may have signed in another brokerage login.
-                await refuse_attempts_on_connection_change(
+                # The exchange may have signed in another account.
+                await pending_work.connection_changed(
                     record.user_id, server_name, conn=db
                 )
                 # So might the description: the one written for the account

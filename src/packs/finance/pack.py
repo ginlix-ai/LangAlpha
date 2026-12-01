@@ -14,9 +14,10 @@ from src.packs.finance.agent import AGENT
 if TYPE_CHECKING:
     from fastapi import APIRouter
 
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from src.server.services.connector_families import ConnectorFamily, Preset
+    from src.server.services.mcp_config import ResolvedMCP
 
 logger = logging.getLogger(__name__)
 
@@ -302,6 +303,56 @@ def _connector_families() -> tuple[ConnectorFamily, ...]:
     return (_Brokerages(),)
 
 
+class _OrdersInFlight:
+    """Orders still waiting on a verdict or a call, refused when what they
+    hang off is taken away: nothing would settle them after. Each refusal
+    runs on the connection it is handed, so the server's rollback undoes it."""
+
+    async def thread_deleted(self, thread_id: str, *, conn: Any) -> None:
+        from src.server.database.order_attempts import refuse_attempts_on_thread_delete
+
+        await refuse_attempts_on_thread_delete(thread_id, conn=conn)
+
+    async def turns_cut(self, thread_id: str, from_turn: int, *, conn: Any) -> None:
+        from src.server.database.order_attempts import refuse_attempts_on_fork
+
+        await refuse_attempts_on_fork(thread_id, from_turn, conn=conn)
+
+    async def connection_changed(self, user_id: str, server: str, *, conn: Any) -> None:
+        # Another brokerage login may now be behind the same row.
+        from src.server.database.order_attempts import (
+            refuse_attempts_on_connection_change,
+        )
+
+        await refuse_attempts_on_connection_change(user_id, server, conn=conn)
+
+    async def approval_turned_on(
+        self, user_id: str, modes: Sequence[str], *, server: str | None, conn: Any
+    ) -> None:
+        from src.server.database.order_attempts import refuse_unasked_attempts
+
+        await refuse_unasked_attempts(user_id, modes, server=server, conn=conn)
+
+    async def call_cut_off(self, user_id: str, message_id: str, tool_call_id: str) -> None:
+        from src.server.database.order_reconciliation import refuse_cut_off_proposal
+
+        await refuse_cut_off_proposal(user_id, message_id, tool_call_id)
+
+    async def awaits_app_answer(self, thread_id: str) -> bool:
+        # An answer to a pending order decides it, so only a session gives one.
+        from src.server.database.order_attempts import thread_awaits_order
+
+        return await thread_awaits_order(thread_id)
+
+
+def _turn_profile(resolved: ResolvedMCP) -> Mapping[str, Any]:
+    """The trading rule, read off the binding plans that stamp each order
+    tool's approval, so the two cannot disagree."""
+    from src.server.services.trading_rule import profile_keys, trading_rule
+
+    return profile_keys(trading_rule(resolved))
+
+
 async def _stop_price_monitor() -> None:
     from src.server.services.price_monitor import PriceMonitorService
 
@@ -332,5 +383,7 @@ PACK = Pack(
         wakeup_kinds=("price", "order"),
         automation_triggers=("price",),
         connector_families=_connector_families,
+        pending_work=_OrdersInFlight,
+        turn_profile=_turn_profile,
     ),
 )

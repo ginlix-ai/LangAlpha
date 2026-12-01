@@ -227,7 +227,7 @@ async def test_a_turn_asks_for_the_route_only_in_a_shared_workspace(monkeypatch,
     thread_route = AsyncMock(return_value=MagicMock(name="history"))
     monkeypatch.setattr(history_files, "private_thread_history", thread_route)
     manager = MagicMock()
-    manager.tool_view.return_value = MagicMock(trading_rule=None)
+    manager.tool_view.return_value = MagicMock(turn_profile=None)
     with (
         patch(
             "src.server.services.workspace_manager.WorkspaceManager.get_instance",

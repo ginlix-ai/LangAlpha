@@ -21,7 +21,6 @@ from langgraph.types import Command, interrupt
 
 from ptc_agent.agent.state import DeltaAgentState
 from src.llms.claude_code import MESSAGE_ID_KEY
-from src.server.handlers.chat import agent_change
 from src.server.handlers.chat.agent_change import cancel_tool_calls_it_lacks, opens_afresh
 
 CONFIG = {"configurable": {"thread_id": "thread-1"}}
@@ -35,7 +34,9 @@ def refused(monkeypatch) -> list[tuple[str, str, str]]:
     async def refuse(user_id, message_id, tool_call_id):
         seen.append((user_id, message_id, tool_call_id))
 
-    monkeypatch.setattr(agent_change, "refuse_cut_off_proposal", refuse)
+    monkeypatch.setattr(
+        "src.server.database.order_reconciliation.refuse_cut_off_proposal", refuse
+    )
     return seen
 
 

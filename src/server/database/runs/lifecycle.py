@@ -20,11 +20,11 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from src.server.database import conversation as qr_db
-from src.server.database import order_attempts as oa_db
 from src.server.database import pool
 from src.server.database import thread_transcripts as tt_db
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
+from src.server.services import pending_work
 from src.server.database.runs.outbox import (
     build_finalize_jobs_from_run_row,
     cancel_run_steers,
@@ -485,12 +485,12 @@ async def start_run(
                         )
                     if fork.write_root is not None:
                         await fork.write_root(conn)
-                    # An order still waiting for a verdict or a call hangs off
-                    # a response row about to be deleted, and nothing settles
-                    # it once the row is gone. After the guards, so a refused
-                    # fork refuses no order; before the truncation, whose rows
-                    # it selects; in this transaction, so a rollback undoes it.
-                    await oa_db.refuse_attempts_on_fork(
+                    # Work still waiting on a turn hangs off a response row
+                    # about to be deleted, and nothing settles it once the row
+                    # is gone. After the guards, so a refused fork refuses
+                    # nothing; before the truncation, whose rows it selects; in
+                    # this transaction, so a rollback undoes it.
+                    await pending_work.turns_cut(
                         thread_id, fork.from_turn, conn=conn
                     )
                     # The truncation's cascade would delete the user's steers

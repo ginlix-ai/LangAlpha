@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 
     from ptc_agent.agent.parts import AgentPart
     from src.server.services.connector_families import ConnectorFamily
+    from src.server.services.mcp_config import ResolvedMCP
+    from src.server.services.pending_work import PendingWork
 
 
 class PackError(RuntimeError):
@@ -107,6 +109,16 @@ class ServerPart:
     for a pack on disk it does not run, only to recognise that pack's hosts
     and refuse them, so the function imports nothing but what names the
     hosts. No two packs on disk declare one family name.
+
+    ``pending_work`` returns what the pack keeps waiting on something the
+    server can take away (a thread, the turns a fork cuts, a connection), and
+    is told when it goes, in the transaction that takes it
+    (``src.server.services.pending_work``).
+
+    ``turn_profile`` reads what the pack adds to the turn's user profile off
+    the workspace's resolved MCP state, None for nothing. It is read with the
+    resolve rather than at each turn, so the keys move only when a setting
+    does; no two running packs may give one key.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -118,6 +130,8 @@ class ServerPart:
     wakeup_kinds: tuple[str, ...] = ()
     automation_triggers: tuple[str, ...] = ()
     connector_families: Callable[[], tuple[ConnectorFamily, ...]] | None = None
+    pending_work: Callable[[], PendingWork] | None = None
+    turn_profile: Callable[[ResolvedMCP], Mapping[str, Any] | None] | None = None
 
 
 @dataclass(frozen=True)

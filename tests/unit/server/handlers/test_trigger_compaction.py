@@ -1230,8 +1230,8 @@ class TestSessionAcquireIdentity:
                 new=AsyncMock(return_value={"name": "profile"}),
             ),
             patch(
-                "src.server.services.trading_rule.with_trading_rule",
-                side_effect=lambda profile, rule: {**profile, "rule": rule},
+                "src.server.services.turn_profile.with_pack_profile",
+                side_effect=lambda profile, added: {**profile, "rule": added},
             ),
             patch("src.server.services.egress.direct_tools.bind_direct_mcp_tools", new=bind),
         ):
@@ -1249,7 +1249,7 @@ class TestSessionAcquireIdentity:
         assert built["tool_view"] is view
         assert built["config"] is base_config
         assert built["user_id"] == "user-1"
-        assert built["user_profile"] == {"name": "profile", "rule": view.trading_rule}
+        assert built["user_profile"] == {"name": "profile", "rule": view.turn_profile}
         assert built["thread_id"] == "thread-1"
         assert built["store"] is runtime.store
         # A relay that is down costs the turn its direct tools, not the turn.

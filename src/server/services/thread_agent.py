@@ -110,8 +110,8 @@ class AgentInputs:
     #: The project's frozen registry and summary: the session's own fields
     #: belong to whichever sibling on the machine resolved last.
     tool_view: WorkspaceToolView
-    #: The turn's profile (``TurnIdentity.profile``), naming the trading
-    #: rule the tools bring.
+    #: The turn's profile (``TurnIdentity.profile``), with what the running
+    #: packs add from the workspace's resolve.
     user_profile: dict[str, Any] | None
     #: The directly bound tools, unopened: a run opens them (``drive``).
     direct_mcp: DirectMCPBinding
@@ -151,7 +151,7 @@ class AgentInputs:
         from src.server.services.egress.direct_tools import direct_tools_for_turn
         from src.server.services.forks.start import ThreadStart
         from src.server.services.livefs.history_files import private_thread_history
-        from src.server.services.trading_rule import with_trading_rule
+        from src.server.services.turn_profile import with_pack_profile
         from src.server.services.workspace_layout import resolve_project_context
         from src.server.services.workspace_manager import WorkspaceManager
 
@@ -168,7 +168,7 @@ class AgentInputs:
             project=project,
             tool_view=tool_view,
             # Off the resolve, not the bind, so it moves only when a setting does.
-            user_profile=with_trading_rule(user_profile, tool_view.trading_rule),
+            user_profile=with_pack_profile(user_profile, tool_view.turn_profile),
             # The connectors are the workspace owner's, as on the computer.
             direct_mcp=await direct_tools_for_turn(
                 session, user_id=identity.owner, workspace_id=workspace_id, view=tool_view
