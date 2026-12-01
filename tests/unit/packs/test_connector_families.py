@@ -60,6 +60,11 @@ def _family(
     curations: dict[str, Curation] | None = None,
 ):
     class Family:
+        policy_rule = ""
+
+        async def authorize_frame(self, member, **_):
+            return None
+
         def member_for_url(self, url):
             host = urlsplit(url or "").hostname
             return host if host in hosts else None

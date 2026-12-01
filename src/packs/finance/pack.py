@@ -19,9 +19,11 @@ if TYPE_CHECKING:
     from src.server.services.connector_families import (
         ConnectorFamily,
         Curation,
+        GovernedFrame,
         Group,
         Preset,
     )
+    from src.server.services.egress.order_ledger import OrderAttemptLedger
     from src.server.services.mcp_config import ResolvedMCP
 
 logger = logging.getLogger(__name__)
@@ -259,10 +261,35 @@ def _http() -> HttpPart:
     )
 
 
+def order_ledger_for_turn(
+    *,
+    user_id: str | None,
+    workspace_id: str,
+    thread_id: str,
+    run_id: str,
+    turn_index: int,
+) -> OrderAttemptLedger | None:
+    """The ledger a turn's orders are written to, None without a user.
+
+    It carries ids only, because every transition it makes is a guarded
+    statement against the row: the worker that ends up holding the tool call
+    is never assumed to be the one that proposed it.
+    """
+    from src.server.services.egress.order_ledger import OrderAttemptLedger
+
+    if not user_id:
+        return None
+    return OrderAttemptLedger(
+        user_id=user_id,
+        workspace_id=workspace_id,
+        thread_id=thread_id,
+        run_id=run_id,
+        turn_index=turn_index,
+    )
+
+
 def _turn_inputs(ids: TurnIds) -> Any:
     """The ledger the turn's orders are written to, None without a user."""
-    from src.server.services.egress.direct_tools import order_ledger_for_turn
-
     return order_ledger_for_turn(
         user_id=ids.user_id,
         workspace_id=ids.workspace_id,
@@ -276,6 +303,9 @@ class _Brokerages:
     """Brokerages: connectors whose orders finance authorises, known by host."""
 
     name = "brokerage"
+    # ``src.server.services.policy.TRADING``, spelled out: a server without
+    # finance builds this family too, and reads nothing that governs it.
+    policy_rule = "trading"
 
     def __init__(self) -> None:
         from src.server.services.brokerages import brokerage_for_url
@@ -311,6 +341,21 @@ class _Brokerages:
         from src.server.services.brokerage_capabilities import curation
 
         return curation(member)
+
+    async def authorize_frame(
+        self,
+        member: str,
+        *,
+        tool: str,
+        arguments: Mapping[str, Any],
+        user_id: str,
+        headers: Mapping[str, str] | None,
+    ) -> GovernedFrame | None:
+        from src.packs.finance.order_frames import authorize_order_frame
+
+        return await authorize_order_frame(
+            member, tool=tool, arguments=arguments, user_id=user_id, headers=headers
+        )
 
 
 def _connector_families() -> tuple[ConnectorFamily, ...]:

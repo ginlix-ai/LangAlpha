@@ -34,7 +34,7 @@ from src.server.services.egress.relay import (
     MAX_RESPONSE_BYTES,
     WALL_CLOCK_S,
     authenticate_relay,
-    log_order_frame,
+    log_governed_frame,
     log_org_frame,
     open_upstream,
     prepare_relay,
@@ -143,9 +143,9 @@ async def relay(grant_id: str, request: Request) -> Response:
                 upstream = await open_upstream(
                     prepared, incoming, metered.dispatch if metered else None
                 )
-                # After the vendor answered, so the one line an order writes
+                # After the vendor answered, so the one line a governed call writes
                 # carries the status rather than only the intent.
-                log_order_frame(prepared, upstream.status_code)
+                log_governed_frame(prepared, upstream.status_code)
                 log_org_frame(prepared, upstream.status_code)
         except TimeoutError:
             raise RelayRejection(

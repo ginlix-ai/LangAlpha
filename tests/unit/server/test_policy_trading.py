@@ -104,7 +104,7 @@ async def test_an_approved_live_order_is_refused_at_the_relay(policy):
 async def test_the_same_order_passes_once_the_policy_is_lifted():
     with standing_under(ALLOW_ALL):
         prepared, _ = await _prepare(**_live_order())
-    assert prepared.order is not None and prepared.order.tool == LIVE
+    assert prepared.governed is not None and prepared.governed.tool == LIVE
 
 
 @pytest.mark.parametrize("policy", [NO_TRADING, None], ids=["denied", "unknown"])
@@ -115,13 +115,13 @@ async def test_an_unclassified_brokerage_tool_is_refused_at_the_relay(policy):
     asked.assert_awaited_once()
     with standing_under(ALLOW_ALL):
         prepared, _ = await _prepare(body=_body("a_tool_added_later", {}))
-    assert prepared.order is None
+    assert prepared.governed is None
 
 
 async def test_a_paper_order_is_relayed_without_asking_the_policy():
     with standing_under(NO_TRADING) as asked:
         prepared, _ = await _prepare(headers={EXECUTION_HEADER: _token()})
-    assert prepared.order is not None
+    assert prepared.governed is not None
     asked.assert_not_awaited()
 
 
@@ -287,5 +287,5 @@ async def test_nothing_configured_reads_nothing_at_the_relay():
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
     ):
         prepared, _ = await _prepare(**_live_order())
-    assert prepared.order is not None
+    assert prepared.governed is not None
     assert not cache.method_calls

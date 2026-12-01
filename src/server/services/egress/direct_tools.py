@@ -31,17 +31,11 @@ from typing import TYPE_CHECKING, Any, Mapping
 
 from langchain_core.tools import BaseTool
 
-from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from src.packs.finance.order_governance import execution_token
+from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY, execution_token
 from src.config.env import EGRESS_RELAY_SECRET, SERVER_LOOPBACK_URL
 from src.observability.langsmith_run import TOOL_PROVIDER
 from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus, get_connection
-from src.server.services.brokerage_capabilities import (
-    denied_tools,
-    order_tool,
-    trading_rule_withholds,
-    vendor_for_url,
-)
+from src.server.services import connector_families
 from src.server.services.egress import folded_contains
 from src.server.services.egress.execution_token import EXECUTION_HEADER
 from src.server.services.egress.policy_gate import PolicyGate
@@ -61,7 +55,6 @@ from src.server.services.tool_binding import (
 if TYPE_CHECKING:
     from ptc_agent.core.session import Session
     from src.server.services.computer_manager._types import WorkspaceToolView
-    from src.server.services.egress.order_ledger import OrderAttemptLedger
 
 logger = logging.getLogger(__name__)
 
@@ -309,10 +302,10 @@ class DirectMCPBinding:
         url = connection.server_url if connection is not None else row.get("url")
         if refusal := await gate.own_server(url, server=server, tool=tool):
             return refusal
-        denied = denied_tools(vendor, granted)
+        denied = connector_families.denied_tools(vendor, granted)
         if denied and folded_contains(denied, tool):
             return f"the connection to {server} does not permit {tool}"
-        if refusal := await gate.live_order(vendor, tool, server=server):
+        if refusal := await gate.family_rule(vendor, tool, server=server):
             return refusal
         # Resolved the way the binder resolved it, so a tool the user moved
         # back to the sandbox mid-turn stops being callable here. The relay's
@@ -355,21 +348,21 @@ class DirectMCPBinding:
             return None
         if connection is not None:
             return (
-                vendor_for_url(connection.server_url),
+                connector_families.member_for_url(connection.server_url),
                 connection.granted_capabilities or (),
             )
-        return vendor_for_url(row.get("url")), ()
+        return connector_families.member_for_url(row.get("url")), ()
 
     def _now_needs_approval(
         self, tool: str, vendor: str | None, row: Mapping[str, Any] | None
     ) -> bool:
         """Whether the row gates this tool right now, not at turn start.
 
-        The order map answers first because it answers alone: a tool that
-        mutates no order is gated by nothing a row can say, so the row's
-        switches are read only for one that does.
+        The governed tools answer first because they answer alone: a tool no
+        family governs is gated by nothing a row can say, so the row's
+        switches are read only for one it does.
         """
-        if order_tool(vendor, tool) is None:
+        if connector_families.governed_action(vendor, tool) is None:
             return False
         policy = order_policy(
             vendor, tool, order_approval=inputs_from_row(row).order_approval
@@ -510,32 +503,48 @@ def _pointer(root: Mapping[str, Any], ref: str) -> Any:
     return target
 
 
-async def _within_trading_policy(
+async def _within_family_rules(
     user_id: str, by_server: Mapping[str, DirectServerTools]
 ) -> Mapping[str, DirectServerTools]:
-    """The servers' tools less those the user's ``trading`` rule withholds.
+    """The servers' tools less those a connector family's policy rule
+    withholds from the user.
 
     Per turn rather than in the view: the view is frozen across turns, and a
     policy set after it was built must still keep these tools unbound. The
-    policy is read only when the rule could withhold some tool here.
+    policy is read only when a rule could withhold some tool here.
     """
-    if not any(
-        trading_rule_withholds(entry.vendor, tool.name)
+    covered = {
+        (entry.vendor, tool.name): family
         for entry in by_server.values()
         for tool in entry.tools
-    ):
+        if (family := connector_families.withheld_by(entry.vendor, tool.name)) is not None
+    }
+    if not covered:
         return by_server
-    from src.server.services.policy import TRADING, withheld_text
+    from src.server.services.policy import withheld_text
     from src.server.services.account import policy_for
 
-    if withheld_text(await policy_for(user_id), TRADING) is None:
+    policy = await policy_for(user_id)
+    withheld = {
+        family.name: family
+        for family in covered.values()
+        if withheld_text(policy, family.policy_rule) is not None
+    }
+    if not withheld:
         return by_server
-    logger.info("[DIRECT_MCP] brokerage tools withheld by the trading rule for user %s", user_id)
+    for name in sorted(withheld):
+        logger.info(
+            "[DIRECT_MCP] %s tools withheld by the %s rule for user %s",
+            name, withheld[name].policy_rule, user_id,
+        )
     return {
         name: replace(
             entry,
             tools=tuple(
-                t for t in entry.tools if not trading_rule_withholds(entry.vendor, t.name)
+                t
+                for t in entry.tools
+                if (family := covered.get((entry.vendor, t.name))) is None
+                or family.name not in withheld
             ),
         )
         for name, entry in by_server.items()
@@ -555,7 +564,7 @@ async def prepare_direct_mcp_tools(
     binding = DirectMCPBinding(user_id=user_id, workspace_id=workspace_id)
     if not by_server or not grants or not EGRESS_RELAY_SECRET or not user_id:
         return binding
-    by_server = await _within_trading_policy(user_id, by_server)
+    by_server = await _within_family_rules(user_id, by_server)
 
     from mcp.types import Tool
 
@@ -690,33 +699,6 @@ async def direct_tools_for_turn(
     except Exception:
         logger.warning("[DIRECT_MCP] binding failed; running without", exc_info=True)
         return DirectMCPBinding(user_id=user_id)
-
-
-def order_ledger_for_turn(
-    *,
-    user_id: str | None,
-    workspace_id: str,
-    thread_id: str,
-    run_id: str,
-    turn_index: int,
-) -> "OrderAttemptLedger | None":
-    """The ledger a turn's orders are written to, None without a user.
-
-    It carries ids only, because every transition it makes is a guarded
-    statement against the row: the worker that ends up holding the tool call
-    is never assumed to be the one that proposed it.
-    """
-    from src.server.services.egress.order_ledger import OrderAttemptLedger
-
-    if not user_id:
-        return None
-    return OrderAttemptLedger(
-        user_id=user_id,
-        workspace_id=workspace_id,
-        thread_id=thread_id,
-        run_id=run_id,
-        turn_index=turn_index,
-    )
 
 
 async def bind_direct_mcp_tools(

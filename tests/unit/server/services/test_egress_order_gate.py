@@ -5,8 +5,9 @@ tool needs more: the execution token minted when the ledger handed out the
 attempt's single execution, over arguments the relay hashes again from the body
 it is about to forward, against a row that is already ``submitting``.
 
-Seams are patched where ``relay`` imports them, the convention the relay's own
-suite keeps.
+Seams are patched where they are imported, the convention the relay's own
+suite keeps: the relay's in ``relay``, the order gate's in the finance pack's
+``order_frames``, which answers for the brokerage family.
 """
 
 from __future__ import annotations
@@ -124,7 +125,7 @@ async def _prepare(*, body: bytes | None = None, headers=None, attempt=_UNSET):
             AsyncMock(return_value=_grant()),
         ),
         patch(
-            "src.server.services.egress.relay.fetch_attempt_status",
+            "src.packs.finance.order_frames.fetch_attempt_status",
             AsyncMock(return_value=_attempt() if attempt is _UNSET else attempt),
         ) as fetch_attempt,
         patch(
@@ -155,6 +156,7 @@ async def _prepare(*, body: bytes | None = None, headers=None, attempt=_UNSET):
             ),
         ),
         patch("src.server.services.egress.relay.EGRESS_RELAY_SECRET", SECRET),
+        patch("src.packs.finance.order_frames.EGRESS_RELAY_SECRET", SECRET),
         patch(
             "src.server.services.egress.relay.pin_public_url",
             AsyncMock(return_value=_Pinned()),
@@ -182,25 +184,25 @@ async def test_a_valid_frame_passes_and_names_its_attempt():
         headers={EXECUTION_HEADER: _token()}
     )
 
-    assert prepared.order is not None
-    assert prepared.order.attempt_id == ATTEMPT_ID
-    assert prepared.order.vendor == "moomoo"
-    assert prepared.order.tool == ORDER_TOOL
-    assert prepared.order.user_id == USER_ID
+    assert prepared.governed is not None
+    assert prepared.governed.attempt_id == ATTEMPT_ID
+    assert prepared.governed.vendor == "moomoo"
+    assert prepared.governed.tool == ORDER_TOOL
+    assert prepared.governed.user_id == USER_ID
     fetch_attempt.assert_awaited_once_with(ATTEMPT_ID)
 
 
 @pytest.mark.asyncio
 async def test_the_header_is_matched_case_insensitively():
     prepared, _ = await _prepare(headers={EXECUTION_HEADER.lower(): _token()})
-    assert prepared.order is not None
+    assert prepared.governed is not None
 
 
 @pytest.mark.asyncio
 async def test_a_non_order_tool_never_reaches_the_gate():
     prepared, fetch_attempt = await _prepare(body=_body(READ_TOOL), headers={})
 
-    assert prepared.order is None
+    assert prepared.governed is None
     fetch_attempt.assert_not_awaited()
 
 
@@ -339,7 +341,7 @@ async def _open(prepared, *, claimed: str | None):
     with (
         patch("src.server.services.egress.relay.get_relay_client", lambda: client),
         patch(
-            "src.server.services.egress.relay.claim_dispatch",
+            "src.packs.finance.order_frames.claim_dispatch",
             AsyncMock(return_value=claimed),
         ) as claim,
     ):

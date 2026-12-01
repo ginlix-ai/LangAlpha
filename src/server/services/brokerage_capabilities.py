@@ -69,8 +69,12 @@ from typing import TYPE_CHECKING, Literal, get_args
 
 from src.server.services.brokerage_tool_overlays import PARAM_OVERLAYS
 from src.server.services.brokerages import brokerage_by_name, brokerage_for_url
-from src.server.services.connector_families import Curated, Curation, Group
-from src.server.services.egress import fold_tool_name
+from src.server.services.connector_families import (
+    Curated,
+    Curation,
+    GovernedAction,
+    Group,
+)
 
 if TYPE_CHECKING:
     # Annotation only, and it has to stay that way: the adapters read the
@@ -692,12 +696,15 @@ class OrderMode(StrEnum):
 
 
 @dataclass(frozen=True)
-class OrderTool:
+class OrderTool(GovernedAction):
     """One order-mutating tool, as the gate and the vendor adapter both read it.
 
     ``asset_class`` is what the tool's own name says it trades, for a vendor
     that splits its order tools by class and states it nowhere else in the
     call. It is ``other`` wherever the arguments are what say.
+
+    A connector family's governed action, so the curation the generic code
+    reads carries these entries themselves and the two cannot drift.
     """
 
     action: OrderAction
@@ -809,7 +816,14 @@ _ORDER_TOOLS: dict[str, dict[str, OrderTool]] = {
 
 #: The groups as the connector family serves them to generic code.
 FAMILY_GROUPS: tuple[Group, ...] = tuple(
-    Group(key=g.key, order=g.order, requires=g.requires, words=g.words) for g in GROUPS
+    Group(
+        key=g.key,
+        order=g.order,
+        requires=g.requires,
+        words=g.words,
+        rule_gated=g.key in LIVE_ORDER_GROUPS,
+    )
+    for g in GROUPS
 )
 _FAMILY_GROUPS_BY_KEY: dict[str, Group] = {g.key: g for g in FAMILY_GROUPS}
 
@@ -820,9 +834,16 @@ _CURATIONS: dict[str, Curation] = {
         tools=tools,
         always_denied=frozenset(UNCURATED.get(brokerage, ())),
         overlays=PARAM_OVERLAYS.get(brokerage, {}),
+        actions=_ORDER_TOOLS.get(brokerage, {}),
     )
     for brokerage, tools in _CURATION.items()
 }
+# The order tools are read off the curation, so a brokerage with order tools
+# and no curation would have them treated as ordinary tools.
+if _ORDER_TOOLS.keys() - _CURATION.keys():
+    raise RuntimeError(
+        f"order tools for uncurated brokerages: {sorted(_ORDER_TOOLS.keys() - _CURATION.keys())}"
+    )
 
 
 def curation(brokerage: str | None) -> Curation | None:
@@ -925,10 +946,7 @@ def trading_rule_withholds(brokerage: str | None, tool: str) -> bool:
     releases may well place orders, and a restriction is not lifted by our
     not knowing.
     """
-    if brokerage is None or brokerage_by_name(brokerage) is None:
-        return False
-    group = group_of_tool(brokerage, tool)
-    return group is None or group in LIVE_ORDER_GROUPS
+    return curated(brokerage).rule_withholds(tool)
 
 
 def order_tool(brokerage: str | None, tool: str) -> OrderTool | None:
@@ -937,7 +955,7 @@ def order_tool(brokerage: str | None, tool: str) -> OrderTool | None:
     The predicate the binder, the gate and the stamp all read, so "is this an
     order" is answered once. Folded for the reason :func:`group_of_tool` gives.
     """
-    return _BY_ORDER_TOOL.get(brokerage or "", {}).get(fold_tool_name(tool))
+    return curated(brokerage).governed_action(tool)  # type: ignore[return-value]
 
 
 def order_modes(brokerage: str | None) -> tuple[OrderMode, ...]:
@@ -971,9 +989,3 @@ def is_always_denied(brokerage: str | None, tool: str) -> bool:
     so is the difference between describing the policy and inverting it.
     """
     return curated(brokerage).is_always_denied(tool)
-
-
-_BY_ORDER_TOOL: dict[str, dict[str, OrderTool]] = {
-    brokerage: {fold_tool_name(tool): entry for tool, entry in tools.items()}
-    for brokerage, tools in _ORDER_TOOLS.items()
-}

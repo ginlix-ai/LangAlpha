@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -37,8 +36,11 @@ from langchain_core.tools import BaseTool
 from langgraph.errors import GraphBubbleUp
 from langgraph.types import Command, interrupt
 
+# ``execution_token`` is the direct path's per-call grant: set here around the
+# one call an approval authorised, read by the transport that dials the relay.
 from ptc_agent.agent.middleware.direct_mcp import (
     direct_tool_meta,
+    execution_token,
     refused_message,
     stamp_result,
 )
@@ -50,15 +52,6 @@ from ptc_agent.agent.pending_calls import pending_calls
 # rides under. Both are read by the client.
 INTERRUPT_KIND = "order_approval"
 RECEIPT_KEY = "order_receipt"
-
-# The grant for the call currently in flight, read by the transport that dials
-# the relay. Set around one ``handler`` await and reset after it, so it is
-# scoped to the call rather than to the turn: the MCP client carries the
-# sender's context into the task that posts, which is what lets a per-call
-# value reach a session opened long before it.
-execution_token: ContextVar[str | None] = ContextVar(
-    "order_execution_token", default=None
-)
 
 
 @dataclass(frozen=True)

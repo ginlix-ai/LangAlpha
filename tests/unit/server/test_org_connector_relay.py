@@ -454,7 +454,7 @@ async def test_a_vendor_refusing_a_members_sign_in_asks_for_that_sign_in():
             token=AccessToken("member-tok", "Bearer", 1),
         ),
         target=_pinned(WIKI.url),
-        order=None,
+        governed=None,
     )
     mark = AsyncMock(return_value=True)
     with (

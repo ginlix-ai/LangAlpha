@@ -16,6 +16,7 @@ alone.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextvars import ContextVar
 from typing import Any, Protocol
 
 from langchain.agents.middleware import AgentMiddleware
@@ -29,6 +30,16 @@ from ptc_agent.agent.middleware.tool.error_handling import format_tool_error
 from ptc_agent.core.mcp_sanitize import sanitize_tool_name
 
 METADATA_KEY = "direct_mcp"
+
+# The grant for the direct call currently in flight, read by the transport
+# that dials the relay. A guard sets it around one ``handler`` await and resets
+# it after, so it is scoped to the call rather than to the turn: the MCP client
+# carries the sender's context into the task that posts, which is what lets a
+# per-call value reach a session opened long before it. Here, below both the
+# guard that sets it and the server that reads it, so neither imports the other.
+execution_token: ContextVar[str | None] = ContextVar(
+    "order_execution_token", default=None
+)
 
 
 class DirectToolSet(Protocol):

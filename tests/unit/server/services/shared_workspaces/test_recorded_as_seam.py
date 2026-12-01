@@ -242,7 +242,7 @@ def _turn_patches(stack: ExitStack, seen: _Seen) -> dict:
     inputs.build_kwargs.return_value = {}
     stack.enter_context(patch("src.server.services.thread_agent.AgentInputs.read", new=AsyncMock(return_value=inputs)))
     stack.enter_context(patch(
-        "src.server.services.egress.direct_tools.order_ledger_for_turn",
+        "src.packs.finance.pack.order_ledger_for_turn",
         side_effect=lambda **kw: seen.add("orders", user_id=kw["user_id"]),
     ))
 

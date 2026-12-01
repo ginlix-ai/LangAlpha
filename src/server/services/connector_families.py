@@ -14,6 +14,11 @@ each one, which are refused at every grant, and text added to a parameter's
 description. The pack holds that as data; the questions asked of it (which
 tools a grant permits or refuses, which group a tool is in) are answered here,
 once, for every pack.
+
+Some tools a family governs act for the user in a way only the family can
+authorise call by call (a brokerage's orders). The curation names them, a
+policy rule of the family's withholds what it cannot vouch for, and the relay
+asks the family to authorise each such call's frame before it leaves.
 """
 
 from __future__ import annotations
@@ -61,12 +66,24 @@ class Group:
     ``order`` is display order. ``requires`` names groups that must be granted
     too for this one to be in force. ``words`` is how a refusal names the group
     to a person, since the page shows it as sent; empty, the key is respelled.
+    ``rule_gated`` puts the group's tools under the family's policy rule
+    (``ConnectorFamily.policy_rule``): the rule withholds them.
     """
 
     key: str
     order: int
     requires: tuple[str, ...] = ()
     words: str = ""
+    rule_gated: bool = False
+
+
+@dataclass(frozen=True)
+class GovernedAction:
+    """What a governed tool does, in the words the tool's stamp carries:
+    ``action`` (``place``, ``cancel``, ...) and ``mode`` (``live``, ...)."""
+
+    action: str
+    mode: str
 
 
 @dataclass(frozen=True)
@@ -78,12 +95,14 @@ class Curation:
     whatever is granted. ``overlays`` maps a tool to a parameter to text added
     to that parameter's description. An empty ``tools`` is a member the family
     knows and has not curated yet: a policy that refuses nothing, which is not
-    the same as no policy at all.
+    the same as no policy at all. ``actions`` names the governed tools, whose
+    every call the family authorises (``ConnectorFamily.authorize_frame``).
     """
 
     tools: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     always_denied: frozenset[str] = frozenset()
     overlays: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    actions: Mapping[str, GovernedAction] = field(default_factory=dict)
 
     # Built once per curation rather than scanned per tool: a tools listing
     # annotates a whole vendor list in one pass. Keyed folded because the
@@ -102,6 +121,26 @@ class Curation:
 
         return frozenset(fold_tool_name(t) for t in self.always_denied)
 
+    @cached_property
+    def actions_folded(self) -> Mapping[str, GovernedAction]:
+        from src.server.services.egress import fold_tool_name
+
+        return {fold_tool_name(tool): action for tool, action in self.actions.items()}
+
+
+class GovernedFrame(Protocol):
+    """One governed call the family let through the relay.
+
+    ``claim`` takes the call's one dispatch right before it is sent, and
+    raises the relay's own ``RelayRejection`` when it is already taken.
+    ``audit`` writes the call down once the vendor answered: ``machine`` is
+    the caller's machine, ``status`` the vendor's HTTP status.
+    """
+
+    async def claim(self) -> None: ...
+
+    def audit(self, machine: str, status: int) -> None: ...
+
 
 class ConnectorFamily(Protocol):
     """A kind of connector one pack governs.
@@ -115,9 +154,22 @@ class ConnectorFamily(Protocol):
     ``groups`` is every group of consent the family has, and ``curation`` a
     member's curation, None for a name the family does not know. Both are
     read only for a running pack, so they may import what governs the hosts.
+
+    ``policy_rule`` is the policy rule (``src.server.services.policy``) that
+    withholds what the family cannot vouch for: its ``rule_gated`` groups'
+    tools, and a tool nobody classified, which may be one of those. Empty, no
+    rule applies.
+
+    ``authorize_frame`` lets one call to a governed tool (one the member's
+    curation names in ``actions``) through the relay, or refuses it with the
+    relay's ``RelayRejection``. It reads what the call is (the vendor's tool
+    name, the arguments about to be forwarded, the user the relay token is
+    for, the request's headers) and answers with the frame to claim and
+    audit, or None when there is nothing to either.
     """
 
     name: str
+    policy_rule: str
 
     def member_for_url(self, url: str | None) -> str | None: ...
 
@@ -126,6 +178,16 @@ class ConnectorFamily(Protocol):
     def groups(self) -> tuple[Group, ...]: ...
 
     def curation(self, member: str) -> Curation | None: ...
+
+    async def authorize_frame(
+        self,
+        member: str,
+        *,
+        tool: str,
+        arguments: Mapping[str, Any],
+        user_id: str,
+        headers: Mapping[str, str] | None,
+    ) -> GovernedFrame | None: ...
 
 
 @dataclass(frozen=True)
@@ -250,6 +312,35 @@ class Curated:
 
         denied = self.curation.always_denied_folded if self.curation is not None else frozenset()
         return fold_tool_name(tool) in denied
+
+    def governed_action(self, tool: str) -> GovernedAction | None:
+        """What a governed tool does, None for any other tool.
+
+        The predicate the binder, the gate and the stamp all read, so "is this
+        governed" is answered once. Folded as ``group_of_tool`` is.
+        """
+        from src.server.services.egress import fold_tool_name
+
+        if self.curation is None:
+            return None
+        return self.curation.actions_folded.get(fold_tool_name(tool))
+
+    def rule_withholds(self, tool: str) -> bool:
+        """Whether the family's policy rule covers this tool: one of a
+        ``rule_gated`` group, or one no group classifies.
+
+        Unlike ``denied_tools``, a tool nobody classified is covered: one a
+        vendor adds between releases may well be of a gated kind, and a
+        restriction is not lifted by our not knowing. A member nobody curates
+        carries nothing the rule sees.
+        """
+        if self.curation is None:
+            return False
+        key = self.group_of_tool(tool)
+        if key is None:
+            return True
+        group = self.groups.get(key)
+        return group is not None and group.rule_gated
 
     def group_words(self, key: str) -> str:
         group = self.groups.get(key)
@@ -418,19 +509,56 @@ def family_of(member: str) -> ConnectorFamily | None:
     return registry().families.get(member)
 
 
-def curated(member: str | None) -> Curated:
-    """``member``'s curation in the running family that knows it.
+def _governing(member: str | None) -> tuple[ConnectorFamily, Curated] | None:
+    """The running family that knows ``member``, with its curation.
 
     Only running families are asked: a host whose pack does not run is
-    refused before any question about its tools arises. A member none of them
-    knows has no policy.
+    refused before any question about its tools arises.
     """
     if member is not None:
         for family in registry().running:
             curation = family.curation(member)
             if curation is not None:
-                return Curated({g.key: g for g in family.groups()}, curation)
-    return _NO_POLICY
+                return family, Curated({g.key: g for g in family.groups()}, curation)
+    return None
+
+
+def curated(member: str | None) -> Curated:
+    """``member``'s curation in the running family that knows it; a member
+    none of them knows has no policy."""
+    found = _governing(member)
+    return found[1] if found is not None else _NO_POLICY
+
+
+def governed_action(member: str | None, tool: str) -> GovernedAction | None:
+    """What ``member``'s ``tool`` does if its family governs it, else None."""
+    return curated(member).governed_action(tool)
+
+
+def governing_family(member: str | None, tool: str) -> ConnectorFamily | None:
+    """The running family that authorises every call to ``member``'s ``tool``
+    (``ConnectorFamily.authorize_frame``), None for a tool no family governs."""
+    found = _governing(member)
+    if found is None or found[1].governed_action(tool) is None:
+        return None
+    return found[0]
+
+
+def withheld_by(member: str | None, tool: str) -> ConnectorFamily | None:
+    """The running family whose policy rule (``policy_rule``) covers
+    ``member``'s ``tool``, None when no rule could withhold it.
+
+    Whether the rule does withhold it is the user's policy's to say; a
+    caller reads that only when this names a family, so a call no rule could
+    touch costs no read of the account.
+    """
+    found = _governing(member)
+    if found is None:
+        return None
+    family, policy = found
+    if not family.policy_rule or not policy.rule_withholds(tool):
+        return None
+    return family
 
 
 def group_keys_for(member: str | None) -> tuple[str, ...]:
