@@ -15,6 +15,7 @@ import { GROUPABLE_FILE_TOOLS } from './messageList/groupFileToolRuns';
 import { FileToolGroupRow } from './messageList/FileToolGroupRow';
 import { ReasoningRow } from './messageList/ReasoningRow';
 import { ToolCallRow, PreparingTimelineRow } from './messageList/ToolCallRow';
+import { CardBoundary, CardFallbackRow } from './messageList/CardBoundary';
 import { PreparingToolCallRow, ToolCallLiveRow } from './messageList/InlineActivityRows';
 import { LiveRow } from './messageList/LiveRow';
 import { SettlingLabel } from './messageList/SettlingLabel';
@@ -156,7 +157,11 @@ const ActivityBlock = memo(function ActivityBlock({
     const Chart = artifact && INLINE_ARTIFACT_MAP[artifact.type as string];
     if (!Chart) continue;
     const pill = isPillArtifactType(artifact.type);
-    const node = <Chart artifact={artifact} toolArgs={item.toolCall?.args} onClick={() => openCardTarget(artifact, onOpenChart, () => onToolCallClick?.(item))} />;
+    const node = (
+      <CardBoundary resetKey={item.id} fallback={<CardFallbackRow item={item} onClick={() => onToolCallClick?.(item)} />}>
+        <Chart artifact={artifact} toolArgs={item.toolCall?.args} onClick={() => openCardTarget(artifact, onOpenChart, () => onToolCallClick?.(item))} />
+      </CardBoundary>
+    );
     const card = { key: item.id, node };
     const last = chartGroups[chartGroups.length - 1];
     if (pill && last?.pill) last.cards.push(card);

@@ -197,7 +197,7 @@ export function groupSegments(segments: ContentSegmentRecord[]): ContentSegmentR
     return groups;
 }
 
-function toolActivity(
+export function toolActivity(
   proc: ToolCallProcessRecord,
   id: string,
   state: LiveState,

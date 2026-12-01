@@ -18,7 +18,8 @@ import type { SubagentTaskRecord, TextSegment, TurnStop } from '@/types/chat';
 import type { MessageRecord, SetMessages, ToolCallRecord, ToolCallResultRecord, HtmlWidgetData } from '../../hooks/utils/types';
 import type { PairState } from '../types';
 import type { StructuredError } from '@/utils/rateLimitError';
-import { wakeTurnOpener } from '../wakeupEvents';
+import { wakeTurnOpener, type WakeQuery } from '../wakeupEvents';
+import { historyQueryKind, noticeText } from './queryTypes';
 import { openerMatchText, readArtifactCommentsShown } from '../../components/artifactComments/artifactCommentSend';
 import { widgetSegmentId } from '../stream/widgetIds';
 
@@ -154,15 +155,23 @@ function turnOpenerRow(event: HistoryEvent, pairIndex: number, text: string): Me
   // second replay would silently double the visible history.
   const id = `history-user-${pairIndex}`;
   const timestamp = event.timestamp ? new Date(event.timestamp) : new Date();
-  const wake = event.query_type === 'market_target' || event.query_type === 'wakeup'
-    ? wakeTurnOpener(pairIndex, event.metadata, timestamp, event.query_type)
+  const kind = historyQueryKind(event.query_type);
+  const wake = kind === 'wake'
+    ? wakeTurnOpener(pairIndex, event.metadata, timestamp, event.query_type as WakeQuery)
     : null;
   if (wake) return { ...wake, isHistory: true };
+  if (kind === 'notice') {
+    if (!text) return null;
+    return {
+      id: `history-notice-${pairIndex}`, role: 'notification', variant: 'info',
+      ...noticeText(text), timestamp, isHistory: true,
+    };
+  }
   // In a shared workspace the replay names who each turn is for. A row that
   // draws its own label (a report, another agent's message) keeps that as
   // data, not a caption: it is what says whose turns a rewrite would replace.
   const sender = readSender(event.sender);
-  if (event.query_type === 'system') {
+  if (kind === 'report') {
     const source = event.metadata?.report_source;
     return source ? reportRow(source, {
       id, timestamp, isHistory: true, turnIndex: pairIndex,

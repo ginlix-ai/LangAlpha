@@ -33,6 +33,7 @@ import { useMessageActions } from './MessageActionsContext';
 import { useWorkspaceFolders } from '../../contexts/WorkspaceContext';
 import { FoldPanel } from './FoldPanel';
 import { CardArrivals, type ArrivingCard } from './CardArrivals';
+import { CardBoundary, CardFallbackRow } from './CardBoundary';
 import { useMotionSafe } from '@/lib/reducedMotion';
 import { useProseReport } from './proseTyping';
 import { projectContent, blockIsProcess, blockVisible, replyStartKey, streamingTextBlockIndex, type ContentProjection } from './contentProjection';
@@ -53,6 +54,7 @@ import type {
   ToolApprovalRenderBlock,
   UserQuestionRenderBlock,
 } from './buildRenderBlocks';
+import { toolActivity } from './buildRenderBlocks';
 
 // --- MessageContentSegments ---
 
@@ -410,11 +412,21 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
               data-card-arrival={card.kind === 'call' ? block.key : undefined}
               data-card-join={joinsAbove[blockIdx] ? '' : undefined}
             >
-              <Card
-                artifact={artifact}
-                toolArgs={block.proc.toolCall?.args}
-                onClick={() => openCardTarget(artifact, onOpenChart, () => onToolCallDetailClick?.(toolCallId))}
-              />
+              <CardBoundary
+                resetKey={toolCallId}
+                fallback={(
+                  <CardFallbackRow
+                    item={toolActivity(block.proc, toolCallId, block.proc.isFailed ? 'failed' : 'completed', root)}
+                    onClick={() => onToolCallDetailClick?.(toolCallId)}
+                  />
+                )}
+              >
+                <Card
+                  artifact={artifact}
+                  toolArgs={block.proc.toolCall?.args}
+                  onClick={() => openCardTarget(artifact, onOpenChart, () => onToolCallDetailClick?.(toolCallId))}
+                />
+              </CardBoundary>
             </div>
           );
         }
