@@ -80,6 +80,8 @@ interface SettingsGroup<S extends Section = Section> {
   /** Where the account portal's pages for the account itself join the
    *  group, and the portal's other groups follow it. */
   portalAfter?: S;
+  /** Base's own place for them, where a pack moved them after a section of its own. */
+  basePortalAfter?: S;
 }
 
 /** The rail's groups as base draws them. */
@@ -123,6 +125,7 @@ function mergeSections() {
     labelKey: group.labelKey,
     sections: mergeSlot(`settings sections in ${group.id}`, group.sections, placed.get(group.id) ?? [], (id) => id),
     portalAfter: portalAnchors.get(group.id)?.section ?? ('portalAfter' in group ? group.portalAfter : undefined),
+    basePortalAfter: 'portalAfter' in group ? group.portalAfter : undefined,
   }));
   const all: Record<string, SectionMeta> = { ...BASE_SECTIONS, ...meta };
   // In drawn order, as the rail and the palette list them.
@@ -161,6 +164,19 @@ export function sectionOffered(section: Section, portalListed: boolean, offered:
 /** The rail's groups. `portalAfter` is where the account portal's pages for
  *  the account itself join the group, and the portal's other groups follow it. */
 export const GROUPS: readonly SettingsGroup[] = merged.groups;
+
+/**
+ * Where in `shown`, the group's sections the rail draws, the portal's pages
+ * go: after the section a pack anchors them to, after base's own anchor when
+ * that one is not drawn (its pack not offered), else last.
+ */
+export function portalIndex(group: SettingsGroup, shown: readonly Section[]): number {
+  for (const anchor of [group.portalAfter, group.basePortalAfter]) {
+    const at = anchor === undefined ? -1 : shown.indexOf(anchor);
+    if (at >= 0) return at + 1;
+  }
+  return shown.length;
+}
 
 /**
  * One setting: the section it lives in, the anchor its row carries, and the

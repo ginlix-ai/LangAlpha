@@ -19,6 +19,8 @@ const chatStream: ChatStreamPart = {
   reported: (source, queryClient) => invalidateReportedLayers(queryClient, source.chart_layers),
   // Null for a call that places no order, so every card carries the field.
   approvalFields: (request) => ({ order: request.order ?? null }),
+  // The order gate's interrupt, and an order request whatever it is named.
+  claimsInterrupt: (kind, request) => kind === 'order_approval' || !!request?.order,
 };
 
 export default chatStream;

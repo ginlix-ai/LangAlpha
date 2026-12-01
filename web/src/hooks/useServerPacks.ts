@@ -1,10 +1,35 @@
 import { useCallback, useContext, useSyncExternalStore } from 'react';
-import { QueryClientContext } from '@tanstack/react-query';
+import { QueryClientContext, hashKey, type QueryClient } from '@tanstack/react-query';
 import type { FeaturesResponse } from '@/api/features';
 import { queryKeys } from '@/lib/queryKeys';
-import { offeredPacks, type OfferedPacks } from '@/packs/offered';
+import { BUILD_PACKS, offeredPacks, type OfferedPacks } from '@/packs/offered';
 
 const NOTHING_TO_WATCH = () => () => {};
+const FEATURES_KEY = queryKeys.features.list();
+const FEATURES_HASH = hashKey(FEATURES_KEY);
+
+/**
+ * Wakes the caller for the features read alone: about forty components read
+ * the packs, several once per row, and every other query's traffic would
+ * otherwise re-read each of them.
+ */
+function useFeaturesRead<T>(read: (client: QueryClient | undefined) => T): T {
+  const client = useContext(QueryClientContext);
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      client
+        ? client.getQueryCache().subscribe((event) => {
+            if (event.query.queryHash === FEATURES_HASH) onChange();
+          })
+        : NOTHING_TO_WATCH(),
+    [client],
+  );
+  return useSyncExternalStore(subscribe, () => read(client));
+}
+
+function offeredNow(client: QueryClient | undefined): OfferedPacks {
+  return offeredPacks(client?.getQueryData<FeaturesResponse>(FEATURES_KEY)?.packs);
+}
 
 /**
  * The packs whose features to offer: the build's packs the server also runs,
@@ -14,11 +39,23 @@ const NOTHING_TO_WATCH = () => () => {};
  * older than the field all get the build's packs.
  */
 export function useServerPacks(): OfferedPacks {
-  const client = useContext(QueryClientContext);
-  const subscribe = useCallback(
-    (onChange: () => void) => (client ? client.getQueryCache().subscribe(onChange) : NOTHING_TO_WATCH()),
-    [client],
-  );
-  const packs = useSyncExternalStore(subscribe, () => client?.getQueryData<FeaturesResponse>(queryKeys.features.list())?.packs);
-  return offeredPacks(packs);
+  return useFeaturesRead(offeredNow);
+}
+
+function settledNow(client: QueryClient | undefined): OfferedPacks | undefined {
+  if (!client) return BUILD_PACKS;
+  const state = client.getQueryState<FeaturesResponse>(FEATURES_KEY);
+  if (state?.data !== undefined) return offeredPacks(state.data.packs);
+  return state?.status === 'error' ? BUILD_PACKS : undefined;
+}
+
+/**
+ * The same answer, but `undefined` until the features read has answered or
+ * failed. For what asks the server for a pack's data on its own, which must
+ * not ask a server that turns out not to run the pack: the pending answer
+ * offers the build's packs, and a request sent then is not taken back. Where
+ * no features read is ever made it stays `undefined`.
+ */
+export function useSettledServerPacks(): OfferedPacks | undefined {
+  return useFeaturesRead(settledNow);
 }

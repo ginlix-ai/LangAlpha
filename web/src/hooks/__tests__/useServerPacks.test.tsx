@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { renderHookWithProviders } from '@/test/utils';
 import { BUILD_PACKS, type OfferedPacks } from '@/packs/offered';
@@ -12,7 +12,7 @@ vi.mock('@/api/features', () => ({
 
 import { getFeatures } from '@/api/features';
 import { useFeatures } from '../useFeatures';
-import { useServerPacks } from '../useServerPacks';
+import { useServerPacks, useSettledServerPacks } from '../useServerPacks';
 
 const mockGetFeatures = getFeatures as unknown as ReturnType<typeof vi.fn>;
 
@@ -91,5 +91,47 @@ describe('useServerPacks', () => {
   it('never asks for the features itself', () => {
     renderHookWithProviders(() => useServerPacks(), { queryClient: client() });
     expect(mockGetFeatures).not.toHaveBeenCalled();
+  });
+
+  it('reads the cache again for the features read and no other query', async () => {
+    const queryClient = client();
+    queryClient.setQueryData(['features', 'list'], { features: [], packs: ['finance'] });
+    const reads = vi.spyOn(queryClient, 'getQueryData');
+    renderHookWithProviders(() => useServerPacks(), { queryClient });
+    const before = reads.mock.calls.length;
+    act(() => {
+      queryClient.setQueryData(['threads', 'list'], [1]);
+      queryClient.setQueryData(['orders', 'any'], { items: [] });
+    });
+    expect(reads.mock.calls.length).toBe(before);
+    act(() => queryClient.setQueryData(['features', 'list'], { features: [], packs: [] }));
+    expect(reads.mock.calls.length).toBeGreaterThan(before);
+  });
+});
+
+describe('useSettledServerPacks', () => {
+  beforeEach(() => {
+    mockGetFeatures.mockReset();
+  });
+
+  it('says nothing while the features read is pending, then what the server runs', async () => {
+    let answer: (response: FeaturesResponse) => void = () => {};
+    mockGetFeatures.mockImplementation(() => new Promise<FeaturesResponse>((resolve) => (answer = resolve)));
+    const { result } = renderHookWithProviders(() => ({ read: useFeatures(), packs: useSettledServerPacks() }), { queryClient: client() });
+    expect(result.current.packs).toBeUndefined();
+    answer({ features: [], packs: [] });
+    await waitFor(() => expect(result.current.packs?.has('finance')).toBe(false));
+  });
+
+  it('offers the build’s packs once the read has failed, or came from a server older than the field', async () => {
+    for (const response of [new Error('offline'), { features: [] }] as const) {
+      mockGetFeatures.mockImplementation(() => (response instanceof Error ? Promise.reject(response) : Promise.resolve(response)));
+      const { result } = renderHookWithProviders(() => ({ read: useFeatures(), packs: useSettledServerPacks() }), { queryClient: client() });
+      await waitFor(() => expect(result.current.packs).toBe(BUILD_PACKS));
+    }
+  });
+
+  it('offers the build’s packs outside any query client', () => {
+    expect(renderHook(() => useSettledServerPacks()).result.current).toBe(BUILD_PACKS);
   });
 });

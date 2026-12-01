@@ -1,6 +1,5 @@
 import packParts from 'virtual:packs/onboarding';
-import { mergeSlot } from '@/packs/merge';
-import { offeredParts, perOffered } from '@/packs/offered';
+import { offeredSlot } from '@/packs/offered';
 import type { AnnouncementDef } from './types';
 
 /**
@@ -18,11 +17,11 @@ import type { AnnouncementDef } from './types';
 const BASE_ANNOUNCEMENTS: AnnouncementDef[] = [];
 
 /** Base's announcements and those of the packs offered. */
-export const announcementsFor = perOffered((offered) => mergeSlot(
+export const announcementsFor = offeredSlot(
   'announcements',
   BASE_ANNOUNCEMENTS,
-  offeredParts(packParts, offered).flatMap(({ pack, part }) => (part.announcements ?? []).map((entry) => ({ pack, place: 'end' as const, entry }))),
+  packParts.flatMap(({ pack, part }) => (part.announcements ?? []).map((entry) => ({ pack, place: 'end' as const, entry }))),
   (announcement) => announcement.key,
-));
+);
 
 export const ANNOUNCEMENTS: AnnouncementDef[] = announcementsFor();

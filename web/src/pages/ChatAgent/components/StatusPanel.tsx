@@ -1,11 +1,8 @@
-import { useEffect, useRef, useState, type ComponentType, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { ArrowDown, ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import statusParts from 'virtual:packs/chatStatus';
 import { scrollMotion } from '@/lib/reducedMotion';
 import { useNow } from '@/hooks/useNow';
-import { mergeSlot } from '@/packs/merge';
-import { offeredParts, perOffered, type OfferedPacks } from '@/packs/offered';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import type { StatusSectionProps } from '@/packs/slots/chatStatus';
 import { WakeupListRows } from './wakeups/WakeupList';
@@ -20,6 +17,7 @@ import { shareInOrder, shownCount } from './chatView/statusFold';
 import { cn } from '@/lib/utils';
 import type { RosterAnalyst } from './chatView/useAnalystRoster';
 import { StatusSection } from './StatusSection';
+import { statusSectionsFor } from './statusSections';
 
 const TERTIARY = { color: 'var(--color-text-tertiary)' as const };
 
@@ -204,28 +202,18 @@ function DoneSection({ status }: StatusSectionProps): ReactElement | null {
   );
 }
 
-interface PanelSection {
-  id: string;
-  Section: ComponentType<StatusSectionProps>;
-}
-
 /**
  * What waits on the reader comes first, then the plan, the work running now,
  * the wakeups, and the work that has ended; a pack the server runs places
  * its own among them.
  */
-const sectionsFor = perOffered((offered: OfferedPacks): readonly PanelSection[] => mergeSlot<PanelSection>(
-  'status sections',
-  [
-    { id: 'needs', Section: NeedsSection },
-    { id: 'plan', Section: PlanSection },
-    { id: 'working', Section: WorkingSection },
-    { id: 'wakeups', Section: WakeupsSection },
-    { id: 'done', Section: DoneSection },
-  ],
-  offeredParts(statusParts, offered).flatMap(({ pack, part }) => part.sections.map(({ place, ...entry }) => ({ pack, place, entry }))),
-  (section) => section.id,
-));
+const sectionsFor = statusSectionsFor([
+  { id: 'needs', Section: NeedsSection },
+  { id: 'plan', Section: PlanSection },
+  { id: 'working', Section: WorkingSection },
+  { id: 'wakeups', Section: WakeupsSection },
+  { id: 'done', Section: DoneSection },
+]);
 
 /**
  * The file panel's Status tab: what the thread is doing and whether it needs

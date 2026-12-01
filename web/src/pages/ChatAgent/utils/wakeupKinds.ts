@@ -1,5 +1,5 @@
 import wakeupParts from 'virtual:packs/wakeups';
-import { KeyOwners } from '@/packs/merge';
+import { KeyOwners, mergeFields } from '@/packs/merge';
 import type { LegacyTargetReader, WakeupKindEntry } from '@/packs/slots/wakeups';
 import { BASE_OWNER } from '@/packs/types';
 import type { PackWakeupFields } from '@/packs/wire';
@@ -34,7 +34,7 @@ function mergeLegacyTargets(): LegacyTargetReader | null {
 }
 
 const KINDS = mergeKinds();
-const NOTICE_READERS = wakeupParts.map(({ part }) => part).filter((part) => part.noticeFields);
+const NOTICE_READERS = wakeupParts.filter(({ part }) => part.noticeFields);
 const LEGACY_TARGET = mergeLegacyTargets();
 
 /** Whether the server's own words name this kind. */
@@ -49,9 +49,7 @@ export function wakeupKind(kind: string): WakeupKindEntry | undefined {
 
 /** What the packs add to a wake notice, read off its untrusted form. */
 export function packNoticeFields(raw: Readonly<Record<string, unknown>>): PackWakeupFields {
-  const fields: PackWakeupFields = {};
-  for (const part of NOTICE_READERS) Object.assign(fields, part.noticeFields?.(raw));
-  return fields;
+  return mergeFields('wake notice fields', NOTICE_READERS.map(({ pack, part }) => [pack, part.noticeFields?.(raw)] as const));
 }
 
 /** The pack that reads a target set before wakeups, or null when none in this build does. */

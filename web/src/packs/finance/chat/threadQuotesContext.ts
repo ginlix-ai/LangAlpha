@@ -12,6 +12,9 @@ import type { QuoteTile } from '@/lib/quotes/useQuoteTiles';
  *  null for an index, whose level is points. */
 export type ThreadQuote = Pick<QuoteTile, 'price' | 'pct' | 'ext' | 'places' | 'currency' | 'line' | 'live'>;
 
+/** The thread's readings the pack's provider supplies to base, which its slot declares. */
+export const THREAD_READINGS = ['wakeupPrice', 'quotes'] as const;
+
 export interface ThreadQuotes {
   /** By symbol, as the watch list or the wakeup spells it. */
   bySymbol: Readonly<Record<string, ThreadQuote>>;

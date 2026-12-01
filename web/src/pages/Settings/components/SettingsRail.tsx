@@ -9,7 +9,7 @@ import { useServerPacks } from '@/hooks/useServerPacks';
 import type { OfferedPacks } from '@/packs/offered';
 import { isImeComposing } from '@/lib/ime';
 import { matchesAllWords, queryWords } from '@/lib/textMatch';
-import { GROUPS, SECTIONS, searchableSettings, sectionOffered, settingSearchText, type SettingEntry, type SettingsView } from '../sections';
+import { GROUPS, SECTIONS, portalIndex, searchableSettings, sectionOffered, settingSearchText, type SettingEntry, type SettingsView } from '../sections';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { usePortalHost } from '@/components/AccountPortal/PortalHost';
 import { activePortalPath, portalSettingsPath } from '@/components/AccountPortal/portalPaths';
@@ -76,7 +76,7 @@ function railGroups(t: (key: string) => string, nav: PortalNavGroup[] | null, of
       label: t(SECTIONS[section].labelKey),
     }));
     if (!nav || !group.portalAfter) return [{ key: group.labelKey, label: t(group.labelKey), links }];
-    links.splice(sections.indexOf(group.portalAfter) + 1 || links.length, 0, ...personal);
+    links.splice(portalIndex(group, sections), 0, ...personal);
     return [
       { key: group.labelKey, label: t(group.labelKey), links },
       ...named.map((g, i) => ({ key: `portal:${i}:${g.label}`, label: g.label ?? '', links: g.items.map(portalLink) })),

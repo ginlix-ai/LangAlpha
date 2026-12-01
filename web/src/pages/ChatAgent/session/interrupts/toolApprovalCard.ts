@@ -5,6 +5,7 @@
  */
 
 import streamParts from 'virtual:packs/chatStream';
+import { mergeFields } from '@/packs/merge';
 import type { PackApprovalFields } from '@/packs/wire';
 import type { ToolApprovalState } from '@/types/chat';
 import type { ActionRequest } from '@/types/sse';
@@ -12,32 +13,43 @@ import { isDirectToolName, parseDirectToolName } from '../../utils/directTools';
 
 /** What each pack carries from a stopped call's request onto its card, in pack order. */
 function packApprovalFields(request: ActionRequest): PackApprovalFields {
-  const fields: PackApprovalFields = {};
-  for (const { part } of streamParts) Object.assign(fields, part.approvalFields?.(request));
-  return fields;
+  return mergeFields('approval fields', streamParts.map(({ pack, part }) => [pack, part.approvalFields?.(request)] as const));
+}
+
+/**
+ * Whether a pack takes the interrupt as a stopped call of its own. A claim
+ * only routes it to a card: the card still asks the person, and nothing here
+ * can answer it.
+ */
+function packClaims(kind: string | undefined, request: ActionRequest | undefined): boolean {
+  return streamParts.some(({ part }) => part.claimsInterrupt?.(kind, request) === true);
 }
 
 /**
  * Whether an interrupt's first action request is a stopped tool call.
  *
- * A direct MCP name is the original signal and still the common one. An order
- * request is also one whatever it is named: the order gate raises its own
- * interrupt, and a keyed request that fell past every branch would leave a
- * live order waiting with no card to answer it.
+ * A direct MCP name is the original signal and still the common one. A keyed
+ * request is also one whatever it is named: a gate raises its own interrupt,
+ * and a keyed request that fell past every branch would leave a call waiting
+ * with no card to answer it. A pack may claim more.
  */
 export function isToolApprovalRequest(request: ActionRequest | undefined): boolean {
   if (!request) return false;
-  return isDirectToolName(request.name) || !!request.attempt_id || !!request.order;
+  return isDirectToolName(request.name) || !!request.attempt_id || packClaims(undefined, request);
 }
 
-/** The same question asked of a whole interrupt. The gate says what it raised,
- *  which settles the routing even for an order whose every request went out
- *  under a name and a shape this build has never seen. */
+/**
+ * The same question asked of a whole interrupt. A gate names what it raised,
+ * which settles the routing even for a call that went out under a name and a
+ * shape this build has never seen, whether or not the build carries the pack
+ * whose gate it is: unclaimed, it gets the generic card with the tool's name
+ * and arguments rather than none.
+ */
 export function isToolApprovalInterrupt(
   kind: string | undefined,
   request: ActionRequest | undefined,
 ): boolean {
-  return kind === 'order_approval' || isToolApprovalRequest(request);
+  return (kind !== undefined && !!request?.name) || isToolApprovalRequest(request) || packClaims(kind, request);
 }
 
 export function buildToolApprovalState(
@@ -58,6 +70,7 @@ export function buildToolApprovalState(
     actionCount,
     toolCallId: request.tool_call_id,
     attemptId: request.attempt_id,
+    // Before the status, so no pack's fields can mark a call answered.
     ...packApprovalFields(request),
     status: 'pending',
     reason: null,

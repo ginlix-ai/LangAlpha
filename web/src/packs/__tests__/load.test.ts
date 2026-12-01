@@ -177,6 +177,13 @@ describe('a pack that clashes', () => {
     await expect(import('@/lib/appRoutes')).rejects.toThrow('route sections: "chat" is claimed by base and by p');
   });
 
+  it('fails the routes on a section App.tsx routes ahead of the shell', async () => {
+    packs(['p', { routes: [{ section: 'setup', paths: ['/setup'], load: page }] }]);
+    await expect(import('@/lib/appRoutes')).rejects.toThrow('route sections: "setup" is claimed by base and by p');
+    packs(['p', { routes: [{ section: 'welcome', paths: ['/welcome'], load: page }] }]);
+    await expect(import('@/lib/appRoutes')).rejects.toThrow('route sections: "welcome" is claimed by base and by p');
+  });
+
   it('fails the routes on a path outside the section', async () => {
     packs(['p', { routes: [{ section: 'mine', paths: ['/chat/x'], load: page }] }]);
     await expect(import('@/lib/appRoutes')).rejects.toThrow('p routes "/chat/x" outside its section "mine"');
@@ -326,7 +333,7 @@ describe('a pack that clashes in onboarding', () => {
     packs([['p', { introSteps: [{ intro: 'thread', place: { after: 'nowhere' }, step: { id: 'a', visual: 'mine' } }] }]]);
     await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('steps of the thread intro: p places "a" next to "nowhere"');
     packs([['p', { introSteps: [{ intro: 'thread', place: 'start', step: { id: 'a', visual: 'mine', platformOnly: true } }] }]]);
-    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('the thread intro opens on "a", which only the hosted platform shows');
+    await expect(import('@/pages/Onboarding/registry/pageIntros')).rejects.toThrow('the thread intro can open on "a", which only the hosted platform shows');
   });
 
   it('fails the tasks on an id base holds, or an anchor that names nothing', async () => {
@@ -585,6 +592,11 @@ describe('a pack that clashes around the thread\'s status', () => {
     await expect(import(at)).rejects.toThrow('status sections: "plan" is claimed by base and by p');
     packs([], [], [['p', { sections: [{ id: 'mine', place: { after: 'nothing' }, Section }] }]]);
     await expect(import(at)).rejects.toThrow('status sections: p places "mine" next to "nothing", which nothing holds');
+  });
+
+  it('fails the thread readings on a key two packs supply', async () => {
+    packs([], [], [], [['p', { readings: ['quotes'] as never }], ['q', { readings: ['quotes'] as never }]]);
+    await expect(import('@/pages/ChatAgent/components/chatView/packProviders')).rejects.toThrow('thread readings: "quotes" is claimed by p and by q');
   });
 
   it('fails the tray on a chip two packs draw', async () => {

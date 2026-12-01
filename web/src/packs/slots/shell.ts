@@ -46,7 +46,12 @@ export interface ShellPart {
   menuCommands?: Partial<Record<DesktopMenuCommand, PackMenuCommand>>;
   /** The page the app opens on; at most one selected pack may name one. */
   opening?: string;
-  /** Called on every render of what draws gated entries, so it follows the rules of hooks. */
+  /**
+   * Called on every render of what draws gated entries, so it follows the
+   * rules of hooks, and whether or not the server runs the pack: a query it
+   * makes takes `enabled` from `useSettledServerPacks()`, or it asks a server
+   * that has none of the pack's routes.
+   */
   useGates?: () => PackGates;
   /** Drops what this tab keeps for a workspace that is now deleted (a page's remembered threads in it). */
   forgetWorkspace?: (workspaceId: string) => void;

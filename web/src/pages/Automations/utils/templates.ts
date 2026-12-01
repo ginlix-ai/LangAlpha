@@ -2,8 +2,7 @@ import { Plus } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import type { ComposerScope } from '@/components/ui/chat-input.types';
-import { mergeSlot } from '@/packs/merge';
-import { perOffered, type OfferedPacks } from '@/packs/offered';
+import { offeredSlot, perOffered, type OfferedPacks } from '@/packs/offered';
 import type { PackTemplate } from '@/packs/slots/automationForms';
 import { ALL_WORKSPACES, INITIAL_FORM, type FormState } from './form';
 import { PACK_TEMPLATES } from './triggerForms';
@@ -42,20 +41,23 @@ export interface Templates {
   recurring: AutomationTemplate[];
 }
 
+const allFor = offeredSlot<AutomationTemplate>(
+  'automation templates',
+  [BLANK],
+  PACK_TEMPLATES.map(({ pack, template }: { pack: string; template: PackTemplate }) => ({ pack, place: template.place.menu, entry: template })),
+  (tpl) => tpl.id,
+);
+
+const starterOrderFor = offeredSlot<TemplateId>(
+  'automation starters',
+  [BLANK.id],
+  PACK_TEMPLATES.map(({ pack, template }) => ({ pack, place: template.place.starters, entry: template.id })),
+  (id) => id,
+);
+
 function templatesOf(offered: OfferedPacks): Templates {
-  const packTemplates = PACK_TEMPLATES.filter(({ pack }) => offered.has(pack));
-  const all = mergeSlot<AutomationTemplate>(
-    'automation templates',
-    [BLANK],
-    packTemplates.map(({ pack, template }: { pack: string; template: PackTemplate }) => ({ pack, place: template.place.menu, entry: template })),
-    (tpl) => tpl.id,
-  );
-  const starterOrder = mergeSlot<TemplateId>(
-    'automation starters',
-    [BLANK.id],
-    packTemplates.map(({ pack, template }) => ({ pack, place: template.place.starters, entry: template.id })),
-    (id) => id,
-  );
+  const all = allFor(offered);
+  const starterOrder = starterOrderFor(offered);
   return { all, starterOrder, recurring: templatesById(starterOrder, all).filter((tpl) => tpl.recurring) };
 }
 

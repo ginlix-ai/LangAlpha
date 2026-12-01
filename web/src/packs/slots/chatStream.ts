@@ -42,4 +42,12 @@ export interface ChatStreamPart {
    * request (live or replayed) onto the card's state, after base's own fields.
    */
   approvalFields?(request: ActionRequest): PackApprovalFields;
+  /**
+   * Whether an interrupt is a call of the pack's stopped for approval, beyond
+   * what base routes itself (a direct tool's name, a keyed request, a gate's
+   * kind): `kind` is the interrupt's, `request` its first action request, the
+   * whole interrupt's or alone. A claimed one gets an approval card, which
+   * asks the person; nothing a pack returns answers it.
+   */
+  claimsInterrupt?(kind: string | undefined, request: ActionRequest | undefined): boolean;
 }

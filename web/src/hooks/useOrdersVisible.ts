@@ -11,7 +11,7 @@ import { useHasConnectedBrokerage } from './useConnectedBrokerage';
  * the connection that produced it, which is why this is its own question and
  * not a corollary of "is a broker connected".
  */
-export function useHasAnyOrder(): boolean | undefined {
+export function useHasAnyOrder(enabled = true): boolean | undefined {
   const { data } = useQuery({
     queryKey: queryKeys.orders.any(),
     // Imported when the query runs, for the reason useHasConnectedBrokerage
@@ -19,6 +19,7 @@ export function useHasAnyOrder(): boolean | undefined {
     queryFn: () =>
       import('@/pages/ChatAgent/utils/api/orders').then((api) => api.getOrders({}, undefined, 1)),
     staleTime: 60_000,
+    enabled,
   });
   return data ? data.items.length > 0 : undefined;
 }
@@ -49,11 +50,12 @@ export function useNoteOrderExists(known: boolean): void {
  * Whether the Orders page is worth offering: a broker is connected, or the
  * ledger already holds something to show. `undefined` only while neither half
  * has answered yes and at least one is still in flight, so a settled yes on
- * either side shows the entry without waiting on the other.
+ * either side shows the entry without waiting on the other. With `enabled`
+ * false neither half is asked.
  */
-export function useOrdersVisible(): boolean | undefined {
-  const hasBrokerage = useHasConnectedBrokerage();
-  const hasOrder = useHasAnyOrder();
+export function useOrdersVisible(enabled = true): boolean | undefined {
+  const hasBrokerage = useHasConnectedBrokerage(enabled);
+  const hasOrder = useHasAnyOrder(enabled);
   return useMemo(() => {
     if (hasBrokerage === true || hasOrder === true) return true;
     if (hasBrokerage === false && hasOrder === false) return false;

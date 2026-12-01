@@ -12,9 +12,7 @@ import RulesUnknownBanner from '@/components/organization/RulesUnknownBanner';
 import ClaudeCodeAnnouncement from '@/components/ClaudeCodeAnnouncement/ClaudeCodeAnnouncement';
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import { lazyWithMotion, preloadableLazy } from '@/lib/lazyWithMotion';
-import { OPENING_SECTION, PACK_ROUTES, openingPathFor, type AppSection, type BaseSection } from '@/lib/appRoutes';
-import { mergeSlot } from '@/packs/merge';
-import { offeredParts, perOffered } from '@/packs/offered';
+import { OPENING_SECTION, PACK_ROUTES, openingPathFor, warmOrderFor, type AppSection, type BaseSection } from '@/lib/appRoutes';
 import { whenIdle } from '@/lib/whenIdle';
 import { usePreferencesSync } from '@/lib/preferencesChannel';
 import { withCopy } from '@/i18n';
@@ -98,15 +96,6 @@ export function preloadRouteChunk(pathname: string, queryClient: QueryClient): v
   if (segment === 'chat') preloadChatRoute(pathname, queryClient);
 }
 
-// Warmed in the order the rail lists them, the likeliest next stops first,
-// and only the pages of packs the server runs, which are the only ones a
-// person can reach.
-const warmOrderFor = perOffered((offered): readonly AppSection[] => mergeSlot<AppSection>(
-  'warm order',
-  ['chat', 'automations', 'plugins', 'settings'] satisfies readonly BaseSection[],
-  offeredParts(packPages, offered).flatMap(({ pack, section, warm }) => (warm ? [{ pack, place: warm, entry: section }] : [])),
-  (section) => section,
-));
 const WARM_IDLE_TIMEOUT_MS = 2000;
 
 /** Warms every section's chunk once the shell is idle, one at a time so none

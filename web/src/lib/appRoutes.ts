@@ -1,7 +1,8 @@
 import shellParts from 'virtual:packs/shell';
+import { APP_PATH_SEGMENTS } from '@/appPaths';
 import { KeyOwners } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
-import type { OfferedPacks } from '@/packs/offered';
+import { offeredSlot, type OfferedPacks } from '@/packs/offered';
 import type { PackRoute } from '@/packs/slots/shell';
 
 /** The sections base routes; `components/Main/Main.tsx` holds a chunk for each. */
@@ -29,6 +30,9 @@ function claimSections(): ReadonlySet<string> {
   const sections = new KeyOwners('route sections');
   const paths = new KeyOwners('route paths');
   for (const section of BASE_SECTIONS) sections.claim(section, BASE_OWNER);
+  // What `App.tsx` routes ahead of the shell, where a section of that name would never be reached.
+  const entry = import.meta.env.VITE_APP_ENTRY_PATH?.split('/')[1];
+  for (const segment of new Set<string>([...APP_PATH_SEGMENTS, ...(entry ? [entry] : [])])) sections.claim(segment, BASE_OWNER);
   for (const { pack, section, paths: routePaths } of PACK_ROUTES) {
     sections.claim(section, pack);
     for (const routePath of routePaths) {
@@ -43,6 +47,18 @@ function claimSections(): ReadonlySet<string> {
 }
 
 const SECTIONS = claimSections();
+
+/**
+ * The sections the shell warms once idle, in the order the rail lists them,
+ * the likeliest next stops first: a pack's only while the server runs it,
+ * since only then can a person reach it.
+ */
+export const warmOrderFor = offeredSlot<AppSection>(
+  'warm order',
+  ['chat', 'automations', 'plugins', 'settings'] satisfies readonly BaseSection[],
+  PACK_ROUTES.flatMap(({ pack, section, warm }) => (warm ? [{ pack, place: warm, entry: section }] : [])),
+  (section) => section,
+);
 
 /** The app section a router path is in, or null outside the app shell. */
 export function appSectionOf(pathname: string): AppSection | null {

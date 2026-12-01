@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { ChartCandlestick, LayoutDashboard, Receipt } from 'lucide-react';
 import { withCopy } from '@/i18n';
 import { useOrdersVisible } from '@/hooks/useOrdersVisible';
+import { useSettledServerPacks } from '@/hooks/useServerPacks';
 import { draftKeys } from '@/lib/composerDrafts';
 import { SAVED_DASHBOARDS_KEY } from '@/lib/dashboards/saved';
 import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPersistence';
@@ -11,9 +12,11 @@ import { LOADING_WALL } from '../shell/loadingWall';
 /**
  * Orders is offered when a broker is connected or the ledger holds an order
  * from before; someone with neither is spared an entry into an empty list.
+ * Asked only once the server is known to run finance, since it has no such
+ * routes otherwise.
  */
 function useFinanceGates(): PackGates {
-  const orders = useOrdersVisible();
+  const orders = useOrdersVisible(useSettledServerPacks()?.has('finance') === true);
   return useMemo(() => ({ orders }), [orders]);
 }
 

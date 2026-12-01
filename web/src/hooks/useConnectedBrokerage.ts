@@ -21,17 +21,21 @@ const brokerageApi = () => import('@/pages/ChatAgent/utils/api/brokerages');
  * owns, so this is a cache read once that page has been opened, and the join
  * is the same host match every brokerage surface uses -- a row pointed at
  * another address has stopped being the broker, here as everywhere else.
+ * With `enabled` false it asks nothing and stays `undefined` unless the cache
+ * already holds both halves.
  */
-export function useHasConnectedBrokerage(): boolean | undefined {
+export function useHasConnectedBrokerage(enabled = true): boolean | undefined {
   const { data: brokerages } = useQuery({
     queryKey: queryKeys.brokerages.list(),
     queryFn: () => brokerageApi().then((api) => api.getBrokerages()),
     staleTime: Infinity,
+    enabled,
   });
   const { data: catalog } = useQuery({
     queryKey: queryKeys.mcp.catalog(),
     queryFn: () => mcpApi().then((api) => api.getMcpCatalog()),
     staleTime: 60_000,
+    enabled,
   });
   return useMemo(() => {
     if (!brokerages || !catalog) return undefined;

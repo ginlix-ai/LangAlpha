@@ -9,8 +9,9 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { ISSUE_CATEGORIES } from './thumbDownCategories';
+import { issueCategoriesFor } from './thumbDownCategories';
 import { useReportsState } from '@/hooks/useReportsEnabled';
+import { useServerPacks } from '@/hooks/useServerPacks';
 
 
 interface ThumbDownModalProps {
@@ -35,6 +36,7 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
   // the dialog says so unless this deployment is known not to. A review is
   // offered only where it is known to reach someone.
   const reports = useReportsState();
+  const categories = issueCategoriesFor(useServerPacks());
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set());
   const [comment, setComment] = useState('');
   const [consentHumanReview, setConsentHumanReview] = useState(false);
@@ -82,7 +84,7 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
           {t('report.thumbs.whatWentWrong')}
         </p>
         <div className="flex flex-wrap gap-2 mb-2">
-          {ISSUE_CATEGORIES.map(({ value: cat, key }) => {
+          {categories.map(({ value: cat, key }) => {
             const selected = selectedCategories.has(cat);
             return (
               <button

@@ -1,3 +1,4 @@
+import { mergeSlot, type Placed } from './merge';
 import { BASE_OWNER } from './types';
 
 /**
@@ -38,9 +39,31 @@ export function ownerOffered(owner: string | undefined, offered: OfferedPacks): 
   return owner === undefined || owner === BASE_OWNER || offered.has(owner);
 }
 
-/** The slot entries of the packs offered, for a table rebuilt per set. */
+/** The slot entries of the packs offered, for a table with no order between packs. */
 export function offeredParts<T extends { pack: string }>(parts: readonly T[], offered: OfferedPacks): T[] {
   return parts.filter(({ pack }) => offered.has(pack));
+}
+
+/** `entries` less those of an owner not offered, in the same order. */
+export function offeredEntries<T>(entries: T[], ownerOf: (entry: T) => string | undefined, offered: OfferedPacks): T[] {
+  return offered === BUILD_PACKS ? entries : entries.filter((entry) => ownerOffered(ownerOf(entry), offered));
+}
+
+/**
+ * An ordered table merged once from every pack the build carries, and for
+ * each offered set that table less the entries of packs not offered. Merging
+ * again per set would throw in render where an entry is placed next to one
+ * of a pack not offered; the filter keeps the build's order and cannot.
+ */
+export function offeredSlot<T>(
+  table: string,
+  base: readonly T[],
+  placed: readonly Placed<T>[],
+  keyOf: (entry: T) => string,
+): (offered?: OfferedPacks) => T[] {
+  const merged = mergeSlot(table, base, placed, keyOf);
+  const owners = new Map(placed.map(({ pack, entry }) => [keyOf(entry), pack]));
+  return perOffered((offered) => offeredEntries(merged, (entry) => owners.get(keyOf(entry)), offered));
 }
 
 /**

@@ -1,5 +1,5 @@
 import chatParts from 'virtual:packs/chat';
-import { mergeSlot } from '@/packs/merge';
+import { offeredSlot, type OfferedPacks } from '@/packs/offered';
 import type { IssueCategory } from '@/packs/slots/chat';
 
 // The value is what the rating stores and the team's report lists, so it stays
@@ -15,7 +15,8 @@ const BASE_CATEGORIES: readonly IssueCategory[] = [
   { value: 'Too slow', key: 'tooSlow' },
 ];
 
-export const ISSUE_CATEGORIES: readonly IssueCategory[] = mergeSlot(
+/** The reasons the dialog offers with these packs offered. */
+export const issueCategoriesFor: (offered?: OfferedPacks) => readonly IssueCategory[] = offeredSlot<IssueCategory>(
   'thumbs-down categories',
   BASE_CATEGORIES,
   chatParts.flatMap(({ pack, part }) =>
@@ -23,3 +24,6 @@ export const ISSUE_CATEGORIES: readonly IssueCategory[] = mergeSlot(
   ),
   (category) => category.key,
 );
+
+/** Every reason of base and the build's packs, which a rating already sent may name. */
+export const ISSUE_CATEGORIES: readonly IssueCategory[] = issueCategoriesFor();

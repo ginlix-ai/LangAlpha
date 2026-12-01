@@ -9,6 +9,7 @@
  * share's replay, which drops `report_source`, must keep today's rendering.
  */
 import reportParts from 'virtual:packs/commandReports';
+import { mergeFields } from '@/packs/merge';
 import type { PackCommandReportProvenance } from '@/packs/wire';
 import type { CommandReportSource, ReportSource, ThreadOrigin } from '@/types/api';
 import type { ChatMessage, MessageProvenance, UserMessage } from '@/types/chat';
@@ -27,9 +28,7 @@ export interface SenderMetadata {
 
 /** What a command report's row keeps for the packs, after base's own fields. */
 function packReportFields(source: CommandReportSource): PackCommandReportProvenance {
-  let fields: PackCommandReportProvenance = {};
-  for (const { part } of reportParts) fields = { ...fields, ...part.fields(source) };
-  return fields;
+  return mergeFields('command report fields', reportParts.map(({ pack, part }) => [pack, part.fields(source)] as const));
 }
 
 /**

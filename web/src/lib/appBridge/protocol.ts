@@ -11,7 +11,7 @@
 import packs from 'virtual:packs/bridgeProtocol';
 import { KeyOwners, mergeSlot } from '@/packs/merge';
 import { BASE_OWNER } from '@/packs/types';
-import { ownerOffered, type OfferedPacks } from '@/packs/offered';
+import { BUILD_PACKS, ownerOffered, type OfferedPacks } from '@/packs/offered';
 import type { PackBridgeScope } from '@/packs/slots/bridgeProtocol';
 
 export const PROTOCOL_VERSION = 1;
@@ -60,7 +60,7 @@ const OPENS = (() => {
   for (const kind of ['thread', 'workspace']) owners.claim(kind, BASE_OWNER);
   return packs.flatMap(({ pack, part }) => (part.opens ?? []).map((open) => {
     owners.claim(open.kind, pack);
-    return open;
+    return { pack, open };
   }));
 })();
 
@@ -104,13 +104,14 @@ function callId(v: unknown): string | null {
   return text(v);
 }
 
-function openTarget(v: unknown): OpenTarget | null {
+function openTarget(v: unknown, offered: OfferedPacks): OpenTarget | null {
   if (!isFields(v)) return null;
   const thread = text(v.thread);
   const workspace = text(v.workspace);
   if (thread) return workspace ? { thread, workspace } : { thread };
   if (workspace) return { workspace };
-  for (const open of OPENS) {
+  for (const { pack, open } of OPENS) {
+    if (!offered.has(pack)) continue;
     const to = open.path(v);
     if (to) return { kind: open.kind, to };
   }
@@ -121,9 +122,10 @@ function openTarget(v: unknown): OpenTarget | null {
  * A message from a frame, or null for anything that is not one this page
  * speaks: another protocol version, an unknown type, a call with no id. Scopes
  * the page does not know are dropped rather than refusing the hello, so a kit
- * newer than the page still gets what both know.
+ * newer than the page still gets what both know. A target only a pack not
+ * offered reads is one the page does not know.
  */
-export function parseAppMessage(data: unknown): AppMessage | null {
+export function parseAppMessage(data: unknown, offered: OfferedPacks = BUILD_PACKS): AppMessage | null {
   if (!isFields(data) || data.la !== PROTOCOL_VERSION) return null;
   const doc = text(data.doc)?.slice(0, 64) ?? null;
   switch (data.type) {
@@ -144,7 +146,7 @@ export function parseAppMessage(data: unknown): AppMessage | null {
       return id ? { doc, type: 'unsub', id } : null;
     }
     case 'open': {
-      const target = openTarget(data.target);
+      const target = openTarget(data.target, offered);
       return target ? { doc, type: 'open', target } : null;
     }
     case 'bye':

@@ -330,7 +330,7 @@ function Bridge({
     // keeps the window but not the origin, and nothing but the app's own
     // origin speaks for it (a frame host relays only that one).
     if (phase.current !== 'open' || event.source !== frameRef.current?.contentWindow || event.origin !== origin) return;
-    const msg = parseAppMessage(event.data);
+    const msg = parseAppMessage(event.data, offered);
     if (!msg) return;
     if (msg.type === 'hello') return hello(msg, event.source);
     // Nothing is answered outside a session; a kit names its document on
@@ -402,6 +402,24 @@ function Bridge({
   });
   useEffect(() => { sync(); }, [granted, theme, locale]);
 
+  // A pack the server stops running takes back what it gave the page: its
+  // scopes leave what the session asked for (the next grant says so) and its
+  // streams end.
+  const narrow = useEffectEvent(() => {
+    const s = session.current;
+    if (s) {
+      const kept = offeredScopes(s.asked, offered);
+      if (kept.length !== s.asked.length) {
+        s.asked = kept;
+        setAsked(kept);
+        sync();
+      }
+    }
+    const gone = [...subs].filter(([, { method }]) => !methodEntry(method, offered)).map(([id]) => id);
+    for (const id of gone) unsub(id);
+  });
+  useEffect(() => { narrow(); }, [offered]);
+
   const reportAsked = useEffectEvent(() => onAsked?.(asked));
   useEffect(() => {
     if (active) reportAsked();
@@ -413,7 +431,7 @@ function Bridge({
 
   return (
     <>
-      {subs.size > 0 && <StreamPump subs={subs} onEvent={onEvent} />}
+      {subs.size > 0 && <StreamPump subs={subs} offered={offered} onEvent={onEvent} />}
       {showBar && (
         <ConsentBar
           subject={subject}

@@ -89,3 +89,39 @@ export function mergeSlot<T>(
   }
   return entries;
 }
+
+const reported = new Set<string>();
+
+/**
+ * The fields each owner returned for one record, in one object. A field two
+ * owners both return is a `PackClash`; one owner may return a field twice
+ * (two of its readers), the later winning as in a spread. These run while a
+ * stream is read or a message sent, where a throw would lose the record, so a
+ * production build keeps the first owner's value and reports the clash once;
+ * a development build or a test throws, so the clash is seen before it ships.
+ */
+export function mergeFields<T extends object>(
+  table: string,
+  returned: Iterable<readonly [owner: string, fields: object | null | undefined]>,
+): T {
+  const owners = new Map<string, string>();
+  const merged: Record<string, unknown> = {};
+  for (const [owner, fields] of returned) {
+    if (!fields) continue;
+    for (const [key, value] of Object.entries(fields)) {
+      const prior = owners.get(key);
+      if (prior !== undefined && prior !== owner) {
+        const clash = new PackClash(`${table}: "${key}" is returned by ${prior} and by ${owner}`);
+        if (import.meta.env.DEV) throw clash;
+        if (!reported.has(clash.message)) {
+          reported.add(clash.message);
+          console.error(clash);
+        }
+        continue;
+      }
+      owners.set(key, owner);
+      merged[key] = value;
+    }
+  }
+  return merged as T;
+}
