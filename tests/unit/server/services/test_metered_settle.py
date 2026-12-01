@@ -312,6 +312,19 @@ def test_an_x_scrape_is_held_at_xs_own_price():
     assert meter.estimate("firecrawl_scrape", {"url": "https://a.com/r.pdf", "parsers": ["pdf"]}, {}) == 1.0
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://X.COM/a/status/1",
+        "https://x.com./a/status/1",
+        "https://x\u3002com/a/status/1",
+        "https://www\uff0ex\uff0ecom./a/status/1",
+    ],
+)
+def test_every_spelling_of_xs_host_is_held_at_xs_price(url):
+    assert FirecrawlMeter().estimate("firecrawl_scrape", {"url": url}, {}) == 30.0
+
+
 def test_a_url_that_does_not_parse_is_priced_as_a_page():
     """Parsing ``http://[`` raised out of admission as an internal error."""
     meter = FirecrawlMeter()

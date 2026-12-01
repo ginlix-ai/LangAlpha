@@ -46,6 +46,7 @@ from src.server.utils.egress_guard import (
     resolve_public_ips,
     resolve_public_ips_sync,
 )
+from src.utils.hosts import canonical_host
 
 PRIVATE_ADDRESS = "it points to a private or reserved address. Use a public URL."
 UNRESOLVED = "its host could not be resolved. Check the URL."
@@ -214,7 +215,8 @@ async def endpoint_refusal(url: str, *, require_resolution: bool = True) -> str 
         return NOT_HTTP
     if parts.scheme not in ("http", "https") or not host:
         return NOT_HTTP
-    if host.rstrip(".") == "localhost" or host.rstrip(".").endswith(".localhost"):
+    name = canonical_host(host) or host
+    if name == "localhost" or name.endswith(".localhost"):
         return PRIVATE_ADDRESS
     if not require_resolution and _CHECK_RESOLVER.full() and not _is_address(host):
         return None

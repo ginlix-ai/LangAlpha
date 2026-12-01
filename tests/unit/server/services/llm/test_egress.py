@@ -86,6 +86,8 @@ def _manifest_url(predicate) -> str:
         "http://100.64.0.1/v1",
         "http://localhost:1234/v1",
         "http://ollama.localhost/v1",
+        "http://localhost\u3002:1234/v1",
+        "http://ollama\uff0elocalhost./v1",
         "https://loopback.test/v1",
         "https://mixed.test/v1",
         # NAT64 and IPv4-compatible forms of internal addresses.

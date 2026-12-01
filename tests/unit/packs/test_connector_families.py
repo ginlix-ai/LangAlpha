@@ -16,7 +16,7 @@ from src.packs import Pack, PackError, ServerPart
 from src.server.services import connector_families
 from src.server.services.connector_families import Preset
 from src.server.services.brokerage_capabilities import vendor_for_url
-from src.server.services.brokerages import BROKERAGES
+from src.server.services.brokerages import BROKERAGES, brokerage_for_url
 from tests.unit.packs.nopack import packs_running, without_finance  # noqa: F401
 
 
@@ -112,6 +112,60 @@ def test_without_finance_a_brokerage_host_is_unserved_not_a_member(url):
     assert connector_families.recognised(url) is is_brokerage
 
 
+_FULLWIDTH = {c: chr(ord(c) + 0xFEE0) for c in "abcdefghijklmnopqrstuvwxyz"}
+
+#: Ways of writing one host that every resolver looks up as that host.
+_SPELLINGS = {
+    "plain": lambda h: h,
+    "upper": str.upper,
+    "trailing dot": lambda h: h + ".",
+    "two trailing dots": lambda h: h + "..",
+    "ideographic full stops": lambda h: h.replace(".", "\u3002"),
+    "fullwidth full stops": lambda h: h.replace(".", "\uff0e"),
+    "fullwidth letters": lambda h: "".join(_FULLWIDTH.get(c, c) for c in h),
+}
+
+
+def _respelled() -> list[tuple[str, str]]:
+    cases = []
+    for b in BROKERAGES:
+        parts = urlsplit(b.url)
+        host = parts.hostname or ""
+        for kind, spell in _SPELLINGS.items():
+            netloc = spell(host)
+            cases += [
+                (b.name, urlunsplit(parts._replace(netloc=netloc))),
+                (b.name, urlunsplit(parts._replace(netloc=f"{netloc}:8443"))),
+                (b.name, urlunsplit(parts._replace(netloc=netloc, path="/elsewhere"))),
+            ]
+    return cases
+
+
+@pytest.mark.parametrize(("name", "url"), _respelled())
+def test_every_spelling_of_a_brokerage_host_is_that_brokerage(finance_only, name, url):
+    assert brokerage_for_url(url).name == name
+    assert vendor_for_url(url) == name
+    assert connector_families.member_for_url(url) == name
+    assert connector_families.recognised(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com./mcp",
+        "https://example\u3002com/mcp",
+        "https://api.ibkr.com.example.com/mcp",
+        "https://ibkr.com/mcp",
+        # No resolver can look these up, so they are no broker's.
+        "https://api..ibkr.com/mcp",
+        "https://" + "a" * 64 + ".ibkr.com/mcp",
+    ],
+)
+def test_a_respelled_unrelated_host_is_still_no_brokerage(finance_only, url):
+    assert vendor_for_url(url) is None
+    assert not connector_families.recognised(url)
+
+
 def test_two_packs_declaring_one_family_are_refused(made_up):
     made_up(
         _pack("one", _family("x", {"a.test"})),
@@ -203,7 +257,7 @@ def test_reading_finance_families_imports_only_the_hosts():
         "fp.PACK.server.connector_families()\n"
         "new = sorted(m for m in set(sys.modules) - before if m.startswith('src'))\n"
         "assert new == ['src.server', 'src.server.services', "
-        "'src.server.services.brokerages'], new\n"
+        "'src.server.services.brokerages', 'src.utils', 'src.utils.hosts'], new\n"
         "(family,) = fp.PACK.server.connector_families()\n"
         "family.presets()\n"
         "bad = sorted(m for m in sys.modules if m.startswith(("

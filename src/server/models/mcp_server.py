@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from ptc_agent.core.mcp_sanitize import VAULT_REF_RE
+from src.utils.hosts import canonical_host, idna_editions_differ
 from src.server.database.mcp_oauth import ConnectionStatus
 from src.server.models.mcp_names import (
     DESCRIPTION_MAX,
@@ -244,7 +245,16 @@ def validate_remote_url(url: str) -> str:
     host = parts.hostname
     if not host:
         raise ValueError("url must include a host")
-    host_l = host.lower().rstrip(".")
+    # Every check below reads the host a resolver would look up, whatever
+    # spelling the URL uses for it; the URL itself is stored as given.
+    host_l = canonical_host(host)
+    if host_l is None:
+        raise ValueError(f"url host {host!r} is not a valid host name")
+    if idna_editions_differ(host):
+        raise ValueError(
+            f"url host {host!r} names different hosts under different IDNA "
+            "versions; write it in its xn-- form"
+        )
 
     # Hostname blocklist (loopback / internal naming conventions).
     if host_l == "localhost" or host_l.endswith(

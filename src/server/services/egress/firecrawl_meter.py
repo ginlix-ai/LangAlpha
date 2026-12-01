@@ -29,6 +29,7 @@ from ptc_agent.agent.provenance.types import redact_args
 from src.server.services.egress import RelayError, RelayRejection, firecrawl_catalog
 from src.server.services.egress.firecrawl_catalog import Capability, Provider
 from src.server.services.egress.metering import Charge, MeteredSource
+from src.utils.hosts import canonical_host
 
 _PROVIDER = "firecrawl"
 # Per-page prices Firecrawl publishes (docs.firecrawl.dev/billing, read
@@ -155,12 +156,13 @@ def _search_sources(listed: Any) -> int:
 
 
 def _host(url: Any) -> str:
-    """``url``'s host, or "" for one that does not parse: the vendor refuses
-    such a URL itself, free, so pricing it as an ordinary page is enough."""
+    """``url``'s host as the vendor's fetcher looks it up, or "" for one that
+    does not parse: the vendor refuses such a URL itself, free, so pricing it
+    as an ordinary page is enough."""
     if not isinstance(url, str):
         return ""
     try:
-        return (urlparse(url).hostname or "").removeprefix("www.")
+        return (canonical_host(urlparse(url).hostname) or "").removeprefix("www.")
     except ValueError:
         return ""
 
