@@ -606,18 +606,6 @@ def suppressed_notes_rows(state: Mapping[str, Any], kept: Sequence[Any]) -> set[
     """The notes rows of ``kept`` that the summary ``state`` starts from kept
     out of its calls, which the next summary must keep out too: the thinking
     in the turns both keep was produced without them."""
-    # TODO(2026-11-25): delete 30 days after this ships, once the threads written before it have aged out.
-    if (
-        "_unanswered_notes_rows" not in state
-        and (summary := summary_id(state)) is not None
-    ):
-        return {
-            m.id
-            for m in kept
-            if m.id
-            and (row := _notes_row(m)) is not None
-            and row.provenance.get("summary") != summary
-        }
     return unanswered_notes_rows(state) & {m.id for m in kept}
 
 
@@ -639,9 +627,6 @@ def _without_answered(request: ModelRequest) -> ModelRequest:
     gone = unanswered_notes_rows(state)
     if current != summary_id(state):
         answered = max((i for i, m in enumerate(messages) if isinstance(m, AIMessage)), default=-1)
-    # TODO(2026-11-25): delete 30 days after this ships, once the threads written before it have aged out.
-    elif current is not None and "_unanswered_notes_rows" not in state:
-        answered = 0
     else:
         answered = len(messages)
     return _dropping(

@@ -710,10 +710,7 @@ def _rebuild_reason(epoch: BaselineEpoch, obs: Observations) -> str | None:
         and epoch.cursor.drift_updates >= obs.rebuild_after_updates
     ):
         return "drift"
-    # TODO(2026-11-25): delete 30 days after this ships, once the threads written before it have aged out. None then means off.
-    if None not in (epoch.wakeups_enabled, obs.wakeups_enabled) and (
-        epoch.wakeups_enabled != obs.wakeups_enabled
-    ):
+    if bool(epoch.wakeups_enabled) != bool(obs.wakeups_enabled):
         return "switches"
     return None
 
