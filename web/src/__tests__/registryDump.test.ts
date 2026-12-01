@@ -73,7 +73,45 @@ vi.mock('@/components/ui/ContextOverflowPill', () => ({ ContextOverflowPill: () 
 vi.mock('@/components/PageLoading/PageLoading', () => ({ default: () => null }));
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
 vi.mock('@/hooks/useSyncUserLocale', () => ({ useSyncUserLocale: () => {} }));
-vi.mock('@/lib/preferencesChannel', () => ({ usePreferencesSync: () => {} }));
+// A preference reset's requests, kept while `on`, each answered as the probe says.
+const resetProbe = vi.hoisted(() => ({
+  on: false,
+  row: null as unknown,
+  /** How many save-back tries fail before one lands; Infinity for every one. */
+  failures: 0,
+  calls: [] as unknown[],
+}));
+vi.mock('@/lib/preferencesChannel', () => ({
+  usePreferencesSync: () => {},
+  announcePreferencesChanged: () => {
+    if (resetProbe.on) resetProbe.calls.push('announce');
+  },
+}));
+vi.mock('@/api/user', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/api/user')>();
+  return {
+    ...original,
+    getPreferences: (...args: Parameters<typeof original.getPreferences>) => {
+      if (!resetProbe.on) return original.getPreferences(...args);
+      resetProbe.calls.push('get');
+      return Promise.resolve(resetProbe.row);
+    },
+    clearPreferences: (...args: Parameters<typeof original.clearPreferences>) => {
+      if (!resetProbe.on) return original.clearPreferences(...args);
+      resetProbe.calls.push('clear');
+      return Promise.resolve({ cleared: true });
+    },
+    updatePreferences: (...args: Parameters<typeof original.updatePreferences>) => {
+      if (!resetProbe.on) return original.updatePreferences(...args);
+      resetProbe.calls.push({ update: args[0] });
+      if (resetProbe.failures > 0) {
+        resetProbe.failures -= 1;
+        return Promise.reject(new Error('save back failed'));
+      }
+      return Promise.resolve({});
+    },
+  };
+});
 vi.mock('@/lib/whenIdle', () => ({
   whenIdle: (run: () => void) => {
     run();
@@ -547,13 +585,20 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(8);
   });
 
+  it('writes the approval cards, page actions and what a preference reset keeps', async () => {
+    laterDump.approvals = await approvalTables();
+    laterDump.pageActions = await pageActionTables();
+    laterDump.preferenceReset = await preferenceResetTables();
+    expect(Object.keys(laterDump)).toHaveLength(11);
+  }, 30_000);
+
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
     const onboarding = await onboardingTables();
     const { filePanel, ...earlier } = laterDump;
     const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(8);
+    expect(Object.keys(laterDump)).toHaveLength(11);
   });
 });
 
@@ -2293,6 +2338,241 @@ async function selectionTables() {
     }
     out[name] = { drawn, preview };
     cleanup();
+  }
+  return out;
+}
+
+// --- A stopped call's card, what a running app or a page offers, and what a preference reset keeps. ---
+
+const DUMP_ORDERS: Record<string, import('@/types/sse').OrderProposal> = {
+  limitBuy: {
+    action: 'place', mode: 'live', vendor: 'moomoo', account_ref: '12345678', asset_class: 'equity',
+    instrument: { kind: 'equity', symbol: 'US.AAPL' }, side: 'buy', qty: '1', order_type: 'limit', limit_price: '100', time_in_force: 'day',
+  },
+  cancel: { action: 'cancel', mode: 'live', vendor: 'moomoo', account_ref: '12345678', target_ref: '11111111-2222-4333-8444-555555555555' },
+  notionalSell: {
+    action: 'place', mode: 'paper', vendor: 'alpaca', instrument: { kind: 'equity', symbol: 'NVDA' }, side: 'sell',
+    notional: { amount: '2500', currency: 'USD' } as never, order_type: 'market', time_in_force: 'gtc',
+  },
+  spread: {
+    action: 'place', mode: 'live', vendor: 'robinhood', instrument: { kind: 'combo', strategy: 'iron condor' }, side: 'buy', qty: '2',
+    order_type: 'limit', limit_price: '1.25',
+  },
+  partial: { action: 'place', mode: 'live', vendor: 'webull' },
+};
+
+/** Which card a stopped call draws, as drawn, and what its buttons hand back. */
+async function approvalTables() {
+  const { default: ToolApprovalCard } = await import('@/pages/ChatAgent/components/ToolApprovalCard');
+  const { toolApprovalCards, isToolApprovalInterrupt } = await import('@/pages/ChatAgent/session/interrupts/toolApprovalCard');
+  // Found wherever it lives, so the same probe reads it before and after a move.
+  const [summaryLoader] = Object.values(import.meta.glob('/src/**/orderSummary.ts'));
+  const summary = (await summaryLoader()) as {
+    orderTicket(order: import('@/types/sse').OrderProposal, options: { hidden: boolean; locale: string }): unknown;
+    orderReadFully(order: import('@/types/sse').OrderProposal): boolean;
+    ORDER_ACTION_KEY: unknown; ORDER_TOTAL_KEY: unknown; ORDER_REF_KEY: unknown; ORDER_SUMMARY_KEYS: unknown;
+  };
+
+  const tickets: Record<string, unknown> = {};
+  for (const [name, order] of Object.entries(DUMP_ORDERS)) {
+    for (const locale of ['en-US', 'zh-CN']) {
+      for (const hidden of [false, true]) {
+        tickets[`${name} ${locale} hidden=${hidden}`] = summary.orderTicket(order, { hidden, locale });
+      }
+    }
+    tickets[`${name} readFully`] = summary.orderReadFully(order);
+  }
+  const keys = { action: summary.ORDER_ACTION_KEY, total: summary.ORDER_TOTAL_KEY, ref: summary.ORDER_REF_KEY, summaryKeys: summary.ORDER_SUMMARY_KEYS };
+
+  const requests: Record<string, import('@/types/sse').ActionRequest[]> = {
+    order: [{ name: 'mcp__moomoo__trading_order_place', args: { code: 'US.AAPL', qty: '1' }, tool_call_id: 'call-1', attempt_id: 'attempt-1', order: DUMP_ORDERS.limitBuy }],
+    orderUnnamed: [{ name: 'place_order', args: {}, order: DUMP_ORDERS.cancel }],
+    batch: [
+      { name: 'mcp__moomoo__trading_order_place', args: {}, attempt_id: 'a1', order: DUMP_ORDERS.limitBuy },
+      { name: 'mcp__moomoo__trading_order_place', args: {}, attempt_id: 'a2', order: DUMP_ORDERS.notionalSell },
+    ],
+    plain: [{ name: 'mcp__acme__send_email', args: { to: 'a@example.com', subject: 'Hi' }, tool_call_id: 'call-2' }],
+    notDirect: [{ name: 'Bash', args: { command: 'ls' } }],
+  };
+  const states = Object.fromEntries(Object.entries(requests).map(([name, list]) => [name, {
+    routed: [undefined, 'order_approval'].map((kind) => isToolApprovalInterrupt(kind, list[0])),
+    cards: JSON.stringify(toolApprovalCards(list, 'int-1', 'fallback')),
+  }]));
+
+  const plain = toolApprovalCards(requests.plain, 'int-1', 'f')[0].state;
+  const ordered = (order: import('@/types/sse').OrderProposal) =>
+    ({ ...toolApprovalCards([{ ...requests.order[0], order }], 'int-1', 'f')[0].state });
+  const variants: Record<string, { data: object; act: boolean; resultPending?: boolean; resultLost?: boolean }> = {
+    plainPending: { data: plain, act: true },
+    plainUnanswered: { data: plain, act: false },
+    plainApproved: { data: { ...plain, status: 'approved' }, act: true },
+    plainRejected: { data: { ...plain, status: 'rejected', reason: 'not now' }, act: true },
+    ...Object.fromEntries(Object.entries(DUMP_ORDERS).map(([name, order]) => [`order ${name} pending`, { data: ordered(order), act: true }])),
+    orderUnanswered: { data: ordered(DUMP_ORDERS.limitBuy), act: false },
+    orderSending: { data: { ...ordered(DUMP_ORDERS.limitBuy), status: 'approved' }, act: true, resultPending: true },
+    orderApproved: { data: { ...ordered(DUMP_ORDERS.limitBuy), status: 'approved' }, act: true },
+    orderRejected: { data: { ...ordered(DUMP_ORDERS.limitBuy), status: 'rejected', reason: 'wrong account' }, act: true },
+    orderNullPayload: { data: { ...plain, order: null }, act: true },
+  };
+
+  const drawn: Record<string, unknown> = {};
+  for (const [name, { data, act, resultPending, resultLost }] of Object.entries(variants)) {
+    const answers: unknown[] = [];
+    const props = {
+      data: data as never,
+      resultPending,
+      resultLost,
+      ...(act ? { onApprove: () => answers.push('approve'), onReject: (reason?: string) => answers.push({ reject: reason ?? null }) } : {}),
+    };
+    const { container } = render(withShell(createElement(ToolApprovalCard, props), '/chat/t/t1'));
+    await flush();
+    const html = stableIds(container.innerHTML);
+    const testIds = [...container.querySelectorAll('[data-testid]')].map((el) => el.getAttribute('data-testid'));
+    const field = container.querySelector('input[type="text"]') as HTMLInputElement | null;
+    const buttons = [...container.querySelectorAll('button')];
+    const approve = buttons.find((b) => b.textContent === i18n.t('toolArtifact:directTool.approve'));
+    const reject = buttons.find((b) => b.textContent === i18n.t('toolArtifact:directTool.reject'));
+    if (approve) fireEvent.click(approve);
+    if (field) fireEvent.change(field, { target: { value: '  too big  ' } });
+    if (reject) fireEvent.click(reject);
+    if (field) fireEvent.change(field, { target: { value: '   ' } });
+    if (reject) fireEvent.click(reject);
+    drawn[name] = { html, testIds, answers };
+    cleanup();
+  }
+  return { tickets, keys, states, drawn };
+}
+
+/** What a page in the panel and a running app offer, in order, as drawn. */
+async function pageActionTables() {
+  const { useFileComments } = await import('@/pages/ChatAgent/components/filePanel/useFileComments');
+  const { PreviewCrumbs } = await import('@/pages/ChatAgent/components/filePanel/PreviewCrumbs');
+  const { InlinePreviewCard } = await import('@/pages/ChatAgent/components/charts/InlinePreviewCard');
+  const { WorkspaceProvider } = await import('@/pages/ChatAgent/contexts/WorkspaceContext');
+  const WS = '11111111-2222-4333-8444-555555555555';
+  const out: Record<string, unknown> = {};
+
+  // The crumb row's tools beside a framed page: each element's component and its data props, nested lists flattened.
+  const elements = (node: unknown): unknown[] => {
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (!node || typeof node !== 'object' || !('type' in node)) return node == null || node === false ? [] : [String(node)];
+    const element = node as { type: unknown; props: Record<string, unknown> };
+    if (typeof element.type === 'symbol') return elements(element.props.children);
+    const props = Object.fromEntries(Object.entries(element.props)
+      .filter(([, v]) => typeof v !== 'function' && typeof v !== 'object')
+      .sort(([a], [b]) => a.localeCompare(b)));
+    return [{ component: componentName(element.type), props }];
+  };
+  const fakeUi = new Proxy({}, { get: () => () => null }) as never;
+  let held: { tools: unknown } | null = null;
+  const hold = (comments: { tools: unknown }) => {
+    held = comments;
+  };
+  function Harness({ file, onRead }: { file: string; onRead: (comments: { tools: unknown }) => void }) {
+    onRead(useFileComments({
+      workspaceId: WS, tabId: 'tab-1', file, commentViewer: 'html', source: false, active: true, readAt: null,
+      ui: fakeUi, threadId: 'thread-1', dismissSelection: () => {},
+    }));
+    return null;
+  }
+  const inWorkspace = (child: ReactNode) => withShell(createElement(WorkspaceProvider, { workspaceId: WS, downloadFile: null } as never, child), '/chat/t/thread-1');
+  let pageTools: unknown = null;
+  for (const file of ['reports/q3.html', 'notes.md']) {
+    render(inWorkspace(createElement(Harness, { file, onRead: hold })));
+    const tools = (held as { tools: unknown } | null)?.tools ?? null;
+    if (file.endsWith('.html')) pageTools = tools;
+    out[`page ${file}`] = elements(tools);
+    cleanup();
+  }
+  // Each of the page's actions beside its comment tools, drawn alone.
+  const actionElements = [(pageTools as { props?: { children?: unknown } } | null)?.props?.children].flat(3).filter((el) =>
+    el && typeof el === 'object' && 'type' in el && componentName((el as { type: unknown }).type) !== 'CommentTools');
+  out.pageDrawn = actionElements.map((el) => {
+    const { container } = render(inWorkspace(el as ReactNode));
+    const html = stableIds(container.innerHTML);
+    cleanup();
+    return html;
+  });
+
+  // A running app's crumb row, the owner's, a read-only one, and one with no workspace.
+  const entry = { port: 3000, title: 'App', path: '/timeline.html', loading: false } as never;
+  for (const [name, props] of Object.entries({
+    owner: { entry, onRefresh: () => {}, workspaceId: WS, threadId: 'thread-1' },
+    readOnly: { entry, onRefresh: () => {}, workspaceId: WS, threadId: 'thread-1', readOnly: true },
+    noWorkspace: { entry, onRefresh: () => {} },
+  })) {
+    const { container } = render(withShell(createElement(PreviewCrumbs, props as never), '/chat/t/thread-1'));
+    out[`crumbs ${name}`] = stableIds(container.innerHTML);
+    cleanup();
+  }
+
+  // An app's card in the transcript, its menu opened.
+  const artifact = { type: 'preview_url', url: 'https://preview.example.com/', port: 3000, command: 'npm run dev', title: 'App', path: '/timeline.html' };
+  const { container } = render(withShell(
+    createElement(WorkspaceProvider, { workspaceId: WS, downloadFile: null } as never, createElement(InlinePreviewCard, { artifact, onClick: () => {} })),
+    '/chat/t/thread-1',
+  ));
+  const card = stableIds(container.innerHTML);
+  const trigger = container.querySelector('.turn-file-more') as HTMLElement | null;
+  if (trigger) {
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    await flush();
+  }
+  const menu = document.querySelector('[role="menu"]');
+  out.appCard = card;
+  out.appMenu = menu ? [...menu.querySelectorAll('[role="menuitem"]')].map((item) => ({
+    text: item.textContent, disabled: item.getAttribute('data-disabled') !== null, html: stableIds(item.innerHTML),
+  })) : '<no menu>';
+  cleanup();
+  return out;
+}
+
+/** The requests a preference reset sends and what it saves back, for rows that hold each kind of kept key. */
+async function preferenceResetTables() {
+  const { useClearPreferences } = await import('@/hooks/useUpdatePreferences');
+  const rows: Record<string, { row: unknown; failures: number }> = {
+    lookAndDashboards: {
+      row: { other_preference: { card_style: 'flat', theme: 'dark', custom_dashboards: { list: [{ code: 'c1', kind: 'app' }], current: 'c1' }, unrelated: 1 }, agent_preference: { depth: 'deep' } },
+      failures: 0,
+    },
+    dashboardsOnly: { row: { other_preference: { custom_dashboards: { list: [], current: null } } }, failures: 0 },
+    lookOnly: { row: { other_preference: { theme: 'light' } }, failures: 0 },
+    nothingKept: { row: { other_preference: { unrelated: 1 } }, failures: 0 },
+    noRow: { row: null, failures: 0 },
+    saveBackRetried: { row: { other_preference: { custom_dashboards: { list: [], current: null } } }, failures: 2 },
+    saveBackGivenUp: { row: { other_preference: { custom_dashboards: { list: [], current: null } } }, failures: Infinity },
+  };
+  const out: Record<string, unknown> = {};
+  resetProbe.on = true;
+  try {
+    for (const [name, { row, failures }] of Object.entries(rows)) {
+      resetProbe.row = row;
+      resetProbe.failures = failures;
+      resetProbe.calls = [];
+      let reset: (() => Promise<unknown>) | null = null;
+      const hold = (run: () => Promise<unknown>) => {
+        reset = run;
+      };
+      function Harness({ onRead }: { onRead: (run: () => Promise<unknown>) => void }) {
+        const { mutateAsync } = useClearPreferences();
+        onRead(() => mutateAsync());
+        return null;
+      }
+      render(withShell(createElement(Harness, { onRead: hold }), '/settings'));
+      let result: unknown;
+      await act(async () => {
+        try {
+          result = await (reset as unknown as () => Promise<unknown>)();
+        } catch (error) {
+          result = `<threw ${(error as Error).message}>`;
+        }
+      });
+      out[name] = { calls: resetProbe.calls, result };
+      cleanup();
+    }
+  } finally {
+    resetProbe.on = false;
   }
   return out;
 }

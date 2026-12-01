@@ -12,7 +12,7 @@ import type { CommentViewer } from '../viewers/comments/commentViewer';
 import type { ViewerCommentsTarget } from '../viewers/comments/ViewerComments';
 import { ArtifactCrumbs } from './ArtifactCrumbs';
 import type { FileQuoteAnchor } from './types';
-import { PinPageButton } from './PinPageButton';
+import { PAGE_ACTIONS } from './packActions';
 import { useArtifactVersionView, usePanelVersionStores, versionKey, LIVE_VIEW, type VersionStore } from './useArtifactVersionView';
 
 /** A view with no file to keep a version for. */
@@ -125,7 +125,7 @@ export function useFileComments({
           // A version is read only, and the markup has no spots to pick.
           modeDisabled={versionView.version !== null || source}
         />
-        <PinPageButton workspaceId={workspaceId} path={path} threadId={threadId} />
+        {PAGE_ACTIONS.map(({ key, Action }) => <Action key={key} workspaceId={workspaceId} path={path} threadId={threadId} />)}
       </>
     ),
     view: path && ui ? { tabId, ui, active, versionView } : null,

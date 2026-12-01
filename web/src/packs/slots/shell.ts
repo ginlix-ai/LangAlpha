@@ -50,6 +50,12 @@ export interface ShellPart {
   useGates?: () => PackGates;
   /** Drops what this tab keeps for a workspace that is now deleted (a page's remembered threads in it). */
   forgetWorkspace?: (workspaceId: string) => void;
+  /**
+   * Keys of the preferences row's `other_preference` that a reset saves back
+   * after it clears the row, as it does the look, because nothing else
+   * records them (a list of pages the server keeps a copy of).
+   */
+  keptOnPreferenceReset?: readonly string[];
 }
 
 /** Every pack's gates, keyed by pack. */

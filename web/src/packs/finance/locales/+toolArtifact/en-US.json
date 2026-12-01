@@ -207,5 +207,110 @@
     "fetchingOptions": "fetching options...",
     "fetchingGainers": "fetching top gainers...",
     "fetchingLosers": "fetching top losers..."
+  },
+  "directTool": {
+    "orderAction": {
+      "place": "Place order",
+      "replace": "Replace order",
+      "cancel": "Cancel order",
+      "confirm": "Confirm order",
+      "stage": "Stage order",
+      "unstage": "Remove staged order",
+      "exercise": "Exercise option",
+      "cancelExercise": "Cancel exercise",
+      "watch": "Watch order"
+    },
+    "orderField": {
+      "quantity": "Quantity",
+      "notional": "Amount",
+      "orderType": "Order type",
+      "limitPrice": "Limit price",
+      "price": "Price",
+      "stopPrice": "Stop price",
+      "note": "Note"
+    },
+    "orderTicket": {
+      "order": "Order"
+    },
+    "orderStatus": {
+      "proposed": "Awaiting your approval",
+      "approved": "Approved, not yet sent",
+      "rejectedByUser": "You rejected this order",
+      "refused": "Refused, never sent",
+      "submitting": "Sending to the brokerage",
+      "submitted": "Sent to the brokerage",
+      "submittedStaged": "Staged, confirm in {{vendor}}",
+      "submittedStagedUnnamed": "Staged, awaiting your confirmation",
+      "pendingConfirm": "Waiting for confirmation at the brokerage",
+      "working": "Working at the brokerage",
+      "partiallyFilled": "Partially filled",
+      "filled": "Filled",
+      "cancelled": "Cancelled",
+      "expired": "Expired at the brokerage",
+      "handedOff": "Left the brokerage's instruction list, so it was sent, deleted or expired there. The brokerage does not say which; the account's orders show what was sent.",
+      "handedOffStaged": "Left {{vendor}}'s instruction list, so it was sent, deleted or expired in {{vendor}}. {{vendor}} does not say which; the account's orders show what was sent.",
+      "handedOffStagedUnnamed": "Left the brokerage's instruction list, so it was sent, deleted or expired there. The brokerage does not say which; the account's orders show what was sent.",
+      "expiredStaged": "Expired in {{vendor}} before it was confirmed",
+      "expiredStagedUnnamed": "Expired at the brokerage before it was confirmed",
+      "handedOffConfirmedStaged": "Confirmed in {{vendor}} and sent there as an order. The account's orders show how it trades.",
+      "handedOffConfirmedStagedUnnamed": "Confirmed at the brokerage and sent there as an order. The account's orders show how it trades.",
+      "rejectedByVendor": "Rejected by the brokerage",
+      "failed": "Failed before the brokerage answered",
+      "unknown": "Outcome unknown"
+    },
+    "orderStatusShort": {
+      "proposed": "Awaiting approval",
+      "approved": "Approved",
+      "rejectedByUser": "Rejected",
+      "refused": "Refused",
+      "submitting": "Sending",
+      "submitted": "Sent",
+      "submittedStaged": "Staged",
+      "pendingConfirm": "Confirming",
+      "working": "Working",
+      "partiallyFilled": "Partial fill",
+      "filled": "Filled",
+      "cancelled": "Cancelled",
+      "expired": "Expired",
+      "handedOff": "Handed off",
+      "handedOffConfirmed": "Confirmed",
+      "rejectedByVendor": "Broker rejected",
+      "failed": "Failed",
+      "unknown": "Unknown"
+    },
+    "orderOutcome": {
+      "orderId": "Order id",
+      "approvalId": "Approval ID",
+      "filled": "Filled quantity",
+      "avgFillPrice": "Average fill price",
+      "fill": "Fill",
+      "filledOf": "Filled {{filled}} of {{qty}}",
+      "filledAt": "Filled {{filled}} at {{price}}",
+      "fees": "Fees",
+      "failureCode": "code {{code}}",
+      "decisionMessage": "Your reason"
+    },
+    "orderTotal": {
+      "estimated": "Estimated total",
+      "filled": "Filled total",
+      "partial": "Filled so far"
+    },
+    "orderApproval": {
+      "notAnswered": "Not answered",
+      "reasonPlaceholder": "Reason for rejecting, optional",
+      "arguments": "Arguments",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "incomplete": "Couldn't read all of this order. Check the arguments before you approve."
+    },
+    "orderReceipt": {
+      "viewInOrders": "View in Orders",
+      "openAt": "Open in {{vendor}}"
+    },
+    "orderTerm": {
+      "limit": "Limit",
+      "avgFill": "Avg fill",
+      "stop": "Stop"
+    }
   }
 }

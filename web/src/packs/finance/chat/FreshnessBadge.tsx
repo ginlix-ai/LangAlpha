@@ -6,9 +6,9 @@ import { useNow } from '@/hooks/useNow';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { providerLabel } from '@/lib/providerLabels';
 import { cn } from '@/lib/utils';
+import { chartFreshnessParts } from '@/lib/bars/venueTime';
 import {
   FRESHNESS_TONE,
-  chartFreshnessParts,
   freshnessBadgeText,
   resolveFreshnessBadge,
   type FreshnessFields,

@@ -19,7 +19,7 @@ import type {
   OrderStatus,
 } from '@/types/sse';
 import { orderTicket, type OrderPart, type OrderTicketView } from './orderSummary';
-import { useDirectToolVendorLabel } from './useDirectToolVendor';
+import { useDirectToolVendorLabel } from '@/pages/ChatAgent/components/mcp/useDirectToolVendor';
 
 /**
  * One order's receipt, resolved: the artifact the tool answered with, the

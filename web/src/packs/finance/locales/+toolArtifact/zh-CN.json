@@ -201,5 +201,110 @@
     "fetchingOptions": "获取期权...",
     "fetchingGainers": "获取涨幅榜...",
     "fetchingLosers": "获取跌幅榜..."
+  },
+  "directTool": {
+    "orderAction": {
+      "place": "下单",
+      "replace": "改单",
+      "cancel": "撤单",
+      "confirm": "确认下单",
+      "stage": "预设订单",
+      "unstage": "删除预设订单",
+      "exercise": "行权",
+      "cancelExercise": "撤销行权",
+      "watch": "关注订单"
+    },
+    "orderField": {
+      "quantity": "数量",
+      "notional": "金额",
+      "orderType": "订单类型",
+      "limitPrice": "限价",
+      "price": "价格",
+      "stopPrice": "止损价",
+      "note": "备注"
+    },
+    "orderTicket": {
+      "order": "订单"
+    },
+    "orderStatus": {
+      "proposed": "等待你批准",
+      "approved": "已批准，尚未发出",
+      "rejectedByUser": "你拒绝了这笔订单",
+      "refused": "已拒绝，未发出",
+      "submitting": "正在发往券商",
+      "submitted": "已发往券商",
+      "submittedStaged": "已预设，请在 {{vendor}} 确认",
+      "submittedStagedUnnamed": "已预设，等待你确认",
+      "pendingConfirm": "等待在券商端确认",
+      "working": "在券商挂单中",
+      "partiallyFilled": "部分成交",
+      "filled": "全部成交",
+      "cancelled": "已撤单",
+      "expired": "已在券商处过期",
+      "handedOff": "已从券商的指令列表中移除，即已在券商处提交、删除或过期。券商不会告知是哪一种，可在账户订单中查看已提交的内容。",
+      "handedOffStaged": "已从 {{vendor}} 的指令列表中移除，即已在 {{vendor}} 提交、删除或过期。{{vendor}} 不会告知是哪一种，可在账户订单中查看已提交的内容。",
+      "handedOffStagedUnnamed": "已从券商的指令列表中移除，即已在券商处提交、删除或过期。券商不会告知是哪一种，可在账户订单中查看已提交的内容。",
+      "expiredStaged": "未在 {{vendor}} 确认，已过期",
+      "expiredStagedUnnamed": "未在券商处确认，已过期",
+      "handedOffConfirmedStaged": "已在 {{vendor}} 确认并作为订单提交，可在账户订单中查看成交情况。",
+      "handedOffConfirmedStagedUnnamed": "已在券商处确认并作为订单提交，可在账户订单中查看成交情况。",
+      "rejectedByVendor": "券商拒绝了这笔订单",
+      "failed": "未送达券商即失败",
+      "unknown": "结果未知"
+    },
+    "orderStatusShort": {
+      "proposed": "待批准",
+      "approved": "已批准",
+      "rejectedByUser": "已拒绝",
+      "refused": "未发出",
+      "submitting": "发送中",
+      "submitted": "已发出",
+      "submittedStaged": "已预设",
+      "pendingConfirm": "待确认",
+      "working": "挂单中",
+      "partiallyFilled": "部分成交",
+      "filled": "已成交",
+      "cancelled": "已撤单",
+      "expired": "已过期",
+      "handedOff": "已移交",
+      "handedOffConfirmed": "已确认",
+      "rejectedByVendor": "券商拒绝",
+      "failed": "失败",
+      "unknown": "未知"
+    },
+    "orderOutcome": {
+      "orderId": "订单号",
+      "approvalId": "审批编号",
+      "filled": "成交数量",
+      "avgFillPrice": "成交均价",
+      "fill": "成交",
+      "filledOf": "已成交 {{filled}} / {{qty}}",
+      "filledAt": "已成交 {{filled}}，成交价 {{price}}",
+      "fees": "费用",
+      "failureCode": "错误码 {{code}}",
+      "decisionMessage": "你的原因"
+    },
+    "orderTotal": {
+      "estimated": "预计总额",
+      "filled": "成交总额",
+      "partial": "已成交总额"
+    },
+    "orderApproval": {
+      "notAnswered": "未获回应",
+      "reasonPlaceholder": "拒绝原因（可选）",
+      "arguments": "参数",
+      "approved": "已批准",
+      "rejected": "已拒绝",
+      "incomplete": "无法完整读取这笔订单，批准前请检查参数。"
+    },
+    "orderReceipt": {
+      "viewInOrders": "在订单页查看",
+      "openAt": "在 {{vendor}} 中打开"
+    },
+    "orderTerm": {
+      "limit": "限价",
+      "avgFill": "成交均价",
+      "stop": "止损价"
+    }
   }
 }

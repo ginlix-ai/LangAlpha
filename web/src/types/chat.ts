@@ -4,7 +4,6 @@ import type {
   Attachment,
   ToolCallData,
   ToolCallResultData,
-  OrderProposal,
   ProvenanceEnvelopeKey,
   ProvenanceEvent,
 } from './sse';
@@ -13,7 +12,7 @@ import type { PlanBilled } from '@/api/model';
 import type { CliWait } from '@/lib/claudeCodeQueue';
 import type { DispatchingAgent, ReportOutcome } from './api';
 import type { CommandFailureReason, CommandTool } from './commands';
-import type { PackCommandReportProvenance } from '@/packs/wire';
+import type { PackApprovalFields, PackCommandReportProvenance } from '@/packs/wire';
 
 // --- Content Segments (discriminated union) ---
 
@@ -395,7 +394,11 @@ export interface ToolApprovalPosition {
   count: number;
 }
 
-export interface ToolApprovalState {
+/**
+ * A stopped call's card. What a pack adds to it (an order the call would
+ * place) is its `PackApprovalFields`, carried from the action request.
+ */
+export interface ToolApprovalState extends PackApprovalFields {
   status: 'pending' | 'approved' | 'rejected';
   /** The full `mcp__<server>__<tool>` name the interrupt named. */
   toolName: string;
@@ -420,9 +423,6 @@ export interface ToolApprovalState {
    * cannot hand one order the verdict the user gave another.
    */
   attemptId?: string;
-  /** The order this call would place, for the summary the card draws above the
-   *  raw arguments. Null, or absent, for a call that places none. */
-  order?: OrderProposal | null;
   /** The reason typed on Reject, if any. */
   reason?: string | null;
 }

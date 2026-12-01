@@ -1,5 +1,6 @@
 import type { ChartView } from '@/pages/MarketView/types/chartView';
 import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
+import type { OrderProposal } from '@/types/sse';
 import type { ThreadQuote } from './chat/threadQuotesContext';
 
 declare module '@/packs/wire' {
@@ -18,6 +19,12 @@ declare module '@/packs/wire' {
     /** The chart layers it published in the background, drawn under its
      *  line as the cards an inline call's are. Absent when none. */
     chartLayers?: PublishedLayer[];
+  }
+
+  interface PackApprovalFields {
+    /** The order this call would place, for the card that asks about the
+     *  trade. Null for a call that places none. */
+    order?: OrderProposal | null;
   }
 
   interface PackThreadReadings {

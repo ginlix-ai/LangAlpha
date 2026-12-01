@@ -2,7 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { OrderAction, OrderMode } from '@/types/orders';
 import { Disclosure } from '@/components/ui/Disclosure';
-import { DirectToolRowMark } from './DirectToolMark';
+import { DirectToolRowMark } from '@/pages/ChatAgent/components/mcp/DirectToolMark';
 import { OrderModeBadge } from '@/components/orders/OrderModeBadge';
 import { OrderTicket } from './OrderTicket';
 import { ORDER_ACTION_KEY, type OrderTicketView } from './orderSummary';

@@ -14,13 +14,13 @@ import '@testing-library/jest-dom';
 import { renderWithProviders } from '@/test/utils';
 import { HIDDEN } from '@/components/orders/format';
 import { enUS, lookup, zhCN } from '@/test/catalogs';
-import { OrderReceiptCard } from '../mcp/OrderReceiptCard';
+import { OrderReceiptCard } from '../OrderReceiptCard';
 import {
   ORDER_RECEIPT_KEYS,
   orderOutcomeView,
   orderReceiptOf,
   overlayLedgerRow,
-} from '../mcp/useOrderReceipt';
+} from '../useOrderReceipt';
 import type { OrderAttempt } from '@/pages/ChatAgent/utils/api';
 import type { OrderOutcome, OrderProposal, OrderReceipt, OrderStatus } from '@/types/sse';
 

@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import type { LucideIcon } from 'lucide-react';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
@@ -93,16 +93,63 @@ export interface PackLauncher {
   ask(where: { workspaceId: string; persist: boolean }): object;
 }
 
+/** An HTML file the owner's panel frames, as a page action is handed it. */
+export interface PageView {
+  workspaceId: string;
+  path: string;
+  /** The thread beside the panel. */
+  threadId: string | null | undefined;
+}
+
+/** Something a pack offers on a framed page, after its comment tools in the panel's crumb row. */
+export interface PageAction {
+  key: string;
+  Action: ComponentType<PageView>;
+}
+
+/** A running app, as a card in the transcript or the panel's tab on it shows one. */
+export interface AppView {
+  /** Its private `/a/` link, absent while it is minted. */
+  link: { code: string } | null | undefined;
+  title: string;
+  /** The page of it the surface shows. */
+  path: string | null | undefined;
+  workspaceId: string | null;
+  threadId: string | null | undefined;
+}
+
+/** An app action as each surface draws it. */
+export interface AppActionFaces {
+  /** An item of the card's menu, after its own. */
+  menuItem: ReactNode;
+  /** A button in the panel's crumb row, after the link's copy. */
+  button: ReactNode;
+}
+
+/**
+ * Something a pack offers on a running app. `Offer` is mounted with the
+ * surface that shows the app, whatever that surface draws, so what it reads
+ * is read from the start; it hands its faces to `children`, which draws the
+ * one the surface has a place for, where and when it has one.
+ */
+export interface AppAction {
+  key: string;
+  Offer: ComponentType<{ app: AppView; children: (faces: AppActionFaces) => ReactNode }>;
+}
+
 /**
  * The tabs a pack adds to the file panel, from
  * `src/packs/<name>/slots/filePanel.ts(x)`, read by the panel's own chunk.
  * Every kind has a body and every body a kind; the chat sizes them from the
- * pack's `chat.tabs`.
+ * pack's `chat.tabs`. `pageActions` and `appActions` are what the owner's
+ * panel offers on a framed page and on a running app, in pack order.
  */
 export interface FilePanelPart {
   tabs: Readonly<Record<string, PackTabKind>>;
   bodies: Readonly<Record<string, ComponentType<PackTabProps>>>;
   launchers?: readonly PackLauncher[];
+  pageActions?: readonly PageAction[];
+  appActions?: readonly AppAction[];
 }
 
 /** Where the chat is, for a page that offers the way back to it. */

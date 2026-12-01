@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import shellParts from 'virtual:packs/shell';
 import { appearancePatch, readAccountCardStyle, readAccountTheme } from '../lib/appearancePreference';
-import { SAVED_DASHBOARDS_KEY } from '../lib/dashboards/saved';
 import { MOVED_MODEL_KEYS, threadsMoved } from '../lib/modelPreferences';
 import { readOtherPreference } from '../lib/otherPreference';
 import { preferenceWriteLock } from '../lib/preferenceLock';
@@ -170,6 +170,9 @@ async function latestRow(queryClient: QueryClient): Promise<UserPreferences | nu
   }
 }
 
+/** The keys the packs keep through a reset, in pack order. */
+const KEPT_ON_RESET = shellParts.flatMap(({ part }) => part.keptOnPreferenceReset ?? []);
+
 /** The waits before each try of the save back that follows a reset. */
 const SAVE_BACK_WAITS_MS = [0, 300, 1200];
 
@@ -190,17 +193,17 @@ async function saveBack(keep: Record<string, unknown>): Promise<void> {
  *  row holding its keys, and the reset leaves that value stored. It carries no
  *  key, so it never counts as one of the writes a save status watches.
  *
- *  The look (style and theme) and the dashboards the user set live in the same
- *  row but are not part of what a reset clears, so they are saved back before
- *  the reset settles, and the refetch after it finds them still there. The
- *  list is the only record of which pages the server keeps a copy of: cleared,
- *  every one of them would go on being kept with no way left to remove it, so
- *  the save back is tried again before it is given up. One that keeps failing
- *  leaves the reset done, the look at its defaults and the list empty.
+ *  The look (style and theme) and the keys the packs keep
+ *  (`keptOnPreferenceReset`) live in the same row but are not part of what a
+ *  reset clears, so they are saved back before the reset settles, and the
+ *  refetch after it finds them still there. A pack's key may be the only
+ *  record of something the server holds, so the save back is tried again
+ *  before it is given up. One that keeps failing leaves the reset done, the
+ *  look at its defaults and the kept keys gone.
  *
  *  The delete and the save back hold the lock whole-key writes take
- *  (`preferenceWriteLock`), so another tab's change to the list waits for the
- *  list to be back rather than landing between the two and being written
+ *  (`preferenceWriteLock`), so another tab's change to a kept key waits for
+ *  it to be back rather than landing between the two and being written
  *  over. */
 export function useClearPreferences() {
   const queryClient = useQueryClient();
@@ -209,9 +212,11 @@ export function useClearPreferences() {
     mutationFn: async () => {
       const row = await latestRow(queryClient);
       const look = appearancePatch({ cardStyle: readAccountCardStyle(row), theme: readAccountTheme(row) });
-      const dashboards = readOtherPreference(row, SAVED_DASHBOARDS_KEY);
       const keep: Record<string, unknown> = { ...(look?.other_preference as Record<string, unknown> | undefined) };
-      if (dashboards) keep[SAVED_DASHBOARDS_KEY] = dashboards;
+      for (const key of KEPT_ON_RESET) {
+        const value = readOtherPreference(row, key);
+        if (value) keep[key] = value;
+      }
       const cleared = await clearPreferences();
       if (Object.keys(keep).length) await saveBack(keep);
       // Other tabs still hold what the reset cleared, the data access an app

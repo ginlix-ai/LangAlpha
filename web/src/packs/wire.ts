@@ -28,6 +28,14 @@ export interface PackCommandReportProvenance {}
  */
 export interface PackThreadReadings {}
 
+/**
+ * What packs add to a call stopped for approval, keyed as its action request
+ * spells them: a pack's `chatStream.approvalFields` carries them onto the
+ * card's state (`ToolApprovalState`), and the pack's approval card claims the
+ * call by one of them. Empty here, filled the same way as `PackRequestContext`.
+ */
+export interface PackApprovalFields {}
+
 /** A field with nothing in it is left off the body, as an empty list always was. */
 function carries(value: unknown): boolean {
   return value != null && !(Array.isArray(value) && value.length === 0);

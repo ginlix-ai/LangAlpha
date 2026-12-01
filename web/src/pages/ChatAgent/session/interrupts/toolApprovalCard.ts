@@ -4,9 +4,18 @@
  * card the live stream did.
  */
 
+import streamParts from 'virtual:packs/chatStream';
+import type { PackApprovalFields } from '@/packs/wire';
 import type { ToolApprovalState } from '@/types/chat';
 import type { ActionRequest } from '@/types/sse';
 import { isDirectToolName, parseDirectToolName } from '../../utils/directTools';
+
+/** What each pack carries from a stopped call's request onto its card, in pack order. */
+function packApprovalFields(request: ActionRequest): PackApprovalFields {
+  const fields: PackApprovalFields = {};
+  for (const { part } of streamParts) Object.assign(fields, part.approvalFields?.(request));
+  return fields;
+}
 
 /**
  * Whether an interrupt's first action request is a stopped tool call.
@@ -49,7 +58,7 @@ export function buildToolApprovalState(
     actionCount,
     toolCallId: request.tool_call_id,
     attemptId: request.attempt_id,
-    order: request.order ?? null,
+    ...packApprovalFields(request),
     status: 'pending',
     reason: null,
   };

@@ -19,9 +19,9 @@ import type { OrderAttempt, OrderPage } from '@/pages/ChatAgent/utils/api';
 import { renderWithProviders } from '@/test/utils';
 import { HIDDEN } from '@/components/orders/format';
 import { enUS, lookup, zhCN } from '@/test/catalogs';
-import ToolApprovalCard from '../ToolApprovalCard';
+import ToolApprovalCard from '@/pages/ChatAgent/components/ToolApprovalCard';
 import { instrumentLabel } from '@/components/orders/instrument';
-import { ORDER_REF_KEY, ORDER_SUMMARY_KEYS, orderReadFully, orderTicket } from '../mcp/orderSummary';
+import { ORDER_REF_KEY, ORDER_SUMMARY_KEYS, orderReadFully, orderTicket } from '../orderSummary';
 import type { ToolApprovalState } from '@/types/chat';
 import type { OrderProposal } from '@/types/sse';
 
@@ -85,6 +85,23 @@ const keyedPending: ToolApprovalState = {
 
 const openArguments = () =>
   fireEvent.click(screen.getByText('toolArtifact:directTool.orderApproval.arguments'));
+
+describe('with finance on, an approval that carries an order', () => {
+  it("draws finance's order card through the base card, and a call with none the generic one", () => {
+    const { unmount } = renderWithProviders(
+      <ToolApprovalCard data={keyedPending} onApprove={() => {}} onReject={() => {}} />,
+    );
+    expect(screen.getByTestId('order-approval-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('tool-approval-card')).toBeNull();
+    unmount();
+
+    renderWithProviders(
+      <ToolApprovalCard data={{ ...keyedPending, order: null }} onApprove={() => {}} onReject={() => {}} />,
+    );
+    expect(screen.getByTestId('tool-approval-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('order-approval-card')).toBeNull();
+  });
+});
 
 describe('the pending order card', () => {
   it('is the receipt: the action, the mode, the vendor and a verdict pill', () => {

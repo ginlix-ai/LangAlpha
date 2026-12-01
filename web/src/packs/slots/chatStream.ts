@@ -1,5 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { CommandReportSource } from '@/types/api';
+import type { ActionRequest } from '@/types/sse';
+import type { PackApprovalFields } from '../wire';
 
 /** What applying a side-channel artifact has to hand. */
 export interface SideChannelContext {
@@ -29,4 +31,9 @@ export interface ChatStreamPart {
    * in: what it did after its hand-off came with no stream.
    */
   reported?(source: CommandReportSource, queryClient: QueryClient): void;
+  /**
+   * What a call stopped for approval carries for the pack, read off its action
+   * request (live or replayed) onto the card's state, after base's own fields.
+   */
+  approvalFields?(request: ActionRequest): PackApprovalFields;
 }

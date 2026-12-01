@@ -1,12 +1,12 @@
 import type { ComponentType } from 'react';
 import type { TFunction } from 'i18next';
 import type { LucideIcon } from 'lucide-react';
-import type { UserMessage, WakeupArrival } from '@/types/chat';
+import type { ToolApprovalState, UserMessage, WakeupArrival } from '@/types/chat';
 import type { WakeNotice } from '@/types/wakeups';
 import type { InlineCardProps, PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import type { ContentSegmentRecord, MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
 import type { ProjectedMessage } from '@/pages/ChatAgent/components/messageList/turnProjection';
-import type { PackTabView, PackTarget } from './filePanel';
+import type { AppAction, PackTabView, PackTarget } from './filePanel';
 
 /**
  * How wide the detail panel opens for a result: a width in px, or `panel`,
@@ -112,6 +112,18 @@ export interface WakeupRowKind {
   row?: WakeupRowFace;
 }
 
+/** What the transcript hands a pack's card for a call stopped for approval. */
+export interface ApprovalCardProps {
+  data: ToolApprovalState;
+  /** Absent, with `onReject`, on a replay: nobody can answer the stop now. */
+  onApprove?: () => void;
+  onReject?: (message?: string) => void;
+  /** The approved call has not answered yet, so no result exists to settle against. */
+  resultPending?: boolean;
+  /** The approved call produced no result and no longer can. */
+  resultLost?: boolean;
+}
+
 /**
  * What a pack adds to the transcript's cards, from
  * `src/packs/<name>/slots/chat.ts(x)`. Read where the cards are, so its
@@ -120,7 +132,11 @@ export interface WakeupRowKind {
  * chat and a share alike. `blocks` are the kinds of block it adds to a
  * message, by a name of their own. `wakeups` names the wakeup kinds it adds.
  * `userDecks` draw under a user's message, after the widgets it attached,
- * each nothing for a message that carries nothing of the pack's.
+ * each nothing for a message that carries nothing of the pack's. `approvals`
+ * are the cards it draws for a call stopped for approval, by the field of the
+ * call's state (`PackApprovalFields`) that claims it: a call holding that
+ * field draws the pack's card, and any other the generic one. `appActions`
+ * are what a running app's card offers in its menu, in pack order.
  */
 export interface ChatPart {
   cards?: Readonly<Record<string, CardEntry>>;
@@ -128,6 +144,8 @@ export interface ChatPart {
   blocks?: Readonly<Record<string, MessageBlockKind>>;
   wakeups?: Readonly<Record<string, WakeupRowKind>>;
   userDecks?: readonly ComponentType<{ message: UserMessage }>[];
+  approvals?: Readonly<Record<string, ComponentType<ApprovalCardProps>>>;
+  appActions?: readonly AppAction[];
 }
 
 /** The detail panel an artifact type opens in. */

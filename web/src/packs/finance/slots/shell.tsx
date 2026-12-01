@@ -3,6 +3,7 @@ import { ChartCandlestick, LayoutDashboard, Receipt } from 'lucide-react';
 import { withCopy } from '@/i18n';
 import { useOrdersVisible } from '@/hooks/useOrdersVisible';
 import { draftKeys } from '@/lib/composerDrafts';
+import { SAVED_DASHBOARDS_KEY } from '@/lib/dashboards/saved';
 import { clearAllMarketThreadsForWorkspace } from '@/pages/MarketView/utils/threadPersistence';
 import type { PackGates, ShellPart } from '@/packs/slots/shell';
 
@@ -70,6 +71,9 @@ const shell: ShellPart = {
   useGates: useFinanceGates,
   // Market View keeps the thread it last showed for each ticker of a workspace.
   forgetWorkspace: clearAllMarketThreadsForWorkspace,
+  // The saved dashboards are the only record of which pages the server keeps
+  // a copy of: cleared, each would go on being kept with no way to remove it.
+  keptOnPreferenceReset: [SAVED_DASHBOARDS_KEY],
 };
 
 export default shell;

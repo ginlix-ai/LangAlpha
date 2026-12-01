@@ -1,6 +1,6 @@
 import React from 'react';
 import { usePinPageAsDashboard } from '@/lib/dashboards';
-import { useWorkspaceFolders } from '../../contexts/WorkspaceContext';
+import { useWorkspaceFolders } from '@/pages/ChatAgent/contexts/WorkspaceContext';
 import { PinDashboardButton } from './PinDashboardButton';
 
 interface PinPageButtonProps {

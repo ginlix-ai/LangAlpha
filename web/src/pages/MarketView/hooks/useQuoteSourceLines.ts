@@ -8,7 +8,8 @@
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { chartFreshnessParts, freshnessSpecText, venueTime } from '@/lib/freshness';
+import { chartFreshnessParts, venueTime } from '@/lib/bars/venueTime';
+import { freshnessSpecText } from '@/lib/freshness';
 import type { Freshness } from '@/types/market';
 import { quoteSourceText, type StockQuoteModel } from './useStockQuoteModel';
 import type { ConnectionStatus, DataLevel } from './useMarketDataWS';

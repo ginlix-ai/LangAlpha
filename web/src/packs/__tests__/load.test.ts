@@ -64,8 +64,13 @@ describe('the selected packs', () => {
         import('@/pages/ChatAgent/components/messageList/packUserDecks'),
         import('@/pages/ChatAgent/session/stream/processStreamEvent'),
         import('@/pages/ChatAgent/hooks/workspaceRowActions'),
+        import('@/pages/ChatAgent/components/ToolApprovalCard'),
+        import('@/pages/ChatAgent/session/interrupts/toolApprovalCard'),
+        import('@/pages/ChatAgent/components/charts/InlinePreviewCard'),
+        import('@/pages/ChatAgent/components/filePanel/packActions'),
+        import('@/hooks/useUpdatePreferences'),
       ]),
-    ).resolves.toHaveLength(27);
+    ).resolves.toHaveLength(32);
   });
 
   it('register a scene for every intro step', async () => {
@@ -528,5 +533,31 @@ describe('a pack that clashes around the thread\'s status', () => {
   it('fails the tray on a chip two packs draw', async () => {
     packs([], [], [], [['p', { chips: { watch: chip } }], ['q', { chips: { watch: chip } }]]);
     await expect(import('@/pages/ChatAgent/components/chatView/trayFaces')).rejects.toThrow('tray chips: "watch" is claimed by p and by q');
+  });
+});
+
+describe('a pack that clashes on approvals or page actions', () => {
+  function packs(chat: [string, ChatPart][] = [], panel: [string, FilePanelPart][] = []) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/chat', () => ({ default: chat.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/filePanel', () => ({ default: panel.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const Card = () => null;
+  const Offer = () => null;
+  const actions = (key: string) => ({ tabs: {}, bodies: {}, pageActions: [{ key, Action: Card }], appActions: [{ key, Offer }] });
+
+  it('fails the approval cards on a field two packs claim', async () => {
+    packs([['p', { approvals: { order: Card } }], ['q', { approvals: { order: Card } }]]);
+    await expect(import('@/pages/ChatAgent/components/ToolApprovalCard')).rejects.toThrow('chat.approvals: "order" is claimed by p and by q');
+  });
+
+  it("fails an app card's actions on a key two packs use", async () => {
+    packs([['p', { appActions: [{ key: 'pin', Offer }] }], ['q', { appActions: [{ key: 'pin', Offer }] }]]);
+    await expect(import('@/pages/ChatAgent/components/charts/InlinePreviewCard')).rejects.toThrow('chat.appActions: "pin" is claimed by p and by q');
+  });
+
+  it("fails the panel's page and app actions on a key two packs use", async () => {
+    packs([], [['p', actions('pin')], ['q', actions('pin')]]);
+    await expect(import('@/pages/ChatAgent/components/filePanel/packActions')).rejects.toThrow('file panel page actions: "pin" is claimed by p and by q');
   });
 });

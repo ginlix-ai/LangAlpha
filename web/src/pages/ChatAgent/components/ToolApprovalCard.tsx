@@ -1,27 +1,34 @@
 import React, { useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import chatParts from 'virtual:packs/chat';
 import { Loader } from '@/components/ui/loader';
+import { mergeLookup } from '@/packs/merge';
+import type { ApprovalCardProps } from '@/packs/slots/chat';
 import type { ToolApprovalState } from '@/types/chat';
 import { ArgsTable } from './mcp/ArgsTable';
 import { DirectToolTileMark } from './mcp/DirectToolMark';
-import { OrderApprovalCard } from './mcp/OrderApprovalCard';
 import { useDirectToolVendorLabel } from './mcp/useDirectToolVendor';
 import { SettledStep } from './SettledStep';
 import { ResolveSwap } from './decisionCardMotion';
 import { humanizeKey } from '../utils/structuredResult';
 
-interface ToolApprovalCardProps {
+/** The packs' cards, by the field of a call's state that claims it, in pack order. */
+const APPROVAL_CARDS = mergeLookup(
+  'chat.approvals',
+  {},
+  chatParts.map(({ pack, part }) => ({ pack, entries: part.approvals })),
+);
+const CLAIMING_FIELDS = Object.keys(APPROVAL_CARDS);
+
+/** The field of this call's state a pack's card claims it by, or null for the generic card. */
+function claimingField(data: ToolApprovalState): string | null {
+  const fields = data as unknown as Readonly<Record<string, unknown>>;
+  return CLAIMING_FIELDS.find((field) => fields[field]) ?? null;
+}
+
+interface ToolApprovalCardProps extends Omit<ApprovalCardProps, 'data'> {
   data: ToolApprovalState | null;
-  onApprove?: () => void;
-  onReject?: (message?: string) => void;
-  /** The approved call has not answered yet. Only meaningful for an order,
-   *  whose card waits for its receipt rather than settling on the click. */
-  resultPending?: boolean;
-  /** The approved call produced no result and no longer can, so no receipt
-   *  will ever state the outcome. Only meaningful for an order, whose end
-   *  state the ledger still holds. */
-  resultLost?: boolean;
 }
 
 /**
@@ -32,9 +39,9 @@ interface ToolApprovalCardProps {
  * handlers, and a pending card there is a record of a stop nobody can answer
  * now, so it names that rather than asking.
  *
- * A call that places an order is a different question and gets its own card:
- * the person is deciding on a trade, not on whether a JSON frame is right, and
- * that card is drawn in the shape of the receipt the order becomes.
+ * A call a pack claims is a different question and gets the pack's card (an
+ * order is a trade to decide on, not a JSON frame to check). One nothing in
+ * this build claims draws this card, so the person still sees the call.
  */
 function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost }: ToolApprovalCardProps): React.ReactElement | null {
   const { t } = useTranslation();
@@ -43,11 +50,12 @@ function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost
 
   if (!data) return null;
 
-  if (data.order) {
+  const field = claimingField(data);
+  if (field) {
+    const Claimed = APPROVAL_CARDS[field];
     return (
-      <OrderApprovalCard
+      <Claimed
         data={data}
-        order={data.order}
         onApprove={onApprove}
         onReject={onReject}
         resultPending={resultPending}

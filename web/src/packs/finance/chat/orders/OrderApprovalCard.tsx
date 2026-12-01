@@ -6,19 +6,19 @@ import { OrdersPageLink } from '@/components/orders/OrdersPageLink';
 import { useLocale } from '@/hooks/useLocale';
 import { useOrder } from '@/hooks/useOrders';
 import { useNoteOrderExists } from '@/hooks/useOrdersVisible';
-import type { ToolApprovalState } from '@/types/chat';
+import type { ApprovalCardProps } from '@/packs/slots/chat';
 import type { OrderStatus } from '@/types/orders';
 import type { OrderProposal } from '@/types/sse';
-import { ArgsTable } from './ArgsTable';
+import { ArgsTable } from '@/pages/ChatAgent/components/mcp/ArgsTable';
 import { StatusPill } from '@/components/mcp/McpPrimitives';
 import { OrderModeBadge } from '@/components/orders/OrderModeBadge';
 import { OrderCard } from './OrderCard';
 import { maskAccountId } from '@/pages/ChatAgent/utils/directTools';
 import { ORDER_ACTION_KEY, orderReadFully, orderTicket } from './orderSummary';
-import { SettledStep } from '../SettledStep';
+import { SettledStep } from '@/pages/ChatAgent/components/SettledStep';
 import { Disclosure } from '@/components/ui/Disclosure';
-import { FoldChevron, ResolveSwap } from '../decisionCardMotion';
-import { useDirectToolVendorLabel } from './useDirectToolVendor';
+import { FoldChevron, ResolveSwap } from '@/pages/ChatAgent/components/decisionCardMotion';
+import { useDirectToolVendorLabel } from '@/pages/ChatAgent/components/mcp/useDirectToolVendor';
 
 /**
  * The question a person answers before an order is sent, asked in the shape of
@@ -46,24 +46,13 @@ import { useDirectToolVendorLabel } from './useDirectToolVendor';
  */
 export function OrderApprovalCard({
   data,
-  order,
   onApprove,
   onReject,
   resultPending = false,
   resultLost = false,
-}: {
-  data: ToolApprovalState;
-  order: OrderProposal;
-  onApprove?: () => void;
-  onReject?: (message?: string) => void;
-  /** The approved call has not produced its result yet, so no receipt exists to
-   *  settle against. Only the host rendering the transcript can know this. */
-  resultPending?: boolean;
-  /** The approved call produced no result and no longer can, so no receipt will
-   *  ever state the outcome. Only the host rendering the transcript can know
-   *  this either. */
-  resultLost?: boolean;
-}): React.ReactElement {
+}: ApprovalCardProps): React.ReactElement {
+  // Drawn only for a call whose `order` claimed it (`chat.approvals`).
+  const order = data.order as OrderProposal;
   const { t } = useTranslation();
   const locale = useLocale();
   const [reason, setReason] = useState('');
