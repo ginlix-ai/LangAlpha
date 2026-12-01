@@ -15,7 +15,6 @@ import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { useArchiveThreadConfirm } from '@/pages/ChatAgent/components/threadArchiveAction';
 import { archiveThreadRow, pinThreadRow, renameThreadRow } from '@/pages/ChatAgent/hooks/threadRowMutations';
 import { useRemoveThread } from '@/pages/ChatAgent/hooks/useRemoveThread';
-import { buildMarketViewUrl } from '@/pages/MarketView/utils/marketRoute';
 import { fileHref, type Names, type NewWork, type ThreadRef, type Verbs } from './rows';
 
 /** The user's workspaces by id, and Home as its own lookup knows it. */
@@ -152,7 +151,7 @@ export function useVerbs(archiveThread: Verbs['archiveThread']): Verbs {
         navigate(fileHref(workspaceId, path), { state: { workspaceName: label(byId.get(workspaceId)) || undefined } });
       }
     },
-    openChart: (symbol) => navigate(buildMarketViewUrl({ symbol })),
+    go: (path) => navigate(path),
     copy: (text) =>
       void copyText(text).then(
         () => toast({ title: t('common.copied') }),

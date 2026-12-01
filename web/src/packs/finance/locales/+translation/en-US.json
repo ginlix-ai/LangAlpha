@@ -345,5 +345,37 @@
       "orderRejected": "{{order}} rejected",
       "wokeOrder": "Order update woke the agent: {{label}}"
     }
+  },
+  "palette": {
+    "group": {
+      "tickers": "Tickers",
+      "ticker": "Ticker",
+      "threadsOn": "Your threads on {{symbol}}"
+    },
+    "kind": {
+      "chart": "Chart"
+    },
+    "do": {
+      "openChart": "Open chart",
+      "newThreadAbout": "New thread about {{symbol}}",
+      "copySymbol": "Copy symbol",
+      "threadsMentioning": "Threads mentioning {{symbol}}"
+    },
+    "narrowPlaceholder": "Narrow your threads on {{symbol}}",
+    "preview": {
+      "today": "Today"
+    },
+    "scope": {
+      "tickersHint": "Type a symbol or company name.",
+      "kinds": {
+        "tickers": "Tickers"
+      },
+      "placeholders": {
+        "tickers": "Search tickers by symbol or company"
+      }
+    },
+    "prefixes": {
+      "tickers": "tickers"
+    }
   }
 }

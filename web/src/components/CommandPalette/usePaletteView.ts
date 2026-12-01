@@ -1,7 +1,7 @@
 import { useReducer, type Dispatch } from 'react';
 import { PREFIXES } from './prefixes';
 import { back, enterPlace, isDrill, leave, openLens, ROOT, typeText, type Frame } from './scope';
-import type { Lens, PaletteAction, Place } from './types';
+import { isTermLens, type Lens, type PaletteAction, type Place } from './types';
 
 type EditAction = Extract<PaletteAction, { effect: 'edit' }>;
 
@@ -96,9 +96,10 @@ function reduce(state: State, event: Event): State {
       // row's place is entered from the field, by which time it has focus
       // and no more keys are buffered.)
       const next = { ...state, typed: event.typed };
-      const typedKind = state.frames.length === 2 && top.spec.lens?.via === 'prefix' ? top.spec.lens.kind : null;
+      const lens = top.spec.lens;
+      const typedKind = state.frames.length === 2 && lens && !isTermLens(lens) && lens.via === 'prefix' ? lens.kind : null;
       if (state.frames.length !== 1 && !typedKind) return next;
-      const shown = typedKind ? `${PREFIXES[typedKind]}${top.query}` : top.query;
+      const shown = typedKind ? `${PREFIXES.get(typedKind) ?? ''}${top.query}` : top.query;
       if (shown === state.typed) return reduce(next, { type: 'type', text: event.typed });
       if (event.typed.startsWith(state.typed)) return reduce(next, { type: 'type', text: shown + event.typed.slice(state.typed.length) });
       return next;

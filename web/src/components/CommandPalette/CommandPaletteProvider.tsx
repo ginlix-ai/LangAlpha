@@ -33,7 +33,8 @@ function Unavailable({ open, onClose, onUnavailable }: PaletteProps) {
 export interface PaletteStart {
   /**
    * The kind's view, as if its prefix were typed after ⌘K: Backspace in the
-   * empty field widens it to everything.
+   * empty field widens it to everything. A kind no pack in this build adds
+   * opens everything.
    */
   kind: Kind;
 }
@@ -118,7 +119,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
       focusWithoutRing(returnToRef.current);
     }
   }, []);
-  const open = useCallback((start?: PaletteStart) => setOpen(true, start ? PREFIXES[start.kind] : ''), [setOpen]);
+  const open = useCallback((start?: PaletteStart) => setOpen(true, start ? (PREFIXES.get(start.kind) ?? '') : ''), [setOpen]);
   const close = useCallback(() => setOpen(false), [setOpen]);
   const preload = useCallback(() => void loadPalette().catch(() => {}), []);
   const returnFocus = useCallback(() => returnToRef.current, []);

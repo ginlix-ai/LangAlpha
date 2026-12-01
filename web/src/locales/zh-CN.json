@@ -2718,28 +2718,21 @@
       "actions": "操作",
       "topHit": "最佳匹配",
       "threads": "对话",
-      "tickers": "股票代码",
       "workspaces": "工作区",
       "skills": "技能",
       "places": "页面与设置",
       "ask": "提问",
       "turns": "对话内容",
-      "ticker": "股票",
-      "threadsOn": "与 {{symbol}} 相关的对话",
       "files": "文件"
     },
     "kind": {
       "workspace": "工作区",
-      "page": "页面",
-      "chart": "图表"
+      "page": "页面"
     },
     "do": {
       "open": "打开",
       "openInNewTab": "在新标签页打开",
       "copyLink": "复制链接",
-      "openChart": "打开图表",
-      "newThreadAbout": "新建关于 {{symbol}} 的对话",
-      "copySymbol": "复制代码",
       "newThreadIn": "在 {{workspace}} 新建对话",
       "openInPlugins": "在插件中打开",
       "useSkill": "在新对话中使用",
@@ -2751,7 +2744,6 @@
       "actions": "操作",
       "openAtTurn": "定位到这一轮",
       "openThread": "打开对话",
-      "threadsMentioning": "提及 {{symbol}} 的对话",
       "searchIn": "在其中搜索",
       "copyPath": "复制路径"
     },
@@ -2771,7 +2763,6 @@
     "search": "搜索",
     "inThisThread": "{{agent}}，在此对话中",
     "you": "你",
-    "narrowPlaceholder": "在与 {{symbol}} 相关的对话中筛选",
     "busy": "搜索过于频繁，请稍后再试。",
     "searchFailed": "无法搜索对话。",
     "kindFailed": {
@@ -2787,19 +2778,16 @@
     },
     "preview": {
       "missing": "暂无可预览的内容。",
-      "failed": "无法加载预览。",
-      "today": "今日"
+      "failed": "无法加载预览。"
     },
     "scope": {
       "label": "在 {{scope}} 中搜索",
       "leave": "退出此范围",
       "workspacePlaceholder": "搜索这里的对话和文件，或向 Agent 提问",
       "threadPlaceholder": "在此对话中搜索，或继续写",
-      "tickersHint": "输入股票代码或公司名称。",
       "threadHint": "在此对话中搜索",
       "noThreads": "这里还没有对话。",
       "kinds": {
-        "tickers": "股票代码",
         "files": "文件",
         "threads": "对话",
         "turns": "对话内容",
@@ -2807,7 +2795,6 @@
         "actions": "操作"
       },
       "placeholders": {
-        "tickers": "按代码或公司名搜索股票",
         "files": "按文件名或路径搜索文件",
         "threads": "搜索对话标题",
         "turns": "搜索对话中说过的内容",
@@ -2830,7 +2817,6 @@
     },
     "prefixes": {
       "label": "先输入以下前缀，只搜索一类内容：",
-      "tickers": "股票代码",
       "files": "文件",
       "threads": "对话",
       "turns": "对话内容",

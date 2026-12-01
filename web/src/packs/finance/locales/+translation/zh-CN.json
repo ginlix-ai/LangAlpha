@@ -345,5 +345,37 @@
       "orderRejected": "{{order}} 被拒绝",
       "wokeOrder": "订单更新唤醒了 Agent：{{label}}"
     }
+  },
+  "palette": {
+    "group": {
+      "tickers": "股票代码",
+      "ticker": "股票",
+      "threadsOn": "与 {{symbol}} 相关的对话"
+    },
+    "kind": {
+      "chart": "图表"
+    },
+    "do": {
+      "openChart": "打开图表",
+      "newThreadAbout": "新建关于 {{symbol}} 的对话",
+      "copySymbol": "复制代码",
+      "threadsMentioning": "提及 {{symbol}} 的对话"
+    },
+    "narrowPlaceholder": "在与 {{symbol}} 相关的对话中筛选",
+    "preview": {
+      "today": "今日"
+    },
+    "scope": {
+      "tickersHint": "输入股票代码或公司名称。",
+      "kinds": {
+        "tickers": "股票代码"
+      },
+      "placeholders": {
+        "tickers": "按代码或公司名搜索股票"
+      }
+    },
+    "prefixes": {
+      "tickers": "股票代码"
+    }
   }
 }

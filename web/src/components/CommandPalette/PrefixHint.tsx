@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { PREFIXES } from './prefixes';
-import type { Kind } from './types';
+import { prefixLabel } from './labels';
+import { KINDS, PREFIXES } from './prefixes';
 
 /**
  * The prefixes that narrow the search, said under an empty field. Text, not
@@ -11,10 +11,10 @@ export function PrefixHint() {
   return (
     <p className="command-palette-prefixes">
       <span className="sr-only">{t('palette.prefixes.label')}</span>
-      {(Object.keys(PREFIXES) as Kind[]).map((kind) => (
+      {KINDS.map((kind) => (
         <span key={kind}>
-          <kbd>{PREFIXES[kind]}</kbd>
-          {t(`palette.prefixes.${kind}`)}
+          <kbd>{PREFIXES.get(kind)}</kbd>
+          {prefixLabel(kind, t)}
         </span>
       ))}
     </p>

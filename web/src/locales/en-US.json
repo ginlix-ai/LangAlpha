@@ -2737,28 +2737,21 @@
       "actions": "Actions",
       "topHit": "Top hit",
       "threads": "Threads",
-      "tickers": "Tickers",
       "workspaces": "Workspaces",
       "skills": "Skills",
       "places": "Pages and settings",
       "ask": "Ask",
       "turns": "In conversations",
-      "ticker": "Ticker",
-      "threadsOn": "Your threads on {{symbol}}",
       "files": "Files"
     },
     "kind": {
       "workspace": "Workspace",
-      "page": "Page",
-      "chart": "Chart"
+      "page": "Page"
     },
     "do": {
       "open": "Open",
       "openInNewTab": "Open in new tab",
       "copyLink": "Copy link",
-      "openChart": "Open chart",
-      "newThreadAbout": "New thread about {{symbol}}",
-      "copySymbol": "Copy symbol",
       "newThreadIn": "New thread in {{workspace}}",
       "openInPlugins": "Open in Plugins",
       "useSkill": "Use in new thread",
@@ -2770,7 +2763,6 @@
       "actions": "Actions",
       "openAtTurn": "Open at this turn",
       "openThread": "Open thread",
-      "threadsMentioning": "Threads mentioning {{symbol}}",
       "searchIn": "Search in",
       "copyPath": "Copy path"
     },
@@ -2790,7 +2782,6 @@
     "search": "Search",
     "inThisThread": "{{agent}}, in this thread",
     "you": "You",
-    "narrowPlaceholder": "Narrow your threads on {{symbol}}",
     "busy": "Too many searches at once. Try again in a moment.",
     "searchFailed": "Couldn't search your conversations.",
     "kindFailed": {
@@ -2806,19 +2797,16 @@
     },
     "preview": {
       "missing": "Nothing to preview yet.",
-      "failed": "Couldn't load the preview.",
-      "today": "Today"
+      "failed": "Couldn't load the preview."
     },
     "scope": {
       "label": "Search in {{scope}}",
       "leave": "Stop searching here",
       "workspacePlaceholder": "Search these threads and files, or ask the agent",
       "threadPlaceholder": "Search this thread, or write to it",
-      "tickersHint": "Type a symbol or company name.",
       "threadHint": "Search in this thread",
       "noThreads": "No threads here yet.",
       "kinds": {
-        "tickers": "Tickers",
         "files": "Files",
         "threads": "Threads",
         "turns": "Conversations",
@@ -2826,7 +2814,6 @@
         "actions": "Actions"
       },
       "placeholders": {
-        "tickers": "Search tickers by symbol or company",
         "files": "Search files by name or path",
         "threads": "Search thread titles",
         "turns": "Search what was said in your conversations",
@@ -2849,7 +2836,6 @@
     },
     "prefixes": {
       "label": "Type one of these first to search one kind:",
-      "tickers": "tickers",
       "files": "files",
       "threads": "threads",
       "turns": "conversations",

@@ -13,7 +13,9 @@ const item = (id: string, title: string, keywords?: string): PaletteItem => ({
   actions: [{ id: 'open', label: 'Open', icon, effect: 'run', run: () => {} }],
 });
 const t = (key: string) => key;
-const none: Found = { threads: [], turns: [], files: [], tickers: [], workspaces: [], skills: [], places: [], actions: [] };
+const none: Found = { threads: [], turns: [], files: [], kinds: [], workspaces: [], skills: [], places: [], actions: [] };
+/** A pack's kind's matches, as a build with tickers finds them. */
+const tickers = (...hits: Hit[]): Found['kinds'] => [{ kind: 'tickers', label: 'Tickers', hits }];
 const shape = (found: Partial<Found>) =>
   arrangeSearch({ ...none, ...found }, { threads: false, turns: false, files: false }, t).map((g) => [g.id, g.items.map((i) => i.id)]);
 
@@ -39,14 +41,14 @@ describe('arrangeSearch', () => {
   const hit = (id: string, rank: number): Hit => ({ item: item(id, id), rank });
 
   it('leads with an app item named by the query over the exact ticker', () => {
-    expect(shape({ skills: [hit('skill', 0)], tickers: [hit('DCF', -1)] })).toEqual([
+    expect(shape({ skills: [hit('skill', 0)], kinds: tickers(hit('DCF', -1)) })).toEqual([
       ['top', ['skill']],
       ['tickers', ['DCF']],
     ]);
   });
 
   it('leads with the exact ticker over a thread named after it, its kin right after', () => {
-    expect(shape({ threads: [hit('thread', 0)], tickers: [hit('NVDA', -1), hit('NVDA.TO', 1)], actions: [hit('act', 2)] })).toEqual([
+    expect(shape({ threads: [hit('thread', 0)], kinds: tickers(hit('NVDA', -1), hit('NVDA.TO', 1)), actions: [hit('act', 2)] })).toEqual([
       ['top', ['NVDA']],
       ['threads', ['thread']],
       ['tickers', ['NVDA.TO']],
@@ -55,7 +57,7 @@ describe('arrangeSearch', () => {
   });
 
   it('puts tickers found by name after the app’s own matches', () => {
-    expect(shape({ actions: [hit('dark-theme', 0)], tickers: [hit('DARK.L', 0)] })).toEqual([
+    expect(shape({ actions: [hit('dark-theme', 0)], kinds: tickers(hit('DARK.L', 0)) })).toEqual([
       ['top', ['dark-theme']],
       ['tickers', ['DARK.L']],
     ]);

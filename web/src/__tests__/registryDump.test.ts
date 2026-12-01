@@ -213,10 +213,76 @@ vi.mock('@/hooks/useAccount', async (importOriginal) => {
 });
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 vi.mock('@/components/CreateWorkspaceHost', () => ({ useOpenCreateWorkspace: () => () => {} }));
-vi.mock('@/components/CommandPalette/useVerbs', () => ({
+// The palette's own hooks stay whole (its rows run through them); the menu
+// commands read these two with no workspace and do nothing.
+vi.mock('@/components/CommandPalette/useVerbs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/CommandPalette/useVerbs')>()),
   usePlace: () => ({ pending: false, workspaceId: undefined }),
   useNewThread: () => () => {},
 }));
+// The palette's sources, answered from fixed data while `on`.
+const paletteProbe = vi.hoisted(() => ({
+  on: false,
+  copied: [] as string[],
+  hits(query: string) {
+    const q = query.trim().toUpperCase();
+    if (!/AAPL|APPLE|APLE/.test(q)) return [];
+    return [
+      { symbol: 'AAPL', name: 'Apple Inc.', exchangeShortName: 'NASDAQ', match: q === 'AAPL' ? 'exact' : 'name_word' },
+      { symbol: 'APLE', name: 'Apple Hospitality REIT', exchangeShortName: 'NYSE', match: q === 'APLE' ? 'exact' : 'other' },
+    ];
+  },
+  quotes: {
+    AAPL: { symbol: 'AAPL', name: 'Apple Inc.', price: 201.5, change: 2.25, change_percent: 1.13, previous_close: 199.25 },
+    APLE: { symbol: 'APLE', name: 'Apple Hospitality REIT', price: 14.1, change: -0.12, change_percent: -0.84, previous_close: 14.22 },
+    MSFT: { symbol: 'MSFT', name: 'Microsoft Corporation', price: 410, change: 0, change_percent: 0, previous_close: 410 },
+  } as Record<string, Record<string, unknown>>,
+}));
+vi.mock('@/hooks/useSymbolSearch', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/hooks/useSymbolSearch')>();
+  return {
+    ...original,
+    useSymbolSearch: (...args: Parameters<typeof original.useSymbolSearch>) =>
+      paletteProbe.on
+        ? { hits: args[2]?.enabled === false ? [] : paletteProbe.hits(args[0]), loading: false }
+        : original.useSymbolSearch(...args),
+  };
+});
+vi.mock('@/lib/quotes', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/quotes')>();
+  return {
+    ...original,
+    useQuotes: (...args: Parameters<typeof original.useQuotes>) =>
+      paletteProbe.on
+        ? {
+            quotes: Object.fromEntries(
+              args[0].flatMap((symbol) => (paletteProbe.quotes[symbol] ? [[original.quoteKey(symbol), paletteProbe.quotes[symbol]]] : [])),
+            ),
+          }
+        : original.useQuotes(...args),
+  };
+});
+vi.mock('@/api/search', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/api/search')>();
+  return {
+    ...original,
+    searchConversations: (...args: Parameters<typeof original.searchConversations>) =>
+      paletteProbe.on ? Promise.resolve(paletteAnswer(args[0])) : original.searchConversations(...args),
+    getSearchPreview: (...args: Parameters<typeof original.getSearchPreview>) =>
+      paletteProbe.on ? Promise.resolve(palettePreview(args[0], args[1])) : original.getSearchPreview(...args),
+  };
+});
+vi.mock('@/lib/clipboard', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/lib/clipboard')>();
+  return {
+    ...original,
+    copyText: (text: string) => {
+      if (!paletteProbe.on) return original.copyText(text);
+      paletteProbe.copied.push(text);
+      return Promise.resolve();
+    },
+  };
+});
 const onboardingProbe = vi.hoisted(() => ({ desktop: undefined as boolean | undefined }));
 vi.mock('@/lib/desktop', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/desktop')>();
@@ -592,13 +658,18 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(11);
   }, 30_000);
 
+  it('writes the command palette tables', async () => {
+    laterDump.palette = await paletteTables();
+    expect(Object.keys(laterDump)).toHaveLength(12);
+  }, 180_000);
+
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
     const onboarding = await onboardingTables();
     const { filePanel, ...earlier } = laterDump;
     const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(11);
+    expect(Object.keys(laterDump)).toHaveLength(12);
   });
 });
 
@@ -2842,6 +2913,273 @@ async function preferenceResetTables() {
     }
   } finally {
     resetProbe.on = false;
+  }
+  return out;
+}
+
+// --- The command palette: its kinds, what a typed prefix opens, and what fixed sources draw. ---
+
+const PALETTE_NOW = Date.parse('2030-03-04T15:00:00Z');
+const PALETTE_THREADS = {
+  rates: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+  earnings: '1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e',
+  supply: '2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f',
+  margin: '3d4e5f6a-7b8c-4d9e-8f0a-2b3c4d5e6f7a',
+};
+
+/** Spans of `text` each word covers at its first place. */
+function wordSpans(text: string, words: readonly string[]): [number, number][] {
+  return words.flatMap((word): [number, number][] => {
+    const at = text.toLowerCase().indexOf(word);
+    return at < 0 ? [] : [[at, at + word.length]];
+  });
+}
+
+/** The server's answer to a palette search: the fixed rows whose text holds every word, of the kinds asked for. */
+function paletteAnswer(params: import('@/api/search').SearchParams): import('@/api/search').SearchResponse {
+  const words = params.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const holds = (text: string) => words.length > 0 && words.every((word) => text.toLowerCase().includes(word));
+  const kinds = params.kinds === undefined ? null : new Set(typeof params.kinds === 'string' ? [params.kinds] : params.kinds);
+  const asked = (kind: string) => !kinds || kinds.has(kind as never);
+  const thread = (id: string, title: string, at: string, pinned = false) => ({
+    thread_id: id, title, workspace_id: PANEL_WS, workspace_name: 'Semis', automation_name: null, updated_at: at,
+    is_pinned: pinned, has_title: true, match: wordSpans(title, words),
+  });
+  const threads = [
+    thread(PALETTE_THREADS.supply, 'Apple supply chain notes', '2030-03-02T10:00:00Z'),
+    thread(PALETTE_THREADS.margin, 'AAPL margin call', '2030-02-20T10:00:00Z', true),
+    thread(PALETTE_THREADS.rates, 'Rates outlook', '2030-03-04T12:00:00Z', true),
+  ].filter((hit) => holds(hit.title));
+  const snippet = 'We trimmed AAPL into the print; apple services grew while rates held.';
+  const turns = holds(snippet)
+    ? [{
+        thread_id: PALETTE_THREADS.earnings, thread_title: 'AAPL earnings preview', workspace_id: OTHER_WS, workspace_name: 'Home',
+        turn_index: 3, side: 'agent' as const, snippet, matches: wordSpans(snippet, words), turn_at: '2030-03-01T09:30:00Z',
+        is_pinned: false, has_title: true,
+      }]
+    : [];
+  const files = ['notes/apple-model.xlsx', 'rates/curve.md']
+    .filter(holds)
+    .map((file) => ({
+      workspace_id: PANEL_WS, workspace_name: 'Semis', path: file, name: file.split('/').pop()!, size: 1200,
+      modified_at: '2030-03-03T08:00:00Z', match: wordSpans(file, words),
+    }));
+  return {
+    threads: asked('threads') ? threads : [],
+    turns: asked('turns') ? turns : [],
+    files: asked('files') ? files : [],
+    next_cursor: { threads: null, turns: null, files: null },
+    failed: [],
+  };
+}
+
+function palettePreview(threadId: string, turnIndex: number | null | undefined): import('@/api/search').SearchPreview {
+  return {
+    thread_id: threadId, title: threadId === PALETTE_THREADS.rates ? 'Rates outlook' : 'AAPL earnings preview',
+    workspace_id: PANEL_WS, workspace_name: 'Semis', turn_index: turnIndex ?? 5, turn_at: '2030-03-01T09:30:00Z',
+    user_text: 'How did apple and rates do?', answer_text: 'AAPL **beat** on services; rates held.',
+  };
+}
+
+/** A query client holding every list the palette reads, fresh for as long as the dump runs. */
+async function paletteClient(): Promise<QueryClient> {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const { allWorkspacesKey } = await import('@/hooks/useAllWorkspaces');
+  const { homeWorkspaceQuery } = await import('@/hooks/useHomeWorkspace');
+  const { recentThreadsQuery } = await import('@/pages/ChatAgent/utils/threadQueries');
+  const { portfolioHoldingsQuery, watchlistItemsQuery } = await import('@/hooks/membershipQueries');
+  const { sessionLineQuery } = await import('@/lib/bars/sessionQuery');
+  const home = { workspace_id: OTHER_WS, name: 'Home', status: 'running', is_home: true };
+  const semis = { workspace_id: PANEL_WS, name: 'Semis', status: 'running', is_home: false };
+  client.setQueryData(allWorkspacesKey('activity', true), { workspaces: [semis, home], total: 2 });
+  client.setQueryData(homeWorkspaceQuery(client).queryKey, home as never);
+  client.setQueryData(recentThreadsQuery(50).queryKey, {
+    threads: [
+      { thread_id: PALETTE_THREADS.rates, title: 'Rates outlook', workspace_id: PANEL_WS, updated_at: '2030-03-04T12:00:00Z', is_pinned: true },
+      { thread_id: PALETTE_THREADS.earnings, title: 'AAPL earnings preview', workspace_id: OTHER_WS, updated_at: '2030-03-01T09:00:00Z' },
+    ],
+  } as never);
+  client.setQueryData(portfolioHoldingsQuery.queryKey, [{ user_portfolio_id: 'p1', symbol: 'AAPLW', name: 'Apple Warrants', exchange: 'OTC' }]);
+  client.setQueryData(watchlistItemsQuery.queryKey, {
+    items: [{ watchlist_item_id: 'w1', symbol: 'APLE', name: 'Apple Hospitality REIT', exchange: 'NYSE' }],
+    currentWatchlistId: 'wl1',
+  } as never);
+  client.setQueryData(sessionLineQuery('AAPL').queryKey, {
+    date: '2030-03-01', values: [199, 200.5, 199.8, 201.5], at: [0, 0.3, 0.6, 1], previousClose: 199.25, opens: 570, closes: 960,
+  } as never);
+  return client;
+}
+
+let paletteAt: { path: string; state: unknown } | null = null;
+function PaletteLocation() {
+  const { pathname, search, state } = useLocation();
+  useEffect(() => {
+    paletteAt = { path: pathname + search, state: state ?? null };
+  });
+  return null;
+}
+
+/** Real time passes for the searches' debounces, then the promises they started settle. */
+async function paletteSettle(waits: number) {
+  for (let i = 0; i < waits; i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+  }
+  await flush();
+}
+
+/** The palette opened with `typed` as its first keys, over the fixed sources. */
+async function drawPalette(typed: string, waits: number) {
+  const { default: CommandPalette } = await import('@/components/CommandPalette/CommandPalette');
+  const client = await paletteClient();
+  const closed: number[] = [];
+  render(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(
+        MemoryRouter,
+        { initialEntries: ['/chat'] },
+        createElement(CommandPalette, { open: true, onClose: () => closed.push(1), typed, returnFocus: () => null }),
+        createElement(PaletteLocation),
+      ),
+    ),
+  );
+  await paletteSettle(waits);
+  return closed;
+}
+
+/** What the open palette shows: its field, its groups of rows, its note and its pane, and the whole of it as HTML. */
+function paletteShown() {
+  const root = document.querySelector('.command-palette');
+  if (!root) return null;
+  const field = root.querySelector('input');
+  const text = (el: Element | null) => el?.textContent ?? null;
+  return {
+    field: {
+      value: field?.value ?? null,
+      label: field?.getAttribute('aria-label') ?? null,
+      placeholder: field?.getAttribute('placeholder') ?? null,
+      chips: [...root.querySelectorAll('.command-palette-chip-label')].map(text),
+    },
+    note: text(root.querySelector('.command-palette-note')),
+    groups: [...root.querySelectorAll('[role="listbox"] [role="group"]')].map((group) => ({
+      label: group.getAttribute('aria-label'),
+      rows: [...group.querySelectorAll('[role="option"]')].map((row) => ({
+        text: row.textContent,
+        selected: row.getAttribute('aria-selected'),
+      })),
+    })),
+    actions: [...root.querySelectorAll('[role="listbox"] > [role="option"]')].map(text),
+    prefixes: [...root.querySelectorAll('.command-palette-prefixes > span:not(.sr-only)')].map(text),
+    pane: root.querySelector('.command-palette-pane') ? stableIds(root.querySelector('.command-palette-pane')!.innerHTML) : null,
+    html: stableIds(root.outerHTML),
+  };
+}
+
+/** The row whose text starts with `start`, in the open palette's results. */
+function paletteRow(start: string): HTMLElement {
+  const row = [...document.querySelectorAll<HTMLElement>('.command-palette [role="listbox"] [role="group"] [role="option"]')]
+    .find((el) => el.textContent?.startsWith(start));
+  if (!row) throw new Error(`no palette row starting "${start}"`);
+  return row;
+}
+
+/**
+ * A row's actions, as its ⋯ lists them, and what each does when picked from
+ * a fresh palette: where the app went, what was copied or opened in a new
+ * tab, whether the palette closed, and the view it opened in its place.
+ */
+async function paletteRowActions(typed: string, row: string, waits: number, run: (label: string) => boolean) {
+  await drawPalette(typed, waits);
+  const more = paletteRow(row).querySelector<HTMLElement>('.command-palette-more');
+  if (more) fireEvent.click(more);
+  const labels = more ? paletteShown()!.actions : [paletteRow(row).textContent];
+  cleanup();
+  const ran: Record<string, unknown> = {};
+  for (const [index, label] of labels.entries()) {
+    if (!label || !run(label)) continue;
+    paletteProbe.copied = [];
+    const opened: string[] = [];
+    const open = vi.spyOn(window, 'open').mockImplementation((url) => {
+      opened.push(String(url));
+      return null;
+    });
+    try {
+      const closed = await drawPalette(typed, waits);
+      paletteAt = null;
+      const target = paletteRow(row);
+      const button = target.querySelector<HTMLElement>('.command-palette-more');
+      if (button) {
+        fireEvent.click(button);
+        fireEvent.click(document.querySelectorAll<HTMLElement>('.command-palette [role="listbox"] > [role="option"]')[index]);
+      } else {
+        fireEvent.click(target);
+      }
+      await paletteSettle(3);
+      const after = closed.length > 0 ? null : paletteShown();
+      ran[label] = {
+        closed: closed.length > 0,
+        went: paletteAt,
+        copied: [...paletteProbe.copied],
+        newTab: opened,
+        view: after && { field: after.field, groups: after.groups, pane: after.pane, html: after.html },
+      };
+    } finally {
+      open.mockRestore();
+      cleanup();
+    }
+  }
+  return { labels, ran };
+}
+
+async function paletteTables() {
+  const { recordRecentTicker } = await import('@/lib/recentTickers');
+  const { userLocalStorage } = await import('@/lib/userStorage');
+  const { ROOT, typeText } = await import('@/components/CommandPalette/scope');
+  const out: Record<string, unknown> = { language: i18n.language };
+
+  // What typing reads as, at the top and in a workspace's scope.
+  const workspace = { kind: 'workspace' as const, workspaceId: PANEL_WS, name: 'Semis' };
+  const parsed: Record<string, unknown> = {};
+  for (const text of ['$AAPL', '$', ' $ AAPL', '$$AAPL', '#x', '>x', '/x', '"x"', '@x', 'AAPL', 'x']) {
+    for (const [where, spec] of [['top', ROOT], ['workspace', { place: workspace, lens: null }]] as const) {
+      const frames = typeText([{ spec, query: '', chosenId: null, lead: null }], text);
+      parsed[`${where} ${JSON.stringify(text)}`] = frames.map(({ spec: s, query }) => ({ spec: s, query }));
+    }
+  }
+  out.parsed = parsed;
+
+  paletteProbe.on = true;
+  vi.useFakeTimers({ toFake: ['Date'], now: PALETTE_NOW });
+  recordRecentTicker('MSFT', PALETTE_NOW - 3_600_000);
+  try {
+    // Every view: a prefix alone, a prefix with words, and words alone.
+    const views: Record<string, unknown> = {};
+    const serverWaits = (typed: string) => (/^[$]/.test(typed) ? 0 : 3);
+    for (const typed of ['', '$', '/', '#', '"', '@', '>', '$AAPL', '$apple', '$zzz', 'AAPL', 'apple', 'rates', '#rates', '"apple', '/apple', '@semis', '>theme', '>x']) {
+      await drawPalette(typed, serverWaits(typed));
+      views[JSON.stringify(typed)] = paletteShown();
+      cleanup();
+    }
+    out.views = views;
+
+    // Each ticker row's actions run, and a thread row's that leave the thread as it is.
+    const runAll = () => true;
+    const keepsThread = (label: string) => !/^(Pin to top|Unpin|Archive)/.test(label);
+    out.actions = {
+      'AAPL in $AAPL': await paletteRowActions('$AAPL', 'AAPL', 0, runAll),
+      'APLE in $AAPL': await paletteRowActions('$AAPL', 'APLE', 0, runAll),
+      'AAPLW in $AAPL': await paletteRowActions('$AAPL', 'AAPLW', 0, runAll),
+      'MSFT in $': await paletteRowActions('$', 'MSFT', 0, runAll),
+      'AAPL in AAPL': await paletteRowActions('AAPL', 'AAPL', 3, runAll),
+      'Rates outlook in #rates': await paletteRowActions('#rates', 'Rates outlook', 3, keepsThread),
+    };
+  } finally {
+    vi.useRealTimers();
+    paletteProbe.on = false;
+    userLocalStorage.removeItem('palette:recent-tickers');
   }
   return out;
 }

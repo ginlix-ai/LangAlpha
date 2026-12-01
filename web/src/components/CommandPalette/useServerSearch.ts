@@ -146,7 +146,7 @@ export function useSearchPages(
 }
 
 const previewKey = (target: PreviewTarget | undefined) =>
-  !target || target.kind === 'ticker' ? '' : target.kind === 'turn' ? `${target.threadId}#${target.turnIndex}` : target.threadId;
+  !target || target.kind === 'pack' ? '' : target.kind === 'turn' ? `${target.threadId}#${target.turnIndex}` : target.threadId;
 
 /** The turn (or a thread's latest exchange) behind the selected row, read once the selection rests. */
 export function useSearchPreview(target: PreviewTarget | undefined) {

@@ -1,33 +1,25 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { SearchKind } from '@/api/search';
-import { useSymbolSearch } from '@/hooks/useSymbolSearch';
-import { resolveDualName } from '@/lib/displayName';
-import { readMarkedTicker, readTypedTicker } from '@/lib/marketUtils';
-import type { RecentTicker } from '@/lib/recentTickers';
 import { queryWords } from '@/lib/textMatch';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
-import { askRow, fileRow, threadOfHit, threadOfList, threadRow, tickerRow, turnRow, type Verbs } from './rows';
+import { packKind, PACK_KINDS, usePackFinds } from './packKinds';
+import { askRow, fileRow, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from './rows';
 import { searchWithin } from './scope';
-import { boostOwnTickers } from './ownTickers';
-import { arrangeSearch, findItems, mergeThreads, serverGroup, type Hit } from './search';
+import { arrangeSearch, findItems, mergeThreads, serverGroup } from './search';
 import type { LocalSources } from './useLocalSources';
-import { useOwnTickers } from './useOwnTickers';
 import { useConversationSearch, useSearchPages, type SearchFailure } from './useServerSearch';
-import type { PaletteGroup, PaletteItem, PreviewTarget, ViewSpec } from './types';
+import { isTermLens, type PaletteGroup, type PaletteItem, type PreviewTarget, type ViewSpec } from './types';
 
 /** How many rows each group of a view of everything shows. */
-const CAP = { threads: 5, turns: 4, files: 4, tickers: 5, workspaces: 4, skills: 4, places: 5, actions: 4 } as const;
+const CAP = { threads: 5, turns: 4, files: 4, workspaces: 4, skills: 4, places: 5, actions: 4 } as const;
 /** One more than a server group shows, so a full group knows it has more. */
 const SERVER_LIMIT = Math.max(CAP.threads, CAP.turns, CAP.files) + 1;
 /** How many recent threads the palette reads: the newest shown before a word is typed, and the titles matched at once while the server answers. */
 const RECENT_THREADS = 50;
 /** How many of them a view of threads shows before a word is typed. */
 const RECENT_SHOWN = 10;
-/** How many tickers the main view shows, and the tickers view, which is tickers alone. */
-const TICKER_HITS = { main: 6, alone: 12 } as const;
-const RECENT_TICKERS = { main: 3, alone: 8 } as const;
-const TICKER_FIRST: readonly SearchKind[] = ['threads'];
+const ABOUT_FIRST: readonly SearchKind[] = ['threads'];
 
 /** What a view shows for its query, however it was reached. */
 export interface ViewResult {
@@ -79,72 +71,41 @@ function useRecentThreads(workspaceId: string | null) {
 }
 
 /**
- * The tickers the symbol search finds for `query`: the exact symbol typed
- * first, then the user's own that it names (held, watched, opened lately),
- * then the search's order.
- */
-function useTickerHits(query: string, cap: number, enabled: boolean, v: Verbs, recent: readonly RecentTicker[]) {
-  const { hits, loading } = useSymbolSearch(query, cap, { enabled });
-  const own = useOwnTickers(enabled, recent);
-  const typed = readTypedTicker(query);
-  // The last query's hits stay while the next one loads; they answer
-  // another question, so no row offers them.
-  const found: Hit[] = (loading || !enabled ? [] : boostOwnTickers(hits, query, own).slice(0, cap))
-    .map((hit, index) => {
-      const name = resolveDualName(hit, hit.symbol);
-      return {
-        // The exact symbol typed is the hit everyone means.
-        rank: typed && hit.symbol.toUpperCase() === typed.toUpperCase() ? -1 : index,
-        item: tickerRow(hit.symbol, name.named ? name.primary : '', hit.exchangeShortName || hit.stockExchange || undefined, v),
-      };
-    })
-    .sort((a, b) => a.rank - b.rank);
-  // A symbol in a form no word takes is a chart even when the search did not
-  // confirm it (it missed the symbol, or failed): Enter opens it rather than
-  // asking. A plain word waits on a hit to say it is a ticker.
-  const marked = readMarkedTicker(query);
-  if (enabled && marked && !loading && !found.some((hit) => hit.rank < 0)) {
-    found.unshift({ rank: -1, item: tickerRow(marked, '', undefined, v) });
-  }
-  return { hits: found, loading, typed };
-}
-
-/**
  * The rows of one view of the palette. Every source is mounted once and
  * asked only for what the view shows: the newest threads (everywhere or in
- * the view's workspace), the symbol search, the server's capped search for a
+ * the view's workspace), each pack's kind, the server's capped search for a
  * view of everything, its pages of one kind for a view of that kind, and
  * what the browser holds (`local`). A kind shows the same whether its prefix
  * asked for it or its group opened it. Local rows answer on every keystroke;
  * Enter waits (`rowsPending`) only for rows that may land above the first
- * the reader saw: the chart a typed ticker most likely means, the recent
- * threads on a cold open, and the server where it is the only source, or
- * where nothing but Ask matched while it answers.
+ * the reader saw: what a pack's kind says the words most likely name (the
+ * chart of a typed ticker), the recent threads on a cold open, and the
+ * server where it is the only source, or where nothing but Ask matched while
+ * it answers.
  */
 export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs, local: LocalSources): ViewResult {
   const { t } = v;
-  // A ticker's view searches for the symbol, and for what is typed with it.
-  const text = lens?.kind === 'ticker' ? `${lens.symbol} ${query}`.trim() : query;
+  // A term's view searches for the term, and for what is typed with it.
+  const about = isTermLens(lens) ? lens : null;
+  const text = about ? `${about.term} ${query}`.trim() : query;
   // One array per query, not per render: the preview pane parses its turn
   // again, and scrolls back to the first match, when its words change.
   const words = useMemo(() => queryWords(text), [text]);
   const searching = words.length > 0;
   const within = searchWithin(place);
-  const view = lens ? lens.kind : place?.kind === 'thread' ? 'thread' : 'all';
+  const view = isTermLens(lens) ? 'about' : lens ? lens.kind : place?.kind === 'thread' ? 'thread' : 'all';
 
   const recent = useRecentThreads(place?.kind === 'workspace' ? place.workspaceId : null);
-  const alone = view === 'tickers';
-  const tickers = useTickerHits(query, TICKER_HITS[alone ? 'alone' : 'main'], searching && (alone || (view === 'all' && !place)), v, local.recentTickers);
+  const kinds = usePackFinds({ query, view, inPlace: !!place, verbs: v });
   const capped = useConversationSearch(query, SERVER_LIMIT, view === 'all' && searching, within);
   const threadPages = useSearchPages(text, 'threads', view === 'threads', within);
-  // The ticker's view asks for its threads with its first page of
+  // A term's view asks for its threads with its first page of
   // conversations, in one request: its threads never page.
-  const turnPages = useSearchPages(text, 'turns', view === 'turns' || view === 'ticker' || view === 'thread', within, view === 'ticker' ? TICKER_FIRST : undefined);
+  const turnPages = useSearchPages(text, 'turns', view === 'turns' || view === 'about' || view === 'thread', within, view === 'about' ? ABOUT_FIRST : undefined);
   const filePages = useSearchPages(text, 'files', view === 'files', within);
 
   const recentRows = recent.threads.map((thread) => threadRow(threadOfList(thread, v), v));
-  const recentTickers = (count: number) =>
-    local.recentTickers.slice(0, count).map((row) => ({ row, item: tickerRow(row.symbol, '', t('palette.kind.chart'), v) }));
+  const kindsWaiting = kinds.some((found) => found.waits);
   const noMatches = (rows: readonly unknown[], pending: boolean, failure: SearchFailure | null = null) =>
     searching && rows.length === 0 && !pending && !failure ? t('palette.noMatches') : null;
   // Before a word is typed, a view of threads (or a workspace) lists its newest.
@@ -168,10 +129,10 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
       case 'all': {
         if (!searching && place) return newest();
         if (!searching) {
-          // Recent places, newest first: threads and the charts opened lately.
+          // Recent places, newest first: threads and what each pack's kind used lately.
           const mixed = [
             ...recentRows.slice(0, 5).map((item, i) => ({ item, at: Date.parse(recent.threads[i].updated_at ?? '') || 0 })),
-            ...recentTickers(RECENT_TICKERS.main).map(({ row, item }) => ({ item, at: row.at })),
+            ...kinds.flatMap((found) => found.recent),
           ].sort((a, b) => b.at - a.at);
           return {
             groups: [
@@ -217,16 +178,16 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
           threads: threads.hits,
           turns: turns.slice(0, CAP.turns),
           files: files.slice(0, CAP.files),
-          tickers: tickers.hits.slice(0, CAP.tickers),
+          kinds: PACK_KINDS.map(({ kind, entry }, i) => ({ kind, label: entry.words(t).group, hits: kinds[i].hits })),
           workspaces: findItems(local.workspaces, words, CAP.workspaces),
           skills: findItems(local.skills, words, CAP.skills),
           places: findItems([...local.pages, ...local.settings], words, CAP.places),
           actions: findItems(local.actions, words, CAP.actions),
         };
-        const here = [localThreads, found.tickers, found.workspaces, found.skills, found.places, found.actions];
+        const here = [localThreads, ...found.kinds.map((kind) => kind.hits), found.workspaces, found.skills, found.places, found.actions];
         return {
           groups: arrangeSearch(found, more, t),
-          rowsPending: (!!tickers.typed && tickers.loading) || recent.loading,
+          rowsPending: kindsWaiting || recent.loading,
           serverMayLead: onlyAsk(here.reduce((n, hits) => n + hits.length, 0)),
           ...serverShown,
         };
@@ -238,14 +199,16 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
         const { settling, pending, failure } = turnPages;
         return { groups: group('turns', t('palette.group.turns'), rows), rowsPending: settling, pending, failure, hint: noMatches(rows, pending, failure) };
       }
-      case 'ticker': {
+      case 'about': {
         // The threads that name it come first and stay at their first page,
         // so a page of conversations added at the end never lands above them.
-        const symbol = lens?.kind === 'ticker' ? lens.symbol : '';
+        const term = about?.term ?? '';
+        const aboutKind = about ? packKind(about.of)?.about : undefined;
+        const words = aboutKind?.words(term, t);
         return {
           groups: [
-            ...group('ticker', t('palette.group.ticker'), [tickerRow(symbol, '', undefined, v, { inView: true })]),
-            ...group('threads', t('palette.group.threadsOn', { symbol }), allThreads(turnPages.threads)),
+            ...(aboutKind && words ? group('about', words.head, [aboutKind.row(term, v)]) : []),
+            ...group('threads', words?.threads ?? t('palette.group.threads'), allThreads(turnPages.threads)),
             ...group('turns', t('palette.group.turns'), turnRows()),
           ],
           pending: turnPages.pending,
@@ -269,15 +232,6 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
         const { settling, pending, failure } = pages;
         return { groups: group(view, t(`palette.group.${view}`), rows), rowsPending: settling, pending, failure, hint: noMatches(rows, pending, failure) };
       }
-      case 'tickers': {
-        // The charts opened lately until a word is typed.
-        const rows = searching ? tickers.hits.map((hit) => hit.item) : recentTickers(RECENT_TICKERS.alone).map(({ item }) => item);
-        return {
-          groups: group('tickers', t(searching ? 'palette.group.tickers' : 'palette.group.recent'), rows),
-          rowsPending: !!tickers.typed && tickers.loading,
-          hint: searching ? noMatches(rows, tickers.loading) : rows.length === 0 ? t('palette.scope.tickersHint') : null,
-        };
-      }
       case 'workspaces': {
         const rows = searching ? findItems(local.workspaces, words, Infinity).map((hit) => hit.item) : local.workspaces;
         return { groups: group('workspaces', t('palette.group.workspaces'), rows), hint: noMatches(rows, false) };
@@ -291,6 +245,19 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
         ];
         return { groups, hint: groups.length === 0 ? t('palette.noMatches') : null };
       }
+      default: {
+        // A pack's kind alone: what it used lately until a word is typed.
+        const at = PACK_KINDS.findIndex((entry) => entry.kind === view);
+        if (at < 0) return { groups: [] };
+        const found = kinds[at];
+        const words = PACK_KINDS[at].entry.words(t);
+        const rows = searching ? found.hits.map((hit) => hit.item) : found.recent.map(({ item }) => item);
+        return {
+          groups: group(view, searching ? words.group : t('palette.group.recent'), rows),
+          rowsPending: found.waits,
+          hint: searching ? noMatches(rows, found.loading) : rows.length === 0 ? words.hint : null,
+        };
+      }
     }
   })();
 
@@ -298,7 +265,7 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   // being looked for, so it asks nothing. The Ask row is a view of
   // everything's (a place's included) last row.
   const ask = lens?.via === 'prefix' ? null : askRow(place, text, v);
-  const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'ticker' || view === 'thread' ? turnPages : null;
+  const pages = view === 'threads' ? threadPages : view === 'files' ? filePages : view === 'turns' || view === 'about' || view === 'thread' ? turnPages : null;
   const failure = shown.failure ?? null;
   // A kind the server ran out of time on is said once, above the rows; the others still show.
   const kindsNote = (shown.failedKinds ?? []).map((kind) => t(`palette.kindFailed.${kind}`)).join(' ') || null;

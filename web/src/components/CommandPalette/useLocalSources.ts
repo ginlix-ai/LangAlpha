@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { FolderOpen, FolderPlus, Layers, Moon, Settings, Sparkles, SquarePen, Sun, Timer, Wand2 } from 'lucide-react';
 import { useOpenCreateWorkspace } from '@/components/CreateWorkspaceHost';
@@ -11,8 +10,6 @@ import { useSkills } from '@/hooks/useSkills';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { isDesktopShell } from '@/lib/desktop';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
-import { readRecentTickers } from '@/lib/recentTickers';
-import { useStorageUser } from '@/lib/userStorage';
 import type { SkillInfo } from '@/pages/ChatAgent/utils/api/skills';
 import { workspacePath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { useSaveFailureToast } from '@/pages/Settings/panels/usePreferenceWrite';
@@ -26,8 +23,8 @@ import type { PaletteItem } from './types';
 
 /**
  * What the palette finds in the browser, as rows: the user's workspaces, the
- * skills of where new work goes, the app's pages, settings and actions, and
- * the tickers opened lately. Every keystroke matches these at once.
+ * skills of where new work goes, and the app's pages, settings and actions.
+ * Every keystroke matches these at once.
  */
 export function useLocalSources(v: Verbs) {
   const { t, newWork } = v;
@@ -43,11 +40,6 @@ export function useLocalSources(v: Verbs) {
   const { data: workspacesData } = useAllWorkspaces({ sortBy: 'activity', includeHome: true });
   // The skills of the place a picked skill's thread runs in, Home's included.
   const { data: skills = [] } = useSkills({ workspaceId: newWork.workspaceId ?? null });
-  // Reread when the signed-in user changes under an open palette (a sign-in
-  // in another tab): the storage is theirs, the last list was not.
-  const storageUser = useStorageUser();
-  const [recent, setRecent] = useState(() => ({ user: storageUser, tickers: readRecentTickers() }));
-  if (recent.user !== storageUser) setRecent({ user: storageUser, tickers: readRecentTickers() });
 
   const workspaceRow = (ws: Workspace): PaletteItem => {
     const name = label(ws);
@@ -184,7 +176,6 @@ export function useLocalSources(v: Verbs) {
     pages,
     settings: [...settings, ...portalPages],
     actions,
-    recentTickers: recent.tickers,
   };
 }
 

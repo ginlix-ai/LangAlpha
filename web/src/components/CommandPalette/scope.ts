@@ -1,5 +1,5 @@
 import { PREFIXES } from './prefixes';
-import type { Kind, Lens, Place, ViewSpec } from './types';
+import { isTermLens, type Kind, type Lens, type Place, type ViewSpec } from './types';
 
 /**
  * A view on the palette's stack, holding what the reader left it with: going
@@ -23,7 +23,7 @@ export const ROOT: ViewSpec = { place: null, lens: null };
 
 const frame = (spec: ViewSpec, query = ''): Frame => ({ spec, query, chosenId: null, lead: null });
 
-const BY_PREFIX = new Map(Object.entries(PREFIXES).map(([kind, char]) => [char, kind as Kind]));
+const BY_PREFIX = new Map([...PREFIXES].map(([kind, char]) => [char, kind]));
 /** What a workspace holds, so what its scope narrows to; there the other prefixes are text. */
 const IN_WORKSPACE: ReadonlySet<Kind> = new Set<Kind>(['files', 'threads', 'turns']);
 
@@ -50,13 +50,13 @@ export function typeInto(spec: ViewSpec, text: string): { enter: Kind | null; te
   const lead = text.trimStart();
   const kind = BY_PREFIX.get(lead[0]);
   if (!kind || isDrill(spec)) return { enter: null, text };
-  const char = PREFIXES[kind];
+  const char = PREFIXES.get(kind)!;
   if (!spec.lens && (!spec.place || (spec.place.kind === 'workspace' && IN_WORKSPACE.has(kind)))) {
     const rest = pastPrefix(lead, char);
     // A quoted phrase pasted whole: its closing quote is not a word.
     return { enter: kind, text: kind === 'turns' && rest.endsWith('"') ? rest.slice(0, -1) : rest };
   }
-  if (spec.lens?.kind === kind) return { enter: null, text: pastPrefix(lead, char) };
+  if (spec.lens && !isTermLens(spec.lens) && spec.lens.kind === kind) return { enter: null, text: pastPrefix(lead, char) };
   return { enter: null, text };
 }
 
@@ -70,12 +70,12 @@ export function typeText(frames: readonly Frame[], text: string): readonly Frame
 
 /**
  * The stack once a lens is opened over the top view (Show all, a group's
- * header, a ticker's threads), in the same place. The field keeps its words,
- * except in a ticker's view, which finds what names the ticker.
+ * header, a term's threads), in the same place. The field keeps its words,
+ * except in a term's view, which finds what names the term.
  */
 export function openLens(frames: readonly Frame[], lens: Lens): readonly Frame[] {
   const top = frames[frames.length - 1];
-  return [...frames, frame({ place: top.spec.place, lens }, lens.kind === 'ticker' ? '' : top.query)];
+  return [...frames, frame({ place: top.spec.place, lens }, isTermLens(lens) ? '' : top.query)];
 }
 
 /**
@@ -114,14 +114,14 @@ export function leave(frames: readonly Frame[]): readonly Frame[] | null {
 
 /**
  * One view back. Out of a drill-in the results come back as they were, or
- * for what was typed since (a ticker's view takes its words with it);
+ * for what was typed since (a term's view takes its words with it);
  * otherwise out of the scope. Null at the top level.
  */
 export function back(frames: readonly Frame[]): readonly Frame[] | null {
   const top = frames[frames.length - 1];
   if (!isDrill(top.spec)) return leave(frames);
   const below = frames[frames.length - 2];
-  const same = top.spec.lens?.kind === 'ticker' || top.query === below.query;
+  const same = isTermLens(top.spec.lens) || top.query === below.query;
   return [...frames.slice(0, -2), same ? below : { ...below, query: top.query, chosenId: null }];
 }
 

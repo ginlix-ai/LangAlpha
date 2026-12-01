@@ -17,6 +17,8 @@ import type { ChatViewPart } from '../slots/chatView';
 import type { WakeupRowKind } from '../slots/chat';
 import type { WakeupsPart } from '../slots/wakeups';
 import type { AnchorFacets, CommentAnchorsPart, CommentTargetKind } from '../slots/commentAnchors';
+import type { PaletteKindEntry, PalettePart } from '../slots/palette';
+import type { PaletteKindsPart } from '../slots/paletteKinds';
 
 /**
  * Every table a pack joins is merged when its module loads, so importing them
@@ -26,7 +28,7 @@ import type { AnchorFacets, CommentAnchorsPart, CommentTargetKind } from '../slo
 
 const SLOTS = [
   'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
-  'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus', 'wakeups',
+  'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus', 'wakeups', 'paletteKinds', 'palette',
 ] as const;
 
 afterEach(() => {
@@ -71,8 +73,10 @@ describe('the selected packs', () => {
         import('@/pages/ChatAgent/components/filePanel/packActions'),
         import('@/hooks/useUpdatePreferences'),
         import('@/pages/ChatAgent/utils/wakeupKinds'),
+        import('@/components/CommandPalette/prefixes'),
+        import('@/components/CommandPalette/packKinds'),
       ]),
-    ).resolves.toHaveLength(33);
+    ).resolves.toHaveLength(35);
   });
 
   it('register a scene for every intro step', async () => {
@@ -579,5 +583,52 @@ describe('a pack that clashes on approvals or page actions', () => {
   it("fails the panel's page and app actions on a key two packs use", async () => {
     packs([], [['p', actions('pin')], ['q', actions('pin')]]);
     await expect(import('@/pages/ChatAgent/components/filePanel/packActions')).rejects.toThrow('file panel page actions: "pin" is claimed by p and by q');
+  });
+});
+
+describe('a pack that clashes in the command palette', () => {
+  function packs(kinds: [string, PaletteKindsPart][], entries: [string, PalettePart][] = []) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/paletteKinds', () => ({ default: kinds.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/palette', () => ({ default: entries.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const entry: PaletteKindEntry = {
+    words: () => ({ kind: '', prefix: '', placeholder: '', group: '', hint: null }),
+    useFind: () => ({ hits: [], recent: [], loading: false, waits: false }),
+  };
+  const prefixes = '@/components/CommandPalette/prefixes';
+  const entries = '@/components/CommandPalette/packKinds';
+
+  it('fails the kinds on one base or another pack holds, naming both owners', async () => {
+    packs([['p', { kinds: [{ kind: 'files', prefix: '%', place: 'end' }] }]]);
+    await expect(import(prefixes)).rejects.toThrow('palette kinds: "files" is claimed by base and by p');
+    packs([['p', { kinds: [{ kind: 'mine', prefix: '%', place: 'end' }] }], ['q', { kinds: [{ kind: 'mine', prefix: '^', place: 'end' }] }]]);
+    await expect(import(prefixes)).rejects.toThrow('palette kinds: "mine" is claimed by p and by q');
+  });
+
+  it('fails the prefixes on one base or another pack holds, or one longer than a character', async () => {
+    packs([['p', { kinds: [{ kind: 'mine', prefix: '#', place: 'end' }] }]]);
+    await expect(import(prefixes)).rejects.toThrow('palette prefixes: "#" is claimed by base and by p');
+    packs([['p', { kinds: [{ kind: 'mine', prefix: '%', place: 'end' }] }], ['q', { kinds: [{ kind: 'yours', prefix: '%', place: 'end' }] }]]);
+    await expect(import(prefixes)).rejects.toThrow('palette prefixes: "%" is claimed by p and by q');
+    packs([['p', { kinds: [{ kind: 'mine', prefix: '%%', place: 'end' }] }]]);
+    await expect(import(prefixes)).rejects.toThrow('palette prefixes: p gives "mine" the prefix "%%", not one character');
+  });
+
+  it('fails the kinds on an anchor that names nothing', async () => {
+    packs([['p', { kinds: [{ kind: 'mine', prefix: '%', place: { after: 'nothing' } }] }]]);
+    await expect(import(prefixes)).rejects.toThrow('palette kinds: p places "mine" next to "nothing", which nothing holds');
+  });
+
+  it("fails an entry two packs draw, one for a view's name, and a kind with a prefix or an entry but not both", async () => {
+    const mine: [string, PaletteKindsPart] = ['p', { kinds: [{ kind: 'mine', prefix: '%', place: 'end' }] }];
+    packs([mine], [['p', { kinds: { mine: entry } }], ['q', { kinds: { mine: entry } }]]);
+    await expect(import(entries)).rejects.toThrow('palette kinds: "mine" is claimed by p and by q');
+    packs([], [['p', { kinds: { about: entry } }]]);
+    await expect(import(entries)).rejects.toThrow('palette kinds: "about" is claimed by base and by p');
+    packs([mine]);
+    await expect(import(entries)).rejects.toThrow('palette kinds: "mine" has a prefix and nothing that draws it');
+    packs([], [['p', { kinds: { mine: entry } }]]);
+    await expect(import(entries)).rejects.toThrow('palette kinds: p draws "mine", which no pack gives a prefix');
   });
 });

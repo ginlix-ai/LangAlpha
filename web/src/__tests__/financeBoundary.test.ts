@@ -61,15 +61,6 @@ const FINANCE_FILES = [
 
 /** Shared file, relative to `src` -> imports of finance modules. */
 const CROSSINGS: Record<string, number> = {
-  'components/CommandPalette/PaletteRow.tsx': 2,
-  'components/CommandPalette/PreviewPane.tsx': 5,
-  'components/CommandPalette/ResultGroups.tsx': 1,
-  'components/CommandPalette/ownTickers.ts': 2,
-  'components/CommandPalette/rows.ts': 1,
-  'components/CommandPalette/useLocalSources.ts': 1,
-  'components/CommandPalette/useOwnTickers.ts': 2,
-  'components/CommandPalette/useVerbs.ts': 1,
-  'components/CommandPalette/useViewResult.ts': 3,
   'hooks/membershipQueries.ts': 1,
   'lib/appBridge/AppBridge.tsx': 1,
   'lib/appBridge/StreamPump.tsx': 2,
