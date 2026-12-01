@@ -3,16 +3,20 @@
 A pack may keep things of a user's own beside the profile, such as the
 things they follow. The server asks the running packs here wherever those
 count: whether the user keeps anything yet, which completes an onboarding
-begun before the profile form, and each pack's section of the Chief of
-Staff's ``<activity>`` block. A pack that does not run is asked nothing.
+begun before the profile form, each pack's section of the Chief of Staff's
+``<activity>`` block, and the files it adds to the profile folder
+(``profile_files``). A pack that does not run is asked nothing.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
-from typing import Protocol
+from collections.abc import Awaitable, Mapping
+from typing import TYPE_CHECKING, Any, Protocol
 
 import src.packs as packs
+
+if TYPE_CHECKING:
+    from ptc_agent.agent.backends.db_json_route import DbJsonFile
 
 
 class UserData(Protocol):
@@ -25,6 +29,11 @@ class UserData(Protocol):
         """The pack's section of the ``<activity>`` block, ``""`` for none.
         Raises on a read that fails, since a block missing a section would
         be taken for the whole of it."""
+
+    def profile_files(self) -> Mapping[str, DbJsonFile[Any, Any, Any]]:
+        """The files the pack adds to the profile folder, by the names its
+        ``ServerPart.profile_files`` gives; asked only of a pack that names
+        some."""
 
 
 def _running() -> tuple[UserData, ...]:

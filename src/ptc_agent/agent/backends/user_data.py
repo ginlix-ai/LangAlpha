@@ -1,34 +1,32 @@
-"""UserDataBackend: the user's portfolio, watchlists, preferences and account as JSON files.
+"""UserDataBackend: the user's profile as JSON files, the agent's preferences
+and account and the files the running packs add.
 
-Mounted at `.agents/user/profile/` (``portfolio.json``, ``watchlist.json``,
-``preference.json``, ``user.json``). Reads serialize the live DB rows on
-demand; a write is parsed, validated and diffed against the rows, then applied
-in one transaction.
+Mounted at `.agents/user/profile/` (``preference.json``, ``user.json`` and the
+packs'). Reads serialize the live DB rows on demand; a write is parsed,
+validated and diffed against the rows, then applied in one transaction.
 Concurrent writes are serialized by the profile's advisory lock, and races with
 the dashboard are caught by the version (a hash of the agent-visible content).
 The file plumbing (read cache, save flow, Edit, Glob, Grep) is ``DbJsonRoute``'s;
-each file's rows are ``services.profile_files``'.
+each file's rows are ``services.profile_files``', which knows the running
+packs, so the route reads its files there on use rather than at import.
 """
 
 from __future__ import annotations
 
-from ptc_agent.agent.backends.db_json_route import README_FILE, DbJsonRoute
+from ptc_agent.agent.backends.db_json_route import README_FILE, DbJsonRoute, FilesOnUse
 from ptc_agent.core.paths import SandboxLayout
 from src.server.models.profile_vocabulary import STRUCTURED_PREFERENCES
 from src.server.services.profile_files import (
-    PORTFOLIO_FILE,
     PREFERENCE_FILE,
-    PROFILE_FILES,
     USER_FILE,
-    WATCHLIST_FILE,
+    profile_files,
+    unserved,
 )
 
 __all__ = [
-    "PORTFOLIO_FILE",
     "PREFERENCE_FILE",
     "README_FILE",
     "USER_FILE",
-    "WATCHLIST_FILE",
     "UserDataBackend",
 ]
 
@@ -262,10 +260,11 @@ _README_CONTENT = _README_HEAD + _structured_key_rows() + _README_TAIL
 
 
 class UserDataBackend(DbJsonRoute):
-    """Filesystem surface backed by `user_portfolios` / `watchlists` / `user_preferences` / `users` tables."""
+    """Filesystem surface backed by the `user_preferences` and `users` tables
+    and the tables of the packs' files."""
 
     directory = SandboxLayout.USER_PROFILE_DIR
-    files = PROFILE_FILES
+    files = FilesOnUse(profile_files)
     readme_content = _README_CONTENT
 
     source = "user_data_backend"
@@ -278,3 +277,7 @@ class UserDataBackend(DbJsonRoute):
         "User-profile JSON files cannot be deleted through the file panel. "
         "Manage entries via the dashboard widgets."
     )
+
+    @classmethod
+    def unserved(cls, name: str) -> str | None:
+        return unserved(name)

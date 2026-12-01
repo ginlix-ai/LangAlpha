@@ -164,7 +164,6 @@ FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/app/artifacts/records.py": 1,
     "src/server/models/chat.py": 2,
     "src/server/models/workflow.py": 1,
-    "src/server/services/user_data_io.py": 2,
 })
 
 

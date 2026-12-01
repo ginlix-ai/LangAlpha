@@ -1,42 +1,54 @@
-"""The user's profile as four JSON files: portfolio, watchlists, preferences
-and the account itself (``user.json``, the ``users`` row).
+"""The user's profile as JSON files: the agent's preferences and the account
+itself (``user.json``, the ``users`` row), beside the files the running packs
+add to the folder.
 
 Served by ``UserDataBackend`` (`.agents/user/profile/`). ``user_data_io``
 parses, diffs and writes each file's rows; this adds what a save needs on top:
 the rows as the save's own transaction reads them, the lock every writer of the
 profile takes, the rows each plan would delete, named for a refusal, and what
-every save that wrote does after its commit.
+every save that wrote does after its commit. A pack's file builds on
+``ProfileFile`` for the same.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from functools import lru_cache
+from types import MappingProxyType
+from typing import Any, NamedTuple
 
 from psycopg.rows import dict_row
 
-from ptc_agent.agent.backends.db_json_route import DbJsonFile, Plan
+import src.packs as packs
+from ptc_agent.agent.backends.db_json_route import README_FILE, DbJsonFile, Plan
 from ptc_agent.core.paths import USER_DATA_FILES, SandboxLayout
 from ptc_agent.core.sandbox.livefs_mount import CallContext
+from src.packs import PackError
 from src.server.database import user as user_db
 from src.server.database.user_lock import lock_user_profile
 from src.server.services import user_data_io as io
 from src.server.services.onboarding import maybe_complete_onboarding
 
-PORTFOLIO_FILE, WATCHLIST_FILE, PREFERENCE_FILE, USER_FILE = USER_DATA_FILES[SandboxLayout.USER_PROFILE_DIR]
+PREFERENCE_FILE = "preference.json"
+USER_FILE = "user.json"
+# The folder's files in the order it lists them, the packs' among them, which
+# the web's path classifier is generated from.
+_ORDER = USER_DATA_FILES[SandboxLayout.USER_PROFILE_DIR]
 
 Rows = list[dict[str, Any]]
-Watchlists = tuple[Rows, dict[str, Rows]]
 Preferences = dict[str, Any] | None
 UserRow = dict[str, Any] | None
 
 
-def _rendered(payload: dict[str, Any]) -> tuple[str, str]:
+def render_payload(payload: dict[str, Any]) -> tuple[str, str]:
+    """A serialized payload as the file and its version."""
     # The agent sees the business content only; the version goes beside it.
     version = payload.pop("__version__")
     return io.serialize_json(payload), version
 
 
-async def _rows(conn: Any, query: str, user_id: str) -> Rows:
+async def fetch_rows(conn: Any, query: str, user_id: str) -> Rows:
+    """The user's rows ``query`` selects, on ``conn``'s transaction."""
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(query, (user_id,))
         return [dict(row) for row in await cur.fetchall()]
@@ -49,13 +61,16 @@ async def _drop_caches(user_id: str) -> None:
     await user_db.invalidate_user_prefs_cache(user_id)
 
 
-class _ProfileFile[R, P, C](DbJsonFile[R, P, C]):
+class ProfileFile[R, P, C](DbJsonFile[R, P, C]):
+    """A file of the profile folder: the lock and the after-commit every one
+    of them shares, a pack's included."""
+
     async def lock(self, user_id: str, conn: Any) -> None:
-        """Same key for all four files, so an in-flight write of any one
-        blocks the others: the version is per file, and interleaved writes
-        across files can still produce inconsistent reads. The dashboard
-        writers of the other three take it too, which is why they need no
-        ``hold``."""
+        """Same key for every file of the folder, so an in-flight write of
+        any one blocks the others: the version is per file, and interleaved
+        writes across files can still produce inconsistent reads. The
+        dashboard writers of the others take it too, which is why they need
+        no ``hold``."""
         async with conn.cursor() as cur:
             await lock_user_profile(cur, user_id)
 
@@ -69,109 +84,15 @@ class _ProfileFile[R, P, C](DbJsonFile[R, P, C]):
             await maybe_complete_onboarding(user_id)
 
 
-class PortfolioFile(_ProfileFile[Rows, Rows, io.PortfolioDiff]):
-    async def fetch(self, user_id: str, conn: Any = None) -> Rows:
-        if conn is None:
-            return await io.fetch_portfolio_for_user(user_id)
-        return await _rows(
-            conn,
-            """
-            SELECT
-                user_portfolio_id, user_id, symbol, instrument_type, exchange,
-                name, quantity, average_cost, currency, account_name,
-                notes, metadata, first_purchased_at, created_at, updated_at
-            FROM user_portfolios
-            WHERE user_id = %s
-            ORDER BY created_at DESC
-            """,
-            user_id,
-        )
-
-    def render(self, rows: Rows) -> tuple[str, str]:
-        return _rendered(io.serialize_portfolio(rows))
-
-    async def parse(self, user_id: str, call: CallContext, content: str, served: str | None) -> Rows:
-        return io.parse_portfolio(content)
-
-    def plan(self, call: CallContext, parsed: Rows, rows: Rows) -> Plan[io.PortfolioDiff]:
-        diff = io.diff_portfolio(parsed, rows)
-        gone = set(diff.deletes)
-        return Plan(diff, [_holding(r) for r in rows if str(r["user_portfolio_id"]) in gone])
-
-    async def commit(self, user_id: str, changes: io.PortfolioDiff, conn: Any) -> None:
-        async with conn.cursor() as cur:
-            await io.write_portfolio_diff(cur, changes, user_id)
-
-
-class WatchlistFile(_ProfileFile[Watchlists, Rows, io.WatchlistDiff]):
-    async def fetch(self, user_id: str, conn: Any = None) -> Watchlists:
-        """ORDER BY clauses match the reads outside a save
-        (``watchlist_db.get_user_watchlists`` / ``get_all_user_watchlist_items``),
-        so both hash the rows in the same order."""
-        if conn is None:
-            return await io.fetch_watchlist_for_user(user_id)
-        watchlists = await _rows(
-            conn,
-            """
-            SELECT watchlist_id, user_id, name, description, is_default,
-                   display_order, created_at, updated_at
-            FROM watchlists
-            WHERE user_id = %s
-            ORDER BY is_default DESC, display_order ASC, created_at ASC
-            """,
-            user_id,
-        )
-        items_by_wl: dict[str, Rows] = {}
-        for item in await _rows(
-            conn,
-            """
-            SELECT wi.watchlist_item_id, wi.watchlist_id, wi.user_id, wi.symbol,
-                   wi.instrument_type, wi.exchange, wi.name, wi.notes,
-                   wi.alert_settings, wi.metadata, wi.created_at, wi.updated_at
-            FROM watchlist_items wi
-            INNER JOIN watchlists w ON wi.watchlist_id = w.watchlist_id
-            WHERE w.user_id = %s
-            ORDER BY wi.created_at DESC
-            """,
-            user_id,
-        ):
-            items_by_wl.setdefault(str(item["watchlist_id"]), []).append(item)
-        return watchlists, items_by_wl
-
-    def render(self, rows: Watchlists) -> tuple[str, str]:
-        return _rendered(io.serialize_watchlist(*rows))
-
-    async def parse(self, user_id: str, call: CallContext, content: str, served: str | None) -> Rows:
-        return io.parse_watchlist(content)
-
-    def plan(self, call: CallContext, parsed: Rows, rows: Watchlists) -> Plan[io.WatchlistDiff]:
-        watchlists, items_by_wl = rows
-        diff = io.diff_watchlist(parsed, watchlists, items_by_wl)
-        names = {str(w["watchlist_id"]): w["name"] for w in watchlists}
-        gone = set(diff.item_deletes)
-        deletes = [f'watchlist "{names[w]}"' for w in diff.wl_deletes]
-        deletes += [
-            f'"{item["symbol"]}" from "{names[wl_id]}"'
-            for wl_id, items in items_by_wl.items()
-            for item in items
-            if str(item["watchlist_item_id"]) in gone
-        ]
-        return Plan(diff, deletes)
-
-    async def commit(self, user_id: str, changes: io.WatchlistDiff, conn: Any) -> None:
-        async with conn.cursor() as cur:
-            await io.write_watchlist_diff(cur, changes, user_id)
-
-
 # What a save writes: the values, over the row the version check read.
 PreferenceChanges = tuple[dict[str, Any], Preferences] | None
 
 
-class PreferenceFile(_ProfileFile[Preferences, dict[str, Any], PreferenceChanges]):
+class PreferenceFile(ProfileFile[Preferences, dict[str, Any], PreferenceChanges]):
     async def fetch(self, user_id: str, conn: Any = None) -> Preferences:
         if conn is None:
             return await io.fetch_preferences_for_user(user_id)
-        found = await _rows(
+        found = await fetch_rows(
             conn,
             """
             SELECT user_preference_id, user_id, risk_preference, investment_preference,
@@ -184,7 +105,7 @@ class PreferenceFile(_ProfileFile[Preferences, dict[str, Any], PreferenceChanges
         return found[0] if found else None
 
     def render(self, rows: Preferences) -> tuple[str, str]:
-        return _rendered(io.serialize_preferences(rows))
+        return render_payload(io.serialize_preferences(rows))
 
     async def parse(
         self, user_id: str, call: CallContext, content: str, served: str | None
@@ -211,14 +132,14 @@ class PreferenceFile(_ProfileFile[Preferences, dict[str, Any], PreferenceChanges
 UserChanges = dict[str, Any]
 
 
-class UserFile(_ProfileFile[UserRow, dict[str, Any], UserChanges]):
+class UserFile(ProfileFile[UserRow, dict[str, Any], UserChanges]):
     async def fetch(self, user_id: str, conn: Any = None) -> UserRow:
         """During a save, the row is locked too: the account's own endpoint
         writes it without the profile lock, and a save must not land over a
         change its version check never saw."""
         if conn is None:
             return await io.fetch_user_for_user(user_id)
-        found = await _rows(
+        found = await fetch_rows(
             conn,
             """
             SELECT name, timezone, locale, onboarding_completed
@@ -231,7 +152,7 @@ class UserFile(_ProfileFile[UserRow, dict[str, Any], UserChanges]):
         return found[0] if found else None
 
     def render(self, rows: UserRow) -> tuple[str, str]:
-        return _rendered(io.serialize_user(rows))
+        return render_payload(io.serialize_user(rows))
 
     async def parse(
         self, user_id: str, call: CallContext, content: str, served: str | None
@@ -254,14 +175,75 @@ class UserFile(_ProfileFile[UserRow, dict[str, Any], UserChanges]):
             await super().committed(user_id, changes)
 
 
-PROFILE_FILES = {
-    PORTFOLIO_FILE: PortfolioFile(),
-    WATCHLIST_FILE: WatchlistFile(),
-    PREFERENCE_FILE: PreferenceFile(),
-    USER_FILE: UserFile(),
-}
+#: The files every deployment serves, by name.
+BASE_FILES: Mapping[str, DbJsonFile[Any, Any, Any]] = MappingProxyType(
+    {PREFERENCE_FILE: PreferenceFile(), USER_FILE: UserFile()}
+)
 
 
-def _holding(row: dict[str, Any]) -> str:
-    account = row.get("account_name")
-    return f'"{row["symbol"]}" ({row["instrument_type"]}{f", {account}" if account else ""})'
+class _Table(NamedTuple):
+    files: Mapping[str, DbJsonFile[Any, Any, Any]]
+    # File name -> the pack on disk that adds it and does not run here.
+    absent: Mapping[str, str]
+
+
+def profile_files() -> Mapping[str, DbJsonFile[Any, Any, Any]]:
+    """The folder's files by name, the base's and the running packs', in the
+    order ``USER_DATA_FILES`` lists them; a name it does not list follows, in
+    pack order. Every reader sorts the names, so the order only keeps the
+    table as the folder has always listed it."""
+    return _table(packs.declared("profile_files"), packs.declared("user_data")).files
+
+
+def unserved(name: str) -> str | None:
+    """Why ``name`` is not served here when a pack on disk that does not run
+    adds it; None for any other name."""
+    pack = _table(packs.declared("profile_files"), packs.declared("user_data")).absent.get(name)
+    if pack is None:
+        return None
+    return f"it is the {pack} pack's, and this deployment does not run that pack"
+
+
+@lru_cache(maxsize=8)
+def _table(names: packs.Declared, data: packs.Declared) -> _Table:
+    # Keyed on what the packs declare, so a test that runs other packs reads
+    # its own table and nothing has to be reset; the server builds it at boot,
+    # so a clash stops the start rather than the first read.
+    owner: dict[str, str] = {}
+    for pack_name, declared in names.all:
+        for name in declared:
+            # The base's file would never be read under that name again.
+            if name in BASE_FILES or name == README_FILE:
+                raise PackError(
+                    f"the pack {pack_name!r} adds the profile file {name!r}, "
+                    f"which is a base file"
+                )
+            # A save would land in whichever pack's rows came first.
+            if name in owner:
+                raise PackError(
+                    f"the packs {owner[name]!r} and {pack_name!r} both add the "
+                    f"profile file {name!r}"
+                )
+            owner[name] = pack_name
+    makers = dict(data.running)
+    files: dict[str, DbJsonFile[Any, Any, Any]] = {}
+    for pack_name, declared in names.running:
+        if pack_name not in makers:
+            raise PackError(
+                f"the pack {pack_name!r} adds profile files and no user_data to serve them"
+            )
+        served = makers[pack_name]().profile_files()
+        if set(served) != set(declared):
+            raise PackError(
+                f"the pack {pack_name!r} adds the profile files {sorted(declared)!r} "
+                f"and serves {sorted(served)!r}"
+            )
+        files.update((name, served[name]) for name in declared)
+    files.update(BASE_FILES)
+    listed = {name: at for at, name in enumerate(_ORDER)}
+    ordered = sorted(files, key=lambda name: listed.get(name, len(listed)))
+    running = {pack_name for pack_name, _ in names.running}
+    absent = {name: pack for name, pack in owner.items() if pack not in running}
+    return _Table(
+        MappingProxyType({name: files[name] for name in ordered}), MappingProxyType(absent)
+    )

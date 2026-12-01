@@ -16,15 +16,16 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from ptc_agent.agent.backends.db_json_route import UserDataValidationError
+from src.packs.finance import profile_io as fio
 from src.server.services import user_data_io as io
 
 
-def _diff_portfolio(content: str, rows: list) -> io.PortfolioDiff:
-    return io.diff_portfolio(io.parse_portfolio(content), rows)
+def _diff_portfolio(content: str, rows: list) -> fio.PortfolioDiff:
+    return fio.diff_portfolio(fio.parse_portfolio(content), rows)
 
 
-def _diff_watchlist(content: str, watchlists: list, items_by_wl: dict) -> io.WatchlistDiff:
-    return io.diff_watchlist(io.parse_watchlist(content), watchlists, items_by_wl)
+def _diff_watchlist(content: str, watchlists: list, items_by_wl: dict) -> fio.WatchlistDiff:
+    return fio.diff_watchlist(fio.parse_watchlist(content), watchlists, items_by_wl)
 
 
 # ---------------------------------------------------------------------------
@@ -56,13 +57,13 @@ def _portfolio_row(**overrides):
 
 class TestPortfolioSerialize:
     def test_empty_state(self):
-        payload = io.serialize_portfolio([])
+        payload = fio.serialize_portfolio([])
         assert payload["holdings"] == []
         assert payload["__version__"].startswith("sha256:")
 
     def test_decimal_precision_preserved(self):
         row = _portfolio_row(quantity=Decimal("100.00012345"), average_cost=Decimal("150.2575"))
-        payload = io.serialize_portfolio([row])
+        payload = fio.serialize_portfolio([row])
         # Serialized as strings to preserve precision through JSON
         assert payload["holdings"][0]["quantity"] == "100.00012345"
         assert payload["holdings"][0]["average_cost"] == "150.2575"
@@ -70,14 +71,14 @@ class TestPortfolioSerialize:
     def test_version_is_content_hash(self):
         """__version__ is sha256 of business content — not derived from updated_at."""
         row = _portfolio_row()
-        payload = io.serialize_portfolio([row])
+        payload = fio.serialize_portfolio([row])
         assert payload["__version__"].startswith("sha256:")
         assert len(payload["__version__"]) == len("sha256:") + 16
 
     def test_id_field_never_exposed(self):
         """DB UUIDs are server-managed; the agent should never see them."""
         row = _portfolio_row()
-        payload = io.serialize_portfolio([row])
+        payload = fio.serialize_portfolio([row])
         assert "id" not in payload["holdings"][0]
 
 
@@ -191,7 +192,7 @@ class TestPortfolioParseAndDiff:
             {"symbol": "AAPL", "instrument_type": "stock", "quantity": "1",
              "average_cost": "150", "currency": " usd "},
         ])
-        parsed = io.parse_portfolio(payload)
+        parsed = fio.parse_portfolio(payload)
         assert [(h["currency"], h["average_cost"]) for h in parsed] == [
             ("GBP", Decimal("2.05")), ("USD", Decimal("150")),
         ]
@@ -320,13 +321,13 @@ def _watchlist_item(**overrides):
 
 class TestWatchlistSerialize:
     def test_empty(self):
-        payload = io.serialize_watchlist([], {})
+        payload = fio.serialize_watchlist([], {})
         assert payload["watchlists"] == []
 
     def test_with_items(self):
         wl = _watchlist_row()
         item = _watchlist_item()
-        payload = io.serialize_watchlist([wl], {str(wl["watchlist_id"]): [item]})
+        payload = fio.serialize_watchlist([wl], {str(wl["watchlist_id"]): [item]})
         assert payload["watchlists"][0]["name"] == "Tech"
         assert len(payload["watchlists"][0]["items"]) == 1
         assert payload["watchlists"][0]["items"][0]["symbol"] == "MSFT"
@@ -334,7 +335,7 @@ class TestWatchlistSerialize:
     def test_id_fields_never_exposed(self):
         wl = _watchlist_row()
         item = _watchlist_item()
-        payload = io.serialize_watchlist([wl], {str(wl["watchlist_id"]): [item]})
+        payload = fio.serialize_watchlist([wl], {str(wl["watchlist_id"]): [item]})
         assert "id" not in payload["watchlists"][0]
         assert "id" not in payload["watchlists"][0]["items"][0]
 
@@ -791,15 +792,15 @@ class TestContentHashVersion:
         an unrelated writer has bumped updated_at in between."""
         row_v1 = _portfolio_row(updated_at=datetime(2026, 5, 17, 8, 34, 11, tzinfo=timezone.utc))
         row_v2 = _portfolio_row(updated_at=datetime(2026, 5, 18, 19, 22, 0, tzinfo=timezone.utc))
-        v1 = io.serialize_portfolio([row_v1])["__version__"]
-        v2 = io.serialize_portfolio([row_v2])["__version__"]
+        v1 = fio.serialize_portfolio([row_v1])["__version__"]
+        v2 = fio.serialize_portfolio([row_v2])["__version__"]
         assert v1 == v2
 
     def test_changed_content_yields_different_version(self):
         row_v1 = _portfolio_row(quantity=Decimal("100"))
         row_v2 = _portfolio_row(quantity=Decimal("200"))
-        v1 = io.serialize_portfolio([row_v1])["__version__"]
-        v2 = io.serialize_portfolio([row_v2])["__version__"]
+        v1 = fio.serialize_portfolio([row_v1])["__version__"]
+        v2 = fio.serialize_portfolio([row_v2])["__version__"]
         assert v1 != v2
 
     def test_preferences_same_content_yields_same_version(self):
@@ -824,14 +825,14 @@ class TestContentHashVersion:
         wl2 = _watchlist_row(updated_at=datetime(2026, 5, 18, tzinfo=timezone.utc))
         item1 = _watchlist_item(updated_at=datetime(2026, 5, 15, tzinfo=timezone.utc))
         item2 = _watchlist_item(updated_at=datetime(2026, 5, 19, tzinfo=timezone.utc))
-        v1 = io.serialize_watchlist([wl1], {str(wl1["watchlist_id"]): [item1]})["__version__"]
-        v2 = io.serialize_watchlist([wl2], {str(wl2["watchlist_id"]): [item2]})["__version__"]
+        v1 = fio.serialize_watchlist([wl1], {str(wl1["watchlist_id"]): [item1]})["__version__"]
+        v2 = fio.serialize_watchlist([wl2], {str(wl2["watchlist_id"]): [item2]})["__version__"]
         assert v1 == v2
 
     def test_version_is_stable_across_dict_key_order(self):
         """Hash uses sort_keys=True so JSON serialization order can't shift it."""
-        v1 = io.serialize_portfolio([_portfolio_row()])["__version__"]
-        v2 = io.serialize_portfolio([_portfolio_row()])["__version__"]
+        v1 = fio.serialize_portfolio([_portfolio_row()])["__version__"]
+        v2 = fio.serialize_portfolio([_portfolio_row()])["__version__"]
         assert v1 == v2
 
     def test_portfolio_version_invariant_to_row_order(self):
@@ -845,8 +846,8 @@ class TestContentHashVersion:
             user_portfolio_id="22222222-2222-2222-2222-222222222222",
             symbol="MSFT",
         )
-        v_asc = io.serialize_portfolio([row_a, row_b])["__version__"]
-        v_desc = io.serialize_portfolio([row_b, row_a])["__version__"]
+        v_asc = fio.serialize_portfolio([row_a, row_b])["__version__"]
+        v_desc = fio.serialize_portfolio([row_b, row_a])["__version__"]
         assert v_asc == v_desc
 
     def test_watchlist_version_invariant_to_item_order(self):
@@ -857,8 +858,8 @@ class TestContentHashVersion:
             watchlist_item_id="44444444-4444-4444-4444-444444444444",
             symbol="MSFT",
         )
-        v_asc = io.serialize_watchlist([wl], {wl_id: [item_a, item_b]})["__version__"]
-        v_desc = io.serialize_watchlist([wl], {wl_id: [item_b, item_a]})["__version__"]
+        v_asc = fio.serialize_watchlist([wl], {wl_id: [item_a, item_b]})["__version__"]
+        v_desc = fio.serialize_watchlist([wl], {wl_id: [item_b, item_a]})["__version__"]
         assert v_asc == v_desc
 
     def test_watchlist_version_invariant_to_watchlist_order(self):
@@ -867,8 +868,8 @@ class TestContentHashVersion:
             watchlist_id="55555555-5555-5555-5555-555555555555",
             name="Growth",
         )
-        v1 = io.serialize_watchlist([wl_a, wl_b], {})["__version__"]
-        v2 = io.serialize_watchlist([wl_b, wl_a], {})["__version__"]
+        v1 = fio.serialize_watchlist([wl_a, wl_b], {})["__version__"]
+        v2 = fio.serialize_watchlist([wl_b, wl_a], {})["__version__"]
         assert v1 == v2
 
 
@@ -998,14 +999,14 @@ def conn() -> _Conn:
 class TestWrites:
     @pytest.mark.asyncio
     async def test_an_empty_diff_issues_nothing(self, conn):
-        await io.write_portfolio_diff(conn.cursor_obj, io.PortfolioDiff(), "user-1")
-        await io.write_watchlist_diff(conn.cursor_obj, io.WatchlistDiff(), "user-1")
+        await fio.write_portfolio_diff(conn.cursor_obj, fio.PortfolioDiff(), "user-1")
+        await fio.write_watchlist_diff(conn.cursor_obj, fio.WatchlistDiff(), "user-1")
 
         conn.cursor_obj.execute.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_portfolio_deletes_go_in_one_statement(self, conn):
-        await io.write_portfolio_diff(conn.cursor_obj, io.PortfolioDiff(deletes=["id-1", "id-2"]), "user-1")
+        await fio.write_portfolio_diff(conn.cursor_obj, fio.PortfolioDiff(deletes=["id-1", "id-2"]), "user-1")
 
         assert conn.statements() == [
             "DELETE FROM user_portfolios WHERE user_id = %s AND user_portfolio_id = ANY(%s)"
@@ -1014,9 +1015,9 @@ class TestWrites:
 
     @pytest.mark.asyncio
     async def test_watchlist_items_go_before_the_lists_that_hold_them(self, conn):
-        diff = io.WatchlistDiff(wl_deletes=["wl-1"], item_deletes=["item-1"])
+        diff = fio.WatchlistDiff(wl_deletes=["wl-1"], item_deletes=["item-1"])
 
-        await io.write_watchlist_diff(conn.cursor_obj, diff, "user-1")
+        await fio.write_watchlist_diff(conn.cursor_obj, diff, "user-1")
 
         assert [s.split(" WHERE")[0] for s in conn.statements()] == [
             "DELETE FROM watchlist_items",

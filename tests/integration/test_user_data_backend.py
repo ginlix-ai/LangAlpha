@@ -32,15 +32,15 @@ from ptc_agent.core.sandbox.livefs_mount import CallContext
 from src.server.database import portfolio as portfolio_db
 from src.server.database import user as user_db
 from src.server.database import watchlist as watchlist_db
-from src.server.services import user_data_io as io
-from src.server.services.profile_files import (
+from src.packs.finance import profile_io as fio
+from src.packs.finance.profile_files import (
     PORTFOLIO_FILE,
-    PREFERENCE_FILE,
     WATCHLIST_FILE,
     PortfolioFile,
-    PreferenceFile,
     WatchlistFile,
 )
+from src.server.services import user_data_io as io
+from src.server.services.profile_files import PREFERENCE_FILE, PreferenceFile
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -98,12 +98,12 @@ async def _save(user_id: str, filename: str, content: dict) -> None:
 class TestPortfolioApply:
     async def test_insert_round_trips(self, seed_user, patched_get_db_connection):
         user_id = seed_user["user_id"]
-        assert await io.fetch_portfolio_for_user(user_id) == []
+        assert await fio.fetch_portfolio_for_user(user_id) == []
 
         await _save(user_id, PORTFOLIO_FILE, {"holdings": [_holding("ZZZ", "10", "100.00")]})
 
         # Round-trip: fetch + serialize sees the new row
-        rows_after = await io.fetch_portfolio_for_user(user_id)
+        rows_after = await fio.fetch_portfolio_for_user(user_id)
         assert len(rows_after) == 1
         assert rows_after[0]["symbol"] == "ZZZ"
         assert rows_after[0]["quantity"] == Decimal("10")
@@ -118,7 +118,7 @@ class TestPortfolioApply:
         # Now drop AAA and update BBB
         await _save(user_id, PORTFOLIO_FILE, {"holdings": [_holding("BBB", "99", "20")]})
 
-        rows_after = await io.fetch_portfolio_for_user(user_id)
+        rows_after = await fio.fetch_portfolio_for_user(user_id)
         assert {r["symbol"] for r in rows_after} == {"BBB"}
         assert rows_after[0]["quantity"] == Decimal("99")
 
@@ -155,7 +155,7 @@ class TestPortfolioApply:
         assert mounted.value.error_type == "version_conflict"
 
         # The losing writes did NOT apply
-        symbols = {r["symbol"] for r in await io.fetch_portfolio_for_user(user_id)}
+        symbols = {r["symbol"] for r in await fio.fetch_portfolio_for_user(user_id)}
         assert symbols == {"RACE"}
 
     async def test_advisory_lock_serializes_parallel_writers(
@@ -207,7 +207,7 @@ class TestPortfolioApply:
         assert conflicts[0].error_type == "version_conflict"
 
         # Whichever symbol won is the only one present.
-        rows_after = await io.fetch_portfolio_for_user(user_id)
+        rows_after = await fio.fetch_portfolio_for_user(user_id)
         assert len(rows_after) == 1
         assert rows_after[0]["symbol"] in {"AAA", "BBB"}
 
@@ -280,13 +280,13 @@ class TestWatchlistApply:
         items = [{"symbol": "AAPL", "instrument_type": "stock"}]
 
         await _save(user_id, WATCHLIST_FILE, {"watchlists": [{"name": "Old Name", "items": items}]})
-        wls, _ = await io.fetch_watchlist_for_user(user_id)
+        wls, _ = await fio.fetch_watchlist_for_user(user_id)
         old_wl_id = str(wls[0]["watchlist_id"])
 
         # Rename: agent sees "Old Name", writes "New Name" with the items intact
         await _save(user_id, WATCHLIST_FILE, {"watchlists": [{"name": "New Name", "items": items}]})
 
-        wls_after, items_after = await io.fetch_watchlist_for_user(user_id)
+        wls_after, items_after = await fio.fetch_watchlist_for_user(user_id)
         assert {w["name"] for w in wls_after} == {"New Name"}
         # Brand-new row, so the DB id changed
         new_wl_id = str(wls_after[0]["watchlist_id"])
@@ -322,7 +322,7 @@ class TestBackendRead:
 
 async def _portfolio_race(user_id: str):
     await _save(user_id, PORTFOLIO_FILE, {"holdings": [_holding("AAA", "1", "10")]})
-    [row] = await io.fetch_portfolio_for_user(user_id)
+    [row] = await fio.fetch_portfolio_for_user(user_id)
 
     def crud():
         return portfolio_db.update_portfolio_holding(
@@ -339,7 +339,7 @@ async def _portfolio_race(user_id: str):
 async def _watchlist_race(user_id: str):
     aapl = {"symbol": "AAPL", "instrument_type": "stock"}
     await _save(user_id, WATCHLIST_FILE, {"watchlists": [{"name": "Tech", "items": [aapl]}]})
-    _, items_by_wl = await io.fetch_watchlist_for_user(user_id)
+    _, items_by_wl = await fio.fetch_watchlist_for_user(user_id)
     [[item]] = items_by_wl.values()
 
     def crud():

@@ -26,7 +26,8 @@ from src.server.app.workspace_files._shared import (
     _virtual_file,
     _virtual_files_in_scope,
 )
-from src.server.services import user_data_io, workspace_files
+from src.packs.finance import profile_io
+from src.server.services import workspace_files
 from src.server.services.automations import file as automations_file
 from tests.unit.server.services.automations.file._support import _row
 
@@ -202,7 +203,7 @@ async def test_the_panel_finds_no_automation_under_a_name_none_has(workspace, mo
 @pytest.mark.asyncio
 async def test_the_panel_reads_a_profile_file_as_the_agent_does(workspace, monkeypatch):
     fetch = AsyncMock(return_value=[])
-    monkeypatch.setattr(user_data_io, "fetch_portfolio_for_user", fetch)
+    monkeypatch.setattr(profile_io, "fetch_portfolio_for_user", fetch)
 
     result = await _read(PORTFOLIO)
 
@@ -215,7 +216,7 @@ async def test_the_panel_reads_a_profile_file_as_the_agent_does(workspace, monke
 async def test_a_failed_read_answers_with_its_routes_message(workspace, monkeypatch, path, route):
     down = AsyncMock(side_effect=RuntimeError("database down"))
     monkeypatch.setattr(automations_file.auto_db, "get_automation_file", down)
-    monkeypatch.setattr(user_data_io, "fetch_portfolio_for_user", down)
+    monkeypatch.setattr(profile_io, "fetch_portfolio_for_user", down)
 
     with pytest.raises(HTTPException) as exc:
         await _read(path)
@@ -260,7 +261,7 @@ async def test_the_panel_downloads_a_data_file_as_the_agent_reads_it(
     held_elsewhere(status)
     row = _row()
     monkeypatch.setattr(automations_file.auto_db, "get_automation_file", AsyncMock(return_value=row))
-    monkeypatch.setattr(user_data_io, "fetch_portfolio_for_user", AsyncMock(return_value=[]))
+    monkeypatch.setattr(profile_io, "fetch_portfolio_for_user", AsyncMock(return_value=[]))
     rendered = {AUTOMATIONS: automations_file._render(row)[0], PORTFOLIO: '{\n  "holdings": []\n}'}
 
     response = await _download(path)

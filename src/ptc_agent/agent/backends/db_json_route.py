@@ -29,7 +29,7 @@ import fnmatch
 import functools
 import hashlib
 import json
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal, NamedTuple
 
@@ -292,6 +292,27 @@ class DbJsonFile[R, P, C]:
         raise NotImplementedError
 
 
+class FilesOnUse:
+    """A route's ``files`` made by ``make`` where they are read, for a route
+    whose files the running packs add to: what runs is known only once the
+    process has loaded its packs, after the route's module is imported.
+    ``make`` keeps its own cache."""
+
+    def __init__(self, make: Callable[[], Mapping[str, DbJsonFile[Any, Any, Any]]]) -> None:
+        self._make = make
+
+    def __get__(self, obj: object, owner: type | None = None) -> Mapping[str, DbJsonFile[Any, Any, Any]]:
+        return self._make()
+
+
+class _FileNames:
+    """A route's ``data_files``, read off its ``files`` on the class or an
+    instance, so it follows files made on use."""
+
+    def __get__(self, obj: object, owner: type | None = None) -> frozenset[str]:
+        return frozenset((owner or type(obj)).files)
+
+
 class DbJsonRoute:
     """Composite route over a directory of DB-backed JSON files plus a README:
     a fixed set of files, which a save changes but nothing makes, deletes or
@@ -301,7 +322,8 @@ class DbJsonRoute:
     directory: ClassVar[str] = ""
     # The files every user has, by name.
     files: ClassVar[Mapping[str, DbJsonFile[Any, Any, Any]]] = {}
-    data_files: ClassVar[frozenset[str]] = frozenset()
+    # Their names.
+    data_files = _FileNames()
     # Files the server keeps that no save changes, served as the README is.
     read_only_files: ClassVar[frozenset[str]] = frozenset()
     readme_content: ClassVar[str] = ""
@@ -315,10 +337,6 @@ class DbJsonRoute:
     read_failure: ClassVar[str] = ""
     read_only: ClassVar[str] = ""
     undeletable: ClassVar[str] = ""
-
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        cls.data_files = frozenset(cls.files)
 
     def __init__(
         self,
@@ -350,6 +368,14 @@ class DbJsonRoute:
         """The file ``name`` would be here, whether or not the rows hold it;
         None for a name no file here may take."""
         return cls.files.get(name)
+
+    @classmethod
+    def unserved(cls, name: str) -> str | None:
+        """Why a file named ``name`` is not served here though something
+        this deployment does not run would serve it; None for any other name.
+        Such a name is refused in those words rather than as one no file
+        here may take."""
+        return None
 
     @classmethod
     async def names(cls, user_id: str) -> list[str]:
@@ -422,6 +448,23 @@ class DbJsonRoute:
         if suffix == README_FILE or self.file_named(suffix) is not None:
             return suffix
         return None
+
+    def _unserved_refusal(self, normalized_path: str) -> UserDataValidationError | None:
+        """The refusal of a file directly in this folder that ``unserved``
+        names, else None. No README pointer: the README may still document
+        the file, and its fields are not what the writer got wrong."""
+        if not normalized_path.startswith(self._root_prefix):
+            return None
+        name = normalized_path[len(self._root_prefix):]
+        reason = None if "/" in name else self.unserved(name)
+        if reason is None:
+            return None
+        return UserDataValidationError(
+            error_type="schema_error",
+            file=name,
+            field_path="",
+            hint=f"{normalized_path} is not served here: {reason}.",
+        )
 
     def _absolute(self, filename: str) -> str:
         return f"{self._root_prefix}{filename}"
@@ -663,6 +706,9 @@ class DbJsonRoute:
         earlier in the turn, and records what it showed for the next Write."""
         filename = self._filename(file_path)
         if filename is None:
+            # Said, not just missing, so the agent stops looking for it.
+            if (refused := self._unserved_refusal(file_path)) is not None:
+                raise refused
             return None
         if filename == README_FILE:
             content = await self._readme()
@@ -706,6 +752,8 @@ class DbJsonRoute:
             return self._readme_refusal(file_path)
         if filename in self.read_only_files:
             return self._read_only_refusal(file_path)
+        if (refused := self._unserved_refusal(file_path)) is not None:
+            return refused
         # The composite routed this path here, so the folder is ours and the
         # file can't exist; say which ones can rather than just fail.
         held = " / ".join(sorted(self.data_files))
@@ -742,6 +790,8 @@ class DbJsonRoute:
     ) -> EditTextResult:
         filename = self._filename(file_path)
         if filename is None:
+            if (refused := self._unserved_refusal(file_path)) is not None:
+                return {"success": False, "error": refused.hint}
             return {"success": False, "error": f"File not found: {file_path}"}
         if filename == README_FILE:
             return {"success": False, "error": self._readme_refusal(file_path).hint}

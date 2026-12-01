@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
 from src.server.database import portfolio as portfolio_db
 from src.server.database import watchlist as watchlist_db
+
+if TYPE_CHECKING:
+    from ptc_agent.agent.backends.db_json_route import DbJsonFile
 
 
 class FinanceUserData:
@@ -26,3 +32,9 @@ class FinanceUserData:
         from src.packs.finance.activity import holdings_section
 
         return await holdings_section(user_id)
+
+    def profile_files(self) -> Mapping[str, DbJsonFile[Any, Any, Any]]:
+        # Here, so onboarding's check never loads the files' parsing.
+        from src.packs.finance.profile_files import FILES
+
+        return FILES

@@ -187,6 +187,14 @@ class ServerPart:
     (``src.server.services.user_data_parts``): whether they keep anything
     yet, which completes onboarding, and the pack's section of the Chief of
     Staff's ``<activity>`` block.
+
+    ``profile_files`` names the files the pack adds to the user's profile
+    folder (``.agents/user/profile/``), which its ``user_data`` serves
+    (``UserData.profile_files``). The names are plain, so a pack on disk that
+    does not run still owns its own: the folder refuses them as that pack's
+    rather than as names nothing declares
+    (``src.server.services.profile_files``). No pack adds a base file, and no
+    two packs on disk one name.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -211,6 +219,7 @@ class ServerPart:
     chat_context: Callable[[Any], ChatTurnContext | None] | None = None
     chat_context_keys: tuple[str, ...] = ()
     user_data: Callable[[], UserData] | None = None
+    profile_files: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

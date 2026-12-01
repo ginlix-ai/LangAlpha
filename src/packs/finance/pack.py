@@ -608,5 +608,8 @@ PACK = Pack(
         # ``CHART_VIEWS_ENV``, spelled out so the pack loads without them.
         chat_context_keys=("chart_selections", "PTC_CHART_VIEWS"),
         user_data=_user_data,
+        # ``profile_files.PORTFOLIO_FILE`` and ``WATCHLIST_FILE``, spelled out
+        # so the pack loads without them.
+        profile_files=("portfolio.json", "watchlist.json"),
     ),
 )

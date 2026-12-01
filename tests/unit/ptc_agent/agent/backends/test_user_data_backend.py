@@ -24,16 +24,15 @@ from psycopg.errors import StringDataRightTruncation
 from ptc_agent.agent.backends import db_json_route
 from ptc_agent.agent.backends.db_json_route import UserDataValidationError
 from ptc_agent.agent.backends.user_data import (
-    PORTFOLIO_FILE,
     PREFERENCE_FILE,
     README_FILE,
     USER_FILE,
-    WATCHLIST_FILE,
     UserDataBackend,
     _README_CONTENT,
 )
 from ptc_agent.agent.middleware.background_subagent.context import current_background_agent_id
 from ptc_agent.core.sandbox.livefs_mount import CallContext
+from src.packs.finance.profile_files import PORTFOLIO_FILE, WATCHLIST_FILE
 from src.server.services import profile_files
 from src.server.services import user_data_io
 
@@ -46,6 +45,9 @@ USER_PATH = f"{PREFIX}{USER_FILE}"
 README_PATH = f"{PREFIX}{README_FILE}"
 USER = "user-1"
 IO = "src.server.services.profile_files.io"
+# Finance's files read their rows through finance's io; a test patches both
+# with one mock, so it sets every file's rows in one place.
+FINANCE_IO = "src.packs.finance.profile_files.io"
 LOCK = "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))"
 
 
@@ -91,7 +93,7 @@ def conn(monkeypatch) -> _Conn:
 
 @pytest.fixture
 def mock_io():
-    with patch(IO) as io:
+    with patch(IO) as io, patch(FINANCE_IO, io):
         io.fetch_portfolio_for_user = AsyncMock(return_value=[])
         io.fetch_watchlist_for_user = AsyncMock(return_value=([], {}))
         io.fetch_preferences_for_user = AsyncMock(return_value=None)
@@ -202,7 +204,6 @@ class TestRouting:
 
 class TestRead:
     @pytest.mark.asyncio
-    @patch(IO)
     async def test_every_read_is_fresh(self, mock_io, backend):
         """A second Read in the turn shows rows changed since the first one, and
         moves the version a later write is checked against."""
@@ -226,7 +227,6 @@ class TestRead:
         assert result is None
 
     @pytest.mark.asyncio
-    @patch(IO)
     async def test_read_swallows_errors_and_returns_none(self, mock_io, backend):
         mock_io.fetch_portfolio_for_user = AsyncMock(side_effect=RuntimeError("boom"))
         result = await backend.aread_text(PORTFOLIO_PATH)
@@ -525,7 +525,6 @@ class TestEdit:
         assert result["success"] is False
 
     @pytest.mark.asyncio
-    @patch(IO)
     async def test_edit_string_not_found(self, mock_io, backend):
         mock_io.fetch_portfolio_for_user = AsyncMock(return_value=[])
         mock_io.serialize_portfolio = MagicMock(return_value={"__version__": "v1", "holdings": []})
@@ -584,7 +583,6 @@ class TestGlobGrep:
         assert results == []
 
     @pytest.mark.asyncio
-    @patch(IO)
     async def test_grep_finds_pattern(self, mock_io, backend):
         mock_io.fetch_portfolio_for_user = AsyncMock(return_value=[])
         mock_io.fetch_watchlist_for_user = AsyncMock(return_value=([], {}))
@@ -627,7 +625,7 @@ class TestReadme:
     @pytest.mark.asyncio
     async def test_read_does_not_touch_db(self, backend):
         """README is static — no DB calls even if the io layer is broken."""
-        with patch(IO) as mock_io:
+        with patch(IO) as mock_io, patch(FINANCE_IO, mock_io):
             mock_io.fetch_portfolio_for_user = AsyncMock(side_effect=AssertionError("DB hit"))
             mock_io.fetch_watchlist_for_user = AsyncMock(side_effect=AssertionError("DB hit"))
             mock_io.fetch_preferences_for_user = AsyncMock(side_effect=AssertionError("DB hit"))

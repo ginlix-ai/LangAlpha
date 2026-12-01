@@ -59,6 +59,7 @@ from src.server.services.automations.lifecycle import trigger_types as automatio
 from src.server.database.runs.alerts import table as outbox_alert_table
 from src.server.services.artifacts.anchors import registry as comment_anchor_registry
 from src.server.services.connector_families import registry as connector_family_registry
+from src.server.services.profile_files import profile_files as profile_file_table
 from src.tools.wakeups.kinds import registry as wakeup_registry
 from src.tools.wakeups.schedule import kinds as wakeup_kinds
 from src.server.preview_proxy import install_preview_proxy
@@ -1385,13 +1386,15 @@ install_agent_parts(agent_parts(), absent=absent_agent_parts())
 # wakeup handlers do not match its kinds stops it before the first sweep; the
 # connector families likewise, so two packs claiming one stops it before the
 # first save, and the comment anchor kinds before the first comment sent; the
-# outbox alerts before the first statement on one.
+# outbox alerts before the first statement on one; the profile files before
+# the first read of the folder.
 wakeup_kinds()
 wakeup_registry()
 automation_trigger_types()
 connector_family_registry()
 comment_anchor_registry()
 outbox_alert_table()
+profile_file_table()
 #: The prefixes the packs keep from GZip, set where their routers are included.
 _pack_gzip_exempt: tuple[str, ...] = ()
 

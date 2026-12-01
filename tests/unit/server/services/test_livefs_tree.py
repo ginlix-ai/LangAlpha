@@ -482,8 +482,11 @@ async def test_every_file_lists_the_size_version_and_content_its_read_returns(
             render=lambda rows: (f'{{"file": "{rows}", "note": "价格"}}\n', f"rows:{rows}"),
         )
 
-    for filename in list(UserDataBackend.files):
-        monkeypatch.setitem(UserDataBackend.files, filename, profile(filename))
+    # The route reads the running packs' table on use, so the test swaps
+    # the whole table rather than its entries.
+    monkeypatch.setattr(
+        UserDataBackend, "files", {filename: profile(filename) for filename in UserDataBackend.files}
+    )
     monkeypatch.setattr(SubagentsBackend, "rendered", classmethod(AsyncMock(return_value={})))
     sizes = _SizeCache()
     monkeypatch.setattr(

@@ -131,13 +131,14 @@ async def read_user_data_counts(user_id: str) -> Mapping[str, Any]:
     cached profile: a watchlist edit invalidates no cache, and the market it
     implies has to follow the edit.
     """
-    from src.server.services import user_data_io as io
+    from src.packs.finance import profile_io
+    from src.server.services import user_data_io
 
     portfolio_count, watchlist_counts, prefs_set, symbols = await asyncio.gather(
-        io.count_portfolio_for_user(user_id),
-        io.count_watchlist_for_user(user_id),
-        io.exists_preferences_for_user(user_id),
-        io.list_watchlist_symbols_for_user(user_id),
+        profile_io.count_portfolio_for_user(user_id),
+        profile_io.count_watchlist_for_user(user_id),
+        user_data_io.exists_preferences_for_user(user_id),
+        profile_io.list_watchlist_symbols_for_user(user_id),
     )
     wl_count, item_count = watchlist_counts
     return {
