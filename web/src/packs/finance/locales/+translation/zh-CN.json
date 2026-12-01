@@ -17,7 +17,7 @@
       "chat": {
         "greeting": "你好，{{name}}。",
         "greetingNoName": "你好。",
-        "intro": "我是你在 LangAlpha 的 Chief of Staff Agent，帮你协调 AI 分析师、管理各个工作区。",
+        "intro": "我是你在 {{brand}} 的 Chief of Staff Agent，帮你协调 AI 分析师、管理各个工作区。",
         "introNext": "先问你几个问题，了解一下你的投资组合和投资习惯。",
         "editIntro": "这是你的投资画像。修改任意一项后保存即可。",
         "lead": {
@@ -402,13 +402,13 @@
       "manualNote": "基于您手动录入的持仓",
       "otherCurrencies": "未计入 {{list}}",
       "empty": "还没有持仓。",
-      "add": "在 LangAlpha 中添加持仓"
+      "add": "在 {{brand}} 中添加持仓"
     },
     "watchlist": {
       "title": "自选股",
       "count": "{{shown}} / {{total}}",
       "empty": "自选列表为空。",
-      "add": "在 LangAlpha 中添加股票"
+      "add": "在 {{brand}} 中添加股票"
     },
     "tray": {
       "portfolio": "持仓"

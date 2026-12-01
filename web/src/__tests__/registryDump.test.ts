@@ -820,6 +820,11 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(16);
   });
 
+  it('writes every string as a person reads it', async () => {
+    laterDump.rendered = await renderedCopy();
+    expect(Object.keys(laterDump)).toHaveLength(17);
+  });
+
   // The same bundle against a server that runs no pack, in a file of its own
   // beside the dump: what a pack offers is gone, what draws stored data stays.
   it('writes the tables again with a server that runs no pack', async () => {
@@ -852,7 +857,7 @@ describe.skipIf(!DUMP)('registry dump', () => {
     const { filePanel, ...earlier } = laterDump;
     const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(16);
+    expect(Object.keys(laterDump)).toHaveLength(17);
   });
 });
 
@@ -4524,6 +4529,24 @@ const REWORDED = [
   'settings:desktop.notifyWakeupDesc',
   'settings:desktop.notifyStartedDesc',
 ] as const;
+
+/**
+ * Every key of every catalog, base and pack-merged, through the app's own
+ * instance with nothing passed, so a value the catalog spells with a variable
+ * the instance fills in (`{{brand}}`) is held to what the screen shows.
+ */
+async function renderedCopy(): Promise<Record<string, Record<string, Record<string, string>>>> {
+  const { catalogs } = await catalogsAsLoaded();
+  const out: Record<string, Record<string, Record<string, string>>> = {};
+  for (const [lng, namespaces] of Object.entries(catalogs)) {
+    out[lng] = {};
+    for (const [ns, strings] of Object.entries(namespaces)) {
+      const t = i18n.getFixedT(lng, ns);
+      out[lng][ns] = Object.fromEntries(Object.keys(strings).map((key) => [key, String(t(key))]));
+    }
+  }
+  return out;
+}
 
 async function copyTables(): Promise<Record<string, unknown>> {
   const strings: Record<string, Record<string, string>> = {};

@@ -273,7 +273,7 @@
     "uninstallFailed": "卸载失败",
     "uninstallConfirmYes": "卸载",
     "uninstallConfirmNo": "保留",
-    "sourceBundled": "随 LangAlpha 提供",
+    "sourceBundled": "随 {{brand}} 提供",
     "updateKeysTitle": "更新 {{plugin}}",
     "updateKeysSubmit": "检查并更新",
     "uninstalledRemoved": "已移除 {{what}}。",

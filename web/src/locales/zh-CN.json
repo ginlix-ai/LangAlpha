@@ -9,7 +9,7 @@
       "title": "有新版本可用",
       "description": "请立即重新加载以完成更新，Agent 会继续运行。",
       "blockedTitle": "此页面需要重新加载",
-      "blockedDescription": "此标签页打开期间 LangAlpha 已更新，重新加载即可继续。",
+      "blockedDescription": "此标签页打开期间 {{brand}} 已更新，重新加载即可继续。",
       "reload": "重新加载"
     },
     "networkBanner": {
@@ -96,8 +96,8 @@
     "confirming": "正在确认邮箱…",
     "confirmedSigningIn": "邮箱已确认，正在登录…",
     "confirmError": "链接无效或已过期。",
-    "shellHandoffTitle": "正在打开 LangAlpha…",
-    "shellHandoffBody": "此链接已交给 LangAlpha 应用，请在应用中完成登录。",
+    "shellHandoffTitle": "正在打开 {{brand}}…",
+    "shellHandoffBody": "此链接已交给 {{brand}} 应用，请在应用中完成登录。",
     "shellHandoffFallback": "在浏览器中继续",
     "requestNewLink": "重新获取链接",
     "confirmPassword": "确认密码",
@@ -437,8 +437,8 @@
     "removeTitle": "移除 {{name}}？",
     "removeBody": "它的沙箱和磁盘上的所有内容都会被删除，此操作无法撤销。",
     "removeBodyOwnMachine": "我们将停止使用这台机器，并移除在上面为它设置的内容。{{folder}} 中的文件会保留。",
-    "removeBodyOwnMachineDelete": "我们将停止使用这台机器，并删除 LangAlpha 放在上面的内容。",
-    "alsoDeleteFiles": "同时从这台机器上删除 LangAlpha 的文件",
+    "removeBodyOwnMachineDelete": "我们将停止使用这台机器，并删除 {{brand}} 放在上面的内容。",
+    "alsoDeleteFiles": "同时从这台机器上删除 {{brand}} 的文件",
     "alsoDeleteFilesHint": "删除 {{folder}}（包括其中各工作区的文件夹），以及 ~/.langalpha 中约 3 GB 的运行环境（如果没有其他计算机在使用）。你自己放进 {{folder}} 的文件会保留。机器需要处于连接状态。",
     "filesDeleted": "已从这台机器上删除它的文件。",
     "filesRootKept": "{{folder}} 中有你自己的文件，因此保留。",
@@ -643,7 +643,7 @@
       "previewLabel": "预览",
       "previewNotice": "连接自己的机器是一项新功能，请谨慎使用。Agent 可以执行所连接账户能做的任何操作，建议为它单独创建一个账户，而不是使用你自己的账户。",
       "pairIntro": "请在要添加的机器（Linux 或 macOS）上，以 Agent 要使用的用户身份运行这条命令：",
-      "pairIntroLocal": "请在运行 LangAlpha 的这台电脑的终端里，以 Agent 要使用的用户身份运行这条命令。要添加其他机器，请手动设置。",
+      "pairIntroLocal": "请在运行 {{brand}} 的这台电脑的终端里，以 Agent 要使用的用户身份运行这条命令。要添加其他机器，请手动设置。",
       "pairLoading": "正在获取命令...",
       "viewScript": "查看脚本",
       "waiting": "正在等待你的机器...",
@@ -703,24 +703,24 @@
     },
     "remoteControl": {
       "cardTitle": "这台 Mac",
-      "cardDesc": "关闭 LangAlpha 后仍可工作",
+      "cardDesc": "关闭 {{brand}} 后仍可工作",
       "alreadyAdded": "已添加",
       "title": "远程控制这台 Mac",
-      "intro": "LangAlpha 的 Agent 将以 {{account}} 的身份在这台 Mac 上工作，拥有这个账户的全部权限。",
+      "intro": "{{brand}} 的 Agent 将以 {{account}} 的身份在这台 Mac 上工作，拥有这个账户的全部权限。",
       "meansLabel": "这意味着",
       "meansAccess": "它可以运行任何命令，在任何文件夹中读取或修改 {{account}} 有权访问的任何文件。它的工作会放在你选择的文件夹里，但这台 Mac 上没有任何机制把它限制在那里。",
-      "meansBackground": "关闭 LangAlpha 后它仍会继续工作。远程控制在后台运行，每次登录都会自动启动，直到你将它关闭。",
+      "meansBackground": "关闭 {{brand}} 后它仍会继续工作。远程控制在后台运行，每次登录都会自动启动，直到你将它关闭。",
       "meansCredentials": "它可以读取命令行工具为 {{account}} 保存的内容，例如 Git 和云服务的登录信息，也能访问你的家庭或办公网络。",
-      "meansAccount": "任何登录你的 LangAlpha 账号的人都可以指挥它。",
+      "meansAccount": "任何登录你的 {{brand}} 账号的人都可以指挥它。",
       "stopLabel": "如何停止",
-      "stop": "你可以随时在 LangAlpha 菜单中暂停它，也可以在“系统设置 > 通用 > 登录项”中关闭。在 LangAlpha 中移除这台计算机会关闭远程控制，并从这台 Mac 上删除它的密钥。",
-      "folderPrompts": "macOS 可能会询问是否允许 LangAlpha 访问“文稿”“桌面”等文件夹。你可以拒绝：Agent 自己的文件夹不需要这项权限。",
+      "stop": "你可以随时在 {{brand}} 菜单中暂停它，也可以在“系统设置 > 通用 > 登录项”中关闭。在 {{brand}} 中移除这台计算机会关闭远程控制，并从这台 Mac 上删除它的密钥。",
+      "folderPrompts": "macOS 可能会询问是否允许 {{brand}} 访问“文稿”“桌面”等文件夹。你可以拒绝：Agent 自己的文件夹不需要这项权限。",
       "previewNotice": "远程控制仍处于预览阶段，我们正在加入更多安全保护。在此之前，Agent 拥有与你相同的访问权限，因此请只在可以接受这一点的 Mac 上开启。",
-      "acknowledge": "我了解 LangAlpha 的 Agent 能以 {{account}} 的身份在这台 Mac 上运行命令、修改文件。",
+      "acknowledge": "我了解 {{brand}} 的 Agent 能以 {{account}} 的身份在这台 Mac 上运行命令、修改文件。",
       "turnOn": "开启远程控制",
       "turningOn": "正在开启远程控制…",
       "connecting": "正在连接这台 Mac…",
-      "needsApproval": "需要你在 macOS 中确认。请在“系统设置 > 通用 > 登录项”中允许 LangAlpha 在后台运行，然后点击“继续”。",
+      "needsApproval": "需要你在 macOS 中确认。请在“系统设置 > 通用 > 登录项”中允许 {{brand}} 在后台运行，然后点击“继续”。",
       "continue": "继续",
       "tryAgain": "重试",
       "failed": "无法开启远程控制，请重试。",
@@ -730,7 +730,7 @@
       "asAccount": "以 {{account}} 身份",
       "notConnected": "未连接",
       "pairedElsewhere": "已连接到其他账号",
-      "paused": "远程控制已暂停，可在 LangAlpha 菜单中恢复。",
+      "paused": "远程控制已暂停，可在 {{brand}} 菜单中恢复。",
       "removeTurnsOff": "这台 Mac 上的远程控制也会随之关闭。",
       "cardTitlePc": "这台电脑",
       "windowsSoon": "即将支持 Windows",
@@ -760,7 +760,7 @@
       "reconnect": "重新连接…"
     },
     "restartRefused": {
-      "folderMarked": "该文件夹属于另一台计算机，可能来自另一个 LangAlpha 账户或服务器。",
+      "folderMarked": "该文件夹属于另一台计算机，可能来自另一个 {{brand}} 账户或服务器。",
       "folderOwned": "你的另一台计算机正在使用该文件夹。移除那台计算机即可释放该文件夹。",
       "notStopped": "这台计算机正在启动或运行中。请在它停止后重试。",
       "specInProgress": "这台计算机正在更改配置。请在完成后重试。",
@@ -774,7 +774,7 @@
       "folderLabel": "文件夹",
       "takeBack": "收回该文件夹",
       "takeBackDesc": "继续使用 {{folder}}。如果另一台计算机正在使用它，那台计算机将无法再在这台机器上工作。文件夹中的文件会保留。",
-      "takeBackOwned": "继续使用 {{folder}}。另一台计算机正在使用它，可能来自另一个 LangAlpha 账户或服务器。那台计算机将无法再在这台机器上工作。文件夹中的文件会保留。",
+      "takeBackOwned": "继续使用 {{folder}}。另一台计算机正在使用它，可能来自另一个 {{brand}} 账户或服务器。那台计算机将无法再在这台机器上工作。文件夹中的文件会保留。",
       "newFolder": "使用新文件夹",
       "newFolderDesc": "在这台机器上的另一个文件夹中重新开始。旧文件夹保持原样。",
       "newFolderLabel": "新文件夹",
@@ -792,8 +792,8 @@
       "desc": "将这台计算机重新连接到它的机器。它的文件夹和工作区保持不变。",
       "pairIntro": "以 {{username}} 身份在该机器上运行：",
       "folderKept": "工作区仍保存在 {{folder}} 中。",
-      "onThatMac": "{{name}} 由其 Mac 上的 LangAlpha 应用连接。请在那台 Mac 上打开 LangAlpha，并在那里选择重新连接。",
-      "otherMac": "这台 Mac 已是 {{other}}。要重新连接 {{name}}，请在它所在的 Mac 上打开 LangAlpha，并在那里选择重新连接。",
+      "onThatMac": "{{name}} 由其 Mac 上的 {{brand}} 应用连接。请在那台 Mac 上打开 {{brand}}，并在那里选择重新连接。",
+      "otherMac": "这台 Mac 已是 {{other}}。要重新连接 {{name}}，请在它所在的 Mac 上打开 {{brand}}，并在那里选择重新连接。",
       "takeBackNote": "{{folder}} 是这台计算机的文件夹。收回后，另一台计算机将无法再在其中工作。其中的文件会保留。",
       "submit": "重新连接",
       "submitting": "正在重新连接...",
@@ -909,7 +909,7 @@
     "loadFailedBody": "加载过程中出了点问题，请稍后重试。",
     "retry": "重试",
     "signIn": "登录",
-    "goToLangAlpha": "前往 LangAlpha",
+    "goToLangAlpha": "前往 {{brand}}",
     "membersOnlyTitle": "此链接仅对组织成员开放",
     "membersOnlyBody": "请使用你的组织账号登录后打开。"
   },
@@ -1626,7 +1626,7 @@
       "claudeCodeCliComputerOffline": "{{name}} 目前离线",
       "claudeCodeNeedsBiggerComputer": "需要中型及以上规格的云端计算机，或你自己的电脑",
       "claudeCodeNeedsBiggerComputerHome": "需要中型及以上规格的云端计算机",
-      "claudeCodeNeedsBiggerComputerPlan": "需要中型及以上规格的云端计算机：可更改规格或升级 LangAlpha 套餐，或使用你自己的电脑",
+      "claudeCodeNeedsBiggerComputerPlan": "需要中型及以上规格的云端计算机：可更改规格或升级 {{brand}} 套餐，或使用你自己的电脑",
       "claudeCodeNeedsMedium": "需要中型及以上的云端计算机。选择即可更改规格。",
       "claudeCodeNeedsMediumPlan": "需要中型及以上的云端计算机，当前套餐不含。选择即可升级套餐。",
       "claudeCodeNeedsMediumResizing": "所在计算机正在改为{{size}}。"
@@ -1764,8 +1764,8 @@
         "choice_changed": "本轮开始时，云端计算机上 Claude Code 的运行方式发生了变化。请重新发送你的消息。",
         "needs_bigger_computer": "Claude Code 可在中型及以上规格的云端计算机上运行，而此工作区所在的计算机规格较小。你可以更改这台计算机的规格，或把此工作区移到你自己的电脑上。",
         "needs_bigger_computer_home": "Claude Code 可在中型及以上规格的云端计算机上运行，而 Home 所在的计算机规格较小。你可以更改这台计算机的规格。",
-        "needs_bigger_computer_plan": "Claude Code 只在中型及以上规格的云端计算机上运行，而此工作区所在的计算机规格更小。请更改它的规格或升级 LangAlpha 套餐，或在设置的“模型接入”中改为在你自己的电脑上运行 Claude Code。",
-        "needs_bigger_computer_plan_home": "Claude Code 只在中型及以上规格的云端计算机上运行，而 Home 所在的计算机规格更小。请更改它的规格或升级 LangAlpha 套餐，或在设置的“模型接入”中改为在你自己的电脑上运行 Claude Code。"
+        "needs_bigger_computer_plan": "Claude Code 只在中型及以上规格的云端计算机上运行，而此工作区所在的计算机规格更小。请更改它的规格或升级 {{brand}} 套餐，或在设置的“模型接入”中改为在你自己的电脑上运行 Claude Code。",
+        "needs_bigger_computer_plan_home": "Claude Code 只在中型及以上规格的云端计算机上运行，而 Home 所在的计算机规格更小。请更改它的规格或升级 {{brand}} 套餐，或在设置的“模型接入”中改为在你自己的电脑上运行 Claude Code。"
       }
     },
     "status": {
@@ -1954,15 +1954,15 @@
         },
         "desktopApp": {
           "title": "下载桌面应用",
-          "desc": "在独立窗口中使用 LangAlpha；在 Mac 上还能把这台 Mac 用作计算机。"
+          "desc": "在独立窗口中使用 {{brand}}；在 Mac 上还能把这台 Mac 用作计算机。"
         },
         "remoteControl": {
           "title": "开启远程控制",
-          "desc": "让 Agent 在这台 Mac 上工作，关闭 LangAlpha 后仍可继续。"
+          "desc": "让 Agent 在这台 Mac 上工作，关闭 {{brand}} 后仍可继续。"
         },
         "integrations": {
           "title": "连接聊天应用",
-          "desc": "在 Slack、飞书、Telegram 等应用里和 LangAlpha 对话。"
+          "desc": "在 Slack、飞书、Telegram 等应用里和 {{brand}} 对话。"
         }
       }
     },
@@ -2102,7 +2102,7 @@
     "plan": "{{plan}} 订阅",
     "claudeCode": "Claude Code",
     "ownKey": "你的密钥",
-    "credits": "LangAlpha 积分",
+    "credits": "{{brand}} 积分",
     "serverKey": "服务器密钥",
     "locked": "未解锁"
   },
@@ -2172,7 +2172,7 @@
       "intro": "使用一个短代码登录您的 ChatGPT 账户。",
       "pickNote": "ChatGPT Plus、Pro、Business 或 Enterprise",
       "need": "ChatGPT Plus、Pro、Business 或 Enterprise 套餐。",
-      "usage": "用量计入您的 ChatGPT 套餐，不消耗 LangAlpha 积分。",
+      "usage": "用量计入您的 ChatGPT 套餐，不消耗 {{brand}} 积分。",
       "usageOss": "用量计入您的 ChatGPT 套餐。",
       "time": "大约一分钟。",
       "consent": "我连接的是我自己的 ChatGPT 账户。用量计入我的 ChatGPT 套餐，登录信息将加密存储。",
@@ -2214,7 +2214,7 @@
       "moreActions": "更多操作",
       "addTitle": "添加 setup token",
       "replaceTitle": "替换 setup token",
-      "separate": "LangAlpha 会加密保存此 token。",
+      "separate": "{{brand}} 会加密保存此 token。",
       "stepInstall": "如果尚未安装 Claude Code，请先安装。",
       "installLink": "安装指南",
       "stepRun": "在本机或任意一台电脑的终端中运行：",
@@ -2234,7 +2234,7 @@
         "redis_unavailable": "暂时无法保存 token，请稍后重试。",
         "computer_not_found": "这台电脑已不可用。",
         "needs_perl": "这台电脑上的 Claude Code 需要 perl。请安装 perl 后重试。",
-        "computer_unsupported": "这台电脑运行的是 musl（例如 Alpine Linux），LangAlpha 的运行环境暂不支持。",
+        "computer_unsupported": "这台电脑运行的是 musl（例如 Alpine Linux），{{brand}} 的运行环境暂不支持。",
         "cli_unavailable": "无法在这台电脑上设置 Claude Code，请重试。",
         "write_failed": "无法在这台电脑上保存 token，请重试。",
         "unknown": "无法保存 token，请重试。"
@@ -2249,7 +2249,7 @@
       "expired": "此 token 最晚已于 <date>{{date}}</date> 过期。请添加新的 token 以继续使用 Claude Code。",
       "expiresSoon": "此 token 最晚将于 <date>{{date}}</date> 过期。请在此之前添加新的 token，让 Claude Code 继续运行。",
       "signIn": {
-        "intro": "登录 Claude，LangAlpha 会为你生成 token。",
+        "intro": "登录 Claude，{{brand}} 会为你生成 token。",
         "start": "使用 Claude 登录",
         "codeHint": "批准后，Claude 会显示一段代码。请完整复制并粘贴到这里。",
         "fieldLabel": "来自 Claude 的代码",
@@ -2258,7 +2258,7 @@
           "unavailable": "你的账户未开启 Claude Code。请在设置的模型接入中开启。",
           "computer_not_found": "这台电脑已不可用。",
           "needs_perl": "这台电脑上的 Claude Code 需要 perl。请安装 perl 后重试。",
-          "computer_unsupported": "这台电脑运行的是 musl（例如 Alpine Linux），LangAlpha 的运行环境暂不支持。",
+          "computer_unsupported": "这台电脑运行的是 musl（例如 Alpine Linux），{{brand}} 的运行环境暂不支持。",
           "cli_unavailable": "无法在这台电脑上设置 Claude Code，请重新发送代码。",
           "write_failed_spent": "无法在这台电脑上保存 token，且此代码已无法再次使用。请重新登录。",
           "redis_unavailable": "登录暂时不可用，请稍后重试。",
@@ -2277,7 +2277,7 @@
       },
       "computer": {
         "separate": "此 token 只保存在 {{name}} 上。",
-        "signInIntro": "登录 Claude，LangAlpha 会把 token 放到 {{name}} 上。",
+        "signInIntro": "登录 Claude，{{brand}} 会把 token 放到 {{name}} 上。",
         "addTitle": "为 {{name}} 添加 setup token",
         "replaceTitle": "替换 {{name}} 上的 setup token",
         "removeTitle": "从 {{name}} 移除 setup token？",
@@ -2286,7 +2286,7 @@
         "ownToken": "使用这台电脑自己的 token",
         "savedToken": "使用你已保存的 token",
         "noToken": "这台电脑还没有 setup token",
-        "policyBlocked": "这台电脑上装有你所在组织的 Claude Code 策略，因此 LangAlpha 无法在这里运行 Claude Code。",
+        "policyBlocked": "这台电脑上装有你所在组织的 Claude Code 策略，因此 {{brand}} 无法在这里运行 Claude Code。",
         "savedRejected": "Claude 拒绝了你已保存的 token，它可能已过期或被撤销。",
         "offline": "这台电脑未在运行，无法检查它的 token。",
         "addOwn": "为它添加 token",
@@ -2303,25 +2303,25 @@
       "hosted": {
         "heading": "Claude Code 在哪里运行",
         "local": "在你自己的电脑上",
-        "localDetail": "由你自己的电脑运行，LangAlpha 不保留 setup token。",
-        "stored": "在云端计算机上，使用 LangAlpha 为你保存的 setup token",
-        "storedDetail": "由中型及以上的云端计算机运行，LangAlpha 加密保存你的 setup token。",
+        "localDetail": "由你自己的电脑运行，{{brand}} 不保留 setup token。",
+        "stored": "在云端计算机上，使用 {{brand}} 为你保存的 setup token",
+        "storedDetail": "由中型及以上的云端计算机运行，{{brand}} 加密保存你的 setup token。",
         "paused": "此服务器已暂停在云端计算机上运行，你自己的电脑照常运行。",
         "blocked": "你的账户无法保存 setup token。Claude Code 在你自己的电脑上照常运行。"
       },
       "consent": {
-        "title": "让 LangAlpha 保存你的 setup token？",
-        "encrypted": "LangAlpha 会加密保存你的 token，只用于为你的对话运行 Claude Code。每轮对话，LangAlpha 会把 token 发给运行这轮对话的计算机。LangAlpha 的服务器也会用它检查 token 是否仍然可用。",
+        "title": "让 {{brand}} 保存你的 setup token？",
+        "encrypted": "{{brand}} 会加密保存你的 token，只用于为你的对话运行 Claude Code。每轮对话，{{brand}} 会把 token 发给运行这轮对话的计算机。{{brand}} 的服务器也会用它检查 token 是否仍然可用。",
         "unattended": "用量计入你的 Claude 套餐，包括自动化、唤醒以及其他 Agent 发来的对话。",
         "terms": "这种使用方式适用 Anthropic 为你的 Claude 套餐制定的条款，你需要自行确保遵守。Anthropic 可能会限制或停用它认定违反条款的账户。",
-        "undo": "你可以随时切换回来，LangAlpha 会立即删除此 token。",
+        "undo": "你可以随时切换回来，{{brand}} 会立即删除此 token。",
         "confirm": "保存我的 token",
-        "agree": "我同意让 LangAlpha 保存我的 setup token",
+        "agree": "我同意让 {{brand}} 保存我的 setup token",
         "termsLink": "阅读 Anthropic 条款"
       },
       "leaveStored": {
         "title": "停止保存你的 setup token？",
-        "body": "LangAlpha 会立即删除它，正在使用它的对话会停止。有自己 token 的电脑不受影响。",
+        "body": "{{brand}} 会立即删除它，正在使用它的对话会停止。有自己 token 的电脑不受影响。",
         "confirm": "删除 token",
         "failed": "切换失败，你的 token 仍处于保存状态。请重试。"
       },
@@ -2339,8 +2339,8 @@
         "turnOn": "开启 Claude Code",
         "mac": {
           "name": "通过远程控制连接你的 Mac",
-          "noteBrowser": "下载 LangAlpha Mac 版，然后在应用中开启远程控制。",
-          "noteDesktop": "让 LangAlpha 的 Agent 在这台 Mac 上工作，Claude Code 随后就在这里运行。",
+          "noteBrowser": "下载 {{brand}} Mac 版，然后在应用中开启远程控制。",
+          "noteDesktop": "让 {{brand}} 的 Agent 在这台 Mac 上工作，Claude Code 随后就在这里运行。",
           "getApp": "下载 Mac 版",
           "turnOn": "开启远程控制"
         },
@@ -2362,8 +2362,8 @@
           "titleMany": "你的电脑都处于离线状态",
           "body": "等它重新上线，就可以在这里登录 Claude。",
           "bodyMany": "等其中一台重新上线，就可以在这里登录 Claude。",
-          "helper": "在这台 Mac 上打开 LangAlpha，确认远程控制已开启。",
-          "ssh": "确认它已开机，并允许 LangAlpha 通过 SSH 连接。"
+          "helper": "在这台 Mac 上打开 {{brand}}，确认远程控制已开启。",
+          "ssh": "确认它已开机，并允许 {{brand}} 通过 SSH 连接。"
         },
         "ready": {
           "title": "登录 Claude 即可开始",
@@ -2388,7 +2388,7 @@
         },
         "checking": {
           "title": "正在检查 setup token",
-          "body": "LangAlpha 正在向 Claude 确认每个 token 是否有效。"
+          "body": "{{brand}} 正在向 Claude 确认每个 token 是否有效。"
         },
         "refused": {
           "title": "请重新登录 Claude",
@@ -2400,7 +2400,7 @@
           "title": "关闭 Claude Code？",
           "body": "它的模型将从模型选择器中移除。电脑上的 setup token 会保留，直到你将其移除。",
           "confirm": "关闭",
-          "bodyStored": "它的模型将从模型选择器中移除，LangAlpha 会删除为云端计算机保存的 token。"
+          "bodyStored": "它的模型将从模型选择器中移除，{{brand}} 会删除为云端计算机保存的 token。"
         },
         "savedName": "你的 setup token",
         "savedDetailCloud": "用于在你的云端计算机上运行 Claude Code",
@@ -2471,9 +2471,9 @@
     "claude": {
       "name": "Claude",
       "intro": "在 claude.ai 登录，然后粘贴页面显示的代码。",
-      "pickNote": "Claude Pro 或 Max，由 LangAlpha 调用",
+      "pickNote": "Claude Pro 或 Max，由 {{brand}} 调用",
       "need": "Claude Pro 或 Max 套餐。",
-      "usage": "用量计入您的 Claude 套餐，不消耗 LangAlpha 积分。",
+      "usage": "用量计入您的 Claude 套餐，不消耗 {{brand}} 积分。",
       "usageOss": "用量计入您的 Claude 套餐。",
       "time": "大约一分钟。",
       "consent": "我连接的是我自己的 Claude 账户。用量计入我的 Claude 套餐，登录信息将加密存储。",
@@ -2519,7 +2519,7 @@
       "intro": "使用一个短代码登录您的 Grok 账户。",
       "pickNote": "包含 API 访问权限的 Grok 套餐",
       "need": "包含 API 访问权限的 Grok 套餐。",
-      "usage": "用量计入您的 Grok 套餐，不消耗 LangAlpha 积分。",
+      "usage": "用量计入您的 Grok 套餐，不消耗 {{brand}} 积分。",
       "usageOss": "用量计入您的 Grok 套餐。",
       "time": "大约一分钟。",
       "consent": "我连接的是我自己的 Grok 账户。用量计入我的 Grok 套餐，登录信息将加密存储。",
@@ -2591,12 +2591,12 @@
       "showAll": "显示全部（另有 {{count}} 个）",
       "hideAll": "收起其余",
       "notTuned": "未调优",
-      "notTunedNote": "LangAlpha 尚未针对这些模型调优，它们在工具调用或长时间研究上可能表现较差。",
+      "notTunedNote": "{{brand}} 尚未针对这些模型调优，它们在工具调用或长时间研究上可能表现较差。",
       "known": "已知",
       "filterPlaceholder": "筛选模型",
       "searchLabel": "查找模型",
       "searchPlaceholder": "按名称搜索，例如 sonnet 或 qwen",
-      "suggested": "LangAlpha 已知的模型：",
+      "suggested": "{{brand}} 已知的模型：",
       "noResults": "没有支持工具调用的模型匹配“{{query}}”。可以试试这些：",
       "moreResults": "还有 {{count}} 个，缩小搜索范围即可查看。",
       "context": "{{size}} 上下文",
@@ -2662,7 +2662,7 @@
       "stopDetail": "Claude Code 在套餐达到限额时停止，等待重置。不会改用其他模型。",
       "credits": "使用额外用量",
       "creditsDetail": "如果你的 Claude 账户开启了额外用量，Claude Code 会继续用它运行。",
-      "note": "{{names}} 上的 Claude 账户开启了额外用量。超出限额的第一次请求会在 LangAlpha 停止之前计入额外用量。如果永远不想使用，请在 claude.ai 中关闭。",
+      "note": "{{names}} 上的 Claude 账户开启了额外用量。超出限额的第一次请求会在 {{brand}} 停止之前计入额外用量。如果永远不想使用，请在 claude.ai 中关闭。",
       "noteLink": "打开 claude.ai 用量设置"
     },
     "short": {
@@ -2922,10 +2922,10 @@
     }
   },
   "kit": {
-    "notConnected": "未连接到 LangAlpha",
-    "noAnswer": "LangAlpha 未响应 {{method}}",
-    "offline": "请在 LangAlpha 中打开此页面以查看实时数据。",
-    "scopePending": "请在 LangAlpha 中允许访问{{name}}，以显示此内容。",
+    "notConnected": "未连接到 {{brand}}",
+    "noAnswer": "{{brand}} 未响应 {{method}}",
+    "offline": "请在 {{brand}} 中打开此页面以查看实时数据。",
+    "scopePending": "请在 {{brand}} 中允许访问{{name}}，以显示此内容。",
     "scopeMissing": "此仪表盘无权访问{{name}}。",
     "scope": {
       "quotes": "行情",
@@ -2990,7 +2990,7 @@
     }
   },
   "menubar": {
-    "open": "打开 LangAlpha",
+    "open": "打开 {{brand}}",
     "settings": "桌面应用设置",
     "agent": {
       "title": "Agent",
@@ -3002,7 +3002,7 @@
       "more": "还有 {{count}} 个"
     },
     "signedOut": {
-      "title": "登录 LangAlpha",
+      "title": "登录 {{brand}}",
       "body": "登录后，这里会显示 Agent 的工作进度。",
       "action": "登录"
     }
@@ -3455,7 +3455,7 @@
       "commandOnInThread": "<thread>“{{thread}}”</thread>在“{{computer}}”上运行的命令请求{{ask}}。"
     },
     "note": {
-      "computerFiles": "LangAlpha 在这台机器上的文件也会一并删除。",
+      "computerFiles": "{{brand}} 在这台机器上的文件也会一并删除。",
       "computerKey": "我们的密钥也会从 ~/.ssh/authorized_keys 中移除。",
       "computerWorkspaces": "它上面的工作区会一并删除：{{names}}。",
       "cannotUndo": "此操作无法撤销。"
@@ -3475,7 +3475,7 @@
   },
   "vendorTerms": {
     "title": "接受 {{name}} 的服务条款",
-    "body": "你的 Agent 想用 {{name}} 为你读取网页和它的数据目录。为此 LangAlpha 会为你开通一个 {{name}} 账户，而 {{name}} 要求你先接受它的服务条款。",
+    "body": "你的 Agent 想用 {{name}} 为你读取网页和它的数据目录。为此 {{brand}} 会为你开通一个 {{name}} 账户，而 {{name}} 要求你先接受它的服务条款。",
     "link": "阅读 {{name}} 的服务条款",
     "accept": "接受",
     "notNow": "以后再说",
@@ -3493,7 +3493,7 @@
     "label": "已打开的页面",
     "newTab": "新标签页",
     "close": "关闭{{title}}",
-    "untitled": "LangAlpha",
+    "untitled": "{{brand}}",
     "full": "已打开 {{count}} 个标签页，请先关闭一个再打开新的。"
   },
   "accountPortal": {

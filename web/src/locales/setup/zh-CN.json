@@ -216,7 +216,7 @@
     "tag": {
       "claude_code": "Claude Code",
       "subscription_or_key": "订阅或 API key",
-      "langalpha_models": "LangAlpha 的模型",
+      "langalpha_models": "{{brand}} 的模型",
       "serverModels": "此服务器提供的模型",
       "cloud": "云端计算机",
       "serverComputer": "此服务器运行的计算机",
@@ -231,11 +231,11 @@
       "default": "默认模型"
     },
     "use": {
-      "title": "你打算怎么使用 LangAlpha？",
+      "title": "你打算怎么使用 {{brand}}？",
       "lead": "两个问题。后面的设置步骤按你的回答来定，之后也可以随时修改。",
       "modelsLabel": "你想用哪些模型？",
       "claudeCode": "你的 Claude 套餐，配合 Claude Code",
-      "claudeCodeDesc": "Pro 或 Max。Claude Code 用你的套餐运行，并使用 LangAlpha 的工具。",
+      "claudeCodeDesc": "Pro 或 Max。Claude Code 用你的套餐运行，并使用 {{brand}} 的工具。",
       "subscription": "其他订阅或 API key",
       "subscriptionDesc": "ChatGPT、Grok、编程套餐，或任意服务商的 API key。",
       "anyKey": "+ 任意 API key",
@@ -245,7 +245,7 @@
       "serverComputer": "在此服务器运行的计算机上",
       "serverComputerDesc": "你的电脑关机时也能继续工作。",
       "thisComputer": "在这台电脑上",
-      "thisComputerDesc": "这台电脑开机且 LangAlpha 打开时运行。",
+      "thisComputerDesc": "这台电脑开机且 {{brand}} 打开时运行。",
       "hostedPitch": "需要在电脑关机时也继续工作？LangAlpha.ai 在云端运行，无需任何设置。",
       "hostedApp": "获取 LangAlpha.ai 应用",
       "hostedCompare": "托管还是自托管？",
@@ -256,8 +256,8 @@
     },
     "computer": {
       "title": "连接你的计算机",
-      "leadClaudeCode": "Claude Code 和你的任务都在这台计算机上运行。LangAlpha 以你选定的账户登录。",
-      "lead": "你的任务在这台计算机上运行。LangAlpha 以你选定的账户登录。",
+      "leadClaudeCode": "Claude Code 和你的任务都在这台计算机上运行。{{brand}} 以你选定的账户登录。",
+      "lead": "你的任务在这台计算机上运行。{{brand}} 以你选定的账户登录。",
       "macDesktop": "配对这台 Mac 后，Home 和新工作区都会放在它上面。",
       "continueOnMac": "在你的 Mac 上继续",
       "pairThisMac": "配对这台 Mac",
@@ -265,17 +265,17 @@
       "onlineNote": "Home 会放在你连接的计算机上，你的对话也在那里运行，所以运行期间它需要保持开机并联网。",
       "onlineNoteNamed": "Home 会放在 {{name}} 上，你的对话也在那里运行，所以运行期间它需要保持开机并联网。",
       "noBackupNote": "不开启备份，这台计算机就不能设为你的默认计算机，所以 Home 和新工作区会放在云端计算机上。",
-      "macUpdateApp": "更新 LangAlpha 应用后即可配对这台 Mac。"
+      "macUpdateApp": "更新 {{brand}} 应用后即可配对这台 Mac。"
     },
     "ssh": {
       "title": "通过 SSH 添加计算机",
-      "lead": "脚本让 LangAlpha 能够登录，并告知如何连接到这台计算机。本页会逐步显示进度。"
+      "lead": "脚本让 {{brand}} 能够登录，并告知如何连接到这台计算机。本页会逐步显示进度。"
     },
     "model": {
       "tokenTitle": "添加你的 Claude setup token",
-      "tokenForComputer": "用于 {{name}}。token 保存在那台计算机上，LangAlpha 不会保留。",
-      "tokenForCloud": "用于你的云端计算机。LangAlpha 会加密保存它，只用于为你的对话运行 Claude Code。",
-      "tokenForServer": "用于此服务器运行的计算机。LangAlpha 会加密保存它，只用于为你的对话运行 Claude Code。",
+      "tokenForComputer": "用于 {{name}}。token 保存在那台计算机上，{{brand}} 不会保留。",
+      "tokenForCloud": "用于你的云端计算机。{{brand}} 会加密保存它，只用于为你的对话运行 Claude Code。",
+      "tokenForServer": "用于此服务器运行的计算机。{{brand}} 会加密保存它，只用于为你的对话运行 Claude Code。",
       "replaceToken": "更换 token",
       "planOutNote": "Claude 套餐用完后，Claude Code 的对话会等额度重置后再继续，除非你在设置中另行选择。不会改用其他模型。",
       "subTitle": "连接你的订阅或 API key",
@@ -302,13 +302,13 @@
       "why": {
         "strongest": "在你的模型中智能评分最高。",
         "strongestFastest": "在你的模型中智能评分最高，且是其中速度最快的。",
-        "deployment": "LangAlpha 模型的默认选择。",
+        "deployment": "{{brand}} 模型的默认选择。",
         "claudeCode": "适合任何 Claude 套餐。",
         "fastestBackground": "你其他模型中速度最快的，正适合后台任务。",
         "onlyBackground": "你唯一能运行后台任务的模型。",
-        "deploymentBackground": "LangAlpha 模型的后台默认选择。",
+        "deploymentBackground": "{{brand}} 模型的后台默认选择。",
         "claudeCodeBackground": "Claude Code 只运行对话，因此后台任务在 {{model}} 上运行。",
-        "claudeCodeCreditsBackground": "Claude Code 只运行对话，因此后台任务在 LangAlpha 的 {{model}} 上运行，会消耗你的 credits。"
+        "claudeCodeCreditsBackground": "Claude Code 只运行对话，因此后台任务在 {{brand}} 的 {{model}} 上运行，会消耗你的 credits。"
       },
       "settingUp": {
         "title": "正在为你完成设置",
@@ -328,26 +328,26 @@
     "get": {
       "title": "在你的 Mac 上继续",
       "lead": "Mac 应用一步就能配对你的 Mac，剩下的设置也在那里继续。",
-      "step1": "下载 LangAlpha Mac 应用",
+      "step1": "下载 {{brand}} Mac 应用",
       "download": "下载 Mac 应用",
       "step2": "打开它，并以 {{email}} 登录",
       "step2Unnamed": "打开它，并用同一个账户登录",
       "step3": "配对这台 Mac，并在那里点几下完成设置"
     },
     "waiting": {
-      "title": "在 Mac 上的 LangAlpha 应用中完成设置",
+      "title": "在 Mac 上的 {{brand}} 应用中完成设置",
       "lead": "用同一个账户登录，应用会从这里接着进行。",
       "artOs": "macOS",
       "artStatus": "等待应用",
-      "artLabel": "你的 Mac，正在等待 LangAlpha 应用",
+      "artLabel": "你的 Mac，正在等待 {{brand}} 应用",
       "live": "等待你在 Mac 上登录应用…"
     },
     "moved": {
       "title": "设置已转到你的 Mac 上",
-      "lead": "你正在 {{name}} 上的 LangAlpha 应用中完成设置。",
-      "leadUnnamed": "你正在 Mac 上的 LangAlpha 应用中完成设置。",
+      "lead": "你正在 {{name}} 上的 {{brand}} 应用中完成设置。",
+      "leadUnnamed": "你正在 Mac 上的 {{brand}} 应用中完成设置。",
       "yourMac": "你的 Mac",
-      "open": "设置正在 LangAlpha 应用中进行",
+      "open": "设置正在 {{brand}} 应用中进行",
       "note": "你在 Mac 上完成后，这个标签页会跳到你的第一段对话。你也可以直接关闭它。"
     },
     "continueHere": "改为在这里继续"
@@ -355,8 +355,8 @@
   "thisMac": {
     "kicker": "登录之后",
     "ask": {
-      "title": "要在 LangAlpha 中使用这台 Mac 吗？",
-      "lead": "配对后，LangAlpha 就能在这里运行你的任务。",
+      "title": "要在 {{brand}} 中使用这台 Mac 吗？",
+      "lead": "配对后，{{brand}} 就能在这里运行你的任务。",
       "leadHome": "配对后，Home 和新工作区都会放在这台 Mac 上。"
     },
     "art": {
@@ -366,7 +366,7 @@
     "point": {
       "run": "你的任务和 Claude Code 可以在这台 Mac 上运行，没有规格限制。",
       "closed": "无论应用是否打开都能工作，只要 Mac 处于唤醒并联网状态。",
-      "off": "随时可以在 LangAlpha 菜单中关闭。"
+      "off": "随时可以在 {{brand}} 菜单中关闭。"
     },
     "account": "Agent 可以以 {{account}}（你当前使用的 macOS 账户）的身份运行命令并修改文件。",
     "accountUnnamed": "Agent 可以以你当前使用的 macOS 账户的身份运行命令并修改文件。",
@@ -377,8 +377,8 @@
     },
     "step": {
       "on": "远程控制已开启",
-      "loginItems": "在登录项中允许 LangAlpha",
-      "loginItemsDetail": "macOS 拦下了让你的 Mac 保持可连接的 LangAlpha 组件，允许一次即可。",
+      "loginItems": "在登录项中允许 {{brand}}",
+      "loginItemsDetail": "macOS 拦下了让你的 Mac 保持可连接的 {{brand}} 组件，允许一次即可。",
       "loginItemsPath": "系统设置 → 通用 → 登录项",
       "pairing": "配对",
       "pairingDetail": "正在配对… {{elapsed}}。如果 80 秒内没有完成，我们会在这里提示，你可以再试一次。"

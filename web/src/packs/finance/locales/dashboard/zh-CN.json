@@ -1,5 +1,5 @@
 {
-  "title": "LangAlpha",
+  "title": "{{brand}}",
   "searchLabel": "按代码或公司名称搜索股票",
   "searchPlaceholder": "搜索股票代码或公司名称...",
   "header": {
@@ -568,7 +568,7 @@
     "conversation": {
       "title": "工作台",
       "description": "对话优先的控制台：问候语、实时输入框，一键继续。",
-      "placeholder": "把任务交给 LangAlpha — 拆解一只标的、解析一份财报、压力测试一条投资逻辑……",
+      "placeholder": "把任务交给 {{brand}} — 拆解一只标的、解析一份财报、压力测试一条投资逻辑……",
       "resume": "继续对话",
       "untitledThread": "未命名对话",
       "greetingLate": "夜深了",

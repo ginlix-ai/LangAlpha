@@ -22,7 +22,7 @@
   "pinned": "{{name}} 已设为你的仪表盘",
   "view": "查看",
   "agentFailed": "无法打开与 Agent 的对话，请重试。",
-  "buildDraft": "帮我做一个 LangAlpha 仪表盘页面。我想看到",
+  "buildDraft": "帮我做一个 {{brand}} 仪表盘页面。我想看到",
   "editDraft": "修改我的仪表盘 {{name}}：",
   "editDraftPort": "修改我的仪表盘 {{name}}（端口 {{port}} 上的应用）：",
   "away": {
@@ -31,7 +31,7 @@
     "ready": "{{name}} 已就绪",
     "failed": "{{name}} 没有打开，当前显示内置仪表盘",
     "failedDetail": "它的电脑可能在休眠或没有响应。",
-    "failedDetailPage": "LangAlpha 无法读取它保存的副本。",
+    "failedDetailPage": "{{brand}} 无法读取它保存的副本。",
     "gone": "{{name}} 已不可用",
     "goneDetail": "它的应用或工作区已被删除。",
     "goneDetailPage": "它的页面或工作区已被删除。",

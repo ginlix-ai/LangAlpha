@@ -17,6 +17,7 @@ interface ImportMetaEnv {
   readonly VITE_CONTACT_EMAILS?: string;
   readonly VITE_SUPPORT_CONTACT_ENABLED?: string;
   readonly VITE_PRIVACY_URL?: string;
+  readonly VITE_BRAND_NAME?: string;
 }
 
 /** The installed monaco-editor release, from `scripts/monaco-version.ts`. */

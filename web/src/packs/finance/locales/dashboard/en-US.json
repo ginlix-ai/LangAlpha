@@ -1,5 +1,5 @@
 {
-  "title": "LangAlpha",
+  "title": "{{brand}}",
   "searchLabel": "Search stocks by symbol or company name",
   "searchPlaceholder": "Search by symbol or company name...",
   "header": {
@@ -568,7 +568,7 @@
     "conversation": {
       "title": "Workbench",
       "description": "A chat-first console: greeting, live chat input, and one-click resume.",
-      "placeholder": "Put LangAlpha to work — a ticker to unpack, a filing to parse, a thesis to stress-test…",
+      "placeholder": "Put {{brand}} to work — a ticker to unpack, a filing to parse, a thesis to stress-test…",
       "resume": "Resume",
       "untitledThread": "Untitled thread",
       "greetingLate": "Up late",

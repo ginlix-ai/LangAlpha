@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import enUSMain from '../en-US.json';
+import i18n from '@/i18n';
 import { enUS, lookup, zhCN } from '@/test/catalogs';
 
 const REPO_ROOT = resolve(__dirname, '..', '..', '..');
@@ -100,8 +101,10 @@ function collectKeys(): { keys: Set<string>; perFile: Map<string, string[]> } {
 // variable in the key's strings (each plural variant, both catalogs) has to
 // be among the names the literal passes. A call whose options are a variable
 // or carry a spread is skipped, since what it passes is not in the text.
+// The instance fills its default variables (`{{brand}}`) for every call.
 
 const VAR = /\{\{\s*-?\s*([A-Za-z_$][\w$]*)/g;
+const FILLED = new Set(Object.keys(i18n.options.interpolation?.defaultVariables ?? {}));
 
 function stringVariants(obj: unknown, key: string): string[] {
   return PLURAL_SUFFIXES.map((suffix) => lookup(obj, key + suffix)).filter((v): v is string => typeof v === 'string');
@@ -205,6 +208,7 @@ describe('locale interpolation (src-wide)', () => {
 
   it('finds call sites to check (sanity check)', () => {
     expect(sites.filter((s) => s.passed.size > 0).length).toBeGreaterThan(50);
+    expect([...FILLED]).toEqual(['brand']);
   });
 
   it('every {{variable}} in a key is passed where the key is used', () => {
@@ -215,7 +219,7 @@ describe('locale interpolation (src-wide)', () => {
         for (const text of stringVariants(catalog, site.key)) {
           VAR.lastIndex = 0;
           let v: RegExpExecArray | null;
-          while ((v = VAR.exec(text)) !== null) if (!site.passed.has(v[1])) missing.add(v[1]);
+          while ((v = VAR.exec(text)) !== null) if (!site.passed.has(v[1]) && !FILLED.has(v[1])) missing.add(v[1]);
         }
         if (missing.size) offenders.push(`  - ${site.key} (${name}) needs ${[...missing].join(', ')} in ${site.file}`);
       }

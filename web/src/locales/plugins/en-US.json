@@ -176,7 +176,7 @@
     "disconnectedDesc": "\"{{server}}\" is disconnected. Reconnect anytime; agent calls fail until then.",
     "disconnectedTitle": "Disconnected",
     "loopback": {
-      "no-listener": "LangAlpha could not open a local port to receive this broker's reply. Quit any other copy of the desktop app and try again.",
+      "no-listener": "{{brand}} could not open a local port to receive this broker's reply. Quit any other copy of the desktop app and try again.",
       "not-minted": "This server has not been set up to send the reply back to the desktop app. Try again in a few minutes.",
       "not-bound": "Another connection was started before this one finished. Try connecting again.",
       "shell-outdated": "This version of the desktop app cannot receive the provider's reply. Update the desktop app, then try again."
@@ -278,7 +278,7 @@
     "uninstallFailed": "Uninstall failed",
     "uninstallConfirmYes": "Uninstall",
     "uninstallConfirmNo": "Keep",
-    "sourceBundled": "Ships with LangAlpha",
+    "sourceBundled": "Ships with {{brand}}",
     "updateKeysTitle": "Update {{plugin}}",
     "updateKeysSubmit": "Check and update",
     "uninstalledRemoved": "Removed {{what}}.",

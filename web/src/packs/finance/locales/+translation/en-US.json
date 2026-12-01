@@ -17,7 +17,7 @@
       "chat": {
         "greeting": "Hi {{name}}.",
         "greetingNoName": "Hi there.",
-        "intro": "I'm your LangAlpha Chief of Staff. I help you coordinate your AI analysts and manage your workspaces.",
+        "intro": "I'm your {{brand}} Chief of Staff. I help you coordinate your AI analysts and manage your workspaces.",
         "introNext": "First, a few questions about your portfolio and how you invest.",
         "editIntro": "Here's your investing profile. Change any answer, then save.",
         "lead": {
@@ -402,13 +402,13 @@
       "manualNote": "From the holdings you entered",
       "otherCurrencies": "{{list}} not included",
       "empty": "No holdings yet.",
-      "add": "Add holdings in LangAlpha"
+      "add": "Add holdings in {{brand}}"
     },
     "watchlist": {
       "title": "Watchlist",
       "count": "{{shown}} of {{total}}",
       "empty": "Your watchlist is empty.",
-      "add": "Add symbols in LangAlpha"
+      "add": "Add symbols in {{brand}}"
     },
     "tray": {
       "portfolio": "Port"

@@ -22,7 +22,7 @@
   "pinned": "{{name}} is now your dashboard",
   "view": "View",
   "agentFailed": "Couldn't open a chat with the agent. Try again.",
-  "buildDraft": "Build my LangAlpha Dashboard page. I want to see ",
+  "buildDraft": "Build my {{brand}} Dashboard page. I want to see ",
   "editDraft": "Change my dashboard {{name}}: ",
   "editDraftPort": "Change my dashboard {{name}}, the app on port {{port}}: ",
   "away": {
@@ -31,7 +31,7 @@
     "ready": "{{name}} is ready",
     "failed": "{{name}} didn't open, so this is the built-in dashboard",
     "failedDetail": "Its computer may be asleep or not answering.",
-    "failedDetailPage": "LangAlpha couldn't read its saved copy.",
+    "failedDetailPage": "{{brand}} couldn't read its saved copy.",
     "gone": "{{name}} is no longer available",
     "goneDetail": "Its app or workspace was removed.",
     "goneDetailPage": "Its page or workspace was removed.",
