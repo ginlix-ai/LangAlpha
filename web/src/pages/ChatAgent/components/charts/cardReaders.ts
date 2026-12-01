@@ -6,8 +6,6 @@
  * `cardWords`. A pack reads its own artifacts with the narrowing below.
  */
 import type { RefObject } from 'react';
-import { isPriceTriggerConfig } from '@/pages/Automations/utils/price';
-import type { PriceTriggerConfig } from '@/types/automation';
 
 /** What every inline card is handed: the artifact, which both render sites
  *  only draw a card for when there is one. */
@@ -85,8 +83,8 @@ export interface Automation {
   name: string;
   status: string;
   triggerType?: string;
-  /** The price trigger, checked; null when the config is not one. */
-  priceTrigger: PriceTriggerConfig | null;
+  /** What a pack's trigger keeps, unread: its own words read it. */
+  triggerConfig: unknown;
   /** A cron line, or a one-time trigger's own words. */
   schedule?: string;
   nextRunAt?: string;
@@ -103,7 +101,7 @@ export function readAutomation(raw: Record<string, unknown>): Automation {
     name: text(raw.name) ?? '',
     status: text(raw.status) ?? '',
     triggerType: text(raw.trigger_type),
-    priceTrigger: isPriceTriggerConfig(raw.trigger_config) ? raw.trigger_config : null,
+    triggerConfig: raw.trigger_config ?? null,
     schedule: text(raw.schedule),
     nextRunAt: text(raw.next_run_at),
     lastRunAt: text(raw.last_run_at),

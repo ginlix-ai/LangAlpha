@@ -248,8 +248,19 @@ vi.mock('@/hooks/useSymbolSearch', async (importOriginal) => {
         : original.useSymbolSearch(...args),
   };
 });
+// The automations page's quotes, answered from fixed data while `on`, by the
+// key the quote layer files each under.
+const automationProbe = vi.hoisted(() => ({
+  on: false,
+  quotes: {
+    AAPL: { symbol: 'AAPL', price: 240, previous_close: 236, open: 238 },
+    GSPC: { symbol: 'GSPC', price: 5500, previous_close: 5560, open: 5590 },
+    NVDA: { symbol: 'NVDA', price: 182.42, previous_close: 179.53, open: 180.1 },
+  } as Record<string, Record<string, unknown>>,
+}));
 vi.mock('@/lib/quotes', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/lib/quotes')>();
+  const fixed = (symbol: string, isIndex?: boolean) => automationProbe.quotes[original.quoteKey(symbol, isIndex)];
   return {
     ...original,
     useQuotes: (...args: Parameters<typeof original.useQuotes>) =>
@@ -259,7 +270,19 @@ vi.mock('@/lib/quotes', async (importOriginal) => {
               args[0].flatMap((symbol) => (paletteProbe.quotes[symbol] ? [[original.quoteKey(symbol), paletteProbe.quotes[symbol]]] : [])),
             ),
           }
-        : original.useQuotes(...args),
+        : automationProbe.on
+          ? {
+              quotes: Object.fromEntries(args[0].map((symbol) => [original.quoteKey(symbol, args[1]?.isIndex), fixed(symbol, args[1]?.isIndex)])),
+              pending: {},
+              isLoading: false,
+              isFetching: false,
+              refetch: () => {},
+            }
+          : original.useQuotes(...args),
+    useQuote: (...args: Parameters<typeof original.useQuote>) =>
+      automationProbe.on
+        ? { quote: args[0] ? fixed(args[0], args[1]?.isIndex) : undefined, isLoading: false, isFetching: false, refetch: () => {} }
+        : original.useQuote(...args),
   };
 });
 vi.mock('@/api/search', async (importOriginal) => {
@@ -741,13 +764,18 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(13);
   }, 120_000);
 
+  it('writes the automations page, its chat cards and the intro scenes that draw them', async () => {
+    laterDump.automations = await automationTables();
+    expect(Object.keys(laterDump)).toHaveLength(14);
+  }, 300_000);
+
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
     const onboarding = await onboardingTables();
     const { filePanel, ...earlier } = laterDump;
     const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(13);
+    expect(Object.keys(laterDump)).toHaveLength(14);
   });
 });
 
@@ -3490,4 +3518,441 @@ async function menubarTables() {
     searchable: desktopSettings,
     defaults: { menubar: DEFAULT_MENUBAR, panel: DEFAULT_PANEL },
   };
+}
+
+// --- The automations page: its trigger types, as listed, inspected, edited and sent. ---
+
+const AUTO_NOW = Date.parse('2026-07-15T14:00:00Z');
+const AUTO_HOME = 'aaaaaaaa-0000-4000-8000-000000000001';
+
+const autoRun = (id: string, automationId: string, over: Record<string, unknown> = {}) => ({
+  automation_execution_id: id,
+  automation_id: automationId,
+  status: 'completed',
+  conversation_thread_id: `thread-${id}`,
+  scheduled_at: '2026-07-15T13:00:00Z',
+  started_at: '2026-07-15T13:00:05Z',
+  completed_at: '2026-07-15T13:02:05Z',
+  error_message: null,
+  skip_reason: null,
+  wait_reason: null,
+  failure_reason: null,
+  delivery_result: null,
+  created_at: '2026-07-15T13:00:00Z',
+  excerpt: 'Futures are flat ahead of a quiet data day.',
+  dismissed_at: null,
+  ...over,
+});
+
+const autoRow = (id: string, over: Record<string, unknown>) => ({
+  automation_id: id,
+  user_id: 'u1',
+  name: id,
+  description: null,
+  trigger_type: 'cron',
+  cron_expression: null,
+  timezone: 'America/New_York',
+  trigger_config: null,
+  next_run_at: null,
+  last_run_at: null,
+  instruction: 'Summarize what changed and why.',
+  workspace_id: PANEL_WS,
+  llm_model: null,
+  thread_strategy: 'continue',
+  conversation_thread_id: null,
+  status: 'active',
+  max_failures: 3,
+  failure_count: 0,
+  disable_reason: null,
+  delivery_config: { methods: [] },
+  metadata: null,
+  created_at: '2026-07-01T12:00:00Z',
+  updated_at: '2026-07-01T12:00:00Z',
+  last_execution: null,
+  ...over,
+});
+
+/** One of each base trigger type, three price automations across its
+ *  conditions and states, and one of a type nothing in the build claims. */
+const AUTO_ROWS = [
+  autoRow('auto-cron', {
+    name: 'Morning brief', cron_expression: '0 9 * * 1-5', next_run_at: '2026-07-16T13:00:00Z',
+    last_run_at: '2026-07-15T13:02:05Z', last_execution: autoRun('run-cron', 'auto-cron'),
+  }),
+  autoRow('auto-once', {
+    name: 'Earnings preview', trigger_type: 'once', timezone: 'Europe/London', next_run_at: '2026-07-20T20:15:00Z',
+    instruction: 'Preview {symbol} earnings.',
+  }),
+  autoRow('auto-price-above', {
+    name: 'AAPL over 250', trigger_type: 'price', workspace_id: AUTO_HOME, status: 'executing',
+    trigger_config: { symbol: 'AAPL', conditions: [{ type: 'price_above', value: 250 }], retrigger: { mode: 'one_shot' } },
+    last_execution: autoRun('run-aapl', 'auto-price-above', { status: 'running', completed_at: null }),
+  }),
+  autoRow('auto-price-index', {
+    name: 'S&P slides from the open', trigger_type: 'price', status: 'paused',
+    trigger_config: {
+      symbol: 'SPX', market: 'index', conditions: [{ type: 'pct_change_below', value: 1.5, reference: 'day_open' }],
+      retrigger: { mode: 'recurring', cooldown_seconds: 14400 },
+    },
+  }),
+  autoRow('auto-price-unquoted', {
+    name: 'QQQQ under 20', trigger_type: 'price',
+    trigger_config: {
+      symbol: 'QQQQ', conditions: [{ type: 'price_below', value: 20 }, { type: 'pct_change_above', value: 9 }],
+      retrigger: { mode: 'recurring', cooldown_seconds: 90061 },
+    },
+    last_run_at: '2026-07-15T12:00:00Z',
+    last_execution: autoRun('run-qqqq', 'auto-price-unquoted', { status: 'failed', error_message: 'boom', completed_at: '2026-07-15T12:00:00Z' }),
+  }),
+  autoRow('auto-zz', {
+    name: 'Gauge watch', trigger_type: 'zz_probe', trigger_config: { gauge: 'g1', threshold: 3 },
+    next_run_at: '2026-07-15T18:00:00Z',
+  }),
+];
+
+const autoProbe = { rows: AUTO_ROWS as Record<string, unknown>[], sent: [] as { method: string; path: string; body: unknown }[], fetched: [] as string[] };
+
+function automationAnswer(method: string, url: URL): { status: number; body: unknown } {
+  const p = url.pathname;
+  if (p === '/api/v1/workspaces/home') return { status: 200, body: { workspace_id: AUTO_HOME, name: 'Home' } };
+  if (method !== 'GET') return { status: 200, body: { automation_id: 'auto-new' } };
+  if (p === '/api/v1/automations') return { status: 200, body: { automations: autoProbe.rows, total: autoProbe.rows.length } };
+  if (p === '/api/v1/automations/executions') return { status: 200, body: { executions: [], next_cursor: null } };
+  if (p === '/api/v1/automations/delivery-options') return { status: 200, body: { enabled: false, apps: {}, workspace_id: null } };
+  if (/^\/api\/v1\/automations\/[^/]+\/executions$/.test(p)) return { status: 200, body: { executions: [], total: 0 } };
+  if (p.startsWith('/api/v1/workspaces')) return { status: 200, body: { workspaces: [{ workspace_id: PANEL_WS, name: 'Research' }], total: 1 } };
+  return { status: 404, body: { detail: 'not here' } };
+}
+
+async function autoSettle(rounds = 6) {
+  for (let i = 0; i < rounds; i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+}
+
+/** React's ids numbered by first use, and a crossfade caught mid-way read as one value. */
+const autoHtml = (html: string) => stableIds(html).replace(/opacity: 0\.\d+(e-\d+)?;/g, 'opacity: <fading>;');
+
+/** A bare automation the form reads, without what only the list carries. */
+const formOf = <T,>(form: T) => form;
+
+async function automationTables() {
+  const { default: Automations } = await vi.importActual<typeof import('@/pages/Automations/Automations')>('@/pages/Automations/Automations');
+  const { default: DateTimePicker } = await import('@/pages/Automations/components/DateTimePicker');
+  const form = await import('@/pages/Automations/utils/form');
+  const templates = await import('@/pages/Automations/utils/templates');
+  const t = i18n.getFixedT('en-US');
+  const rows = AUTO_ROWS as unknown as import('@/types/automation').Automation[];
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+    const method = init?.method ?? 'GET';
+    autoProbe.fetched.push(`${method} ${url.pathname}`);
+    if (method !== 'GET') autoProbe.sent.push({ method, path: url.pathname, body: init?.body ? JSON.parse(String(init.body)) : null });
+    const { status, body } = automationAnswer(method, url);
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  automationProbe.on = true;
+  vi.useFakeTimers({ toFake: ['Date'], now: AUTO_NOW });
+  const out: Record<string, unknown> = {};
+  const page = (at: string) => render(withShell(createElement(Automations), at));
+  const sentSince = (from: number) => autoProbe.sent.slice(from);
+  const byLabel = (root: ParentNode, label: string) => root.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  try {
+    // The feed and its rail, and each automation open in the manage view.
+    autoProbe.rows = AUTO_ROWS;
+    const feed = page('/automations?view=feed');
+    await autoSettle(30);
+    out.feed = autoHtml(feed.container.innerHTML);
+    cleanup();
+
+    const manage: Record<string, unknown> = {};
+    const edits: Record<string, unknown> = {};
+    for (const row of rows) {
+      const view = page(`/automations?view=manage&id=${row.automation_id}`);
+      await autoSettle();
+      manage[row.automation_id] = autoHtml(view.container.innerHTML);
+      const edit = [...view.container.querySelectorAll('button')].find((b) => b.textContent === t('automation:edit'));
+      if (edit) {
+        fireEvent.click(edit);
+        await autoSettle();
+        const pane = view.container.querySelector('.automation-form-pane');
+        const more = view.container.querySelector<HTMLElement>('.automation-form-more-toggle');
+        if (more) fireEvent.click(more);
+        await autoSettle();
+        const drawn = autoHtml(view.container.querySelector('.automation-form-pane')?.innerHTML ?? '');
+        let sent: unknown = '<not submitted>';
+        // A type nothing claims is saved through the function below: its submit used to throw.
+        if (row.trigger_type !== 'zz_probe' && pane) {
+          const name = byLabel(view.container, t('common.name')) ?? view.container.querySelector<HTMLInputElement>('form input');
+          if (name) fireEvent.change(name, { target: { value: `${row.name} (renamed)` } });
+          const level = byLabel(view.container, t('automation:priceValue'));
+          const at = autoProbe.sent.length;
+          fireEvent.submit(view.container.querySelector('form')!);
+          await autoSettle();
+          sent = { renamed: sentSince(at) };
+          if (level) {
+            const at2 = autoProbe.sent.length;
+            fireEvent.change(level, { target: { value: '300' } });
+            fireEvent.submit(view.container.querySelector('form')!);
+            await autoSettle();
+            (sent as Record<string, unknown>).levelChanged = sentSince(at2);
+          }
+        }
+        edits[row.automation_id] = { drawn, sent, hadMore: !!more };
+      }
+      cleanup();
+    }
+    out.manage = manage;
+    out.edits = edits;
+
+    // A new automation from each template the page offers, and from the blank start.
+    const created: Record<string, unknown> = {};
+    for (const id of [...templates.AUTOMATION_TEMPLATES.map((tpl) => tpl.id), 'nonexistent']) {
+      const view = page(`/automations?view=manage&new=${id}`);
+      await autoSettle();
+      created[id] = autoHtml(view.container.querySelector('.automation-form-pane')?.innerHTML ?? '<no form>');
+      cleanup();
+    }
+    out.created = created;
+
+    // The blank form: each choice in the trigger picker, its editor and folded options, and a price alert sent.
+    const blank = page('/automations?view=manage&new=custom');
+    await autoSettle();
+    const choices = [...blank.container.querySelectorAll<HTMLButtonElement>('.automation-trigger-option')];
+    out.picker = choices.map((b) => ({ label: b.textContent, pressed: b.getAttribute('aria-pressed'), html: autoHtml(b.innerHTML) }));
+    const more = blank.container.querySelector<HTMLElement>('.automation-form-more-toggle');
+    if (more) fireEvent.click(more);
+    const editors: Record<string, unknown> = {};
+    for (const choice of choices) {
+      fireEvent.click(choice);
+      await autoSettle();
+      editors[choice.textContent ?? ''] = {
+        trigger: autoHtml(blank.container.querySelector('.automation-form-trigger')?.innerHTML ?? ''),
+        more: autoHtml(blank.container.querySelector('.automation-form-more')?.innerHTML ?? ''),
+      };
+    }
+    out.editors = editors;
+    const priceChoice = choices.find((b) => b.textContent === t('automation:triggerPrice'));
+    const sends: Record<string, unknown> = {};
+    if (priceChoice) {
+      fireEvent.click(priceChoice);
+      await autoSettle();
+      const at = autoProbe.sent.length;
+      fireEvent.submit(blank.container.querySelector('form')!);
+      await autoSettle();
+      sends.emptyPrice = sentSince(at);
+      const nameField = blank.container.querySelector<HTMLInputElement>('form input');
+      if (nameField) fireEvent.change(nameField, { target: { value: 'AAPL alert' } });
+      fireEvent.change(byLabel(blank.container, t('automation:priceSymbol'))!, { target: { value: 'aapl' } });
+      fireEvent.change(byLabel(blank.container, t('automation:priceValue'))!, { target: { value: '250' } });
+      await autoSettle();
+      out.priceReadout = autoHtml(blank.container.querySelector('.automation-form-trigger')?.innerHTML ?? '');
+      const instruction = blank.container.querySelector<HTMLTextAreaElement>('form textarea');
+      if (instruction) fireEvent.change(instruction, { target: { value: 'Why did {symbol} move?' } });
+      const at2 = autoProbe.sent.length;
+      fireEvent.submit(blank.container.querySelector('form')!);
+      await autoSettle();
+      sends.price = sentSince(at2);
+    }
+    out.sends = sends;
+    cleanup();
+
+    // The templates the page offers, where each is offered, and the form each opens.
+    autoProbe.rows = [];
+    const empty = page('/automations?view=feed');
+    await autoSettle(30);
+    out.starters = autoHtml(empty.container.innerHTML);
+    cleanup();
+    autoProbe.rows = [AUTO_ROWS[1]].map((row) => ({ ...row, status: 'completed', next_run_at: null }));
+    const quiet = page('/automations?view=feed');
+    await autoSettle(30);
+    out.quietRail = autoHtml(quiet.container.querySelector('.automations-rail')?.innerHTML ?? '');
+    const menuButton = [...quiet.container.querySelectorAll('button')].find((b) => b.textContent?.includes(t('automation:newAutomation')));
+    if (menuButton) {
+      fireEvent.pointerDown(menuButton, { button: 0, ctrlKey: false });
+      await autoSettle();
+    }
+    out.newMenu = autoHtml(document.querySelector('[role="menu"]')?.innerHTML ?? '<menu did not open>');
+    cleanup();
+    autoProbe.rows = AUTO_ROWS;
+
+    out.templates = templates.AUTOMATION_TEMPLATES.map((tpl) => ({
+      id: tpl.id, nameKey: tpl.nameKey, descriptionKey: tpl.descriptionKey, icon: iconName(tpl.icon), runsIn: tpl.runsIn, defaults: tpl.defaults,
+    }));
+    out.applied = Object.fromEntries(
+      [...templates.AUTOMATION_TEMPLATES.map((tpl) => tpl.id), 'nonexistent'].map((id) => [
+        id,
+        templates.applyTemplate(id as Parameters<typeof templates.applyTemplate>[0], t, 'Asia/Tokyo'),
+      ]),
+    );
+
+    // The moments a one-time run offers, in three zones.
+    const moments: Record<string, string> = {};
+    for (const tz of ['America/New_York', 'Europe/London', 'Asia/Tokyo']) {
+      const picker = render(withShell(createElement(DateTimePicker, { value: '', onChange: () => {}, timeZone: tz }), '/automations'));
+      const field = picker.container.querySelector('button');
+      if (field) fireEvent.click(field);
+      await autoSettle();
+      moments[tz] = autoHtml(document.querySelector('.automation-moment-picks')?.outerHTML ?? '<closed>');
+      cleanup();
+    }
+    out.moments = moments;
+
+    // The form as data: its defaults, each automation read into it, its
+    // verdicts, and the bodies it builds.
+    out.initialForm = form.INITIAL_FORM;
+    const forms = Object.fromEntries(rows.map((a) => [a.automation_id, form.automationToFormState(a, 'America/Chicago', AUTO_HOME)]));
+    out.forms = forms;
+    const base = { ...form.INITIAL_FORM, timezone: 'UTC', name: 'n', instruction: 'Do it.', place: PANEL_WS };
+    type Form = typeof base;
+    const samples: Record<string, Form> = {
+      cron: { ...base, trigger_type: 'cron', cron_expression: '0 8 * * 1-5' },
+      onceEmpty: { ...base, trigger_type: 'once' },
+      oncePast: { ...base, trigger_type: 'once', next_run_at: '2026-07-14T10:00:00Z' },
+      onceAhead: { ...base, trigger_type: 'once', next_run_at: '2026-07-16T10:00:00Z' },
+      priceEmpty: { ...base, trigger_type: 'price' } as Form,
+      priceAbove: formOf({ ...base, trigger_type: 'price', price_symbol: ' aapl ', price_value: '250' } as Form),
+      priceBadSymbol: formOf({ ...base, trigger_type: 'price', price_symbol: 'TOO LONG SYM', price_value: '250' } as Form),
+      priceZero: formOf({ ...base, trigger_type: 'price', price_symbol: 'AAPL', price_value: '0' } as Form),
+      priceIndexPct: formOf({
+        ...base, trigger_type: 'price', price_symbol: '^spx', price_condition_type: 'pct_change_below', price_value: '2',
+        price_reference: 'day_open', price_retrigger_mode: 'recurring', price_cooldown_minutes: '300',
+      } as Form),
+      priceShortCooldown: formOf({
+        ...base, trigger_type: 'price', price_symbol: 'NVDA', price_condition_type: 'pct_change_above', price_value: '5',
+        price_retrigger_mode: 'recurring', price_cooldown_minutes: '30',
+      } as Form),
+      priceNoCooldown: formOf({ ...base, trigger_type: 'price', price_symbol: 'NVDA', price_value: '5', price_retrigger_mode: 'recurring' } as Form),
+      cronUnfilledSymbol: { ...base, trigger_type: 'cron', instruction: 'Why did {symbol} move?' },
+      cronFilledSymbol: formOf({ ...base, trigger_type: 'cron', instruction: 'Why did {symbol} move?', price_symbol: 'msft' } as Form),
+      noPlace: { ...base, place: '' },
+      allWorkspaces: { ...base, place: form.ALL_WORKSPACES },
+      zz: { ...base, trigger_type: 'zz_probe' } as Form,
+    };
+    const tryOr = (run: () => unknown) => {
+      try {
+        return run();
+      } catch (error) {
+        return `<threw ${(error as Error).message}>`;
+      }
+    };
+    out.validation = Object.fromEntries(Object.entries(samples).map(([name, f]) => [name, tryOr(() => form.validateForm(f, AUTO_NOW))]));
+    out.createBodies = Object.fromEntries(Object.entries(samples).map(([name, f]) => [name, tryOr(() => form.formStateToPayload(f, PANEL_WS))]));
+    const updates: Record<string, unknown> = {};
+    for (const a of rows) {
+      const opened = form.automationToFormState(a, 'America/Chicago', AUTO_HOME);
+      updates[`${a.automation_id} renamed`] = tryOr(() => form.formStateToUpdatePayload({ ...opened, name: 'Renamed' }, opened, a, PANEL_WS));
+      updates[`${a.automation_id} unchanged`] = tryOr(() => form.formStateToUpdatePayload(opened, opened, a, PANEL_WS));
+      updates[`${a.automation_id} validate`] = tryOr(() => form.validateForm(opened, AUTO_NOW, opened));
+    }
+    const priceRow = rows.find((a) => a.automation_id === 'auto-price-unquoted')!;
+    const priceOpened = form.automationToFormState(priceRow, 'UTC');
+    for (const [name, patch] of Object.entries({
+      symbol: { price_symbol: 'spx' },
+      level: { price_value: '25' },
+      condition: { price_condition_type: 'pct_change_above', price_value: '3', price_reference: 'day_open' },
+      cooldown: { price_cooldown_minutes: '600' },
+      oneShot: { price_retrigger_mode: 'one_shot' },
+    })) {
+      updates[`qqqq ${name}`] = tryOr(() => form.formStateToUpdatePayload({ ...priceOpened, ...patch } as Form, priceOpened, priceRow, PANEL_WS));
+    }
+    const cronRow = rows[0];
+    const cronOpened = form.automationToFormState(cronRow, 'UTC');
+    updates['cron schedule'] = tryOr(() => form.formStateToUpdatePayload({ ...cronOpened, cron_expression: '0 10 * * *' }, cronOpened, cronRow, PANEL_WS));
+    updates['cron zone'] = tryOr(() => form.formStateToUpdatePayload(form.withZone(cronOpened, 'Asia/Tokyo'), cronOpened, cronRow, PANEL_WS));
+    const onceRow = rows[1];
+    const onceOpened = form.automationToFormState(onceRow, 'UTC');
+    updates['once moved'] = tryOr(() => form.formStateToUpdatePayload({ ...onceOpened, next_run_at: '2026-07-21T09:00:00Z' }, onceOpened, onceRow, PANEL_WS));
+    updates['once zone'] = tryOr(() => form.formStateToUpdatePayload(form.withZone(onceOpened, 'Asia/Tokyo'), onceOpened, onceRow, PANEL_WS));
+    out.updateBodies = updates;
+    out.changed = {
+      priceSymbol: form.isFormChanged(priceOpened, { ...priceOpened, price_symbol: 'X' } as Form),
+      none: form.isFormChanged(priceOpened, { ...priceOpened }),
+    };
+  } finally {
+    vi.useRealTimers();
+    automationProbe.on = false;
+    globalThis.fetch = realFetch;
+  }
+  out.fetched = [...new Set(autoProbe.fetched)].sort();
+
+  out.chat = await automationCards();
+  out.introScenes = await introSceneDom();
+  return out;
+}
+
+/** The chat's automation cards and their panels, for every trigger type. */
+async function automationCards() {
+  const { INLINE_ARTIFACT_MAP } = await import('@/pages/ChatAgent/components/charts/InlineArtifactCards');
+  const { artifactPanel } = await import('@/pages/ChatAgent/components/charts/panelArtifacts');
+  const { CardColumn } = await import('@/pages/ChatAgent/components/charts/TermCard');
+  const { TermPanel } = await import('@/pages/ChatAgent/components/charts/TermPanel');
+  const listed = AUTO_ROWS.map((row) => ({
+    automation_id: row.automation_id, name: row.name, status: row.status, trigger_type: row.trigger_type,
+    trigger_config: row.trigger_config, schedule: row.cron_expression ?? undefined, next_run_at: row.next_run_at ?? undefined,
+  }));
+  const samples: Record<string, Record<string, unknown>> = {
+    list: { type: 'automations', mode: 'list', total: listed.length, automations: listed },
+    ...Object.fromEntries(listed.map((automation) => [`detail ${automation.automation_id}`, {
+      type: 'automations', mode: 'detail', automation: { ...automation, instruction: 'Watch it.', agent_mode: 'ptc' }, executions: [], total_executions: 0,
+    }])),
+    ...Object.fromEntries(listed.map((automation) => [`created ${automation.automation_id}`, { type: 'automations', mode: 'created', automation }])),
+    badConfig: {
+      type: 'automations', mode: 'detail', automation: { automation_id: 'x', name: 'Odd', status: 'active', trigger_type: 'price', trigger_config: { conditions: 'no' } },
+    },
+  };
+  const out: Record<string, unknown> = {};
+  vi.useFakeTimers({ toFake: ['Date'], now: AUTO_NOW });
+  try {
+    for (const [name, artifact] of Object.entries(samples)) {
+      const Card = INLINE_ARTIFACT_MAP.automations;
+      const drawn: Record<string, string> = {};
+      try {
+        drawn.card = autoHtml(render(withShell(createElement(CardColumn, null, createElement(Card, { artifact, onClick: () => {} })), '/chat/t/t1')).container.innerHTML);
+      } catch (error) {
+        drawn.card = `<threw ${(error as Error).message}>`;
+      }
+      cleanup();
+      const Panel = artifactPanel(artifact);
+      try {
+        drawn.panel = Panel
+          ? autoHtml(render(withShell(createElement(TermPanel, null, createElement(Panel, { data: artifact })), '/chat/t/t1')).container.innerHTML)
+          : '<no panel>';
+      } catch (error) {
+        drawn.panel = `<threw ${(error as Error).message}>`;
+      }
+      cleanup();
+      out[name] = drawn;
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+  return out;
+}
+
+/** The base intro scenes that draw a chart or an automation, at their last frame. */
+async function introSceneDom() {
+  const { chatScenes } = await import('@/pages/Onboarding/engine/introScenes/chat');
+  const { threadFileScenes } = await import('@/pages/Onboarding/engine/introScenes/threadFiles');
+  const { automationScenes } = await import('@/pages/Onboarding/engine/introScenes/automations');
+  const scenes: Record<string, { Scene: ComponentType } | undefined> = {
+    ...Object.fromEntries(Object.entries(chatScenes).map(([id, s]) => [`chat.${id}`, s])),
+    ...Object.fromEntries(Object.entries(threadFileScenes).map(([id, s]) => [`threadFiles.${id}`, s])),
+    ...Object.fromEntries(Object.entries(automationScenes).map(([id, s]) => [`automations.${id}`, s])),
+  };
+  const out: Record<string, string> = {};
+  for (const [id, scene] of Object.entries(scenes)) {
+    if (!scene) continue;
+    try {
+      out[id] = autoHtml(render(withShell(createElement(scene.Scene), '/chat')).container.innerHTML);
+    } catch (error) {
+      out[id] = `<threw ${(error as Error).message}>`;
+    }
+    cleanup();
+  }
+  return out;
 }

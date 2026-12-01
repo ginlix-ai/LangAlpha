@@ -51,6 +51,21 @@ export interface PackWakeupFields {}
  */
 export interface PackApprovalFields {}
 
+/**
+ * The trigger types packs add to automations, by the name the server stores
+ * (`trigger_type`), each to the config it keeps for one (`trigger_config`).
+ * Empty here, filled the same way as `PackRequestContext`; the server's own
+ * `cron` and `once` are base's.
+ */
+export interface PackAutomationTriggers {}
+
+/**
+ * What packs add to the automation form: the fields their trigger editors
+ * edit and their request bodies read. Empty here and filled the same way, so
+ * the form is one flat record whatever trigger it is set to.
+ */
+export interface PackAutomationFormFields {}
+
 /** A field with nothing in it is left off the body, as an empty list always was. */
 function carries(value: unknown): boolean {
   return value != null && !(Array.isArray(value) && value.length === 0);

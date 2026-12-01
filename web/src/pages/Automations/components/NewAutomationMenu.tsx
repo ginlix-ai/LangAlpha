@@ -39,8 +39,12 @@ export function NewAutomationMenu({ onPick }: { onPick: (id: TemplateId) => void
             </span>
           </span>
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <div className="automations-kicker px-2.5 pb-1 pt-1.5">{t('automation:fromTemplate')}</div>
+        {templates.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <div className="automations-kicker px-2.5 pb-1 pt-1.5">{t('automation:fromTemplate')}</div>
+          </>
+        )}
         {templates.map((tpl) => {
           const Icon = tpl.icon;
           return (

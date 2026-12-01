@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { fixed2, signedFixed2 } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import type { MeterReading } from '../utils/price';
+import type { MeterReading } from './price';
+import '@/pages/Automations/components/MeterTrack.css';
 import './PriceMeter.css';
 
 function formatValue(reading: MeterReading, v: number, locale: string): string {

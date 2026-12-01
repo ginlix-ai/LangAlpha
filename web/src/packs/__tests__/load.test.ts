@@ -21,6 +21,10 @@ import type { PaletteKindEntry, PalettePart } from '../slots/palette';
 import type { PaletteKindsPart } from '../slots/paletteKinds';
 import type { MenubarPart } from '../slots/menubar';
 import type { DesktopSettingsPart } from '../slots/desktopSettings';
+import type { AutomationTriggersPart, TriggerKindEntry } from '../slots/automationTriggers';
+import type { AutomationFormsPart, TriggerForm } from '../slots/automationForms';
+import type { AutomationsPart, TriggerView } from '../slots/automations';
+import type { AutomationCardsPart } from '../slots/automationCards';
 
 /**
  * Every table a pack joins is merged when its module loads, so importing them
@@ -31,7 +35,7 @@ import type { DesktopSettingsPart } from '../slots/desktopSettings';
 const SLOTS = [
   'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
   'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus', 'wakeups', 'paletteKinds', 'palette',
-  'menubar', 'desktopSettings',
+  'menubar', 'desktopSettings', 'automationTriggers', 'automationForms', 'automations', 'automationCards', 'introMarks',
 ] as const;
 
 afterEach(() => {
@@ -81,8 +85,15 @@ describe('the selected packs', () => {
         import('@/pages/DesktopMenubar/menubarParts'),
         import('@/lib/desktopSettings'),
         import('@/pages/Settings/panels/desktopRows'),
+        import('@/pages/Automations/utils/triggerKinds'),
+        import('@/pages/Automations/utils/triggerForms'),
+        import('@/pages/Automations/utils/templates'),
+        import('@/pages/Automations/utils/quickPicks'),
+        import('@/pages/Automations/triggerViews'),
+        import('@/pages/ChatAgent/components/charts/automationCardKinds'),
+        import('@/pages/Onboarding/engine/introScenes/charts'),
       ]),
-    ).resolves.toHaveLength(38);
+    ).resolves.toHaveLength(45);
   });
 
   it('register a scene for every intro step', async () => {
@@ -667,5 +678,76 @@ describe('a pack that clashes in the menu bar or its settings', () => {
     await expect(import('@/pages/Settings/panels/desktopRows')).rejects.toThrow('desktop menubar rows: "logo" is claimed by base and by p');
     packs([], [], [['p', { panels: {}, desktopRows: [{ id: 'mine', group: 'panel', place: { after: 'icon' }, Row: Part }] }]]);
     await expect(import('@/pages/Settings/panels/desktopRows')).rejects.toThrow('desktop panel rows: p places "mine" next to "icon", which nothing holds');
+  });
+});
+
+describe('a pack that clashes in automations', () => {
+  interface Parts {
+    triggers?: [string, AutomationTriggersPart][];
+    forms?: [string, AutomationFormsPart][];
+    views?: [string, AutomationsPart][];
+    cards?: [string, AutomationCardsPart][];
+  }
+  function packs({ triggers = [], forms = [], views = [], cards = [] }: Parts) {
+    vi.resetModules();
+    const entries = <T,>(parts: [string, T][]) => ({ default: parts.map(([pack, part]) => ({ pack, part })) });
+    vi.doMock('virtual:packs/automationTriggers', () => entries(triggers));
+    vi.doMock('virtual:packs/automationForms', () => entries(forms));
+    vi.doMock('virtual:packs/automations', () => entries(views));
+    vi.doMock('virtual:packs/automationCards', () => entries(cards));
+  }
+  const kind = (extra: Partial<TriggerKindEntry> = {}): TriggerKindEntry => ({
+    place: 'end', labelKey: 'x', line: () => '', sentence: () => '', ...extra,
+  });
+  const form: TriggerForm = {
+    defaults: {}, read: () => ({}), fields: [], validate: () => null, body: () => ({}), update: () => ({}),
+  };
+  const Part = () => null;
+  const view: TriggerView = { Mark: Part, cadenceKey: 'x', Fields: Part, Readout: Part };
+  const template = { nameKey: 'x', descriptionKey: 'y', icon: LayoutDashboard, runsIn: 'all' as const, defaults: {} };
+  const kinds = '@/pages/Automations/utils/triggerKinds';
+  const forms = '@/pages/Automations/utils/triggerForms';
+  const views = '@/pages/Automations/triggerViews';
+  const cards = '@/pages/ChatAgent/components/charts/automationCardKinds';
+
+  it('fails the trigger types on one base or another pack holds, or an anchor that names nothing', async () => {
+    packs({ triggers: [['p', { kinds: { cron: kind() } }]] });
+    await expect(import(kinds)).rejects.toThrow('automation trigger types: "cron" is claimed by base and by p');
+    packs({ triggers: [['p', { kinds: { mine: kind() } }], ['q', { kinds: { mine: kind() } }]] });
+    await expect(import(kinds)).rejects.toThrow('automation trigger types: "mine" is claimed by p and by q');
+    packs({ triggers: [['p', { kinds: { mine: kind({ place: { after: 'nothing' } }) } }]] });
+    await expect(import(kinds)).rejects.toThrow('automation trigger picker: p places "mine" next to "nothing", which nothing holds');
+  });
+
+  it('fails a form for a type no pack declares, a base one, and a declared type no form reads', async () => {
+    packs({ forms: [['p', { kinds: { mine: form } }]] });
+    await expect(import(forms)).rejects.toThrow('automation trigger forms: p reads "mine", which no pack declares');
+    packs({ forms: [['p', { kinds: { once: form } }]] });
+    await expect(import(forms)).rejects.toThrow('automation trigger forms: "once" is claimed by base and by p');
+    packs({ triggers: [['p', { kinds: { mine: kind() } }]] });
+    await expect(import(forms)).rejects.toThrow('automation trigger forms: "mine" is declared and no form reads it');
+  });
+
+  it('fails a view for a type no pack declares, a base one, and a declared type nothing draws', async () => {
+    packs({ views: [['p', { views: { mine: view } }]] });
+    await expect(import(views)).rejects.toThrow('automation trigger views: p draws "mine", which no pack declares');
+    packs({ views: [['p', { views: { once: view } }]] });
+    await expect(import(views)).rejects.toThrow('automation trigger views: "once" is claimed by base and by p');
+    packs({ triggers: [['p', { kinds: { mine: kind() } }]] });
+    await expect(import(views)).rejects.toThrow('automation trigger views: "mine" is declared and nothing draws it');
+  });
+
+  it("fails the cards' words for a type no pack declares, or a base one", async () => {
+    packs({ cards: [['p', { kinds: { mine: { nounKey: 'x' } } }]] });
+    await expect(import(cards)).rejects.toThrow('automation card kinds: p words "mine", which no pack declares');
+    packs({ cards: [['p', { kinds: { cron: { nounKey: 'x' } } }]] });
+    await expect(import(cards)).rejects.toThrow('automation card kinds: "cron" is claimed by base and by p');
+  });
+
+  it("fails a template on the blank start's id, and a moment on a base one's", async () => {
+    packs({ forms: [['p', { templates: [{ ...template, id: 'custom', place: { menu: 'end', starters: 'end' } }] }]] });
+    await expect(import('@/pages/Automations/utils/templates')).rejects.toThrow('automation templates: "custom" is claimed by base and by p');
+    packs({ forms: [['p', { moments: [{ id: 'inAnHour', labelKey: 'x', at: (now) => now }] }]] });
+    await expect(import('@/pages/Automations/utils/quickPicks')).rejects.toThrow('automation moments: "inAnHour" is claimed by base and by p');
   });
 });

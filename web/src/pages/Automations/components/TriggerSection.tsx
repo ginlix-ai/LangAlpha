@@ -1,43 +1,34 @@
-import { useId, useMemo } from 'react';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import TimezonePicker from '@/components/TimezonePicker';
-import { Input } from '@/components/ui/input';
 import { useHomeTimezone } from '@/hooks/useHomeTimezone';
 import { useLocale } from '@/hooks/useLocale';
-import { fixed2, formatTimezoneName, signedFixed2 } from '@/lib/format';
-import { cn } from '@/lib/utils';
+import { formatTimezoneName } from '@/lib/format';
 import type { TriggerType } from '@/types/automation';
-import { usePriceWatch } from '../hooks/usePriceWatch';
+import { triggerView } from '../triggerViews';
 import { cronToHuman, DEFAULT_CRON, parseSchedule, scheduleDays } from '../utils/cron';
-import { type FormPatch, type FormState, formToPriceConfig } from '../utils/form';
-import {
-  PRICE_CONDITION_TYPES,
-  PRICE_REFERENCE_OPTIONS,
-  distanceLabel,
-  isPctCondition,
-  quoteMove,
-} from '../utils/price';
+import type { FormPatch, FormState } from '../utils/form';
 import { formatDateTimeShort } from '../utils/time';
-import { MeterMark, OnceMark, WeekStrip } from './CadenceMarks';
+import { TRIGGER_CHOICES, isBaseTriggerType, type TriggerChoice } from '../utils/triggerKinds';
+import { OnceMark, UnsetMark, WeekStrip } from './CadenceMarks';
 import CronScheduleBuilder from './CronScheduleBuilder';
 import DateTimePicker from './DateTimePicker';
 import FormRow from './FormRow';
-import OptionSelect from './OptionSelect';
-import { PriceMeter } from './PriceMeter';
-import TickerAutocomplete from './TickerAutocomplete';
 
-const TRIGGERS: { id: TriggerType; labelKey: string }[] = [
-  { id: 'cron', labelKey: 'automation:triggerSchedule' },
-  { id: 'once', labelKey: 'automation:once' },
-  { id: 'price', labelKey: 'automation:triggerPrice' },
-];
+function ChoiceMark({ id, cron }: { id: string; cron: string }) {
+  if (id === 'cron') return <WeekStrip days={scheduleDays(parseSchedule(cron || DEFAULT_CRON))} />;
+  if (id === 'once') return <OnceMark />;
+  const Mark = triggerView(id)?.Mark ?? UnsetMark;
+  return <Mark />;
+}
 
-/** The three ways an automation can start, each drawn with the mark the
- *  rest of the page uses for it. The schedule's week follows the schedule
- *  being built below it.
+/** The ways an automation can start, each drawn with the mark the rest of
+ *  the page uses for it. The schedule's week follows the schedule being
+ *  built below it.
  *
  *  An edit shows only the kind it has, fixed: the server keeps an
- *  automation's kind for its life, so the other two are not choices. */
+ *  automation's kind for its life, so the others are not choices. A kind
+ *  nothing in this build claims shows as its name. */
 function TriggerChoice({
   value,
   cron,
@@ -52,7 +43,8 @@ function TriggerChoice({
   onChange: (value: TriggerType) => void;
 }) {
   const { t } = useTranslation();
-  const shown = locked ? TRIGGERS.filter((tr) => tr.id === value) : TRIGGERS;
+  const own = TRIGGER_CHOICES.filter((tr) => tr.id === value);
+  const shown: readonly TriggerChoice[] = locked ? (own.length ? own : [{ id: value, labelKey: '' }]) : TRIGGER_CHOICES;
   return (
     <div className="automation-trigger-choice" role="group" aria-labelledby={labelledBy}>
       {shown.map((tr) => (
@@ -65,77 +57,22 @@ function TriggerChoice({
           className="automation-trigger-option"
           onClick={() => onChange(tr.id)}
         >
-          {tr.id === 'cron' ? (
-            <WeekStrip days={scheduleDays(parseSchedule(cron || DEFAULT_CRON))} />
-          ) : tr.id === 'once' ? (
-            <OnceMark />
-          ) : (
-            <MeterMark />
-          )}
-          <span className="automation-trigger-label">{t(tr.labelKey)}</span>
+          <ChoiceMark id={tr.id} cron={cron} />
+          <span className="automation-trigger-label">{tr.labelKey ? t(tr.labelKey) : tr.id}</span>
         </button>
       ))}
     </div>
   );
 }
 
-/** The ticker, the kind of move, and how far it has to go. */
-function PriceFields({ form, patch }: { form: FormState; patch: FormPatch }) {
-  const { t } = useTranslation();
-  const pct = isPctCondition(form.price_condition_type);
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <TickerAutocomplete
-        label={t('automation:priceSymbol')}
-        value={form.price_symbol}
-        onChange={(symbol) => patch('price_symbol', symbol)}
-      />
-      <OptionSelect
-        aria-label={t('automation:priceCondition')}
-        value={form.price_condition_type}
-        options={PRICE_CONDITION_TYPES}
-        onChange={(type) => patch('price_condition_type', type)}
-        className="w-44"
-      />
-      <div className="relative w-32">
-        <Input
-          type="number"
-          step="any"
-          min={0}
-          aria-label={t('automation:priceValue')}
-          value={form.price_value}
-          onChange={(e) => patch('price_value', e.target.value)}
-          placeholder={pct ? '5' : '150.00'}
-          required
-          className={cn('automation-form-level font-mono tabular-nums', pct ? 'pr-7' : 'pl-6')}
-        />
-        <span className={cn('automation-mono automation-form-unit', pct ? 'right-2.5' : 'left-2.5')} aria-hidden="true">
-          {pct ? '%' : '$'}
-        </span>
-      </div>
-      {/* One unit, so a wrap never strands the reference on a line alone. */}
-      {pct && (
-        <span className="flex items-center gap-2">
-          <span className="automation-form-joiner">{t('automation:pctFrom')}</span>
-          <OptionSelect
-            aria-label={t('automation:priceReference')}
-            value={form.price_reference}
-            options={PRICE_REFERENCE_OPTIONS}
-            onChange={(reference) => patch('price_reference', reference)}
-            className="w-40"
-          />
-        </span>
-      )}
-    </div>
-  );
-}
-
 /** What the trigger as set would do, in words: the schedule and its time
- *  zone, the moment of a one-time run, or how far a price has to travel. */
+ *  zone, the moment of a one-time run, or what a pack's trigger is set to. */
 function TriggerReadout({ form }: { form: FormState }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  if (form.trigger_type === 'price') return <PriceReadout form={form} />;
+  const Readout = triggerView(form.trigger_type)?.Readout;
+  if (Readout) return <Readout form={form} />;
+  if (!isBaseTriggerType(form.trigger_type)) return null;
   if (form.trigger_type === 'once') {
     // Until a moment is picked the field's own placeholder asks for one.
     const when = formatDateTimeShort(form.next_run_at, locale, form.timezone);
@@ -146,61 +83,6 @@ function TriggerReadout({ form }: { form: FormState }) {
   return (
     <p className="automation-form-readout">
       {[cronToHuman(form.cron_expression, t, locale), formatTimezoneName(form.timezone, locale)].filter(Boolean).join(' · ')}
-    </p>
-  );
-}
-
-/** Once a ticker is picked the line shows where it trades, before any level
- *  is set; with a level it becomes the meter. A ticker the quote layer has
- *  nothing for says so, which is the typo check the field otherwise lacks. */
-function PriceReadout({ form }: { form: FormState }) {
-  const { t } = useTranslation();
-  const locale = useLocale();
-  const cfg = useMemo(() => formToPriceConfig(form), [form]);
-  const watch = usePriceWatch(cfg);
-
-  if (watch.reading) {
-    return (
-      <div className="automation-form-meter">
-        <p className="automation-form-readout">{distanceLabel(watch.reading, t, locale)}</p>
-        <PriceMeter reading={watch.reading} symbol={cfg.symbol} />
-      </div>
-    );
-  }
-
-  if (watch.symbol && watch.quote?.price) {
-    const move = quoteMove(cfg, watch.quote);
-    return (
-      <p className="automation-form-readout automation-form-quote">
-        <span className="automation-mono automation-form-quote-symbol">{watch.symbol}</span>
-        <span className="automation-mono automation-form-quote-price">{fixed2(watch.quote.price, locale)}</span>
-        {move && (
-          <span>
-            <span
-              className="automation-mono"
-              style={{ color: move.pct >= 0 ? 'var(--color-profit)' : 'var(--color-loss)' }}
-            >
-              {signedFixed2(move.pct, locale)}%
-            </span>{' '}
-            {t(move.from === 'day_open' ? 'automation:quoteSinceOpen' : 'automation:quoteToday')}
-          </span>
-        )}
-      </p>
-    );
-  }
-
-  if (watch.symbol && !watch.settled) {
-    return (
-      <p className="automation-form-readout automation-form-quote">
-        <span className="automation-mono automation-form-quote-symbol">{watch.symbol}</span>
-        <span aria-hidden="true">…</span>
-      </p>
-    );
-  }
-
-  return (
-    <p className="automation-form-readout">
-      {watch.symbol ? t('automation:noQuote', { symbol: watch.symbol }) : t('automation:priceHint')}
     </p>
   );
 }
@@ -221,6 +103,7 @@ export default function TriggerSection({ form, patch, isEdit, onZone }: TriggerS
   const { t } = useTranslation();
   const labelId = useId();
   const homeZone = useHomeTimezone();
+  const Fields = triggerView(form.trigger_type)?.Fields;
   const zoneSelect = (
     <TimezonePicker
       value={form.timezone}
@@ -265,7 +148,7 @@ export default function TriggerSection({ form, patch, isEdit, onZone }: TriggerS
           </div>
         )}
 
-        {form.trigger_type === 'price' && <PriceFields form={form} patch={patch} />}
+        {Fields && <Fields form={form} patch={patch} />}
 
         <TriggerReadout form={form} />
       </div>

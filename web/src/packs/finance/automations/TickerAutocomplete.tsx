@@ -3,7 +3,7 @@ import { TickerLogo } from '@/components/TickerLogo';
 import { Input } from '@/components/ui/input';
 import { useSymbolSearch } from '@/hooks/useSymbolSearch';
 import type { StockSearchHit } from '@/lib/marketUtils';
-import { INDEX_SYMBOLS } from '../utils/price';
+import { INDEX_SYMBOLS } from './price';
 
 type SearchResult = StockSearchHit & { isIndex: boolean };
 

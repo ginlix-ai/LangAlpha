@@ -3,6 +3,7 @@ import type { PublishedLayer } from '@/pages/MarketView/types/chartLayer';
 import type { OrderProposal } from '@/types/sse';
 import type { ThreadQuote } from './chat/threadQuotesContext';
 import type { WakeupOrder, WakeupPrice } from './wakeups/types';
+import type { PriceFormFields, PriceTriggerConfig } from './automations/types';
 
 declare module '@/packs/wire' {
   interface PackRequestContext {
@@ -40,6 +41,12 @@ declare module '@/packs/wire' {
     price: true;
     order: true;
   }
+
+  interface PackAutomationTriggers {
+    price: PriceTriggerConfig;
+  }
+
+  interface PackAutomationFormFields extends PriceFormFields {}
 
   interface PackWakeupFields {
     /** What a `price` wakeup waits on; null on any other kind. */

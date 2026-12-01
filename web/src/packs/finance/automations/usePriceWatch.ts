@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 import { useQuote, type QuoteRow } from '@/lib/quotes';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import type { PriceTriggerConfig } from '@/types/automation';
-import { meterReading, watchedQuote, type MeterReading } from '../utils/price';
+import type { PriceTriggerConfig } from './types';
+import { meterReading, watchedQuote, type MeterReading } from './price';
 
 export interface PriceWatch {
   /** The symbol once typing has rested on it; null while it is still changing. */

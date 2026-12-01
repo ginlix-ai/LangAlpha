@@ -19,9 +19,9 @@ import { useAutomations } from './hooks/useAutomations';
 import { useOrderedGroups } from './hooks/useOrderedGroups';
 import { recentRunsQuery } from './hooks/useRecentRuns';
 import { useAutomationMutations } from './hooks/useAutomationMutations';
-import { useWatchedReadings } from './hooks/useWatchedReadings';
 import { automationToFormState } from './utils/form';
 import { AUTOMATION_TEMPLATES, type TemplateId, applyTemplate } from './utils/templates';
+import { usePackReadings } from './triggerViews';
 import type { Automation } from '@/types/automation';
 import { usePageTabLeaveGuard } from '@/components/PageTabs/usePageTabLeaveGuard';
 import './Automations.css';
@@ -91,7 +91,7 @@ export default function Automations() {
   // A row in Home names Home's id, which an edit reads as the Chief of Staff, so
   // an edit opens once Home is known (or could not be read).
   const { data: homeRow, isPending: homePending } = useQuery(homeWorkspaceQuery(queryClient));
-  const readings = useWatchedReadings(automations);
+  const readings = usePackReadings(automations);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [storedView, setStoredView] = useState(readStoredView);

@@ -10,8 +10,7 @@ import { cn } from '@/lib/utils';
 import type { Automation } from '@/types/automation';
 import type { AutomationMutations } from '../hooks/useAutomationMutations';
 import { useOpenThread } from '../hooks/useOpenThread';
-import type { WatchedReading } from '../hooks/useWatchedReadings';
-import { distanceLabel } from '../utils/price';
+import type { TriggerReading } from '@/packs/slots/automations';
 import {
   attentionKind,
   attentionLinks,
@@ -21,21 +20,17 @@ import {
   isWatching,
   needsAttention,
 } from '../utils/status';
-import { templatesById, type TemplateId } from '../utils/templates';
+import { RECURRING_TEMPLATES, type TemplateId } from '../utils/templates';
 import { formatUpcoming } from '../utils/time';
-import { PriceMeter } from './PriceMeter';
 import { Cadence } from './CadenceMarks';
 import { StatusGlyph } from './StatusMark';
 import './FeedRail.css';
 
 const UP_NEXT_LIMIT = 5;
 
-/** The kinds that keep coming back, offered when nothing is set to. */
-const RECURRING_STARTERS = templatesById(['morning_briefing', 'weekly_review', 'price_alert']);
-
 interface FeedRailProps {
   automations: Automation[];
-  readings: Map<string, WatchedReading>;
+  readings: ReadonlyMap<string, TriggerReading>;
   mutations: AutomationMutations;
   onOpenAutomation: (id: string) => void;
   onManage: () => void;
@@ -100,18 +95,21 @@ export function FeedRail({ automations, readings, mutations, onOpenAutomation, o
         <section className="automations-rail-section">
           <h2 className="automations-kicker">{t('automation:upNext')}</h2>
           <p className="automations-quiet-note">{t('automation:nothingScheduled')}</p>
-          <ul className="automations-rail-starters">
-            {RECURRING_STARTERS.map((tpl) => (
-              <li key={tpl.id}>
-                <button type="button" className="automations-starter automations-rail-starter" onClick={() => onNew(tpl.id)}>
-                  <span className="automations-starter-when">
-                    <Cadence template={tpl} />
-                  </span>
-                  <span className="automation-name automations-rail-name">{t(tpl.nameKey)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          {/* The kinds that keep coming back, offered when nothing is set to. */}
+          {RECURRING_TEMPLATES.length > 0 && (
+            <ul className="automations-rail-starters">
+              {RECURRING_TEMPLATES.map((tpl) => (
+                <li key={tpl.id}>
+                  <button type="button" className="automations-starter automations-rail-starter" onClick={() => onNew(tpl.id)}>
+                    <span className="automations-starter-when">
+                      <Cadence template={tpl} />
+                    </span>
+                    <span className="automation-name automations-rail-name">{t(tpl.nameKey)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 
@@ -127,15 +125,11 @@ export function FeedRail({ automations, readings, mutations, onOpenAutomation, o
                     {a.name}
                   </button>
                   <span className="automation-mono automations-rail-sub shrink-0">
-                    {w?.reading ? distanceLabel(w.reading, t, locale) : !w?.settled ? <span aria-hidden="true">…</span> : null}
+                    {w?.distance ? w.distance : !w?.settled ? <span aria-hidden="true">…</span> : null}
                   </span>
                 </div>
-                {w?.reading && <PriceMeter reading={w.reading} symbol={w.symbol} />}
-                {/* A sentence, not a figure, so it takes the meter's line
-                    rather than squeezing the name beside it. */}
-                {w && !w.reading && w.settled && !w.quoted && (
-                  <div className="automations-rail-sub">{t('automation:noQuote', { symbol: w.symbol })}</div>
-                )}
+                {w?.meter}
+                {w?.note && <div className="automations-rail-sub">{w.note}</div>}
               </div>
             );
           })}

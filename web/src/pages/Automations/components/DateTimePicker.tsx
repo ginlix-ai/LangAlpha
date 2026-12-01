@@ -15,18 +15,12 @@ import {
 import { Popover, PopoverDialog, PopoverTrigger } from '@/components/ui/aria-popover';
 import { useLocale } from '@/hooks/useLocale';
 import { formatTimezoneName } from '@/lib/format';
-import { dayIn, instantAt, nextOnDay, nextSlot, quickPicks, timeIn, type QuickPickId } from '../utils/moments';
+import { dayIn, instantAt, nextOnDay, nextSlot, timeIn } from '../utils/moments';
+import { quickPicks } from '../utils/quickPicks';
 import { MORNING, type TimeOfDay } from '../utils/timeOfDay';
 import { formatMoment, formatUpcoming, toDate } from '../utils/time';
 import { TimeInput, TimeSlotList } from './TimeField';
 import './DateTimePicker.css';
-
-const PICK_LABEL_KEY: Record<QuickPickId, string> = {
-  inAnHour: 'automation:quickInAnHour',
-  tomorrowMorning: 'automation:quickTomorrowMorning',
-  beforeOpen: 'automation:quickBeforeOpen',
-  afterClose: 'automation:quickAfterClose',
-};
 
 interface DateTimePickerProps {
   /** An ISO instant, or '' while nothing is chosen. */
@@ -116,7 +110,7 @@ export default function DateTimePicker({ value, onChange, timeZone, labelledBy }
                 aria-pressed={at?.getTime() === p.at.getTime()}
                 onClick={() => commit(p.at)}
               >
-                <span className="automation-moment-pick-name">{t(PICK_LABEL_KEY[p.id])}</span>
+                <span className="automation-moment-pick-name">{t(p.labelKey)}</span>
                 <span className="automation-mono automation-moment-pick-when">{formatUpcoming(p.at, locale, now.getTime(), timeZone)}</span>
               </button>
             ))}

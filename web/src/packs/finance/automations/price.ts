@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { fixed2 } from '@/lib/format';
-import type { PriceTriggerConfig } from '@/types/automation';
+import type { PriceTriggerConfig } from './types';
 
 // ── The terms a price trigger is set in ────────────────────
 

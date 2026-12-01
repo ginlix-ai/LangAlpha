@@ -5,7 +5,7 @@ import {
   formatPriceTrigger,
   formatRetriggerMode,
 } from '../price';
-import type { PriceTriggerConfig } from '@/types/automation';
+import type { PriceTriggerConfig } from '../types';
 
 const en = i18n.getFixedT('en-US');
 

@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { useQuotes } from '@/lib/quotes';
 import type { Automation } from '@/types/automation';
-import { meterReading, watchedQuote, type MeterReading } from '../utils/price';
+import { meterReading, watchedQuote, type MeterReading } from './price';
+import type { PriceTriggerConfig } from './types';
 
 export interface WatchedReading {
   symbol: string;
@@ -17,12 +18,12 @@ export interface WatchedReading {
  * and indices go to different snapshot endpoints, so they are asked for in two
  * batches; both share the app-wide per-symbol quote cache.
  */
-export function useWatchedReadings(automations: Automation[]): Map<string, WatchedReading> {
+export function useWatchedReadings(automations: readonly Automation[]): Map<string, WatchedReading> {
   const watched = useMemo(
     () =>
       automations
         .filter((a) => a.trigger_type === 'price')
-        .map((a) => ({ a, q: watchedQuote(a.trigger_config) }))
+        .map((a) => ({ a, q: watchedQuote(a.trigger_config as PriceTriggerConfig | null) }))
         .filter((x): x is { a: Automation; q: NonNullable<ReturnType<typeof watchedQuote>> } => x.q != null),
     [automations],
   );
@@ -39,9 +40,10 @@ export function useWatchedReadings(automations: Automation[]): Map<string, Watch
     const out = new Map<string, WatchedReading>();
     for (const { a, q } of watched) {
       const quote = (q.isIndex ? indexQuotes : stockQuotes)[q.symbol];
+      const cfg = a.trigger_config as PriceTriggerConfig | null;
       out.set(a.automation_id, {
-        symbol: a.trigger_config?.symbol.toUpperCase() ?? q.symbol,
-        reading: meterReading(a.trigger_config, quote),
+        symbol: cfg?.symbol.toUpperCase() ?? q.symbol,
+        reading: meterReading(cfg, quote),
         settled: !(q.isIndex ? indicesLoading : stocksLoading),
         quoted: quote?.price != null && quote.price > 0,
       });

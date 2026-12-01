@@ -1,7 +1,5 @@
-.automation-meter {
-  margin-top: 10px;
-}
-
+/* The track a cadence mark and a pack's meter are drawn on: a line, the
+   stretch still to travel, the point that fires, and where things stand. */
 .automation-meter-track {
   position: relative;
   height: 12px;
@@ -50,13 +48,4 @@
   box-shadow:
     0 0 0 2px var(--automation-meter-wash, transparent),
     0 0 0 2px var(--automation-meter-ground, var(--color-bg-page));
-}
-
-.automation-meter-scale {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 4px;
-  font-size: 0.6875rem;
-  color: var(--color-text-tertiary);
 }

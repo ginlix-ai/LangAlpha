@@ -312,5 +312,8 @@
       "avgFill": "Avg fill",
       "stop": "Stop"
     }
-  }
+  },
+  "trigger": "Trigger",
+  "retrigger": "Retrigger",
+  "priceTrigger": "Price"
 }

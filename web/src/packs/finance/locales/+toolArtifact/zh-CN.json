@@ -306,5 +306,8 @@
       "avgFill": "成交均价",
       "stop": "止损价"
     }
-  }
+  },
+  "trigger": "触发条件",
+  "retrigger": "重复触发",
+  "priceTrigger": "价格"
 }

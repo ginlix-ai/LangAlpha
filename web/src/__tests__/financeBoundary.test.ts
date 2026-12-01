@@ -64,13 +64,6 @@ const CROSSINGS: Record<string, number> = {
   'lib/appBridge/AppBridge.tsx': 1,
   'lib/appBridge/StreamPump.tsx': 2,
   'lib/appBridge/methods.ts': 3,
-  'pages/Automations/components/PriceMeter.tsx': 1,
-  'pages/Automations/components/TickerAutocomplete.tsx': 3,
-  'pages/Automations/hooks/usePriceWatch.ts': 1,
-  'pages/Automations/hooks/useWatchedReadings.ts': 1,
-  'pages/Automations/utils/moments.ts': 1,
-  'pages/Automations/utils/templates.ts': 1,
-  'pages/Onboarding/engine/introScenes/charts.tsx': 1,
 };
 
 const SOURCE = /\.(ts|tsx)$/;
