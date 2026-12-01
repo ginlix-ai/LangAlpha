@@ -46,6 +46,14 @@
   padding: 6px 0 4px;
 }
 
+/* A pill card that stood down to its call's row (CardBoundary) takes a line
+ * of its own in the pill strip: as a flex item among the pills, the taller
+ * row would stretch every pill on its line to its height. */
+[data-pill-row] > [data-card-fallback],
+[data-pill-row] > :has(> [data-card-fallback]) {
+  flex-basis: 100%;
+}
+
 /* The lean live zone: its rows carry the list padding (LiveRow gaps), so the
  * list itself has none and an empty zone takes no room. */
 .timeline.live-zone {

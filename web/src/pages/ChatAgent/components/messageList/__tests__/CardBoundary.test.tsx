@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MessageContentSegments } from '../MessageContentSegments';
 import ActivityBlock from '../../ActivityBlock';
 import { CardBoundary } from '../CardBoundary';
@@ -32,12 +32,25 @@ function Broken(): React.ReactElement {
   throw new Error('card cannot read this artifact');
 }
 
+/** A pill card (`message_delivery` is drawn as one) that throws on a
+ *  `broken` artifact. */
+function DeliveryPill({ artifact }: { artifact: Record<string, unknown> }): React.ReactElement {
+  if (artifact.broken) throw new Error('pill cannot read this artifact');
+  return <button type="button" data-testid="pill" />;
+}
+
+/** `broken_pill` is a pill-type artifact its card cannot read. */
+const artifactOf = (type: string): Record<string, unknown> => (
+  type === 'broken_pill' ? { type: 'message_delivery', broken: true } : { type }
+);
+
 vi.mock('../../charts/InlineArtifactCards', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   isInlineArtifactReady: () => true,
   INLINE_ARTIFACT_MAP: {
     quote: () => <div data-testid="quote" />,
     broken: Broken,
+    message_delivery: DeliveryPill,
   },
 }));
 
@@ -48,10 +61,12 @@ beforeEach(() => {
 });
 afterEach(() => consoleError.mockRestore());
 
+const toolNameOf = (type: string): string => (type.startsWith('broken') ? 'pack_tool' : 'get_quote');
+
 const proc = (id: string, type: string, order: number) => ({
-  toolName: type === 'broken' ? 'pack_tool' : 'get_quote',
+  toolName: toolNameOf(type),
   toolCall: { id, name: 'x', args: {} },
-  toolCallResult: { artifact: { type } },
+  toolCallResult: { artifact: artifactOf(type) },
   order,
 });
 
@@ -80,9 +95,23 @@ function renderSegments(types: string[]) {
 }
 
 const chartItem = (id: string, type: string): ActivityItem => ({
-  type: 'tool_call', id, toolCallId: id, toolName: type === 'broken' ? 'pack_tool' : 'get_quote',
-  toolCall: { args: {} }, toolCallResult: { artifact: { type } }, isComplete: true, _liveState: 'completed',
+  type: 'tool_call', id, toolCallId: id, toolName: toolNameOf(type),
+  toolCall: { args: {} }, toolCallResult: { artifact: artifactOf(type) }, isComplete: true, _liveState: 'completed',
 });
+
+/** The pills a strip draws, and whether the fallback row in it sits on a line
+ *  of its own: the strip's child, or that child's only content, marked as a
+ *  fallback, which ActivityBlock.css gives the strip's full width. */
+function pillStrip(container: HTMLElement): { pills: number; fallbackOwnLine: boolean } {
+  const strip = container.querySelector<HTMLElement>('[data-pill-row]');
+  expect(strip).not.toBeNull();
+  const fallback = within(strip!).getByTestId('fallback-row').closest('[data-card-fallback]');
+  const item = Array.from(strip!.children).find((child) => fallback && child.contains(fallback));
+  return {
+    pills: within(strip!).queryAllByTestId('pill').length,
+    fallbackOwnLine: !!fallback && (item === fallback || (item?.children.length === 1 && item.firstElementChild === fallback)),
+  };
+}
 
 const STALE = () => new Error(`Failed to fetch dynamically imported module: ${window.location.origin}/assets/Card-a1b2c3d4.js`);
 
@@ -102,6 +131,21 @@ describe('card boundary', () => {
     );
     expect(screen.getAllByTestId('quote')).toHaveLength(2);
     expect(screen.getAllByTestId('fallback-row').map((n) => n.textContent)).toEqual(['pack_tool']);
+  });
+
+  it('draws a throwing pill in a compact strip as its call row on a line of its own', () => {
+    const { container } = renderSegments(['message_delivery', 'broken_pill', 'message_delivery']);
+    expect(pillStrip(container)).toEqual({ pills: 2, fallbackOwnLine: true });
+  });
+
+  it('draws a throwing pill in an activity block strip as its call row on a line of its own', () => {
+    const { container } = render(
+      <ActivityBlock
+        items={[chartItem('p1', 'message_delivery'), chartItem('p2', 'broken_pill'), chartItem('p3', 'message_delivery')]}
+        isStreaming={false}
+      />,
+    );
+    expect(pillStrip(container)).toEqual({ pills: 2, fallbackOwnLine: true });
   });
 
   it('renders nothing for a throwing card with no fallback', () => {

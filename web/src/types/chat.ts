@@ -112,7 +112,7 @@ export interface HandOffNotice {
 }
 
 /** Which expander toggle label a notification's detail takes. */
-export type NotificationDetailKind = 'summary' | 'brief' | 'error';
+export type NotificationDetailKind = 'summary' | 'brief' | 'error' | 'message';
 
 /**
  * What a notification draws beyond a plain labelled divider, one kind each.
@@ -774,6 +774,11 @@ export type NotificationMessage = {
   /** Optional longer text (e.g. a compaction summary) surfaced via the
    *  notification's expand toggle. */
   detail?: string;
+  /** Picks the expander toggle label, 'summary' by default. */
+  detailKind?: NotificationDetailKind;
+  /** A catalog key drawn in place of `content`, translated when shown so a
+   *  replayed row follows a language switch. */
+  labelKey?: string;
   /** Set on a wakeup's row, a price alert's included, which is drawn from
    *  this instead of `content`: a notification rides the turn it sits in, as
    *  the wakeup does. */

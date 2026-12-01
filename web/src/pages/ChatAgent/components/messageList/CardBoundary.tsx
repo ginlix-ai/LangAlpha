@@ -54,10 +54,11 @@ export class CardBoundary extends React.Component<CardBoundaryProps, CardBoundar
 }
 
 /** The call's generic row, drawn as a one-row timeline so it looks as it
- *  does in an activity block. */
+ *  does in an activity block. In a pill strip it takes a line of its own
+ *  (`data-card-fallback`, ActivityBlock.css). */
 export function CardFallbackRow({ item, onClick }: { item: ToolActivityItem; onClick?: () => void }): React.ReactElement {
   return (
-    <div role="list" className="timeline">
+    <div role="list" className="timeline" data-card-fallback="">
       <div role="listitem"><ToolCallRow item={item} onClick={onClick} /></div>
     </div>
   );

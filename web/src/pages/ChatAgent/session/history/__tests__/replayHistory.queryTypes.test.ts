@@ -2,7 +2,8 @@
 /**
  * Which row a replayed turn opens with, by its query type. A type this build
  * does not know (a pack's, from code no longer installed, or a newer
- * server's) is drawn as a notice with its text, never as the user's message.
+ * server's) is drawn as a notice with a fixed label and its text behind the
+ * expander, never as the user's message.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -14,7 +15,7 @@ vi.mock('../../../utils/api', () => ({
 
 import { loadConversationHistory } from '../replayHistory';
 import { buildRuntime, makeDeps, replayOf } from './replayHarness';
-import { historyQueryKind, noticeText } from '../queryTypes';
+import { historyQueryKind } from '../queryTypes';
 
 type Row = Record<string, unknown>;
 
@@ -105,28 +106,27 @@ describe('history replay: query types', () => {
     expect(drawn).toEqual(cases.map(([type, , shape]) => [type, shape]));
   });
 
-  it('shows an unknown type text as a neutral notice in the turn, not a user bubble', async () => {
-    const rows = await openerOf('earnings_digest', 'Three holdings report this week.');
+  it('labels an unknown type as an automated notice, its whole text behind the expander', async () => {
+    const stored = '<digest kind="earnings">\nThree holdings report this week.\n</digest>';
+    const rows = await openerOf('earnings_digest', stored);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       id: 'history-notice-0',
       role: 'notification',
       variant: 'info',
-      content: 'Three holdings report this week.',
+      content: '',
+      labelKey: 'chat.automatedNotice',
+      detail: stored,
+      detailKind: 'message',
       isHistory: true,
     });
+  });
+
+  it('draws the label with nothing to expand for an unknown type with no text', async () => {
+    const rows = await openerOf('earnings_digest', '   ');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ role: 'notification', labelKey: 'chat.automatedNotice' });
     expect(rows[0].detail).toBeUndefined();
-  });
-
-  it('draws no row for an unknown type with no text', async () => {
-    expect(await openerOf('earnings_digest', '   ')).toEqual([]);
-  });
-
-  it('keeps a long notice to one line and the whole text behind the expander', () => {
-    const long = `${'word '.repeat(40)}\nsecond line`;
-    const { content, detail } = noticeText(long);
-    expect(content.length).toBeLessThanOrEqual(120);
-    expect(content.endsWith('…')).toBe(true);
-    expect(detail).toBe(long);
+    expect(rows[0].detailKind).toBeUndefined();
   });
 });
