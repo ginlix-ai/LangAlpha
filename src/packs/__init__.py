@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from fastapi import APIRouter
 
     from ptc_agent.agent.parts import AgentPart
+    from src.server.database.runs.alerts import OutboxAlert
     from src.server.handlers.chat.pack_context import ChatTurnContext
     from src.server.services.artifacts.anchors import AnchorRenderer
     from src.server.services.commands.outbox import CommandOutboxTaker
@@ -122,6 +123,15 @@ class ServerPart:
     and refuse them, so the function imports nothing but what names the
     hosts. No two packs on disk declare one family name.
 
+    ``outbox_alerts`` returns the pack's alerts in the hook outbox, by hook
+    type (``src.server.database.runs.alerts``): the notices its watchers owe
+    a thread, which a live turn takes in and an executor that cannot wake the
+    thread holds for its next turn rather than dead-lettering. It is called
+    for a pack on disk that does not run too, whose jobs keep an alert's
+    lifecycle but are never made due or offered, so the function imports
+    nothing a turn's offer needs. No pack declares a base hook type, and no
+    two packs on disk one type.
+
     ``pending_work`` returns what the pack keeps waiting on something the
     server can take away (a thread, the turns a fork cuts, a connection), and
     is told when it goes, in the transaction that takes it
@@ -189,6 +199,7 @@ class ServerPart:
     wakeup_handlers: Callable[[], Mapping[str, WakeupKind]] | None = None
     automation_triggers: tuple[str, ...] = ()
     connector_families: Callable[[], tuple[ConnectorFamily, ...]] | None = None
+    outbox_alerts: Callable[[], Mapping[str, OutboxAlert]] | None = None
     pending_work: Callable[[], PendingWork] | None = None
     turn_profile: Callable[[ResolvedMCP], Mapping[str, Any] | None] | None = None
     private_artifact_keys: tuple[str, ...] = ()

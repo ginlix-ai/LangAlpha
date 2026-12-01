@@ -11,11 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import (
     Any,
-    Callable,
     Dict,
     List,
     Mapping,
-    NamedTuple,
     Optional,
     Sequence,
     Set,
@@ -40,21 +38,17 @@ from src.server.database.runs.hook_jobs import (  # noqa: F401
     build_finalize_jobs_from_run_row,
 )
 from src.server.database.home_stand_in import home_stand_in_could_run_sql
-from src.server.database.market_targets import MARKET_TARGET_OWED_SQL
 from src.server.database.shared_workspaces import former_member_sql
-from src.server.database.runs.command_runs import COMMAND_OWED_SQL
+from src.server.database.runs.alerts import REPORT_HOOK_TYPES
+from src.server.database.runs.alerts import sql_list as _sql_list
+from src.server.database.runs.alerts import table as alert_table
 from src.server.database.runs.command_runs import HOOK_TYPE as COMMAND_REPORT_HOOK
 from src.server.database.runs.command_runs import NOTICE_HOOK_TYPE as COMMAND_NOTICE_HOOK
-from src.server.database.runs.command_runs import (
-    notice_ordering_key as command_notice_key,
-)
-from src.server.database.market_targets import ordering_key as market_target_key
 from src.server.database.ssh_tunnels import (
     awaited_computer_back_sql,
     computer_tunnel_lost_sql,
 )
 from src.server.database.wakeups.contract import WAKEUP_OWED_SQL
-from src.server.database.wakeups.contract import ordering_key as wakeup_key
 from src.server.utils.pg_sanitize import SafeJson
 
 # Advisory-lock class (int32) for per-ordering-key claim serialization.
@@ -182,42 +176,14 @@ _STEER_SAFETY_NET_SQL = f"""(
 )"""
 
 
-def _sql_list(values: Tuple[str, ...]) -> str:
-    return "(" + ", ".join(f"'{v}'" for v in values) + ")"
-
-
-class _Alert(NamedTuple):
-    #: Whether the notice of the job ``o`` is still owed, as its executor
-    #: decides it.
-    owed_sql: str
-    #: The key a thread's notices of this type run in order under.
-    ordering_key: Callable[[str], str]
-    #: Whether a wake turn delivers it when no live turn takes it in. One
-    #: that does not is never due: a turn's ending only drops a hold on it.
-    wakes: bool = True
-
-
-# The notices a thread is owed by its own watchers, each a job a live turn
-# takes in as a report: a price target's (``market_target``, draining) and a
-# wakeup's, which a wake turn delivers otherwise, and a background command's
-# held for the thread's next turn (``command_notice``), which waits for one,
-# since a turn of its own would start the computer again. Held for the
-# thread's next turn rather than dead-lettered at the attempts ceiling.
-# Every statement on alerts reads its types and their owed predicates from
-# here.
-_ALERTS: Dict[str, _Alert] = {
-    "market_target": _Alert(MARKET_TARGET_OWED_SQL, market_target_key),
-    "wakeup": _Alert(WAKEUP_OWED_SQL, wakeup_key),
-    COMMAND_NOTICE_HOOK: _Alert(COMMAND_OWED_SQL, command_notice_key, wakes=False),
-}
-ALERT_HOOK_TYPES = tuple(_ALERTS)
-_ALERT_TYPES_SQL = _sql_list(ALERT_HOOK_TYPES)
-_SILENT_ALERT_TYPES_SQL = _sql_list(tuple(t for t, a in _ALERTS.items() if not a.wakes))
+# The notices a thread is owed by its own watchers (``alerts``): every
+# statement on alerts reads their types and owed predicates from
+# ``alert_table()`` when it runs, since a pack adds its own.
 
 
 def alert_ordering_keys(thread_id: str) -> List[str]:
     """The keys a thread's alerts run under, one per type."""
-    return [alert.ordering_key(str(thread_id)) for alert in _ALERTS.values()]
+    return alert_table().ordering_keys(thread_id)
 
 
 def waiting_alert_sql(a: str) -> str:
@@ -228,33 +194,11 @@ def waiting_alert_sql(a: str) -> str:
     an ordinary pending job again, which blocks its chain while it runs.
     ``a`` is the hook_outbox alias."""
     return (
-        f"({a}.hook_type IN {_ALERT_TYPES_SQL} AND {a}.status = 'pending'"
+        f"({a}.hook_type IN {alert_table().types_sql} AND {a}.status = 'pending'"
         f" AND ({a}.next_retry_at = 'infinity'::timestamptz"
         f" OR ({a}.payload ? 'plan_hold' AND {a}.next_retry_at > NOW()))"
         f" AND {a}.payload ? 'exhausted')"
     )
-
-
-def _owed_sql(owed: Dict[str, str]) -> str:
-    """Whether the notice of the job ``o`` is still owed, by its type's own
-    predicate; a type with none is not."""
-    return (
-        "(CASE o.hook_type\n"
-        + "".join(f"    WHEN '{t}' THEN {sql}\n" for t, sql in owed.items())
-        + "    ELSE false\nEND)"
-    )
-
-
-_ALERT_OWED_SQL = _owed_sql({t: a.owed_sql for t, a in _ALERTS.items()})
-
-# The dead jobs ``revive_dead_alerts`` makes due again while still owed: the
-# alerts that wake a thread, and a command's report, which a build that
-# predates commands knows no executor for.
-_REVIVED_OWED = {t: a.owed_sql for t, a in _ALERTS.items() if a.wakes} | {
-    COMMAND_REPORT_HOOK: COMMAND_OWED_SQL
-}
-_REVIVED_TYPES_SQL = _sql_list(tuple(_REVIVED_OWED))
-_REVIVED_OWED_SQL = _owed_sql(_REVIVED_OWED)
 
 
 async def claim_outbox_jobs(
@@ -519,7 +463,7 @@ async def park_exhausted_jobs(*, max_attempts: int = 5) -> List[Dict[str, Any]]:
                         SET status = 'dead', lease_expires_at = NULL,
                             completed_at = NOW()
                         WHERE status = 'claimed'
-                          AND hook_type NOT IN {_sql_list(("steer", *ALERT_HOOK_TYPES))}
+                          AND hook_type NOT IN {_sql_list(("steer", *alert_table().types))}
                           AND lease_expires_at <= NOW()
                           AND {_spent_sql()} >= %s
                         RETURNING *
@@ -622,7 +566,7 @@ async def _exhaust_alerts(
                 next_retry_at = {retry},
                 payload = (o.payload - 'steered_run_id' - 'due_at' - 'riders' - 'plan_hold')
                     || jsonb_build_object('exhausted', true) || {hold}
-            WHERE o.hook_type IN {_ALERT_TYPES_SQL} AND {where}
+            WHERE o.hook_type IN {alert_table().types_sql} AND {where}
             RETURNING {_PARKED_RETURNING_SQL}
         ),
         riders AS (
@@ -781,7 +725,9 @@ async def revive_dead_alerts(
     rows that died within ``window_seconds`` are read, which keeps the scan
     on the terminal-age index. ``attempts`` is kept, the fence token. A
     single guarded UPDATE, so every worker may run it at once: a second one
-    waiting on the row finds it no longer dead."""
+    waiting on the row finds it no longer dead. Only an alert something here
+    delivers comes back: no executor here would take another."""
+    alerts = alert_table()
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -794,13 +740,13 @@ async def revive_dead_alerts(
                     payload = (o.payload - 'steered_run_id' - 'due_at')
                         || jsonb_build_object('revived', {_ALERT_REVIVALS_SQL} + 1)
                 WHERE o.status = 'dead'
-                  AND o.hook_type IN {_REVIVED_TYPES_SQL}
+                  AND o.hook_type IN {alerts.revived_types_sql}
                   AND COALESCE(o.completed_at, o.created_at)
                       <= NOW() - make_interval(secs => %(cooldown)s::float)
                   AND COALESCE(o.completed_at, o.created_at)
                       > NOW() - make_interval(secs => %(window)s::float)
                   AND {_ALERT_REVIVALS_SQL} < %(max)s
-                  AND {_REVIVED_OWED_SQL}
+                  AND {alerts.revived_owed_sql}
                 RETURNING o.hook_outbox_id, o.conversation_thread_id,
                           o.ordering_key, o.payload
                 """,
@@ -846,6 +792,7 @@ async def close_unowed_waiting_alerts() -> List[Dict[str, Any]]:
     who turned the feature off is read at the turn or the claim that would
     show the notice. Guarded UPDATEs, so every worker may run them at once;
     the row lock orders each against a turn's hold and a claim."""
+    alerts = alert_table()
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -867,13 +814,13 @@ async def close_unowed_waiting_alerts() -> List[Dict[str, Any]]:
                 f"""
                 UPDATE hook_outbox o
                 SET status = 'done', completed_at = NOW(), next_retry_at = NULL
-                WHERE o.hook_type IN {_ALERT_TYPES_SQL}
+                WHERE o.hook_type IN {alerts.types_sql}
                   AND o.status = 'pending'
                   AND NOT (o.payload ? 'steered_run_id')
                   AND (
-                    ({waiting_alert_sql("o")} AND NOT {_ALERT_OWED_SQL})
+                    ({waiting_alert_sql("o")} AND NOT {alerts.owed_sql})
                     OR ({NO_TURN_SQL}
-                        AND (o.hook_type <> 'wakeup' OR NOT {_ALERT_OWED_SQL}))
+                        AND (o.hook_type <> 'wakeup' OR NOT {alerts.owed_sql}))
                     OR (o.hook_type = '{COMMAND_NOTICE_HOOK}'
                         AND o.created_at < NOW() - make_interval(days => {COMMAND_NOTICE_TTL_DAYS}))
                   )
@@ -1230,26 +1177,28 @@ async def release_deferred_notifications(conn, thread_id: str) -> int:
     that the ending turn did not take in is released too and keeps
     ``exhausted``: its executor wakes the thread if it now can, and holds it
     again if not, so each further try waits on another turn's ending. An
-    alert that never wakes the thread (``_Alert.wakes``) is never made due:
+    alert that never wakes the thread (``OutboxAlert.wakes``) is never made due:
     only a hold the ending turn left on it is dropped, so the turn after
     takes it in. A restart's resume parked behind a turn is released too,
-    to find that turn ended.
+    to find that turn ended. So is held, never due, an alert nothing here
+    delivers (``alerts``).
     """
+    alerts = alert_table()
     async with conn.cursor() as cur:
         await cur.execute(
             f"""
             UPDATE hook_outbox o
-            SET next_retry_at = CASE WHEN o.hook_type IN {_SILENT_ALERT_TYPES_SQL}
+            SET next_retry_at = CASE WHEN o.hook_type IN {alerts.silent_types_sql}
                                      THEN o.next_retry_at ELSE NOW() END,
                 payload = o.payload - 'steered_run_id'
             WHERE o.status = 'pending'
               AND o.next_retry_at = 'infinity'::timestamptz
               AND (
-                (o.hook_type IN {_sql_list(("task_report_back", COMMAND_REPORT_HOOK, RESTART_RESUME_HOOK, *ALERT_HOOK_TYPES))}
+                (o.hook_type IN {_sql_list(("task_report_back", COMMAND_REPORT_HOOK, RESTART_RESUME_HOOK, *alerts.types))}
                  AND o.conversation_thread_id = %s)
                 OR (o.hook_type = 'report_back' AND o.ordering_key = %s)
               )
-              AND (o.hook_type NOT IN {_SILENT_ALERT_TYPES_SQL}
+              AND (o.hook_type NOT IN {alerts.silent_types_sql}
                    OR o.payload ? 'steered_run_id')
             """,
             (thread_id, str(thread_id)),
@@ -1470,7 +1419,7 @@ async def close_for_lost_computers() -> List[Dict[str, Any]]:
                         SET status = 'done', completed_at = NOW(),
                             next_retry_at = NULL,
                             payload = o.payload - '{AWAITS_COMPUTER}'
-                        WHERE o.hook_type NOT IN {_sql_list(("steer", RESTART_RESUME_HOOK, *ALERT_HOOK_TYPES))}
+                        WHERE o.hook_type NOT IN {_sql_list(("steer", RESTART_RESUME_HOOK, *alert_table().types))}
                           AND {parked}
                         RETURNING o.*
                     ),
@@ -1513,42 +1462,22 @@ async def list_open_notification_jobs(
             return [dict(row) for row in await cur.fetchall()]
 
 
-# The report-back types a live turn may take in, the alerts among them. Every
-# report statement names them, so none can touch a steer row, which shares
-# the hold's lifecycle keys.
-_REPORT_TYPES_SQL = (
-    "hook_type IN "
-    + _sql_list(
-        ("task_report_back", "report_back", COMMAND_REPORT_HOOK, *ALERT_HOOK_TYPES)
-    )
-)
-# The report-backs on a thread's own chain.
-_THREAD_REPORT_TYPES_SQL = _sql_list(
-    ("task_report_back", "report_back", COMMAND_REPORT_HOOK)
-)
+# The report-backs on a thread's own chain. The report types a live turn may
+# take in, the alerts among them, and which of them it may take now, are the
+# alert table's (``report_types_sql``, ``steerable_report_sql``).
+_THREAD_REPORT_TYPES_SQL = _sql_list(REPORT_HOOK_TYPES)
 
 
 def _hook_types(hook_type: str | Sequence[str]) -> List[str]:
     return [hook_type] if isinstance(hook_type, str) else list(hook_type)
-
-# A report-back a live turn may take in: pending in any form (due, backing
-# off, parked), not dispatched (it has its turn), not held (stamped
-# ``steered_run_id``: already in a turn's messages) and not riding a wake
-# turn (``rides``: the head's POST carries it). A claimed job belongs to its
-# executor, whose POST may already be in flight.
-_STEERABLE_REPORT_SQL = (
-    f"(status = 'pending' AND {_REPORT_TYPES_SQL}"
-    " AND NOT (payload ? 'dispatched_run_id')"
-    " AND NOT (payload ? 'steered_run_id')"
-    " AND NOT (payload ? 'rides'))"
-)
 
 
 async def list_steerable_report_jobs(
     thread_id: str, *, limit: int = 10
 ) -> List[Dict[str, Any]]:
     """Report-backs and alerts owed to a thread that no executor or turn
-    holds, oldest first."""
+    holds, oldest first: only alerts something here delivers."""
+    alerts = alert_table()
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -1558,12 +1487,12 @@ async def list_steerable_report_jobs(
                 WHERE ((ordering_key = %s
                         AND hook_type IN {_THREAD_REPORT_TYPES_SQL})
                        OR (ordering_key = ANY(%s)
-                           AND hook_type IN {_ALERT_TYPES_SQL}))
-                  AND {_STEERABLE_REPORT_SQL}
+                           AND hook_type IN {alerts.running_types_sql}))
+                  AND {alerts.steerable_report_sql}
                 ORDER BY created_at, hook_outbox_id
                 LIMIT %s
                 """,
-                (str(thread_id), alert_ordering_keys(thread_id), limit),
+                (str(thread_id), alerts.ordering_keys(thread_id, running=True), limit),
             )
             return [dict(row) for row in await cur.fetchall()]
 
@@ -1580,7 +1509,8 @@ async def steerable_alert_senders(
     call. A due one may be claimed by the drainer before that call, leaving
     the trigger with no alert; its executor parks it behind the live turn,
     and a later poll counts it."""
-    types = sorted({t for t in senders.values() if t in _ALERTS})
+    alerts = alert_table()
+    types = sorted({t for t in senders.values() if t in alerts.running})
     if not types:
         return set()
     async with pool.get_db_connection() as conn:
@@ -1589,10 +1519,10 @@ async def steerable_alert_senders(
                 f"""
                 SELECT DISTINCT hook_type FROM hook_outbox
                 WHERE ordering_key = ANY(%s) AND hook_type = ANY(%s)
-                  AND {_STEERABLE_REPORT_SQL}
+                  AND {alerts.steerable_report_sql}
                   AND next_retry_at = 'infinity'::timestamptz
                 """,
-                ([_ALERTS[t].ordering_key(str(thread_id)) for t in types], types),
+                ([alerts.alerts[t].ordering_key(str(thread_id)) for t in types], types),
             )
             found = {r[0] for r in await cur.fetchall()}
     return {sender for sender, t in senders.items() if t in found}
@@ -1611,7 +1541,7 @@ async def held_notice_jobs(job_ids: List[str], run_id: str) -> List[Dict[str, An
                 SELECT hook_outbox_id, hook_type, payload, created_at
                 FROM hook_outbox
                 WHERE hook_outbox_id = ANY(%s::uuid[])
-                  AND {_REPORT_TYPES_SQL} AND status = 'pending'
+                  AND {alert_table().report_types_sql} AND status = 'pending'
                   AND payload->>'steered_run_id' = %s::text
                 ORDER BY created_at, hook_outbox_id
                 """,
@@ -1631,6 +1561,7 @@ async def close_unowed_held_alerts(job_ids: List[str], run_id: str) -> List[str]
     and too late."""
     if not job_ids:
         return []
+    alerts = alert_table()
     async with pool.get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
@@ -1638,9 +1569,9 @@ async def close_unowed_held_alerts(job_ids: List[str], run_id: str) -> List[str]
                 UPDATE hook_outbox o
                 SET status = 'done', completed_at = NOW(), next_retry_at = NULL
                 WHERE o.hook_outbox_id = ANY(%s::uuid[])
-                  AND o.hook_type IN {_ALERT_TYPES_SQL} AND o.status = 'pending'
+                  AND o.hook_type IN {alerts.types_sql} AND o.status = 'pending'
                   AND o.payload->>'steered_run_id' = %s::text
-                  AND NOT {_ALERT_OWED_SQL}
+                  AND NOT {alerts.owed_sql}
                 RETURNING o.hook_outbox_id
                 """,
                 ([str(i) for i in job_ids], run_id),
@@ -1678,7 +1609,7 @@ async def hold_steered_report_jobs(job_ids: List[str], *, run_id: str) -> List[s
                     payload = COALESCE(payload, '{{}}'::jsonb)
                         || jsonb_build_object('steered_run_id', %s::text)
                 WHERE hook_outbox_id = ANY(%s::uuid[])
-                  AND {_STEERABLE_REPORT_SQL}
+                  AND {alert_table().steerable_report_sql}
                   AND EXISTS (SELECT 1 FROM owner)
                 RETURNING hook_outbox_id
                 """,
@@ -1705,7 +1636,7 @@ async def release_steered_report_jobs(job_ids: List[str], *, run_id: str) -> Lis
                 WHERE hook_outbox_id = ANY(%s::uuid[])
                   AND status = 'pending'
                   AND payload->>'steered_run_id' = %s::text
-                  AND {_REPORT_TYPES_SQL}
+                  AND {alert_table().report_types_sql}
                 RETURNING hook_outbox_id
                 """,
                 (job_ids, run_id),
@@ -1725,7 +1656,7 @@ async def unhold_run_reports(conn, thread_id: str, run_id: str) -> int:
             WHERE status = 'pending'
               AND (conversation_thread_id = %s OR ordering_key = %s)
               AND payload->>'steered_run_id' = %s::text
-              AND {_REPORT_TYPES_SQL}
+              AND {alert_table().report_types_sql}
             """,
             (thread_id, str(thread_id), run_id),
         )
@@ -1740,7 +1671,7 @@ async def confirm_steered_report_jobs(job_ids: List[str], *, run_id: str) -> Lis
     return await _close_report_jobs(
         job_ids,
         f"status = 'pending' AND payload->>'steered_run_id' = %s::text"
-        f" AND {_REPORT_TYPES_SQL}",
+        f" AND {alert_table().report_types_sql}",
         (run_id,),
         refuse_if_pointer=False,
     )
@@ -1752,7 +1683,7 @@ async def close_unowed_report_jobs(job_ids: List[str]) -> List[str]:
     won."""
     # An unheld row may have been claimed before, and its run pointer with it.
     return await _close_report_jobs(
-        job_ids, _STEERABLE_REPORT_SQL, (), refuse_if_pointer=True
+        job_ids, alert_table().steerable_report_sql, (), refuse_if_pointer=True
     )
 
 
@@ -2458,7 +2389,7 @@ async def list_takeable_jobs(
                     FROM hook_outbox
                     WHERE ordering_key = %s
                       AND hook_type = ANY(%s::varchar[])
-                      AND {_STEERABLE_REPORT_SQL}
+                      AND {alert_table().steerable_report_sql}
                     ORDER BY created_at, hook_outbox_id
                     LIMIT %s
                     """,
@@ -2763,6 +2694,7 @@ async def run_inbox_arrived(
     since one that read left (one its executor keeps, one owed elsewhere)
     would otherwise end every wait after it. Reports read as
     ``list_steerable_report_jobs`` reads them."""
+    alerts = alert_table()
     async with pool.get_db_connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
@@ -2775,8 +2707,8 @@ async def run_inbox_arrived(
                     WHERE ((ordering_key = %(thread_id)s
                             AND hook_type IN {_THREAD_REPORT_TYPES_SQL})
                            OR (ordering_key = ANY(%(alert_keys)s)
-                               AND hook_type IN {_ALERT_TYPES_SQL}))
-                      AND {_STEERABLE_REPORT_SQL}
+                               AND hook_type IN {alerts.running_types_sql}))
+                      AND {alerts.steerable_report_sql}
                       AND (created_at, hook_outbox_id)
                           > (%(since)s::timestamptz, COALESCE(%(since_id)s::uuid, '{_LAST_UUID}'::uuid))))
                 """,
@@ -2785,7 +2717,7 @@ async def run_inbox_arrived(
                     "run_id": run_id,
                     "owner": run_id,
                     "thread_id": str(thread_id),
-                    "alert_keys": alert_ordering_keys(thread_id),
+                    "alert_keys": alerts.ordering_keys(thread_id, running=True),
                     "steers": steers,
                     "resumes": resumes,
                     "since": reports_since,
@@ -3297,9 +3229,9 @@ async def list_held_jobs(
     else:
         where = (
             f"((o.ordering_key = %(okey)s AND {_steer_sql(_LIVE_STEER_SQL)})"
-            f" OR (o.ordering_key = %(thread)s AND o.{_REPORT_TYPES_SQL})"
+            f" OR (o.ordering_key = %(thread)s AND o.{alert_table().report_types_sql})"
             " OR (o.ordering_key = ANY(%(alerts)s)"
-            f" AND o.hook_type IN {_ALERT_TYPES_SQL}))"
+            f" AND o.hook_type IN {alert_table().types_sql}))"
         )
         okey = steer_ordering_key(thread_id)
     async with pool.get_db_connection() as conn:

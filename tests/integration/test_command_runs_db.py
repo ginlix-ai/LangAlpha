@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 
 from src.server.database.runs import command_runs as cr
 from src.server.database.runs import outbox as ob
+from src.server.database.runs.alerts import table as alert_table
 from src.server.database.runs.command_runs import Outcome
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
@@ -236,7 +237,7 @@ async def test_a_notice_is_owed_until_seen_and_while_a_turn_may_come(thread, tes
     async def alert_owed() -> bool:
         async with test_db_pool.connection() as conn:
             result = await conn.execute(
-                f"SELECT {ob._ALERT_OWED_SQL} AS owed FROM hook_outbox o"
+                f"SELECT {alert_table().owed_sql} AS owed FROM hook_outbox o"
                 " WHERE o.hook_outbox_id = %s",
                 (job["hook_outbox_id"],),
             )

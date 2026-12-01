@@ -13,6 +13,7 @@ import re
 import pytest
 
 from src.server.database.runs import outbox
+from src.server.database.runs.alerts import table as alert_table
 
 _JOB = "00000000-0000-0000-0000-00000000000b"
 
@@ -116,7 +117,7 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_a_bounded_number_of
         "o.status = 'dead' AND o.hook_type IN ('market_target', 'wakeup', 'command_report_back')"
     )
     assert f"{_flat(outbox._ALERT_REVIVALS_SQL)} < %(max)s" in where
-    assert _flat(outbox._REVIVED_OWED_SQL) in where
+    assert _flat(alert_table().revived_owed_sql) in where
     assert mock_cursor.execute.call_args.args[1] == {
         "cooldown": 600,
         "window": 86400,
@@ -163,14 +164,14 @@ async def test_the_close_sweep_ends_unheld_alerts_no_turn_will_take(
     ) in sql
     # Not owed: only a waiting one, which nothing else would close.
     assert (
-        f"({_flat(outbox.waiting_alert_sql('o'))} AND NOT {_flat(outbox._ALERT_OWED_SQL)})"
+        f"({_flat(outbox.waiting_alert_sql('o'))} AND NOT {_flat(alert_table().owed_sql)})"
     ) in sql
     # No turn will come: any pending one, held or merely parked, a command's
     # notice held for the next turn among them, which no executor claims.
     assert "LEFT JOIN workspaces w ON w.workspace_id = c.workspace_id" in sql
     assert "AND (c.archived_at IS NOT NULL OR w.status = 'deleted')" in sql
     # Except a wakeup's notice still owed, which its executor must end first.
-    assert f"(o.hook_type <> 'wakeup' OR NOT {_flat(outbox._ALERT_OWED_SQL)})" in sql
+    assert f"(o.hook_type <> 'wakeup' OR NOT {_flat(alert_table().owed_sql)})" in sql
     due = _statements(mock_cursor)[-2]
     assert "SET next_retry_at = NOW()" in due
     assert f"AND {_flat(outbox.NO_TURN_SQL)} AND {_flat(outbox.WAKEUP_OWED_SQL)}" in due
@@ -178,7 +179,7 @@ async def test_the_close_sweep_ends_unheld_alerts_no_turn_will_take(
 
 
 def test_the_owed_predicate_reads_each_notice_as_delivery_does():
-    owed = _flat(outbox._ALERT_OWED_SQL)
+    owed = _flat(alert_table().owed_sql)
     assert "WHEN 'hit' THEN t.hit_delivered_at IS NULL" in owed
     assert (
         "WHEN 'expiring' THEN t.warn_delivered_at IS NULL"

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
     from collections.abc import Mapping, Sequence
 
+    from src.server.database.runs.alerts import OutboxAlert
     from src.server.services.connector_families import (
         ApprovalScheme,
         ConnectorFamily,
@@ -413,6 +414,15 @@ def _wakeup_handlers() -> Mapping[str, WakeupKind]:
     return handlers()
 
 
+def _outbox_alerts() -> Mapping[str, OutboxAlert]:
+    # A server without finance calls this too, so the notices its price
+    # targets left keep an alert's lifecycle; the offer and the stamp load
+    # finance's code only when a turn takes one in.
+    from src.packs.finance.alerts import alerts
+
+    return alerts()
+
+
 def _connector_families() -> tuple[ConnectorFamily, ...]:
     # A server without finance calls this too, to refuse a brokerage's host,
     # so it reads the hosts and nothing that governs them.
@@ -582,6 +592,7 @@ PACK = Pack(
         wakeup_handlers=_wakeup_handlers,
         automation_triggers=("price",),
         connector_families=_connector_families,
+        outbox_alerts=_outbox_alerts,
         pending_work=_OrdersInFlight,
         turn_profile=_turn_profile,
         # ``order_governance.RECEIPT_KEY``, spelled out so the pack loads

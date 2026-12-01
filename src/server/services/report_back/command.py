@@ -17,7 +17,7 @@ Two delivery modes, chosen at finalize:
   does.
 - ``next_turn`` (``command_notice``): for a command the user stopped, the
   after-turn limit stopped, or whose computer stopped under it. An alert that never wakes the
-  thread (``outbox._ALERTS``): it waits, never due, until the thread's next
+  thread (``alerts.BASE_ALERTS``): it waits, never due, until the thread's next
   live turn takes it in, or the drainer's sweep closes it once the thread is
   archived or its workspace deleted, or after a week. It never starts a
   turn: one would only start the computer again for a command that is

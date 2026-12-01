@@ -9,6 +9,7 @@ import re
 import pytest
 
 from src.server.database.runs import outbox
+from src.server.database.runs.alerts import table as alert_table
 
 _RUN = "00000000-0000-0000-0000-00000000000a"
 _JOB = "00000000-0000-0000-0000-00000000000b"
@@ -49,7 +50,7 @@ async def test_the_hold_takes_effect_only_while_its_run_is_in_progress(
 async def test_hold_and_list_share_one_steerable_predicate(
     mock_db_connection, mock_cursor
 ):
-    predicate = re.sub(r"\s+", " ", outbox._STEERABLE_REPORT_SQL)
+    predicate = re.sub(r"\s+", " ", alert_table().steerable_report_sql)
 
     await outbox.list_steerable_report_jobs("t-1")
     assert predicate in _sql(mock_cursor)
@@ -153,7 +154,7 @@ async def test_an_unowed_close_takes_only_an_unheld_row_and_stamps_nothing(
     await outbox.close_unowed_report_jobs([_JOB])
 
     sql = _sql(mock_cursor)
-    assert re.sub(r"\s+", " ", outbox._STEERABLE_REPORT_SQL) in sql
+    assert re.sub(r"\s+", " ", alert_table().steerable_report_sql) in sql
     assert "jsonb_build_object('steered_run_id'" not in sql
     assert "'error_wake', false" in sql and ":steered_clear" in sql
     # An unheld row may have been claimed before, its run pointer with it.

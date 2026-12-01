@@ -30,13 +30,14 @@ turn carries that run's delivery stamp, which a steer cannot), and anything
 whose eligibility cannot be read right now. A task report nothing is owed for
 any more is closed without a word, as the executor would drop it.
 
-A market-watch target's notice (``market_target``) takes the same road, as
-an alert the reader is shown as its own row (``market_targets/inline.py``),
-and so does a wakeup's (``wakeup``, ``wakeups/inline.py``), and a background
+A wakeup's notice (``wakeup``, ``wakeups/inline.py``) takes the same road,
+as an alert the reader is shown as its own row, and so does a background
 command's held for the thread's next turn (``command_notice``), which is
 never posted: a turn's ending only drops its hold, for the turn after to
-take it in. Every close of one it was read for stamps the notice delivered
-first, as it does a background command's (``command_runs.result_delivered_at``).
+take it in, and so does each alert a running pack declares
+(``database.runs.alerts``), through its own offer and stamp. Every close of
+one it was read for stamps the notice delivered first, as it does a
+background command's (``command_runs.result_delivered_at``).
 One whose own wake turn was admitted is not left to its executor: it is
 stamped to that turn and closed. Each is read once more after the hold, so
 one that stopped being owed in between (delivered elsewhere, or a wakeup a
@@ -52,7 +53,7 @@ from datetime import UTC, datetime, timedelta
 
 from ptc_agent.agent.middleware.steering import ALL_KINDS, SteeredReport
 from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
-from src.server.services.market_targets import inline as market_inline
+from src.server.database.runs.alerts import table as alert_table
 from src.server.services.report_back import command as command_rb
 from src.server.services.report_back.notify_turn import NotOwed, ReportPipeline
 from src.server.services.wakeups import inline as wakeup_inline
@@ -63,17 +64,16 @@ logger = logging.getLogger(__name__)
 # for the next.
 _REPORTS_PER_READ = 10
 
-# Each alert type's two steps on this road, by hook type: what its job
-# offers a live turn, and the delivery stamp ahead of the confirm. Resolved
-# at call time, so a patched module attribute is the one called.
+# Each base alert type's two steps on this road, by hook type: what its job
+# offers a live turn, and the delivery stamp ahead of the confirm; a pack's
+# alert brings its own (``OutboxAlert.offer``, ``.stamp``). Resolved at call
+# time, so a patched module attribute is the one called.
 _ALERT_OFFERS = {
-    "market_target": lambda job: market_inline.market_alert_offer(job),
     "wakeup": lambda job: wakeup_inline.wakeup_offer(job),
     # It has no executor and no turn of its own, so this is its only way in.
     "command_notice": lambda job: _command_offer(job, own_turn=False),
 }
 _NOTICE_STAMPS = {
-    "market_target": lambda jobs, run_id: market_inline.stamp_held_alerts(jobs, run_id),
     "wakeup": lambda jobs, run_id: wakeup_inline.stamp_held_wakeups(jobs, run_id),
     "command_report_back": lambda jobs, run_id: command_rb.stamp_seen(jobs),
     "command_notice": lambda jobs, run_id: command_rb.stamp_seen(jobs),
@@ -524,9 +524,8 @@ async def _alerts_settled_since_read(held: list[dict], run_id: str) -> set[str]:
     read leaves them held, to be shown as read."""
     from src.server.database.runs import outbox as outbox_db
 
-    alerts = [
-        str(job["hook_outbox_id"]) for job in held if job["hook_type"] in _ALERT_OFFERS
-    ]
+    types = alert_table().alerts
+    alerts = [str(job["hook_outbox_id"]) for job in held if job["hook_type"] in types]
     if not alerts:
         return set()
     try:
@@ -554,10 +553,20 @@ async def _stamp_held_notices(job_ids: list[str], run_id: str) -> None:
 
     by_type: dict[str, list[dict]] = {}
     for job in await outbox_db.held_notice_jobs(job_ids, run_id):
-        if job["hook_type"] in _NOTICE_STAMPS:
+        if _notice_stamp(job["hook_type"]) is not None:
             by_type.setdefault(job["hook_type"], []).append(job)
     for hook_type, jobs in by_type.items():
-        await _NOTICE_STAMPS[hook_type](jobs, run_id)
+        await _notice_stamp(hook_type)(jobs, run_id)
+
+
+def _notice_stamp(hook_type: str):
+    """The delivery stamp of a notice of ``hook_type``: the base's, or the
+    one its pack's alert brings; None for a type with none."""
+    stamp = _NOTICE_STAMPS.get(hook_type)
+    if stamp is None:
+        alert = alert_table().alerts.get(hook_type)
+        stamp = alert.stamp if alert is not None else None
+    return stamp
 
 
 async def _decide(job: dict, thread_id: str) -> SteeredReport | NotOwed | None:
@@ -571,6 +580,13 @@ async def _decide(job: dict, thread_id: str) -> SteeredReport | NotOwed | None:
         offer = _ALERT_OFFERS.get(job["hook_type"])
         if offer is not None:
             return await offer(job)
+        table = alert_table()
+        alert = table.alerts.get(job["hook_type"])
+        if alert is not None:
+            # A pack's alert that no turn here can take in is its executor's.
+            if job["hook_type"] not in table.running or alert.offer is None:
+                return None
+            return await alert.offer(job)
         return await _analyst_offer(job, thread_id)
     except Exception:
         logger.warning(

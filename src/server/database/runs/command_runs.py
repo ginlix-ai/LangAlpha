@@ -8,7 +8,7 @@ transaction or not at all. Every end is told but a stop by the agent itself,
 or by an archive or a delete, which leave no turn to tell. A notice due now is a ``command_report_back``
 on the thread's own chain, posted as a turn of its own when no live turn
 takes it in; one for the thread's next turn is a ``command_notice``, an
-alert that never wakes the thread (``outbox._ALERTS``). Whether either is
+alert that never wakes the thread (``alerts.BASE_ALERTS``). Whether either is
 still owed is read against this row (``COMMAND_OWED_SQL``, ``read_notice``):
 the job carries pointers, never the outcome's text.
 
