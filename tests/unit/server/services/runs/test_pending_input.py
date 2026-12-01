@@ -177,7 +177,7 @@ async def test_a_comment_send_reruns_with_its_record():
     from src.server.services.runs.pending_input import unstarted_regenerate_request
 
     shown = {"note": "", "reading": "file", "comments": [], "guidance": ["pictures"]}
-    query = {"content": "<file-comments>…</file-comments>", "type": "user", "metadata": {"artifact_comments": shown}}
+    query = {"content": "<file-comments>…</file-comments>", "type": "initial", "metadata": {"artifact_comments": shown}}
     with patch(GET_QUERY, new=AsyncMock(return_value=query)):
         rerun = await input_rerun_request(
             "t-1", _failed_run(), PendingInput(None), workspace_id="ws-1", body=None

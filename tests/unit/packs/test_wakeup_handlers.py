@@ -75,9 +75,15 @@ def test_finance_gives_a_handler_for_each_of_its_kinds(deploy):
         (_pack("sea", {}, "tide"), "gives wakeup handlers for \\[\\]"),
         (_pack("sea", None, "tide"), "and no wakeup handlers for them"),
         (_pack("sea", {"tide-2": WakeupKind()}, "tide-2"), "which is not an identifier"),
+        (_pack("sea", {"Tide": WakeupKind()}, "Tide"), "which is not an identifier in lower case"),
+        # ``wakeups.kind`` is VARCHAR(10): the first insert would fail.
+        (
+            _pack("sea", {"spring_tide": WakeupKind()}, "spring_tide"),
+            "'spring_tide', which is longer than the 10 characters its column holds",
+        ),
         (_pack("sea", {"at": WakeupKind()}, "at"), "which is a base kind"),
     ],
-    ids=["other-names", "none-given", "no-factory", "not-an-identifier", "base-kind"],
+    ids=["other-names", "none-given", "no-factory", "not-an-identifier", "upper-case", "too-long", "base-kind"],
 )
 @pytest.mark.parametrize("running", [1, 0])
 def test_a_pack_whose_handlers_do_not_match_its_kinds_is_refused(made_up, pack, message, running):

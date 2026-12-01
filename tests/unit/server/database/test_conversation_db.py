@@ -622,7 +622,7 @@ async def test_create_query_idempotent(mock_db_connection, mock_cursor):
         conversation_thread_id="t-1",
         turn_index=0,
         content="Hello",
-        query_type="ptc",
+        query_type="initial",
     )
 
     assert result["conversation_query_id"] == "q-1"

@@ -24,7 +24,7 @@ from src.config import settings
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import get_configured_llm_models
 from src.llms.preferences import custom_model_names
-from src.packs import PackError, automation_triggers
+from src.packs import PackError, automation_triggers, stored_name_problem
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database import conversation as conversation_db
@@ -74,6 +74,9 @@ class AutomationRefusal(ValueError):
 #: ones its own services fire.
 BASE_TRIGGER_TYPES: Final = ("cron", "once")
 
+#: ``automations.trigger_type`` is VARCHAR(20).
+TRIGGER_TYPE_WIDTH: Final = 20
+
 
 def trigger_types() -> tuple[str, ...]:
     """The trigger types this deployment fires: the base ones, then the
@@ -86,6 +89,8 @@ def trigger_types() -> tuple[str, ...]:
 def _trigger_types(added: tuple[str, ...]) -> tuple[str, ...]:
     # Keyed on what the packs declare, as ``schedule.kinds`` is.
     for kind in added:
+        if (problem := stored_name_problem(kind, TRIGGER_TYPE_WIDTH)) is not None:
+            raise PackError(f"a pack declares the automation trigger type {kind!r}, {problem}")
         if kind in BASE_TRIGGER_TYPES:
             raise PackError(
                 f"a pack declares the automation trigger type {kind!r}, which is a base type"

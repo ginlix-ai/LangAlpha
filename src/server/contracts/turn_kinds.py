@@ -16,6 +16,27 @@ from typing import Any, Literal, Optional, get_args
 # A report-back posts as ``system``; a wake as its hook's type.
 NOTIFICATION_QUERY_TYPES = frozenset({"system", "market_target", "wakeup"})
 
+# The types of a turn whose message a person wrote: a send, the answer to a
+# pause, a regenerate, and the older follow-up and steering rows.
+USER_QUERY_TYPES = frozenset(
+    {"initial", "follow_up", "resume_feedback", "regenerate", "steering"}
+)
+
+# What this server writes to ``conversation_queries.type``; the column checks
+# only the shape, so a write is held to this here.
+KNOWN_QUERY_TYPES = USER_QUERY_TYPES | NOTIFICATION_QUERY_TYPES
+
+
+def is_notification_type(query_type: Optional[str]) -> bool:
+    """Whether a turn of ``query_type`` is drawn as a notice rather than as
+    the person's own message.
+
+    Every type but a person's is: a row a pack wrote, which this server may no
+    longer run, holds a type it does not know, and showing that text as the
+    person's would put words in their mouth. None is a request's own send,
+    which names no type.
+    """
+    return query_type is not None and query_type not in USER_QUERY_TYPES
 
 
 def posted_by_server(query_type: Optional[str], platform: Optional[str]) -> bool:
@@ -29,7 +50,7 @@ def posted_by_server(query_type: Optional[str], platform: Optional[str]) -> bool
     stripped from every request that is not the server's own
     (``threads/messaging.py``), so a client cannot claim one.
     """
-    return query_type in NOTIFICATION_QUERY_TYPES and not platform
+    return is_notification_type(query_type) and not platform
 
 
 # The one wake turn that may end without a reply.

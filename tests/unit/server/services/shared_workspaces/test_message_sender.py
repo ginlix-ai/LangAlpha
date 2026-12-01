@@ -85,9 +85,22 @@ class TestWhichTurnsAMemberWrote:
 
     @pytest.mark.asyncio
     async def test_a_members_automation_run_keeps_their_name(self):
-        # An automation posts no notification query type: it runs as its member.
-        sender = await _sender_of(ANA, "Ana", request=_request("automation"))
+        # An automation's run names no query type, only an origin: it runs as
+        # its member.
+        request = SimpleNamespace(
+            query_type=None, platform=None, origin=SimpleNamespace(type="automation")
+        )
+        sender = await _sender_of(ANA, "Ana", request=request)
         assert sender == MemberSender(ANA, f"Ana ({_short(ANA)})")
+
+    @pytest.mark.asyncio
+    async def test_a_turn_of_a_type_no_person_writes_records_no_member(self):
+        # Only the server sets a query type, so one that is not a person's own
+        # (a pack's wake, say) is the server's post whatever it is called.
+        assert await _sender_of(ANA, "Ana", request=_request("zz_probe")) is None
+        for query_type in ("initial", "follow_up", "resume_feedback", "regenerate"):
+            sender = await _sender_of(ANA, "Ana", request=_request(query_type))
+            assert sender == MemberSender(ANA, f"Ana ({_short(ANA)})")
 
 
 class TestStamping:

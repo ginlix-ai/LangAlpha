@@ -33,8 +33,8 @@ from src.observability.langsmith_tracer import with_run_tracer
 from src.server.contracts.run_times import run_settled_at
 from src.server.contracts.turn_kinds import (
     ANNOUNCED_KEYS,
-    NOTIFICATION_QUERY_TYPES,
     WAKE_QUERY_TYPE,
+    is_notification_type,
     posted_by_server,
 )
 from src.server.database import conversation as qr_db
@@ -686,7 +686,7 @@ def is_unwatched_turn(request: ChatRequest) -> bool:
     the turn it carries on instead (``carry.carried_unwatched``).
     """
     return (
-        request.query_type in NOTIFICATION_QUERY_TYPES
+        is_notification_type(request.query_type)
         or bool(request.wakeup or request.market_target)
         or (request.origin is not None and request.origin.type in ("automation", "agent"))
     )
@@ -944,7 +944,7 @@ def _origin_metadata(request: ChatRequest, *, from_server: bool) -> dict[str, st
     believed: a person's turn labelled an automation's would drop out of the
     user traffic and pin its failures on an automation.
     """
-    if request.query_type in NOTIFICATION_QUERY_TYPES:
+    if is_notification_type(request.query_type):
         return {"origin": "system", "query_type": request.query_type}
     origin = request.origin
     if origin is None or not from_server:

@@ -14,6 +14,7 @@ what is running.
 from __future__ import annotations
 
 import importlib
+import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -41,6 +42,25 @@ if TYPE_CHECKING:
 
 class PackError(RuntimeError):
     """A pack named in ``config.yaml`` cannot be loaded as written."""
+
+
+_STORED_NAME = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def stored_name_problem(name: str, width: int) -> str | None:
+    """Why a kind a pack declares cannot be stored, or None.
+
+    A kind is spliced into SQL and written to a column of ``width``
+    characters, which for a wakeup kind and a trigger type checks a lower-case
+    identifier (migration 157), so one that breaks either stops the start
+    rather than the first write. The words follow the kind's name in the
+    caller's message.
+    """
+    if not _STORED_NAME.fullmatch(name):
+        return "which is not an identifier in lower case"
+    if len(name) > width:
+        return f"which is longer than the {width} characters its column holds"
+    return None
 
 
 @dataclass(frozen=True)

@@ -73,7 +73,13 @@ def test_a_wakeup_kind_the_tool_cannot_offer_is_refused(made_up, declared, messa
 
 @pytest.mark.parametrize(
     ("declared", "message"),
-    [(("once",), "is a base type"), (("tide",), "no schedule field for")],
+    [
+        (("once",), "is a base type"),
+        (("tide",), "no schedule field for"),
+        (("Tide",), "which is not an identifier in lower case"),
+        # ``automations.trigger_type`` is VARCHAR(20).
+        (("t" * 21,), "which is longer than the 20 characters its column holds"),
+    ],
 )
 def test_a_trigger_type_automations_cannot_store_is_refused(made_up, declared, message):
     made_up(_pack("p", triggers=declared))

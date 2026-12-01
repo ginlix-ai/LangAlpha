@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 import src.packs as packs
 from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+from src.server.contracts.turn_kinds import is_notification_type
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
 from src.tools.wakeups.quiet import TOOL_NAME as WAKEUP_TOOL_NAME
 from src.utils.nested import without_keys
@@ -297,7 +297,7 @@ class ShareRedaction:
                     metadata["wakeup"], _WAKEUP_ORDER_KEYS
                 )
         content = (
-            "" if q.get("type") in NOTIFICATION_QUERY_TYPES else q.get("content")
+            "" if is_notification_type(q.get("type")) else q.get("content")
         )
         return content, metadata
 

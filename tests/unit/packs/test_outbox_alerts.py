@@ -112,6 +112,13 @@ def test_a_type_that_is_not_an_identifier_is_refused(deploy):
         alerts.table()
 
 
+def test_a_type_longer_than_its_column_is_refused(deploy):
+    # ``hook_outbox.hook_type`` is VARCHAR(50): the first enqueue would fail.
+    deploy(on_disk=[_declaring("pack_tide", "t" * 51)])
+    with pytest.raises(PackError, match="which is longer than the 50 characters its column holds"):
+        alerts.table()
+
+
 def test_two_alerts_on_one_ordering_key_are_refused(deploy):
     deploy(on_disk=[_declaring("pack_tide", key=lambda t: f"wakeup:{t}")])
     with pytest.raises(PackError, match="'wakeup' runs under the ordering key 'wakeup:probe', as 'tide' does"):

@@ -20,7 +20,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Protocol
 
 import src.packs as packs
-from src.packs import PackError, wakeup_kinds
+from src.packs import PackError, stored_name_problem, wakeup_kinds
 from src.tools.wakeups.wording import ALL_KINDS
 
 if TYPE_CHECKING:
@@ -33,6 +33,9 @@ if TYPE_CHECKING:
 #: The kinds the wakeup service fires itself; a pack adds the ones its own
 #: services fire.
 BASE_KINDS = ("at", "cron")
+
+#: ``wakeups.kind`` is VARCHAR(10).
+KIND_WIDTH = 10
 
 
 class NoticeDetail(Protocol):
@@ -204,12 +207,11 @@ def _registry(names: packs.Declared, factories: packs.Declared) -> _Registry:
     for pack_name in sorted(set(declared) | set(made)):
         kinds = tuple(declared.get(pack_name, ()))
         for kind in kinds:
-            # Spliced into the sweep's SQL, and a base kind's rows are the
-            # wakeup service's own to close.
-            if not kind.isidentifier():
+            # Spliced into the sweep's SQL and stored in ``wakeups.kind``,
+            # and a base kind's rows are the wakeup service's own to close.
+            if (problem := stored_name_problem(kind, KIND_WIDTH)) is not None:
                 raise PackError(
-                    f"the pack {pack_name!r} declares the wakeup kind {kind!r}, "
-                    f"which is not an identifier"
+                    f"the pack {pack_name!r} declares the wakeup kind {kind!r}, {problem}"
                 )
             if kind in BASE_KINDS:
                 raise PackError(

@@ -24,7 +24,7 @@ from types import MappingProxyType
 from typing import Any
 
 import src.packs as packs
-from src.packs import PackError
+from src.packs import PackError, stored_name_problem
 from src.server.database.runs.command_runs import COMMAND_OWED_SQL
 from src.server.database.runs.command_runs import HOOK_TYPE as COMMAND_REPORT_HOOK
 from src.server.database.runs.command_runs import NOTICE_HOOK_TYPE as COMMAND_NOTICE_HOOK
@@ -65,6 +65,9 @@ BASE_ALERTS: Mapping[str, OutboxAlert] = MappingProxyType(
         COMMAND_NOTICE_HOOK: OutboxAlert(COMMAND_OWED_SQL, notice_ordering_key, wakes=False),
     }
 )
+
+#: ``hook_outbox.hook_type`` is VARCHAR(50).
+HOOK_TYPE_WIDTH = 50
 
 # Types every alert list sits beside, so an alert named one would be read as
 # both.
@@ -184,11 +187,11 @@ def _table(declared: packs.Declared) -> AlertTable:
     running = set(BASE_ALERTS)
     for pack_name, factory in sorted(declared.all, key=lambda entry: entry[0]):
         for hook_type, alert in factory().items():
-            # Spliced into every alert statement's SQL.
-            if not hook_type.isidentifier():
+            # Spliced into every alert statement's SQL, and stored in
+            # ``hook_outbox.hook_type``.
+            if (problem := stored_name_problem(hook_type, HOOK_TYPE_WIDTH)) is not None:
                 raise PackError(
-                    f"the pack {pack_name!r} declares the outbox alert {hook_type!r}, "
-                    f"which is not an identifier"
+                    f"the pack {pack_name!r} declares the outbox alert {hook_type!r}, {problem}"
                 )
             if hook_type in BASE_ALERTS or hook_type in _RESERVED:
                 raise PackError(

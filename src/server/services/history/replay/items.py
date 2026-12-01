@@ -7,7 +7,7 @@ from typing import Any
 
 from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import TERMINAL_STATUSES, unreachable_facts
-from src.server.contracts.turn_kinds import NOTIFICATION_QUERY_TYPES
+from src.server.contracts.turn_kinds import is_notification_type
 from src.server.database.provenance import provenance_row_to_event
 from src.server.services.history.replay import facts as replay_facts
 from src.server.services.history.replay import legacy
@@ -35,7 +35,7 @@ def _user_message_item(
     # Turns nobody typed: a system notification, or the wake a market
     # target's notice or a wakeup started. The client draws them apart from
     # user bubbles.
-    if query.get("type") in NOTIFICATION_QUERY_TYPES:
+    if is_notification_type(query.get("type")):
         payload["query_type"] = query["type"]
     if query.get("type") == "system":
         # A report-back's row is drawn from its query, and a live attach draws
