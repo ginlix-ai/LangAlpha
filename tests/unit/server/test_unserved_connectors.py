@@ -13,7 +13,6 @@ from fastapi import HTTPException
 
 from src.server.models.mcp_server import McpServerInput, ParsedMcpServer
 from src.server.services.policy import ALLOW_ALL
-from tests.unit.packs.nopack import without_finance  # noqa: F401
 from tests.unit.server.policy_standing import standing_under
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("without_finance")]
@@ -193,6 +192,27 @@ async def test_a_stored_row_resolves_not_running_with_nothing_planned():
     assert [s.name for s in resolved.servers] == ["acme"]
     assert "mine" not in resolved.binding_plans_by_name
     assert "mine" not in resolved.denied_tools_by_name
+
+
+
+async def test_a_row_this_workspace_tombstoned_stays_tombstoned():
+    from src.server.services.mcp_config import State
+    from tests.unit.server.services.test_resolve_mcp_config import (
+        _base_config,
+        _resolve,
+        _user_row,
+        _ws_row,
+    )
+
+    with standing_under(ALLOW_ALL):
+        resolved = await _resolve(
+            _base_config(),
+            [_ws_row("mine", source="user")],
+            user_rows=[_user_row("mine", url=BROKER_URL)],
+        )
+    (mine,) = resolved.entries
+    assert mine.state is State.TOMBSTONED
+    assert mine.binding_plan is None and resolved.servers == []
 
 
 # --- an organization's connector ---------------------------------------------

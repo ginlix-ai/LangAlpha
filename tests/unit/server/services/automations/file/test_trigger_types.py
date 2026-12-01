@@ -17,7 +17,7 @@ _CONFIG = {"symbol": "AAPL", "conditions": [{"type": "price_below", "value": 180
 
 
 @pytest.mark.asyncio
-async def test_a_new_price_file_is_refused(db, backend, no_pack):
+async def test_a_new_price_file_is_refused(db, backend, without_finance):
     entry = {"name": "A", "instruction": "Go.", "trigger_config": _CONFIG}
 
     error = await _refusal(backend, db, entry, path=NEW_PATH)
@@ -26,7 +26,7 @@ async def test_a_new_price_file_is_refused(db, backend, no_pack):
 
 
 @pytest.mark.asyncio
-async def test_a_new_condition_on_a_price_file_is_refused(db, backend, no_pack):
+async def test_a_new_condition_on_a_price_file_is_refused(db, backend, without_finance):
     db.add(_price_row())
 
     error = await _refusal(backend, db, {**_shown(db.list()[0]), "trigger_config": _CONFIG})
@@ -35,7 +35,7 @@ async def test_a_new_condition_on_a_price_file_is_refused(db, backend, no_pack):
 
 
 @pytest.mark.asyncio
-async def test_a_paused_price_file_is_not_set_active(db, backend, no_pack):
+async def test_a_paused_price_file_is_not_set_active(db, backend, without_finance):
     db.add(_price_row(status="paused"))
 
     error = await _refusal(backend, db, {**_shown(db.list()[0]), "status": "active"})

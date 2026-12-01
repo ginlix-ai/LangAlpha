@@ -20,8 +20,6 @@ import pytest
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import ValidationError
 
-import src.packs as packs
-from src.packs import load_packs
 from src.tools.wakeups import schedule, wording
 from src.tools.wakeups.models import args_model
 from src.tools.wakeups.schedule import BASE_KINDS, Refused, check_trigger
@@ -34,40 +32,15 @@ SNAPSHOT = json.loads((Path(__file__).parent / "schema_snapshot_base.json").read
 BASE = approved.BASE_KINDS_ONLY
 
 
-def _reload() -> None:
-    load_packs.cache_clear()
-    schedule.kinds.cache_clear()
-
-
 @pytest.fixture
-def packs_listed(monkeypatch):
-    """Read the kinds as if ``config.yaml`` listed the given packs."""
-
-    def _list(*names: str) -> None:
-        monkeypatch.setattr(packs, "get_packs", lambda: names)
-        _reload()
-
-    yield _list
-    monkeypatch.undo()
-    _reload()
-
-
-@pytest.fixture
-def base_only(packs_listed):
-    packs_listed()
+def base_only(deploy):
+    deploy()
     assert schedule.kinds() == BASE_KINDS
 
 
-def test_finance_adds_price_and_order_after_the_base_kinds(packs_listed):
-    packs_listed("finance")
+def test_finance_adds_price_and_order_after_the_base_kinds(deploy):
+    deploy("finance")
     assert schedule.kinds() == ("at", "cron", "price", "order")
-
-
-def test_the_full_kind_set_composes_the_constants():
-    # Everything the snapshot and the approved strings pin is the wording
-    # composed for every kind.
-    assert wording.schedule_wakeup_doc(wording.ALL_KINDS) == wording.SCHEDULE_WAKEUP_DOC
-    assert wording.trigger_model_doc(wording.ALL_KINDS) == wording.TRIGGER_MODEL_DOC
 
 
 def test_the_base_wording_is_the_approved_strings():
@@ -124,10 +97,10 @@ async def test_a_price_wakeup_is_refused_through_the_tool(db, base_only):
 
 
 @pytest.mark.asyncio
-async def test_rows_of_a_kind_no_longer_fired_still_list_and_cancel(db, packs_listed):
-    packs_listed("finance")
+async def test_rows_of_a_kind_no_longer_fired_still_list_and_cancel(db, deploy):
+    deploy("finance")
     await text_of({"triggers": [NVDA_PULLBACK, NVDA_BREAKDOWN]})
-    packs_listed()
+    deploy()
 
     listing = (await text_of({})).splitlines()
     assert listing[2] == (

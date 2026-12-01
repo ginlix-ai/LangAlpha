@@ -19,10 +19,10 @@ the last two, when the auth service places the user in one; see
 ``effective_flags``):
 
 1. **Catalog** (this module, with what each installed agent part declares
-   placed in by ``AgentPart.features``): every feature the codebase knows about, with
-   its hard defaults and the frontend-facing copy (label, description and
-   what Experiments shows a user deciding), in English; a web locale
-   translates them under ``settings.featureCatalog.<key>``
+   placed in by ``AgentPart.features``): every feature the codebase knows
+   about, with its hard defaults and the frontend-facing copy (label,
+   description and what Experiments shows a user deciding), in English; a
+   web locale translates them under ``settings.featureCatalog.<key>``
    (``web/src/locales``) and falls back to this copy. A feature must be
    declared here or by a pack to exist anywhere else.
 2. **Deployment posture** (``config.yaml`` ``features:`` section): per-deploy
@@ -509,20 +509,6 @@ def _check_requires(catalog: Mapping[str, FeatureSpec]) -> None:
         seen.add(key)
 
 
-def _after_all_placed_on(
-    anchor: str | None, order: list[str], placed_on: Mapping[str | None, list[str]]
-) -> int:
-    """Where a feature placed on ``anchor`` goes in ``order``: after the
-    anchor and after every feature already placed on it, or on one of those."""
-    last = -1 if anchor is None else order.index(anchor)
-    stack = list(placed_on.get(anchor, ()))
-    while stack:
-        key = stack.pop()
-        last = max(last, order.index(key))
-        stack.extend(placed_on.get(key, ()))
-    return last + 1
-
-
 class _Catalogs(NamedTuple):
     running: Mapping[str, FeatureSpec]
     #: What the absent parts would add: their keys read off, not unknown.
@@ -533,7 +519,7 @@ class _Catalogs(NamedTuple):
 def _catalogs(installed: tuple[AgentPart, ...], absent: tuple[AgentPart, ...]) -> _Catalogs:
     # Keyed on the parts, as the skill registry is: a process that installs
     # once builds it once, and a test that swaps them reads its own.
-    from ptc_agent.agent.parts import merge_by_part
+    from ptc_agent.agent.parts import merge_by_part, place_by_anchor
 
     def declared(parts: tuple[AgentPart, ...]) -> list[tuple[str, tuple[PlacedFeature, ...]]]:
         return [(p.name, tuple(p.features())) for p in parts if p.features is not None]
@@ -546,22 +532,12 @@ def _catalogs(installed: tuple[AgentPart, ...], absent: tuple[AgentPart, ...]) -
         ((name, {f.spec.key: f for f in placed}) for name, placed in (*running, *away)),
         taken=dict.fromkeys(_OWN, "the catalog"),
     )
-    specs = dict(_OWN)
-    order = list(_OWN)
-    placed_on: dict[str | None, list[str]] = {}
-    for name, placed in running:
-        for feature in placed:
-            key, anchor = feature.spec.key, feature.after
-            # An anchor is the catalog's own or placed before, so the order
-            # never depends on a feature still to come.
-            if anchor is not None and anchor not in specs:
-                raise ValueError(
-                    f"the {name!r} agent part places the feature {key!r} "
-                    f"after {anchor!r}, which no feature has"
-                )
-            order.insert(_after_all_placed_on(anchor, order, placed_on), key)
-            placed_on.setdefault(anchor, []).append(key)
-            specs[key] = feature.spec
+    specs = {**_OWN, **{f.spec.key: f.spec for _, placed in running for f in placed}}
+    order = place_by_anchor(
+        "feature",
+        list(_OWN),
+        ((name, f.spec.key, f.after) for name, placed in running for f in placed),
+    )
     catalog = {key: specs[key] for key in order}
     _check_requires(catalog)
     absent_specs = {f.spec.key: f.spec for _, placed in away for f in placed}

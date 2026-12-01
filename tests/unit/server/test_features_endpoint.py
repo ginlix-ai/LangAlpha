@@ -214,16 +214,16 @@ class TestPutFeatureOverride:
 class TestPlanGate:
     @pytest.mark.asyncio
     async def test_no_access_tier_fails_plan_gate_closed(
-        self, features_client, monkeypatch
+        self, features_client, monkeypatch, installing
     ):
         """A -1 no-access tier normalizes to None, so a plan-gated feature
         fails closed (resolves False) instead of leaking the sentinel."""
         import src.config.settings as settings_module
         from src.config.features import FeatureGate, FeatureSpec
-        from tests.unit.config.catalog import put_feature
+        from tests.unit.config.catalog import add_feature
 
-        put_feature(
-            monkeypatch,
+        add_feature(
+            installing,
             FeatureSpec(
                 key="pro_widget",
                 label="Pro widget",
@@ -346,15 +346,15 @@ class TestRequires:
         return Account(org=Org(id="org-1", name="Acme"), features={"teams": True, **features})
 
     @pytest.fixture
-    def child(self, monkeypatch):
+    def child(self, monkeypatch, installing):
         """A grant feature that requires ``teams``, on in the deployment."""
         import src.config.features as features_module
         from src.config.features import FeatureGate, FeatureSpec
         from src.config.models import FeatureFlagOverride, InfrastructureConfig
-        from tests.unit.config.catalog import put_feature
+        from tests.unit.config.catalog import add_feature
 
-        put_feature(
-            monkeypatch,
+        add_feature(
+            installing,
             FeatureSpec(key="child", label="c", description="", enabled=True,
                         gate=FeatureGate.GRANT, requires=("teams",)),
         )

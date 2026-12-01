@@ -11,7 +11,6 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 import src.config.features as features
-from ptc_agent.agent import parts
 from ptc_agent.agent.parts import AgentPart
 from src.config.features import (
     FeatureSpec,
@@ -27,7 +26,6 @@ from src.config.features import (
 from src.config.models import FeatureFlagOverride, InfrastructureConfig
 from src.packs.finance.features import features as finance_features
 from tests.conftest import create_test_app
-from tests.unit.packs.nopack import without_finance  # noqa: F401
 
 FINANCE = ("market_watch", "order_wakeups", "a_share_pack")
 
@@ -121,14 +119,6 @@ async def test_settings_neither_list_nor_take_a_flag_of_a_pack_not_run(features_
     assert put.status_code == 404
 
 
-@pytest.fixture
-def installing():
-    """Install the given parts for one test, then the session's again."""
-    before = parts.installed(), parts.absent()
-    yield parts.install
-    parts.install(before[0], absent=before[1])
-
-
 def _spec(key: str, **kwargs) -> FeatureSpec:
     return FeatureSpec(key=key, label=key, description="", **kwargs)
 
@@ -175,3 +165,13 @@ def test_a_flag_that_clashes_or_is_misplaced_is_refused_at_install(
     with pytest.raises(error, match=message):
         installing(installed, absent=absent)
     assert feature_catalog() == before
+
+
+def test_an_absent_parts_anchor_is_read_only_once_it_is_installed(installing):
+    # Its flags are placed nowhere while absent, and its anchor may be a flag
+    # of a part it is installed beside.
+    away = _part("away", PlacedFeature(_spec("x"), "y"))
+    installing((), absent=(away,))
+    assert system_flag("x").enabled is False
+    with pytest.raises(ValueError, match="after 'y', which no feature has"):
+        installing((away,))

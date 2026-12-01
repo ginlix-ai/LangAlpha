@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,7 +48,7 @@ from ptc_agent.agent.subagents.definition import SubagentDefinition
 from ptc_agent.agent.subagents.tool_sets import tool_set_order, tool_word_sets
 from ptc_agent.agent.tools.command_handoff import _published
 from ptc_agent.core.sandbox.jobs.protocol import Outbox
-from src.packs import Pack, TurnIds, absent_agent_parts, agent_parts, turn_inputs
+from src.packs import TurnIds, turn_inputs
 from src.packs.finance.agent import AGENT as FINANCE
 from src.packs.finance.profile import TRADING_KEYS
 from tests.unit.llms.test_request_lock import _graph_build_of
@@ -143,30 +142,6 @@ ORDER_BUILD_MIDDLEWARE = [
     "SystemPinMiddleware",
     "ReasoningCompatibilityMiddleware",
 ]
-
-
-@pytest.fixture
-def installing():
-    """Install the given parts for one test, then the session's again."""
-    before = parts.installed(), parts.absent()
-    yield parts.install
-    parts.install(before[0], absent=before[1])
-
-
-@pytest.fixture
-def deployed():
-    """Run the given packs as the deployment's for one test, loaded and
-    installed together as a process does where it starts, then the session's
-    again."""
-    before = parts.installed(), parts.absent()
-    with ExitStack() as stack:
-
-        def deploy(*running: Pack) -> None:
-            stack.enter_context(patch("src.packs.load_packs", return_value=running))
-            parts.install(agent_parts(), absent=absent_agent_parts())
-
-        yield deploy
-    parts.install(before[0], absent=before[1])
 
 
 def _tools() -> list[str]:
@@ -1275,8 +1250,8 @@ async def test_a_counts_read_that_answers_no_mapping_is_none(installing):
     assert await fetch_user_data_counts("user-1") is None
 
 
-def test_with_no_pack_running_a_turn_has_no_inputs_and_finance_is_absent(deployed):
-    deployed()
+def test_with_no_pack_running_a_turn_has_no_inputs_and_finance_is_absent(deploy):
+    deploy()
 
     assert turn_inputs(TurnIds("user-1", "ws-1", "thread-1", "run-1", 0)) == {}
     assert parts.installed() == ()
@@ -1295,10 +1270,10 @@ SHIPPED_BUNDLES = {
 }
 
 
-def test_with_no_pack_running_only_the_bases_bundles_load(deployed):
+def test_with_no_pack_running_only_the_bases_bundles_load(deploy):
     from ptc_agent.config.plugins import bundled_mcp_servers, bundled_skill_dirs, bundles
 
-    deployed()
+    deploy()
 
     assert [bundle.name for bundle in bundles()] == BASE_BUNDLES
     assert [server.name for server in bundled_mcp_servers()] == [
@@ -1309,9 +1284,8 @@ def test_with_no_pack_running_only_the_bases_bundles_load(deployed):
     assert [d.parent.name for d in bundled_skill_dirs()] == BASE_BUNDLES
 
 
-def test_an_override_of_an_absent_packs_server_is_not_the_operators_own(deployed):
+def test_an_override_of_an_absent_packs_server_is_not_the_operators_own(deploy):
     from ptc_agent.config.utils import create_mcp_config
-    from src.packs import available_packs
 
     data = {
         "tool_discovery_enabled": True,
@@ -1321,23 +1295,23 @@ def test_an_override_of_an_absent_packs_server_is_not_the_operators_own(deployed
         ],
     }
 
-    deployed()
+    deploy()
     without = {server.name: server for server in create_mcp_config(data).servers}
     assert "price_data" not in without
     assert without["scrape"].enabled is False
 
-    deployed(available_packs()["finance"])
+    deploy("finance")
     assert "price_data" in {server.name for server in create_mcp_config(data).servers}
 
 
 def test_with_no_pack_running_no_finance_skill_reaches_a_computer_or_a_listing(
-    deployed,
+    deploy,
 ):
     from ptc_agent.agent.middleware.skills.registry import skills_outside_sandbox
     from src.server.services.plugins.bundled import component_owners
 
     finance = {placed.skill.name for placed in FINANCE.skills()}
-    deployed()
+    deploy()
 
     assert finance <= skills_outside_sandbox()
     owners = component_owners()
@@ -1345,14 +1319,14 @@ def test_with_no_pack_running_no_finance_skill_reaches_a_computer_or_a_listing(
     assert {"price_data", "yf_price"}.isdisjoint(owners.servers)
 
 
-def test_an_absent_packs_bundles_and_skills_stay_reserved(deployed):
+def test_an_absent_packs_bundles_and_skills_stay_reserved(deploy):
     from src.server.services.plugins.bundled import bundled_names
     from src.server.services.user_skills.validate import (
         _reserved_skill_names,
         reserved_for_a_command_only,
     )
 
-    deployed()
+    deploy()
 
     assert bundled_names() == SHIPPED_BUNDLES
     reserved = _reserved_skill_names(None)
@@ -1363,11 +1337,10 @@ def test_an_absent_packs_bundles_and_skills_stay_reserved(deployed):
             assert placed.skill.command in reserved
 
 
-def test_with_finance_running_every_bundle_loads(deployed):
+def test_with_finance_running_every_bundle_loads(deploy):
     from ptc_agent.config.plugins import bundles, bundles_on_disk
-    from src.packs import available_packs
 
-    deployed(available_packs()["finance"])
+    deploy("finance")
 
     assert [b.name for b in bundles()] == [b.name for b in bundles_on_disk()]
 
@@ -1400,8 +1373,24 @@ def test_a_bundle_two_parts_name_is_refused_even_when_one_is_absent(installing):
         installing((probe,), absent=(FINANCE,))
 
 
-def test_a_bundle_no_bundle_on_disk_has_is_refused(installing):
+def test_a_bundle_no_bundle_on_disk_has_is_logged_and_the_process_starts(
+    installing, caplog
+):
+    # An operator may remove a pack's bundle to go without its servers.
     probe = AgentPart(name="probe", bundles=lambda: ("no-such-bundle",))
 
-    with pytest.raises(ValueError, match="'probe'.*'no-such-bundle'"):
+    with caplog.at_level("ERROR", logger="ptc_agent.agent.parts"):
         installing((probe,))
+
+    assert parts.installed() == (probe,)
+    assert "'probe'" in caplog.text and "'no-such-bundle'" in caplog.text
+
+
+def test_every_bundle_a_pack_on_disk_names_is_under_plugins():
+    from ptc_agent.config.plugins import bundles_on_disk
+    from src.packs import available_packs
+
+    on_disk = {bundle.package for bundle in bundles_on_disk()}
+    for pack in available_packs().values():
+        if pack.agent is not None and pack.agent.bundles is not None:
+            assert set(pack.agent.bundles()) <= on_disk, pack.name

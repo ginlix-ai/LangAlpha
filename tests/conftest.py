@@ -5,7 +5,11 @@ Provides mock database connections, test FastAPI app builder,
 and sample data factories.
 """
 
-pytest_plugins = ["tests.integration.sandbox.metrics.conftest"]
+pytest_plugins = [
+    "tests.integration.sandbox.metrics.conftest",
+    # deploy, without_finance, installing: running other packs or parts.
+    "tests.unit.packs.deployment",
+]
 
 import inspect
 import os

@@ -41,7 +41,7 @@ def test_finance_fires_price_after_the_base_types():
 
 @pytest.mark.asyncio
 @patch(_AUTO_DB)
-async def test_a_price_automation_is_refused_with_no_pack(mock_auto_db, no_pack):
+async def test_a_price_automation_is_refused_with_no_pack(mock_auto_db, without_finance):
     with pytest.raises(AutomationRefusal, match=_NOT_HERE) as refused:
         await create_automation(USER_ID, _make_create_data())
 
@@ -51,7 +51,7 @@ async def test_a_price_automation_is_refused_with_no_pack(mock_auto_db, no_pack)
 
 @pytest.mark.asyncio
 @patch(_AUTO_DB)
-async def test_an_edit_to_a_price_trigger_is_refused_with_no_pack(mock_auto_db, no_pack):
+async def test_an_edit_to_a_price_trigger_is_refused_with_no_pack(mock_auto_db, without_finance):
     mock_auto_db.get_automation = AsyncMock(return_value=_make_automation_row())
     config = {"symbol": "AAPL", "conditions": [{"type": "price_above", "value": 210.0}]}
 
@@ -64,7 +64,7 @@ async def test_an_edit_to_a_price_trigger_is_refused_with_no_pack(mock_auto_db, 
 
 @pytest.mark.asyncio
 @patch(_AUTO_DB)
-async def test_a_price_row_left_from_before_is_still_edited_and_paused(mock_auto_db, no_pack):
+async def test_a_price_row_left_from_before_is_still_edited_and_paused(mock_auto_db, without_finance):
     row = _make_automation_row()
     mock_auto_db.get_automation = AsyncMock(return_value=row)
     mock_auto_db.update_automation = AsyncMock(return_value=row)
@@ -77,7 +77,7 @@ async def test_a_price_row_left_from_before_is_still_edited_and_paused(mock_auto
 
 @pytest.mark.asyncio
 @patch(_AUTO_DB)
-async def test_a_paused_price_row_is_not_resumed_with_no_pack(mock_auto_db, no_pack):
+async def test_a_paused_price_row_is_not_resumed_with_no_pack(mock_auto_db, without_finance):
     mock_auto_db.get_automation = AsyncMock(
         return_value=_make_automation_row(status="paused")
     )

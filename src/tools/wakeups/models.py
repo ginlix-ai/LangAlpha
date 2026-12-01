@@ -110,7 +110,6 @@ def args_model(kinds: tuple[str, ...]) -> type[BaseModel]:
 # With every kind, as the deployment that runs them all builds them.
 WakeupTrigger = trigger_model(ALL_KINDS)
 ScheduleWakeupArgs = args_model(ALL_KINDS)
-TRIGGER_KEYS: tuple[str, ...] = tuple(WakeupTrigger.model_fields)
 
 
 class WakeupArtifact(TypedDict):

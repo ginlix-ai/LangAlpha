@@ -531,16 +531,14 @@ async def refuse_user_connector_import(
     (403), before anything is vaulted or checked. An import of brokerages
     alone passes: their rows are the ``trading`` rule's. Any entry at a host
     whose pack does not run here refuses the whole import, wherever it sits."""
-    from src.server.services.policy import governed_by_user_connectors
-    from src.server.services.account import (
-        refuse_unserved_connector,
-        refuse_user_connector,
-    )
+    from src.server.services import connector_families
+    from src.server.services.account import require_policy
+    from src.server.services.policy import USER_CONNECTORS, governed_by_user_connectors
 
     urls = [entry.config.get("url") for entry in parsed]
     for url in urls:
-        refuse_unserved_connector(url)
-    for url in urls:
-        if governed_by_user_connectors(url):
-            await refuse_user_connector(user_id, "Importing connectors", url=url)
-            return
+        connector_families.refuse_unserved(url)
+    # One read of the policy for the whole import, as one entry it governs
+    # is enough to refuse it.
+    if any(governed_by_user_connectors(url) for url in urls):
+        (await require_policy(user_id)).require(USER_CONNECTORS, "Importing connectors")

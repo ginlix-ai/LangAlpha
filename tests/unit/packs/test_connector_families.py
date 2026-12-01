@@ -17,7 +17,6 @@ from src.server.services import connector_families
 from src.server.services.connector_families import Preset
 from src.server.services.brokerage_capabilities import vendor_for_url
 from src.server.services.brokerages import BROKERAGES, brokerage_for_url
-from tests.unit.packs.nopack import packs_running, without_finance  # noqa: F401
 
 
 def _grid() -> list[str | None]:
@@ -47,9 +46,8 @@ GRID = _grid()
 
 
 @pytest.fixture
-def finance_only():
-    with packs_running("finance"):
-        yield
+def finance_only(deploy):
+    deploy("finance")
 
 
 def _family(name: str, hosts: set[str], members: tuple[str, ...] = ()):
@@ -68,30 +66,17 @@ def _family(name: str, hosts: set[str], members: tuple[str, ...] = ()):
 
 
 @pytest.fixture
-def made_up(monkeypatch):
+def made_up(deploy):
     """The given packs on disk, the first ``running`` of them listed."""
 
     def _load(*made: Pack, running: int) -> None:
-        monkeypatch.setattr(packs, "available_packs", lambda: {p.name: p for p in made})
-        monkeypatch.setattr(
-            packs, "get_packs", lambda: tuple(p.name for p in made[:running])
-        )
-        packs.load_packs.cache_clear()
-        connector_families.registry.cache_clear()
+        deploy(*(p.name for p in made[:running]), on_disk=made)
 
-    yield _load
-    monkeypatch.undo()
-    packs.load_packs.cache_clear()
-    connector_families.registry.cache_clear()
+    return _load
 
 
 def _pack(name: str, *families) -> Pack:
     return Pack(name=name, server=ServerPart(connector_families=lambda: families))
-
-
-def test_finance_declares_the_brokerage_family():
-    server = packs.available_packs()["finance"].server
-    assert [f.name for f in server.connector_families()] == ["brokerage"]
 
 
 @pytest.mark.parametrize("url", GRID)
@@ -246,20 +231,18 @@ def test_one_family_naming_two_members_is_fine(made_up):
 
 def test_reading_finance_families_imports_only_the_hosts():
     # A server without finance calls the factory, so it must not drag in what
-    # governs the hosts.
+    # governs the hosts: nothing of finance's beyond the pack's entry modules
+    # and the brokerage list.
     probe = (
         "import sys\n"
         "import src.packs.finance.pack as fp\n"
-        "mine = sorted(m for m in sys.modules if m.startswith('src.packs.finance'))\n"
-        "assert mine == ['src.packs.finance', 'src.packs.finance.agent', "
-        "'src.packs.finance.pack'], mine\n"
-        "before = set(sys.modules)\n"
-        "fp.PACK.server.connector_families()\n"
-        "new = sorted(m for m in set(sys.modules) - before if m.startswith('src'))\n"
-        "assert new == ['src.server', 'src.server.services', "
-        "'src.server.services.brokerages', 'src.utils', 'src.utils.hosts'], new\n"
+        "entry = {m for m in sys.modules if m.startswith('src.packs.finance')}\n"
         "(family,) = fp.PACK.server.connector_families()\n"
         "family.presets()\n"
+        "family.member_for_url('https://example.com/mcp')\n"
+        "more = sorted(m for m in sys.modules if m.startswith('src.packs.finance') "
+        "and m not in entry)\n"
+        "assert not more, more\n"
         "bad = sorted(m for m in sys.modules if m.startswith(("
         "'src.server.services.brokerage_capabilities', "
         "'src.server.services.tool_binding', 'src.server.services.egress')))\n"

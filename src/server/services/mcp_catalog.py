@@ -34,7 +34,6 @@ from src.server.database.mcp_servers import (
 from src.server.models.mcp_names import sandbox_name_error
 from src.server.models.mcp_server import McpServerInput
 from src.server.services import connector_families
-from src.server.services.account import connector_unavailable
 from src.server.services.mcp_config import builtin_names, same_consented_url
 from src.server.services.mcp_dial import consented_bearer, dial_moved
 from src.server.services.mcp_validation import (
@@ -473,7 +472,7 @@ def brokerage_server(name: str) -> McpServerInput:
     brokerage = connector_families.preset(name)
     if brokerage is None:
         if name in connector_families.reserved_names():
-            raise connector_unavailable()
+            raise connector_families.unserved_refusal()
         raise HTTPException(status_code=404, detail="Unknown brokerage")
     if brokerage.name in builtin_names():
         raise HTTPException(

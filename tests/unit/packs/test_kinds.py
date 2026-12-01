@@ -1,45 +1,31 @@
 """The kinds a pack declares: the wakeups and automation triggers its
-services fire, read in pack order, never declared twice, never a base kind."""
+services fire, read in pack order, never declared by two packs on disk,
+never a base kind."""
 
 from __future__ import annotations
 
 import pytest
 
 import src.packs as packs
-from src.packs import Pack, PackError, ServerPart, load_packs
+from src.packs import Pack, PackError, ServerPart
 from src.server.services.automations import lifecycle
 from src.tools.wakeups import schedule
 
 
-def _reload() -> None:
-    load_packs.cache_clear()
-    schedule.kinds.cache_clear()
-    lifecycle.trigger_types.cache_clear()
-
-
 @pytest.fixture
-def made_up(monkeypatch):
-    """Load the given packs as if they were on disk and ``config.yaml``
-    listed them in that order; the configured packs after."""
+def made_up(deploy):
+    """Put the given packs on disk, the first ``running`` of them listed in
+    ``config.yaml`` in that order (all of them by default)."""
 
-    def _load(*made: Pack) -> None:
-        monkeypatch.setattr(packs, "available_packs", lambda: {p.name: p for p in made})
-        monkeypatch.setattr(packs, "get_packs", lambda: tuple(p.name for p in made))
-        _reload()
+    def _load(*made: Pack, running: int | None = None) -> None:
+        listed = made if running is None else made[:running]
+        deploy(*(p.name for p in listed), on_disk=made)
 
-    yield _load
-    monkeypatch.undo()
-    _reload()
+    return _load
 
 
 def _pack(name: str, *, wakeups: tuple[str, ...] = (), triggers: tuple[str, ...] = ()) -> Pack:
     return Pack(name=name, server=ServerPart(wakeup_kinds=wakeups, automation_triggers=triggers))
-
-
-def test_finance_declares_the_kinds_its_services_fire():
-    server = packs.available_packs()["finance"].server
-    assert server.wakeup_kinds == ("price", "order")
-    assert server.automation_triggers == ("price",)
 
 
 def test_the_kinds_are_read_in_pack_order(made_up):
@@ -54,6 +40,13 @@ def test_the_kinds_are_read_in_pack_order(made_up):
     assert lifecycle.trigger_types() == ("cron", "once", "price")
 
 
+def test_a_pack_that_does_not_run_offers_none_of_its_kinds(made_up):
+    made_up(_pack("here"), _pack("away", wakeups=("price",), triggers=("price",)), running=1)
+    assert schedule.kinds() == ("at", "cron")
+    assert lifecycle.trigger_types() == ("cron", "once")
+    assert packs.declared("wakeup_kinds").absent == (("away", ("price",)),)
+
+
 @pytest.mark.parametrize(
     ("first", "second", "what"),
     [
@@ -61,10 +54,11 @@ def test_the_kinds_are_read_in_pack_order(made_up):
         ({"triggers": ("price",)}, {"triggers": ("price",)}, "automation trigger type 'price'"),
     ],
 )
-def test_two_packs_declaring_one_kind_are_refused(made_up, first, second, what):
+@pytest.mark.parametrize("running", [2, 1, 0])
+def test_two_packs_on_disk_declaring_one_kind_are_refused(made_up, first, second, what, running):
+    # Whether either runs: turning one on must not decide who owns the kind.
     with pytest.raises(PackError, match=f"'one' and 'two' both declare the {what}"):
-        made_up(_pack("one", **first), _pack("two", **second))
-        load_packs()
+        made_up(_pack("one", **first), _pack("two", **second), running=running)
 
 
 @pytest.mark.parametrize(

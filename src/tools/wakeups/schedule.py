@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import cache
+from functools import cache, lru_cache
 from typing import Any, Literal, Optional, Sequence
 from zoneinfo import ZoneInfo, available_timezones
 
@@ -79,12 +79,17 @@ class Refused(Exception):
         self.label = label
 
 
-@cache
 def kinds() -> tuple[str, ...]:
     """The kinds of wakeup this deployment fires: the base kinds, then the
-    loaded packs'. Read once, as the packs are; the server reads it at boot,
-    so a pack kind nothing here can offer stops the start, not a turn."""
-    added = wakeup_kinds()
+    loaded packs'. The server reads it at boot, so a pack kind nothing here
+    can offer stops the start, not a turn."""
+    return _kinds(wakeup_kinds())
+
+
+@lru_cache(maxsize=8)
+def _kinds(added: tuple[str, ...]) -> tuple[str, ...]:
+    # Keyed on what the packs declare, so a test that runs other packs reads
+    # its own answer and nothing has to be reset.
     for kind in added:
         if kind in BASE_KINDS:
             raise PackError(f"a pack declares the wakeup kind {kind!r}, which is a base kind")

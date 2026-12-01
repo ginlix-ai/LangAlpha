@@ -32,7 +32,7 @@ from ptc_agent.agent.middleware.skills.discovery import (
     parse_skill_metadata,
     validate_skill_name,
 )
-from ptc_agent.agent.middleware.skills.registry import SkillDefinition, builtin_skills
+from ptc_agent.agent.middleware.skills.registry import builtin_skills, part_skills
 from ptc_agent.agent.parts import AgentPart, absent, installed
 from ptc_agent.config.agent import host_skill_dirs
 from src.server.services.os_litter import is_os_litter
@@ -171,31 +171,17 @@ def _registered_skill_names() -> frozenset[str]:
 def _registered_for(
     parts: tuple[AgentPart, ...], absent_parts: tuple[AgentPart, ...] = ()
 ) -> frozenset[str]:
-    skills = [*builtin_skills(parts).values(), *_skills_of(absent_parts)]
+    skills = [*builtin_skills(parts).values(), *part_skills(absent_parts).values()]
     names: set[str] = {s.name for s in skills}
     names.update(s.command for s in skills if s.command)
     return frozenset(names | COMPOSER_COMMANDS)
-
-
-def _skills_of(parts: tuple[AgentPart, ...]) -> list[SkillDefinition]:
-    return [
-        placed.skill
-        for part in parts
-        if part.skills is not None
-        for placed in part.skills()
-    ]
 
 
 def reserved_for_a_command_only(name: str) -> bool:
     """True for a reserved name no skill folder on the computer stands
     behind: a skill's slash command, one of the composer's, or a skill of a
     pack this deployment does not run, so there is nothing to copy or link."""
-    skills = builtin_skills()
-    if name in skills:
-        return False
-    return name in _registered_for((), absent()) or any(
-        s.command == name for s in skills.values()
-    )
+    return name not in builtin_skills() and name in _registered_skill_names()
 
 
 def _reserved_skill_names(user_skills_dir: str | None) -> frozenset[str]:

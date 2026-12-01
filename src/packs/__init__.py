@@ -1,9 +1,10 @@
 """Packs: the product areas a deployment is built with.
 
-A pack is one product area in one folder. Its ``pack.py`` names what the area
-adds, and the code that assembles the system asks the loaded packs for it
-rather than naming a product area itself. Which packs run is the ``packs``
-list in ``config.yaml``.
+A pack is one product area: its code in one folder here and any plugin
+bundles it ships under ``plugins/``. Its ``pack.py`` names what the area adds,
+and the code that assembles the system asks the loaded packs for it rather
+than naming a product area itself. Which packs run is the ``packs`` list in
+``config.yaml``.
 
 A pack's description is fixed for the life of the process and the same on
 every worker. It is configuration, never something a request reads to learn
@@ -13,13 +14,13 @@ what is running.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from src.config.settings import get_packs
 
@@ -97,8 +98,8 @@ class ServerPart:
 
     ``wakeup_kinds`` and ``automation_triggers`` name the kinds of wakeup and
     the automation trigger types the pack's services fire, so a kind is
-    offered only where something will fire it. Two loaded packs never
-    declare one name.
+    offered only where something will fire it. No two packs on disk declare
+    one name, whether or not they run.
 
     ``connector_families`` returns the families of connector the pack
     governs, each known by the hosts its members answer at
@@ -189,21 +190,65 @@ def load_packs() -> tuple[Pack, ...]:
             )
     loaded = tuple(on_disk[name] for name in names)
     # A kind's rows are fired by the one pack that declares it, so two
-    # declaring it would fire each row twice.
+    # declaring it would fire each row twice. Packs that do not run count
+    # too, so turning one on never decides who owns a kind.
     for field, what in (
         ("wakeup_kinds", "wakeup kind"),
         ("automation_triggers", "automation trigger type"),
     ):
-        declared: dict[str, str] = {}
-        for pack in loaded:
-            for kind in getattr(pack.server, field, ()):
-                if kind in declared:
+        owner: dict[str, str] = {}
+        for pack_name, kinds in _declared(field, loaded).all:
+            for kind in kinds:
+                if kind in owner:
                     raise PackError(
-                        f"the packs {declared[kind]!r} and {pack.name!r} both "
+                        f"the packs {owner[kind]!r} and {pack_name!r} both "
                         f"declare the {what} {kind!r}"
                     )
-                declared[kind] = pack.name
+                owner[kind] = pack_name
     return loaded
+
+
+class Declared(NamedTuple):
+    """One ``ServerPart`` field as the packs on disk set it, each value with
+    its pack's name: the running packs' in the order ``config.yaml`` lists
+    them, then the others' by name. A pack that leaves the field unset is
+    left out."""
+
+    running: tuple[tuple[str, Any], ...]
+    absent: tuple[tuple[str, Any], ...]
+
+    @property
+    def all(self) -> tuple[tuple[str, Any], ...]:
+        return (*self.running, *self.absent)
+
+
+def _set_by(packs: Iterable[Pack], field: str) -> tuple[tuple[str, Any], ...]:
+    return tuple(
+        (pack.name, value)
+        for pack in packs
+        if pack.server is not None and (value := getattr(pack.server, field)) is not None
+    )
+
+
+def _declared(field: str, loaded: tuple[Pack, ...]) -> Declared:
+    running = {pack.name for pack in loaded}
+    return Declared(
+        running=_set_by(loaded, field),
+        absent=_set_by(
+            (pack for name, pack in available_packs().items() if name not in running),
+            field,
+        ),
+    )
+
+
+def declared(field: str) -> Declared:
+    """What the running packs and the packs on disk that do not run set
+    ``field`` of their ``ServerPart`` to.
+
+    A name a pack that does not run declares is still that pack's: the
+    server refuses it rather than treat it as one nothing declares.
+    """
+    return _declared(field, load_packs())
 
 
 def agent_parts() -> tuple[AgentPart, ...]:
@@ -231,21 +276,13 @@ def absent_agent_parts() -> tuple[AgentPart, ...]:
 
 def wakeup_kinds() -> tuple[str, ...]:
     """The kinds of wakeup the loaded packs fire, in pack order."""
-    return tuple(
-        kind
-        for pack in load_packs()
-        if pack.server is not None
-        for kind in pack.server.wakeup_kinds
-    )
+    return tuple(kind for _, kinds in declared("wakeup_kinds").running for kind in kinds)
 
 
 def automation_triggers() -> tuple[str, ...]:
     """The automation trigger types the loaded packs fire, in pack order."""
     return tuple(
-        kind
-        for pack in load_packs()
-        if pack.server is not None
-        for kind in pack.server.automation_triggers
+        kind for _, kinds in declared("automation_triggers").running for kind in kinds
     )
 
 

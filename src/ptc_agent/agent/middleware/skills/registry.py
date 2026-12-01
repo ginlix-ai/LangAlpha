@@ -12,7 +12,14 @@ from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Callable, Literal
 
-from ptc_agent.agent.parts import AgentPart, absent, installed, merge_by_part
+from ptc_agent.agent.parts import (
+    AgentPart,
+    PlacedSkill,
+    absent,
+    installed,
+    merge_by_part,
+    place_by_anchor,
+)
 from src.config.features import is_feature_enabled_system
 from src.config.settings import get_workflow_orchestration_config
 
@@ -205,37 +212,19 @@ def _builtins(parts: tuple[AgentPart, ...]) -> _Builtins:
     # Keyed on the parts, as the subagent roster is: every accessor and every
     # build reads this, a process that installs once works it out once, and a
     # test that swaps them sees it.
-    given = [
-        (part.name, placed)
-        for part in parts
-        if part.skills is not None
-        for placed in part.skills()
-    ]
+    given = _placed(parts)
     merge_by_part(
         "skill",
         ((name, {placed.skill.name: placed}) for name, placed in given),
         taken=dict.fromkeys(_OWN_SKILLS, "the agent"),
     )
-    skills = dict(_OWN_SKILLS)
-    order: list[str] = list(_OWN_SKILLS)
-    withheld: set[str] = set()
-    # What was placed on each anchor, so a skill follows the whole of it,
-    # including what was placed on those in turn (``PlacedSkill.after``).
-    placed_on: dict[str | None, list[str]] = {}
-    for part_name, placed in given:
-        name, anchor = placed.skill.name, placed.after
-        # An anchor is the agent's own or placed before, so the order
-        # never depends on a skill still to come.
-        if anchor is not None and anchor not in skills:
-            raise ValueError(
-                f"the {part_name!r} agent part places the skill {name!r} "
-                f"after {anchor!r}, which no skill has"
-            )
-        order.insert(_after_all_placed_on(anchor, order, placed_on), name)
-        placed_on.setdefault(anchor, []).append(name)
-        skills[name] = placed.skill
-        if not placed.subagents:
-            withheld.add(name)
+    skills = {**_OWN_SKILLS, **{placed.skill.name: placed.skill for _, placed in given}}
+    order = place_by_anchor(
+        "skill",
+        list(_OWN_SKILLS),
+        ((name, placed.skill.name, placed.after) for name, placed in given),
+    )
+    withheld = {placed.skill.name for _, placed in given if not placed.subagents}
     for part_name, placed in given:
         for dependent in placed.needed_by:
             if dependent not in skills:
@@ -256,18 +245,14 @@ def _builtins(parts: tuple[AgentPart, ...]) -> _Builtins:
     )
 
 
-def _after_all_placed_on(
-    anchor: str | None, order: list[str], placed_on: Mapping[str | None, list[str]]
-) -> int:
-    """Where a skill placed on ``anchor`` goes in ``order``: after the anchor
-    and after every skill already placed on it, or on one of those."""
-    last = -1 if anchor is None else order.index(anchor)
-    stack = list(placed_on.get(anchor, ()))
-    while stack:
-        name = stack.pop()
-        last = max(last, order.index(name))
-        stack.extend(placed_on.get(name, ()))
-    return last + 1
+def _placed(parts: tuple[AgentPart, ...]) -> list[tuple[str, PlacedSkill]]:
+    """Every skill ``parts`` place, with the name of the part placing it."""
+    return [
+        (part.name, placed)
+        for part in parts
+        if part.skills is not None
+        for placed in part.skills()
+    ]
 
 
 def builtin_skills(parts: tuple[AgentPart, ...] | None = None) -> Mapping[str, SkillDefinition]:
@@ -283,20 +268,17 @@ def subagent_withheld_skills() -> frozenset[str]:
 
 
 @lru_cache(maxsize=8)
-def _skills_of(parts: tuple[AgentPart, ...]) -> frozenset[str]:
-    return frozenset(
-        placed.skill.name
-        for part in parts
-        if part.skills is not None
-        for placed in part.skills()
-    )
+def part_skills(parts: tuple[AgentPart, ...]) -> Mapping[str, SkillDefinition]:
+    """The skills ``parts`` place, by name, without the agent's own: how the
+    names an absent part would add are read."""
+    return MappingProxyType({placed.skill.name: placed.skill for _, placed in _placed(parts)})
 
 
 def absent_skills() -> frozenset[str]:
     """The skills the packs this process does not run would add. Their
     folders may sit in a bundle the deployment loads, so every reader of a
     skill folder leaves these out."""
-    return _skills_of(absent())
+    return frozenset(part_skills(absent()))
 
 
 # Built-ins only the retired Flash agent loaded. Threads it started still name

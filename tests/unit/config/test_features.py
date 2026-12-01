@@ -11,7 +11,7 @@ from src.config.features import (
     system_flag,
 )
 from src.config.models import FeatureFlagOverride, InfrastructureConfig
-from tests.unit.config.catalog import put_feature
+from tests.unit.config.catalog import add_feature
 
 
 def _stub_config(monkeypatch, **overrides):
@@ -21,8 +21,8 @@ def _stub_config(monkeypatch, **overrides):
     monkeypatch.setattr(features_module, "get_infrastructure_config", lambda: cfg)
 
 
-def _add_feature(monkeypatch, key, **kwargs):
-    put_feature(monkeypatch, FeatureSpec(key=key, label=key, description="", **kwargs))
+def _add_feature(installing, key, **kwargs):
+    add_feature(installing, FeatureSpec(key=key, label=key, description="", **kwargs))
 
 
 def test_every_feature_in_experiments_is_grouped():
@@ -107,9 +107,9 @@ def test_gate_opt_out_defaults_on_until_user_opts_out(monkeypatch):
     assert effective_flags({"market_watch": "no"})["market_watch"] is True
 
 
-def test_gate_plan_platform_mode_requires_tier(monkeypatch):
+def test_gate_plan_platform_mode_requires_tier(monkeypatch, installing):
     _add_feature(
-        monkeypatch, "pro_widget", enabled=True, gate=FeatureGate.PLAN, min_tier=2
+        installing, "pro_widget", enabled=True, gate=FeatureGate.PLAN, min_tier=2
     )
     _stub_config(monkeypatch)
     kw = {"platform_mode": True}
@@ -123,16 +123,16 @@ def test_gate_plan_platform_mode_requires_tier(monkeypatch):
     )
 
 
-def test_gate_plan_bypassed_outside_platform_mode(monkeypatch):
+def test_gate_plan_bypassed_outside_platform_mode(monkeypatch, installing):
     _add_feature(
-        monkeypatch, "pro_widget", enabled=True, gate=FeatureGate.PLAN, min_tier=2
+        installing, "pro_widget", enabled=True, gate=FeatureGate.PLAN, min_tier=2
     )
     _stub_config(monkeypatch)
     assert effective_flags(None, platform_mode=False)["pro_widget"] is True
 
 
-def test_gate_plan_without_min_tier_fails_closed_in_platform(monkeypatch):
-    _add_feature(monkeypatch, "pro_widget", enabled=True, gate=FeatureGate.PLAN)
+def test_gate_plan_without_min_tier_fails_closed_in_platform(monkeypatch, installing):
+    _add_feature(installing, "pro_widget", enabled=True, gate=FeatureGate.PLAN)
     _stub_config(monkeypatch)
     assert (
         effective_flags(None, access_tier=99, platform_mode=True)["pro_widget"]
@@ -259,8 +259,8 @@ def test_an_unknown_account_resolves_every_feature_off(monkeypatch):
     assert resolved and not any(resolved.values())
 
 
-def test_a_child_is_off_while_its_parent_is_kill_switched(monkeypatch):
-    _add_feature(monkeypatch, "child", enabled=True, gate=FeatureGate.NONE,
+def test_a_child_is_off_while_its_parent_is_kill_switched(monkeypatch, installing):
+    _add_feature(installing, "child", enabled=True, gate=FeatureGate.NONE,
                  requires=("market_watch",))
     _stub_config(monkeypatch, market_watch={"gate": "none"})
     assert system_flag("child").enabled is True
@@ -271,8 +271,8 @@ def test_a_child_is_off_while_its_parent_is_kill_switched(monkeypatch):
     assert effective_flags(None)["child"] is False
 
 
-def test_a_child_is_off_wherever_its_parent_resolves_off(monkeypatch):
-    _add_feature(monkeypatch, "child", enabled=True, gate=FeatureGate.NONE,
+def test_a_child_is_off_wherever_its_parent_resolves_off(monkeypatch, installing):
+    _add_feature(installing, "child", enabled=True, gate=FeatureGate.NONE,
                  requires=("market_watch",))
     _stub_config(monkeypatch)  # market_watch: opt_in
     assert effective_flags(None)["child"] is False
@@ -281,8 +281,8 @@ def test_a_child_is_off_wherever_its_parent_resolves_off(monkeypatch):
                            org_features={"market_watch": False})["child"] is False
 
 
-def test_a_forced_parent_carries_its_children(monkeypatch):
-    _add_feature(monkeypatch, "child", enabled=True, gate=FeatureGate.NONE,
+def test_a_forced_parent_carries_its_children(monkeypatch, installing):
+    _add_feature(installing, "child", enabled=True, gate=FeatureGate.NONE,
                  requires=("teams",))
     _stub_config(monkeypatch, teams={"enabled": True})
     assert effective_flags(None, forced={"teams": False})["child"] is False

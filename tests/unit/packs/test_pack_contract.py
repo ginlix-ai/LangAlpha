@@ -15,33 +15,19 @@ import src.packs as packs
 from src.packs import PackError, load_packs
 
 
-@pytest.fixture
-def listed(monkeypatch):
-    """Load packs as if ``config.yaml`` listed the given names."""
-
-    def _list(*names: str) -> None:
-        monkeypatch.setattr(packs, "get_packs", lambda: names)
-        load_packs.cache_clear()
-
-    yield _list
-    load_packs.cache_clear()
-
-
 @pytest.mark.parametrize("name", ["nope", "", "a.b", "finance.pack", "fin ance"])
-def test_a_name_that_is_no_pack_folder_is_refused(listed, name):
-    listed(name)
+def test_a_name_that_is_no_pack_folder_is_refused(deploy, name):
     with pytest.raises(PackError, match="config.yaml lists the pack"):
-        load_packs()
+        deploy(name)
 
 
-def test_a_pack_listed_twice_is_refused(listed):
-    listed("finance", "finance")
+def test_a_pack_listed_twice_is_refused(deploy):
     with pytest.raises(PackError, match="twice"):
-        load_packs()
+        deploy("finance", "finance")
 
 
-def test_an_empty_list_loads_nothing(listed):
-    listed()
+def test_an_empty_list_loads_nothing(deploy):
+    deploy()
     assert load_packs() == ()
 
 

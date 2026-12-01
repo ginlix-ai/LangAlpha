@@ -11,9 +11,9 @@ field it is about, so an automation's file can point at that field.
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
-from functools import cache
+from functools import lru_cache
 from typing import Any, Dict, Final, Optional
 from uuid import UUID
 
@@ -75,12 +75,16 @@ class AutomationRefusal(ValueError):
 BASE_TRIGGER_TYPES: Final = ("cron", "once")
 
 
-@cache
 def trigger_types() -> tuple[str, ...]:
     """The trigger types this deployment fires: the base ones, then the
-    loaded packs'. Read once, as the packs are; the server reads it at boot,
-    so a pack type nothing here can store stops the start."""
-    added = automation_triggers()
+    loaded packs'. The server reads it at boot, so a pack type nothing here
+    can store stops the start."""
+    return _trigger_types(automation_triggers())
+
+
+@lru_cache(maxsize=8)
+def _trigger_types(added: tuple[str, ...]) -> tuple[str, ...]:
+    # Keyed on what the packs declare, as ``schedule.kinds`` is.
     for kind in added:
         if kind in BASE_TRIGGER_TYPES:
             raise PackError(
@@ -106,6 +110,17 @@ def trigger_refusal(kind: str) -> AutomationRefusal | None:
     return AutomationRefusal(
         f"trigger_type '{kind}' is not available on this server", field="trigger_type"
     )
+
+
+def trigger_edit_refusal(
+    kind: str | None, changed: Collection[str]
+) -> AutomationRefusal | None:
+    """Why an edit setting the fields ``changed`` names cannot be saved to a
+    row whose trigger is ``kind``, or None: only one that rewrites the
+    trigger's schedule arms it again, so only that one is refused."""
+    if SCHEDULE_FIELD.get(kind) not in changed:
+        return None
+    return trigger_refusal(kind)
 
 
 class DeliveryRefused(AutomationRefusal):
@@ -529,9 +544,7 @@ async def update_automation(
 
     kind = current["trigger_type"]
     update = AutomationUpdate.model_validate(fields, context={"trigger_type": kind})
-    if SCHEDULE_FIELD.get(kind) in update.model_fields_set and (
-        refusal := trigger_refusal(kind)
-    ):
+    if (refusal := trigger_edit_refusal(kind, update.model_fields_set)) is not None:
         raise refusal
     update_kwargs = update.model_dump(exclude_unset=True, exclude={"trigger_type"})
     for field in ("workspace_id", "conversation_thread_id"):

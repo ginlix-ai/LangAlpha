@@ -52,9 +52,7 @@ from src.tools.wakeups.schedule import (
     refusal_lines,
 )
 from src.tools.wakeups.wording import (
-    ALL_KINDS,
     BUILD_TOOL_RESULTS,
-    SCHEDULE_WAKEUP_DOC,
     TEMPLATES,
     TOOL_RESULTS,
     schedule_wakeup_doc,
@@ -130,9 +128,12 @@ async def _flag_on(user_id: Optional[str]) -> bool:
 
 
 class ScheduleWakeupTool(BaseTool):
+    """Built by ``build_schedule_wakeup_tool``: its description and schema
+    name only the kinds this deployment fires, so neither has a default."""
+
     name: str = TOOL_NAME
-    description: str = inspect.cleandoc(SCHEDULE_WAKEUP_DOC)
-    args_schema: type[BaseModel] = _tool_input(ALL_KINDS)
+    description: str
+    args_schema: type[BaseModel]
     response_format: Literal["content", "content_and_artifact"] = "content_and_artifact"
     # Watching an order placed elsewhere reads the user's own brokerage, which
     # a turn that may not use the sender's own data never reaches.

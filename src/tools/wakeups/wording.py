@@ -78,10 +78,6 @@ _SCHEDULE_WAKEUP_BODY = (
     "A wakeup that fires while you are working arrives in this turn; otherwise it starts a new turn here with no user message. When that turn finds nothing the user needs to hear, end it with quiet instead of replying. Cancel your own wakeups once their goal is met"
 )
 
-SCHEDULE_WAKEUP_DOC = schedule_wakeup_doc(ALL_KINDS)
-
-TRIGGER_MODEL_DOC = trigger_model_doc(ALL_KINDS)
-
 PRICE_PCT_FROM = 'Only with pct_up or pct_down: measure from "now", the price when you set it, instead of the previous close. For US stocks, the previous close during after-hours trading is still the one before that day\'s session, and once trading ends it is that day\'s close.'
 
 TRIGGER_FIELDS = {

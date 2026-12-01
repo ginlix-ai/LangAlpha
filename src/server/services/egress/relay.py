@@ -405,7 +405,7 @@ async def prepare_relay(
         raise RelayRejection(
             403,
             RelayError.POLICY_WITHHELD,
-            "this connector is not available on this server",
+            connector_families.UNSERVED_REASON,
         )
 
     # Read on every frame, so a sandbox left running from before a

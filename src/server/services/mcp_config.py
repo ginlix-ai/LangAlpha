@@ -125,8 +125,8 @@ class State(StrEnum):
 
     Only ``ACTIVE`` servers run. The other two are carried so the API can
     render a re-enable affordance, except a user server at a host whose pack
-    does not run here: ``DISABLED`` and carried only so its owner can delete
-    it, since turning it on is refused.
+    does not run here: carried only so its owner can delete it, since turning
+    it on is refused, and ``DISABLED`` unless this workspace tombstoned it.
     """
 
     ACTIVE = "active"
@@ -535,7 +535,7 @@ async def resolve_mcp_config(
 
     inherited_servers: list[MCPServerConfig] = []
     tombstoned_inherited: list[MCPServerConfig] = []
-    unserved_servers: list[MCPServerConfig] = []
+    unserved_servers: list[tuple[MCPServerConfig, State]] = []
     user_row_by_name = {row["name"]: row for row in user_rows}
     profiles = await profiles_by_server(user_id, user_rows, connection_by_server)
     for row in user_rows:
@@ -597,8 +597,14 @@ async def resolve_mcp_config(
             continue
         if connector_families.unserved(cfg.url) is not None:
             # Nothing here keeps the rules its host's pack has for it, so it
-            # runs nowhere; still listed, so its owner can delete it.
-            unserved_servers.append(cfg)
+            # runs nowhere; still listed, so its owner can delete it. A
+            # tombstone still says the workspace switched it off.
+            unserved_servers.append(
+                (
+                    cfg,
+                    State.TOMBSTONED if name in tombstoned_user_names else State.DISABLED,
+                )
+            )
         elif name in tombstoned_user_names:
             tombstoned_inherited.append(cfg)
         else:
@@ -606,7 +612,7 @@ async def resolve_mcp_config(
 
     inherited_servers.sort(key=lambda s: s.name)
     tombstoned_inherited.sort(key=lambda s: s.name)
-    unserved_servers.sort(key=lambda s: s.name)
+    unserved_servers.sort(key=lambda s: s[0].name)
 
     plugin_name_by_server = {
         row["name"]: row["plugin_name"]
@@ -730,11 +736,11 @@ async def resolve_mcp_config(
             ResolvedServer(
                 config=s,
                 origin=Origin.USER,
-                state=State.DISABLED,
+                state=state,
                 oauth_status=oauth_status_by_name.get(s.name),
                 plugin_name=plugin_name_by_server.get(s.name),
             )
-            for s in unserved_servers
+            for s, state in unserved_servers
         ),
     ]
     return ResolvedMCP(

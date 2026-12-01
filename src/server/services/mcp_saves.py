@@ -77,7 +77,6 @@ from src.server.services.mcp_validation import (
     check_server,
 )
 from src.server.services.account import (
-    refuse_unserved_connector,
     refuse_user_connector,
 )
 from src.server.services.plugins import (
@@ -265,7 +264,7 @@ class BrokerageAdd(_Add):
         super().__init__(user_id, brokerage_server(name))
 
     async def refuse(self) -> None:
-        refuse_unserved_connector(self.server.url)
+        connector_families.refuse_unserved(self.server.url)
         preset = connector_families.preset(self.server.name)
         label = preset.label if preset is not None else self.server.name
         await refuse_unplaceable(
@@ -324,7 +323,7 @@ class ServerEdit:
             )
         # Asked of the address the edit leaves, so moving a row off a host
         # whose pack does not run here stays possible.
-        refuse_unserved_connector(self.server.url)
+        connector_families.refuse_unserved(self.server.url)
         if self.workspace_id is None:
             return None
         ref = await classify_server_name(self.workspace_id, self.user_id, self.name)

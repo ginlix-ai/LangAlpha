@@ -12,6 +12,7 @@ while requests run. An agent built with none installed is the agent alone.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.core.sandbox.jobs.protocol import Outbox
     from src.config.features import PlacedFeature
+
+logger = logging.getLogger(__name__)
 
 # (request, result) of one finished tool call -> the sources it accessed.
 ProvenanceExtractor = Callable[[Any, Any], Iterable["ProvenanceSource"]]
@@ -362,16 +365,18 @@ class AgentPart:
     ``plugins/`` that the part ships whole. A bundle no part names is the
     base's. While the part is absent its bundles are not loaded: no server,
     skill or listing of theirs reaches the deployment, though their names
-    stay reserved. A bundle two parts name, or one no bundle on disk has, is
-    refused.
+    stay reserved. A bundle two parts name is refused; one no bundle on disk
+    has is logged, and the process starts without it.
 
     ``features`` returns the part's feature flags, each placed among the
     catalog's own (``src.config.features``), so Experiments lists them and
     ``requires`` is checked in the order it always had. It is read for an
     absent part too, whose flags read off rather than unknown, so it returns
     plain data and imports nothing else. A key the catalog or another part,
-    installed or absent, already has is refused, as is an anchor no feature
-    has.
+    installed or absent, already has is refused. An installed part's anchor
+    no feature has is refused too; an absent part's flags are placed nowhere,
+    so their anchors are read only once the part is installed, beside the
+    parts it is installed with.
     """
 
     name: str
@@ -430,6 +435,39 @@ def merge_by_part(
             owners[name] = f"the {part!r} agent part"
             merged[name] = value
     return merged
+
+
+def place_by_anchor(
+    what: str, order: Sequence[str], placed: Iterable[tuple[str, str, str | None]]
+) -> list[str]:
+    """``order`` with each ``(part name, name, anchor)`` of ``placed`` put
+    after its anchor, in the order given; a None anchor places it first.
+
+    A name goes after its anchor and after everything already placed on that
+    anchor or on a name placed on it, so what one part places stays together:
+    ``a`` after ``x``, ``b`` after ``a`` and ``c`` after ``x`` read ``x, a, b,
+    c``. An anchor must be in ``order`` or placed before, so the order never
+    depends on a name still to come.
+    """
+    result = list(order)
+    known = set(result)
+    placed_on: dict[str | None, list[str]] = {}
+    for part, name, anchor in placed:
+        if anchor is not None and anchor not in known:
+            raise ValueError(
+                f"the {part!r} agent part places the {what} {name!r} "
+                f"after {anchor!r}, which no {what} has"
+            )
+        last = -1 if anchor is None else result.index(anchor)
+        stack = list(placed_on.get(anchor, ()))
+        while stack:
+            on = stack.pop()
+            last = max(last, result.index(on))
+            stack.extend(placed_on.get(on, ()))
+        result.insert(last + 1, name)
+        placed_on.setdefault(anchor, []).append(name)
+        known.add(name)
+    return result
 
 
 _installed: tuple[AgentPart, ...] = ()
@@ -501,8 +539,11 @@ def _put_together() -> None:
 
 def _check_bundles() -> None:
     """Refuse a bundle two parts name, whether either runs: turning a pack
-    on or off would otherwise decide who owns it. A name no bundle on disk
-    has would leave nothing off."""
+    on or off would otherwise decide who owns it.
+
+    A name no bundle on disk has is logged and the process starts: an
+    operator may have removed a bundle to go without its servers, which a
+    process has always started without."""
     from ptc_agent.config.plugins import bundles_on_disk
 
     named = [
@@ -521,9 +562,11 @@ def _check_bundles() -> None:
     for part, names in named:
         for name in names:
             if name not in on_disk:
-                raise ValueError(
-                    f"the {part!r} agent part ships the plugin bundle {name!r}, "
-                    f"which no bundle under plugins/ is named"
+                logger.error(
+                    "the %r agent part ships the plugin bundle %r, which no "
+                    "bundle under plugins/ is named; starting without it",
+                    part,
+                    name,
                 )
 
 

@@ -64,9 +64,6 @@ class AccountUnknown(HTTPException):
 #: The ``type`` of the refusal a suspended account gets.
 ACCOUNT_SUSPENDED = "account_suspended"
 
-#: The ``type`` of the refusal of a server no running pack can serve.
-CONNECTOR_UNAVAILABLE = "connector_unavailable"
-
 
 class AccountSuspended(Refusal):
     """The refusal for an account whose access through its organization has
@@ -391,25 +388,6 @@ async def refuse_machine_use(kind: str | None, owner_id: str | None) -> None:
     )
 
 
-def connector_unavailable() -> Refusal:
-    """The 403 for a connector whose pack this deployment does not run."""
-    return Refusal(
-        status_code=403,
-        detail={
-            "message": "This connector is not available on this server.",
-            "type": CONNECTOR_UNAVAILABLE,
-        },
-    )
-
-
-def refuse_unserved_connector(url: str | None) -> None:
-    """Refuse a server at a host a pack this deployment does not run claims
-    (403): nothing here keeps that pack's rules, so it cannot run as an
-    ordinary connector. Asked wherever an address is saved or put in use."""
-    if connector_families.unserved(url) is not None:
-        raise connector_unavailable()
-
-
 async def refuse_user_connector(
     user_id: str, what: str, *, url: str | None, policy: Policy | None = None
 ) -> None:
@@ -423,6 +401,6 @@ async def refuse_user_connector(
     ``teams`` flag off. A host whose pack does not run here is refused
     first, whatever the policy.
     """
-    refuse_unserved_connector(url)
+    connector_families.refuse_unserved(url)
     if governed_by_user_connectors(url):
         (policy or await require_policy(user_id)).require(USER_CONNECTORS, what)

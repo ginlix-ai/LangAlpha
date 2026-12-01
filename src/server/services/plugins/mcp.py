@@ -46,10 +46,6 @@ _PLUGIN_VARS = ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")
 MAX_DOCUMENT_BYTES = 1024 * 1024
 MAX_ENTRIES = 100
 
-#: The skip code of a server at a host a pack this deployment does not run
-#: claims: nothing here keeps that pack's rules for it.
-UNSERVED_CONNECTOR = "connector_unavailable"
-
 
 @dataclass
 class McpEntryPlan:
@@ -135,14 +131,15 @@ async def withhold_own_connectors(user_id: str, plans: list[McpEntryPlan]) -> No
     """
     from src.server.services.policy import governed_by_user_connectors
     from src.server.services.account import policy_for
-    from src.server.services.connector_families import unserved
+    from src.server.services.connector_families import (
+        UNSERVED,
+        UNSERVED_REASON,
+        unserved,
+    )
 
     for plan in plans:
         if plan.skip_code is None and unserved(plan.config.get("url")):
-            _skip(
-                plan, UNSERVED_CONNECTOR,
-                "this connector is not available on this server",
-            )
+            _skip(plan, UNSERVED, UNSERVED_REASON)
     governed = [
         p for p in plans
         if p.skip_code is None and governed_by_user_connectors(p.config.get("url"))

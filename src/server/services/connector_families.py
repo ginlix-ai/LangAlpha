@@ -14,11 +14,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import cache
+from functools import lru_cache
 from typing import Protocol
 
 import src.packs as packs
 from src.packs import PackError
+from src.server.services.refusals import Refusal
+
+#: The ``type`` of the refusal of a server no running pack can serve, and the
+#: skip code a plugin's report gives it.
+UNSERVED = "connector_unavailable"
+#: Why such a server is refused, as a reason within a longer report.
+UNSERVED_REASON = "this connector is not available on this server"
 
 
 @dataclass(frozen=True)
@@ -67,38 +74,34 @@ class _Registry:
     families: Mapping[str, ConnectorFamily]
 
 
-def _declared(pack: packs.Pack) -> tuple[ConnectorFamily, ...]:
-    factory = pack.server.connector_families if pack.server is not None else None
-    return tuple(factory()) if factory is not None else ()
-
-
-@cache
 def registry() -> _Registry:
-    """The families, read once per process; the server reads it at boot so a
+    """The families of the packs on disk; the server reads it at boot so a
     clash stops the start rather than the first save."""
-    loaded = packs.load_packs()
-    running_names = {pack.name for pack in loaded}
-    absent_packs = [
-        pack for name, pack in packs.available_packs().items()
-        if name not in running_names
-    ]
+    return _registry(packs.declared("connector_families"))
+
+
+@lru_cache(maxsize=8)
+def _registry(declared: packs.Declared) -> _Registry:
+    # Keyed on the packs' factories, running and not, so a test that runs
+    # other packs reads its own families and nothing has to be reset.
+    running_packs = {name for name, _ in declared.running}
     declared_by: dict[str, str] = {}
     running: list[ConnectorFamily] = []
     absent: list[tuple[str, ConnectorFamily]] = []
-    for pack in (*loaded, *absent_packs):
-        for family in _declared(pack):
+    for pack_name, factory in declared.all:
+        for family in factory():
             # A host would answer to whichever was asked first, and the other
             # pack's rules would never be read for it.
             if family.name in declared_by:
                 raise PackError(
-                    f"the packs {declared_by[family.name]!r} and {pack.name!r} "
+                    f"the packs {declared_by[family.name]!r} and {pack_name!r} "
                     f"both declare the connector family {family.name!r}"
                 )
-            declared_by[family.name] = pack.name
-            if pack.name in running_names:
+            declared_by[family.name] = pack_name
+            if pack_name in running_packs:
                 running.append(family)
             else:
-                absent.append((pack.name, family))
+                absent.append((pack_name, family))
     families: dict[str, ConnectorFamily] = {}
     presets: dict[str, Preset] = {}
     for family in (*running, *(family for _, family in absent)):
@@ -136,6 +139,22 @@ def unserved(url: str | None) -> str | None:
         if family.member_for_url(url) is not None:
             return pack_name
     return None
+
+
+def unserved_refusal() -> Refusal:
+    """The 403 for a connector whose pack this deployment does not run."""
+    return Refusal(
+        status_code=403,
+        detail={"message": f"{UNSERVED_REASON.capitalize()}.", "type": UNSERVED},
+    )
+
+
+def refuse_unserved(url: str | None) -> None:
+    """Refuse a server at a host a pack this deployment does not run claims
+    (403): nothing here keeps that pack's rules, so it cannot run as an
+    ordinary connector. Asked wherever an address is saved or put in use."""
+    if unserved(url) is not None:
+        raise unserved_refusal()
 
 
 def recognised(url: str | None) -> bool:

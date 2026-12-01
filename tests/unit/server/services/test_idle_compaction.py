@@ -6,7 +6,6 @@ holds more firings than its cap.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -19,7 +18,7 @@ from src.server.services import idle_compaction
 from src.server.services.idle_compaction import Firing, IdleCompactionSweeper, arm_after_turn, plan_firing, start_sweeper
 from src.server.services.llm.config import apply_compaction
 from src.llms.preferences import Tuning
-from tests.unit.config.catalog import put_feature
+from src.config.models import FeatureFlagOverride
 
 T = 1_000_000.0
 SETTINGS = CompactionConfig()
@@ -27,8 +26,14 @@ LEAD = SETTINGS.idle_compact.lead_seconds
 
 
 def _feature(monkeypatch, on: bool) -> None:
-    spec = features.feature_catalog()["idle_compaction"]
-    put_feature(monkeypatch, dataclasses.replace(spec, enabled=on))
+    """The deployment's ``features:`` entry for idle_compaction."""
+    config = features.get_infrastructure_config()
+    overrides = {**config.features, "idle_compaction": FeatureFlagOverride(enabled=on)}
+    monkeypatch.setattr(
+        features,
+        "get_infrastructure_config",
+        lambda: config.model_copy(update={"features": overrides}),
+    )
 
 
 @pytest.fixture(autouse=True)
