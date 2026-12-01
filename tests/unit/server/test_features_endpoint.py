@@ -71,6 +71,28 @@ class TestGetFeatures:
         assert mw["category"] == "chat"
         assert mw["guide"]["on_if"] and mw["guide"]["off_if"] and mw["guide"]["cost"]
 
+    @pytest.mark.pack("finance")
+    @pytest.mark.asyncio
+    async def test_names_the_packs_the_server_runs(self, features_client):
+        with patch(
+            "src.server.services.features.get_user_preferences",
+            new=AsyncMock(return_value=_prefs()),
+        ):
+            resp = await features_client.get("/api/v1/features")
+        assert resp.json()["packs"] == ["finance"]
+
+    @pytest.mark.asyncio
+    async def test_names_no_pack_where_the_server_runs_none(
+        self, features_client, without_finance
+    ):
+        with patch(
+            "src.server.services.features.get_user_preferences",
+            new=AsyncMock(return_value=_prefs()),
+        ):
+            resp = await features_client.get("/api/v1/features")
+        assert resp.status_code == 200
+        assert resp.json()["packs"] == []
+
     @pytest.mark.asyncio
     async def test_kill_switched_feature_is_omitted(self, features_client, sample_feature):
         """Deployment ``enabled: false`` hides every surface — the list must
@@ -139,6 +161,8 @@ class TestPutFeatureOverride:
                 f"/api/v1/features/{SAMPLE}", json={"enabled": True}
             )
         assert resp.status_code == 200
+        # The override answers with the flags alone; the app keeps the packs it read.
+        assert set(resp.json()) == {"features"}
         mw = {f["key"]: f for f in resp.json()["features"]}[SAMPLE]
         assert mw["enabled"] is True
         upsert.assert_awaited_once_with(

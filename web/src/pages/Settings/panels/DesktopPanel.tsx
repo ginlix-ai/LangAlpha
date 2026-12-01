@@ -11,7 +11,8 @@ import { useSettingCopy } from '../components/useSettingCopy';
 import { SETTINGS, settingAt } from '../sections';
 import { acceleratorFromPress, formatAccelerator } from './desktopShortcut';
 import { ListRow, SectionList } from './DesktopLists';
-import { MENUBAR_ROWS, PACK_ROW_ANCHORS, PANEL_ROWS, type DesktopRow } from './desktopRows';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { PACK_ROW_ANCHORS, desktopRowsFor, type DesktopRow } from './desktopRows';
 
 type NotificationKind = keyof DesktopSettings['notifications'];
 type Menubar = DesktopSettings['menubar'];
@@ -38,6 +39,7 @@ export function DesktopPanel() {
   const copy = useSettingCopy();
   const { view: settings, failed, save } = useDesktopSettings();
   const { hash } = useLocation();
+  const rows = desktopRowsFor(useServerPacks());
 
   if (!settings) {
     return failed ? (
@@ -151,11 +153,11 @@ export function DesktopPanel() {
         )}
       </SettingsGroup>
 
-      <SettingsGroup title={t('settings:desktop.menubarGroup')}>{drawRows(MENUBAR_ROWS, menubarRow)}</SettingsGroup>
+      <SettingsGroup title={t('settings:desktop.menubarGroup')}>{drawRows(rows.menubar, menubarRow)}</SettingsGroup>
 
       {menubarOn && (
         <SettingsGroup title={t('settings:desktop.panelGroup')} description={t('settings:desktop.panelGroupDesc')}>
-          {drawRows(PANEL_ROWS, panelRow)}
+          {drawRows(rows.panel, panelRow)}
         </SettingsGroup>
       )}
 

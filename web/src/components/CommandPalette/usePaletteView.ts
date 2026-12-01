@@ -1,4 +1,6 @@
 import { useReducer, type Dispatch } from 'react';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import type { OfferedPacks } from '@/packs/offered';
 import { PREFIXES } from './prefixes';
 import { back, enterPlace, isDrill, leave, openLens, ROOT, typeText, type Frame } from './scope';
 import { isTermLens, type Lens, type PaletteAction, type Place } from './types';
@@ -60,8 +62,8 @@ type Event =
   | { type: 'waitedOut'; wait: Wait };
 
 /** The field's first text: a leading prefix (`$`, `/`, …) opens its kind's view. */
-const start = (typed: string, open: boolean): State => ({
-  frames: typeText([{ spec: ROOT, query: '', chosenId: null, lead: null }], typed),
+const start = (typed: string, open: boolean, offered: OfferedPacks): State => ({
+  frames: typeText([{ spec: ROOT, query: '', chosenId: null, lead: null }], typed, offered),
   actionsOf: null,
   actionIndex: 0,
   edit: null,
@@ -80,13 +82,13 @@ const withTop = (state: State, change: Partial<Frame>): State => {
   return { ...state, frames: [...state.frames.slice(0, -1), { ...top, ...change }] };
 };
 
-function reduce(state: State, event: Event): State {
+function reduce(state: State, event: Event, offered: OfferedPacks): State {
   const top = state.frames[state.frames.length - 1];
   switch (event.type) {
     case 'opened':
       // Reopened before its close finished, the body was never unmounted: a
       // new open starts afresh all the same.
-      return event.open ? start(event.typed, true) : { ...state, open: false };
+      return event.open ? start(event.typed, true, offered) : { ...state, open: false };
     case 'buffered': {
       // Keys typed before the field had focus are its first text. More may
       // come after it mounted and before it took focus (an IME's text lands
@@ -100,12 +102,12 @@ function reduce(state: State, event: Event): State {
       const typedKind = state.frames.length === 2 && lens && !isTermLens(lens) && lens.via === 'prefix' ? lens.kind : null;
       if (state.frames.length !== 1 && !typedKind) return next;
       const shown = typedKind ? `${PREFIXES.get(typedKind) ?? ''}${top.query}` : top.query;
-      if (shown === state.typed) return reduce(next, { type: 'type', text: event.typed });
-      if (event.typed.startsWith(state.typed)) return reduce(next, { type: 'type', text: shown + event.typed.slice(state.typed.length) });
+      if (shown === state.typed) return reduce(next, { type: 'type', text: event.typed }, offered);
+      if (event.typed.startsWith(state.typed)) return reduce(next, { type: 'type', text: shown + event.typed.slice(state.typed.length) }, offered);
       return next;
     }
     case 'type':
-      return { ...state, frames: typeText(state.frames, event.text), actionsOf: null, edit: null, waiting: null };
+      return { ...state, frames: typeText(state.frames, event.text, offered), actionsOf: null, edit: null, waiting: null };
     case 'choose':
       // A key or the pointer moved the selection: whatever Enter was waiting
       // to run was picked from where it was, so it runs nothing now.
@@ -145,7 +147,9 @@ function reduce(state: State, event: Event): State {
  * from an empty field.
  */
 export function usePaletteView(open: boolean, typed: string) {
-  const [state, dispatch] = useReducer(reduce, typed, (first) => start(first, open));
+  // A prefix is read against the packs the server runs when it is typed.
+  const offered = useServerPacks();
+  const [state, dispatch] = useReducer((current: State, event: Event) => reduce(current, event, offered), typed, (first) => start(first, open, offered));
   if (open !== state.open) dispatch({ type: 'opened', open, typed });
   else if (typed !== state.typed) dispatch({ type: 'buffered', typed });
   const top = state.frames[state.frames.length - 1];

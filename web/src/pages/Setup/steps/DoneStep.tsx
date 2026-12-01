@@ -12,7 +12,8 @@ import { modelPrefs } from '@/lib/modelPreferences';
 import { useModelSlotCopy } from '@/components/model/useModelSlotCopy';
 import { useWelcomeOffer } from '@/pages/Onboarding/welcome/useWelcomeOffer';
 import { readSetupReturn, returnFromSetup } from '@/lib/setupReturn';
-import { OPENING_PATH } from '@/lib/appRoutes';
+import { openingPathFor } from '@/lib/appRoutes';
+import { useServerPacks } from '@/hooks/useServerPacks';
 
 // ---------------------------------------------------------------------------
 // DoneStep — confirmation screen
@@ -20,6 +21,7 @@ import { OPENING_PATH } from '@/lib/appRoutes';
 
 export default function DoneStep() {
   const navigate = useNavigate();
+  const opening = openingPathFor(useServerPacks());
   const { preferences } = usePreferences();
   const { apiKeys } = useApiKeys();
   const { t } = useTranslation();
@@ -35,7 +37,7 @@ export default function DoneStep() {
 
   const handlePrimary = () => {
     if (hasReturn && returnFromSetup()) return;
-    navigate(OPENING_PATH, { replace: true });
+    navigate(opening, { replace: true });
   };
 
   // ---------------------------------------------------------------------------

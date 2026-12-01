@@ -57,9 +57,9 @@ function renderMatrix(
   queryClient.setQueryData(queryKeys.user.preferences(), {
     model_preference: { ...account, profiles: { ...PROFILES, ...over.profiles } },
   });
-  queryClient.setQueryData(queryKeys.features.list(), [
+  queryClient.setQueryData(queryKeys.features.list(), { features: [
     { key: 'provider_compaction', enabled: over.providerCompaction ?? true },
-  ]);
+  ] });
   return render(
     <QueryClientProvider client={queryClient}>
       <PerModelMatrix

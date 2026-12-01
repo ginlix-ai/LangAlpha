@@ -64,7 +64,7 @@ function renderComposer(Composer: React.ComponentType, subagentsDefault: boolean
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.setQueryData(queryKeys.user.preferences(), { other_preference: { subagents_default: subagentsDefault } });
   // No flags are on here.
-  queryClient.setQueryData(queryKeys.features.list(), []);
+  queryClient.setQueryData(queryKeys.features.list(), { features: [] });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/dashboard']}>

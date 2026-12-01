@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { SearchKind } from '@/api/search';
 import { queryWords } from '@/lib/textMatch';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import { packKind, PACK_KINDS, usePackFinds } from './packKinds';
 import { askRow, fileRow, threadOfHit, threadOfList, threadRow, turnRow, type Verbs } from './rows';
@@ -96,7 +97,8 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
   const view = isTermLens(lens) ? 'about' : lens ? lens.kind : place?.kind === 'thread' ? 'thread' : 'all';
 
   const recent = useRecentThreads(place?.kind === 'workspace' ? place.workspaceId : null);
-  const kinds = usePackFinds({ query, view, inPlace: !!place, verbs: v });
+  const offered = useServerPacks();
+  const kinds = usePackFinds({ query, view, inPlace: !!place, verbs: v, offered });
   const capped = useConversationSearch(query, SERVER_LIMIT, view === 'all' && searching, within);
   const threadPages = useSearchPages(text, 'threads', view === 'threads', within);
   // A term's view asks for its threads with its first page of
@@ -178,7 +180,7 @@ export function useViewResult({ place, lens }: ViewSpec, query: string, v: Verbs
           threads: threads.hits,
           turns: turns.slice(0, CAP.turns),
           files: files.slice(0, CAP.files),
-          kinds: PACK_KINDS.map(({ kind, entry }, i) => ({ kind, label: entry.words(t).group, hits: kinds[i].hits })),
+          kinds: PACK_KINDS.flatMap(({ kind, pack, entry }, i) => (offered.has(pack) ? [{ kind, label: entry.words(t).group, hits: kinds[i].hits }] : [])),
           workspaces: findItems(local.workspaces, words, CAP.workspaces),
           skills: findItems(local.skills, words, CAP.skills),
           places: findItems([...local.pages, ...local.settings], words, CAP.places),

@@ -1,6 +1,7 @@
 import packs from 'virtual:packs/bridge';
 import { mergeLookup } from '@/packs/merge';
 import { PackClash } from '@/packs/types';
+import { BUILD_PACKS, ownerOffered, type OfferedPacks } from '@/packs/offered';
 import type { BridgeRead, MethodEntry } from '@/packs/slots/bridge';
 import { recentThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
 import { limit, listOf, read, str } from './entries';
@@ -43,7 +44,15 @@ export const METHODS: Readonly<Record<string, MethodEntry>> = Object.fromEntries
     .sort(([, a], [, b]) => SCOPES.indexOf(a.scope) - SCOPES.indexOf(b.scope)),
 );
 
-/** The method a frame named, by own key only: `toString` names nothing. */
-export function methodEntry(name: string): MethodEntry | null {
-  return Object.hasOwn(METHODS, name) ? METHODS[name] ?? null : null;
+const METHOD_OWNERS: ReadonlyMap<string, string> = new Map(
+  packs.flatMap(({ pack, part }) => Object.keys(part.methods ?? {}).map((name) => [name, pack] as const)),
+);
+
+/**
+ * The method a frame named, by own key only (`toString` names nothing), with
+ * these packs offered: a pack's is unknown where the server does not run it.
+ */
+export function methodEntry(name: string, offered: OfferedPacks = BUILD_PACKS): MethodEntry | null {
+  if (!Object.hasOwn(METHODS, name) || !ownerOffered(METHOD_OWNERS.get(name), offered)) return null;
+  return METHODS[name] ?? null;
 }

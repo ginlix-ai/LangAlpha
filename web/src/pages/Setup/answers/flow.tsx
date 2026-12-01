@@ -13,7 +13,8 @@ import { authSessionCheck } from '@/lib/authResets';
 import { isDesktopShell, openConsolePage } from '@/lib/desktop';
 import { FROM_SETUP, WELCOME_PATH } from '@/pages/Onboarding/welcome/paths';
 import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
-import { AFTER_SETUP_PATH } from './afterSetup';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { afterSetupPathFor } from './afterSetup';
 import { SETUP_STEP_PATHS, followingSetupStep, previousSetupStep, stepRecord, type SetupStep } from './setupSteps';
 import { useSetupFacts } from './useSetupFacts';
 
@@ -23,6 +24,7 @@ export function useAnswerFlow(step: SetupStep) {
   const navigate = useNavigate();
   const { update, isUpdating } = useOnboardingProgress();
   const [failed, setFailed] = useState(false);
+  const afterSetup = afterSetupPathFor(useServerPacks());
 
   // Unclaimed setup (`setup_on` null) is this surface's once one of its steps
   // opens, so the shell of each surface knows whose it is from then on. A
@@ -73,7 +75,7 @@ export function useAnswerFlow(step: SetupStep) {
     /** Into the welcome flow once setup is finished, which opens writing its
      *  first line; to the opening page in a build without one. */
     toWelcome: () =>
-      navigate(AFTER_SETUP_PATH, { replace: true, state: AFTER_SETUP_PATH === WELCOME_PATH ? FROM_SETUP : undefined }),
+      navigate(afterSetup, { replace: true, state: afterSetup === WELCOME_PATH ? FROM_SETUP : undefined }),
   };
 }
 

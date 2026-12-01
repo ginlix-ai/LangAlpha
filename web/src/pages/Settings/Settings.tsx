@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, type ComponentType } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import { useUser } from '@/hooks/useUser';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useTranslation } from 'react-i18next';
 import settingsParts from 'virtual:packs/settings';
@@ -151,7 +152,8 @@ function Settings() {
   const { isLoading: isPrefsLoading } = usePreferences();
   const { t } = useTranslation();
   const portal = usePortalHost();
-  const view = readSettingsView(searchParams, hash, portal !== null);
+  // A section of a pack the server does not run opens the default one, as an unknown `?tab=` does.
+  const view = readSettingsView(searchParams, hash, portal !== null, useServerPacks());
   // Arriving on a portal page where its pages do not open here goes to the
   // portal itself. A window narrowed past the phone width on one keeps the
   // app, on Settings' own first section, rather than unloading it.

@@ -22,6 +22,7 @@ import AuthConfirm from './pages/Login/AuthConfirm';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from './contexts/AuthContext';
 import { useIsMobile } from './hooks/useIsMobile';
+import { useServerPacks } from './hooks/useServerPacks';
 import { useSyncAppearance } from './hooks/useAppearance';
 import { useLocale } from './hooks/useLocale';
 import { useShellOnboardingRoute } from './hooks/useOnboardingRoute';
@@ -36,7 +37,7 @@ import { inAppPath } from './lib/inAppPath';
 import { clearSetupReturn } from './lib/setupReturn';
 import { OnboardingProvider, OnboardingHostGate } from './pages/Onboarding';
 import { WELCOME_PATH } from './pages/Onboarding/welcome/paths';
-import { WELCOME } from './pages/Onboarding/registry/welcome';
+import { WELCOME, welcomeFor } from './pages/Onboarding/registry/welcome';
 import { StaleBuildBoundary } from './components/StaleBuildBoundary';
 import { ConnectConsentHost } from './pages/Plugins/components/ConnectConsentHost';
 import { ConnectLandingHost } from './pages/Plugins/components/ConnectLandingHost';
@@ -49,7 +50,7 @@ import { HostedSignInGate } from './components/HostedSignInGate';
 import { SuspendedGate } from './components/organization/SuspendedAccount';
 import { forgetHostedSignIn, hostedSignInReturn, landAfterSignIn } from './lib/hostedSignIn';
 import { markBooted, reloadIfStale, watchStaleBuild } from './lib/staleBuild';
-import { OPENING_PATH, appSectionOf } from './lib/appRoutes';
+import { appSectionOf, openingPathFor } from './lib/appRoutes';
 import { lazyWithMotion } from './lib/lazyWithMotion';
 import { CommandPaletteProvider } from './components/CommandPalette/CommandPaletteProvider';
 import { CreateWorkspaceHost } from './components/CreateWorkspaceHost';
@@ -228,12 +229,13 @@ function RootRedirect() {
     inAppPath(new URLSearchParams(window.location.search).get('redirect') ?? hostedSignInReturn())
   );
   const resume = useResumeTab();
+  const opening = openingPathFor(useServerPacks());
   if (redirectTo) {
     window.location.href = redirectTo;
     return null;
   }
   if (resume === undefined) return null;
-  return <Navigate to={resume ?? OPENING_PATH} replace />;
+  return <Navigate to={resume ?? opening} replace />;
 }
 
 /** Leaves the app for an address outside it, without a history entry to come back to. */
@@ -259,7 +261,9 @@ const NAMED_THREAD = /^\/chat\/t\/(?!__default__(?:\/|$))[^/]+/;
 function AuthenticatedShell() {
   const isMobile = useIsMobile();
   const location = useLocation();
-  const onWelcome = location.pathname === WELCOME_PATH;
+  // Without the flow's pack on the server, `/welcome` is an address no route takes.
+  const welcomeOffered = welcomeFor(useServerPacks()) !== null;
+  const onWelcome = location.pathname === WELCOME_PATH && welcomeOffered;
   const hideTabBar = isMobile && location.pathname.startsWith('/chat/t/');
   const onboarding = useShellOnboardingRoute();
 

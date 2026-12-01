@@ -21,7 +21,8 @@ import { isPlatformMode } from '@/config/hostMode';
 import { ONBOARDING_USE_URL } from '@/config/supportLinks';
 import React from 'react';
 import { withCopy } from '@/i18n';
-import { OPENING_PATH } from '@/lib/appRoutes';
+import { openingPathFor } from '@/lib/appRoutes';
+import { useServerPacks } from '@/hooks/useServerPacks';
 
 const MethodStep = React.lazy(() => import('./steps/MethodStep'));
 const ProviderStep = React.lazy(() => import('./steps/ProviderStep'));
@@ -113,6 +114,7 @@ export default function SetupWizard() {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
+  const opening = openingPathFor(useServerPacks());
   const { hasAny: hasProvider } = useConfiguredProviders();
   const { user } = useUser();
   const hasPlatformAccess = (user?.access_tier ?? -1) >= 0;
@@ -175,7 +177,7 @@ export default function SetupWizard() {
       return;
     }
     skipSetup();
-    navigate(OPENING_PATH);
+    navigate(opening);
   };
 
   return (

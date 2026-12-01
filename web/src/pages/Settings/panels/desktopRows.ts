@@ -1,11 +1,12 @@
 /**
  * The rows of the Desktop app section's menu bar and panel groups, base's
- * and each selected pack's in order. Base draws its own by id; a pack's row
- * is drawn, as base's are, only while the menu bar icon is on.
+ * and each pack's in order, for the packs offered. Base draws its own by id;
+ * a pack's row is drawn, as base's are, only while the menu bar icon is on.
  */
 import type { ComponentType } from 'react';
 import settingsParts from 'virtual:packs/settings';
 import { mergeSlot, type Placed } from '@/packs/merge';
+import { offeredParts, perOffered, type OfferedPacks } from '@/packs/offered';
 import type { DesktopRowProps } from '@/packs/slots/settings';
 
 export interface DesktopRow {
@@ -21,15 +22,18 @@ const BASE_ROWS: Record<Group, readonly DesktopRow[]> = {
   panel: [{ id: 'sections' }],
 };
 
-function rowsOf(group: Group): DesktopRow[] {
-  const placed: Placed<DesktopRow>[] = settingsParts.flatMap(({ pack, part }) =>
+function rowsOf(group: Group, offered: OfferedPacks): DesktopRow[] {
+  const placed: Placed<DesktopRow>[] = offeredParts(settingsParts, offered).flatMap(({ pack, part }) =>
     (part.desktopRows ?? []).filter((row) => row.group === group).map(({ id, place, Row }) => ({ pack, place, entry: { id, Row } })),
   );
   return mergeSlot(`desktop ${group} rows`, BASE_ROWS[group], placed, (row) => row.id);
 }
 
-export const MENUBAR_ROWS: readonly DesktopRow[] = rowsOf('menubar');
-export const PANEL_ROWS: readonly DesktopRow[] = rowsOf('panel');
+/** The menu bar and panel groups' rows with these packs offered. */
+export const desktopRowsFor = perOffered((offered): Record<Group, readonly DesktopRow[]> => ({
+  menubar: rowsOf('menubar', offered),
+  panel: rowsOf('panel', offered),
+}));
 
 /** The searchable settings the packs' rows draw, all under the icon. */
 export const PACK_ROW_ANCHORS: readonly string[] = settingsParts.flatMap(({ part }) =>

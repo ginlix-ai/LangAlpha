@@ -15,18 +15,20 @@ import { useAuth } from '@/contexts/AuthContext';
 import { desktop, hideMenubar, openInMain, setTrayItems } from '@/lib/desktop';
 import { DesktopNotifier } from '@/lib/desktopNotifications/DesktopNotifier';
 import { ThreadLifecycleFeed } from '@/lib/threadLifecycle/ThreadLifecycleFeed';
-import { MENUBAR_TRAYS } from './menubarParts';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { menubarPartsFor } from './menubarParts';
 import { MenubarPanel } from './MenubarPanel';
 import './MenubarPage.css';
 
 function SignedIn() {
+  const { trays } = menubarPartsFor(useServerPacks());
   // The trays last, so they start after the panel as they always have.
   return (
     <>
       <ThreadLifecycleFeed />
       <DesktopNotifier />
       <MenubarPanel />
-      {MENUBAR_TRAYS.map(({ pack, Tray }) => (
+      {trays.map(({ pack, Tray }) => (
         <Tray key={pack} />
       ))}
     </>

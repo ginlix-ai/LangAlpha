@@ -20,6 +20,7 @@ import { canDesktopSettings } from '@/lib/desktop';
 import { readPortalPage } from '@/components/AccountPortal/portalPaths';
 import { KeyOwners, mergeSlot, type Placed } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
+import { BUILD_PACKS, ownerOffered, type OfferedPacks } from '@/packs/offered';
 
 export interface SectionMeta {
   labelKey: string;
@@ -143,17 +144,18 @@ export function portalPageFor(section: Section): string | undefined {
   return SECTIONS[section].portalPage;
 }
 
-/** Whether this build draws the section. */
-export function sectionShown(section: Section): boolean {
+/** Whether this build draws the section, with these packs offered (a pack's section only while its pack is). */
+export function sectionShown(section: Section, offered: OfferedPacks = BUILD_PACKS): boolean {
   const meta = SECTIONS[section];
+  if (!ownerOffered(PACK_SECTION_OWNERS.get(section), offered)) return false;
   if (meta.desktopOnly && !canDesktopSettings()) return false;
   return isPlatformMode ? !meta.selfHostedOnly : !meta.platformOnly;
 }
 
 /** Whether the section is offered in Settings' rail, its search and the
  *  command palette: not one the portal's pages replace once they are listed. */
-export function sectionOffered(section: Section, portalListed: boolean): boolean {
-  return sectionShown(section) && !(portalListed && portalPageFor(section) !== undefined);
+export function sectionOffered(section: Section, portalListed: boolean, offered: OfferedPacks = BUILD_PACKS): boolean {
+  return sectionShown(section, offered) && !(portalListed && portalPageFor(section) !== undefined);
 }
 
 /** The rail's groups. `portalAfter` is where the account portal's pages for
@@ -269,8 +271,9 @@ const BASE_SETTINGS = {
  * lists them. Throws on an id or anchor two owners claim, and on a pack's
  * setting in a section nothing draws.
  */
-function mergeSettings(): Readonly<Record<string, SettingEntry>> {
+function mergeSettings(): { settings: Readonly<Record<string, SettingEntry>>; owners: ReadonlyMap<string, string> } {
   const anchors = new KeyOwners('setting anchors');
+  const owners = new Map<string, string>();
   for (const entry of Object.values(BASE_SETTINGS)) anchors.claim(entry.anchor, BASE_OWNER);
   const placed: Placed<[string, SettingEntry]>[] = [];
   for (const { pack, part } of settingsMetaParts) {
@@ -279,14 +282,21 @@ function mergeSettings(): Readonly<Record<string, SettingEntry>> {
         throw new PackClash(`searchable settings: ${pack} puts "${id}" in the section "${entry.section}", which nothing holds`);
       }
       anchors.claim(entry.anchor, pack);
+      owners.set(entry.anchor, pack);
       placed.push({ pack, place, entry: [id, entry] });
     }
   }
-  return Object.fromEntries(mergeSlot<[string, SettingEntry]>('searchable settings', Object.entries(BASE_SETTINGS), placed, ([id]) => id));
+  const settings = Object.fromEntries(mergeSlot<[string, SettingEntry]>('searchable settings', Object.entries(BASE_SETTINGS), placed, ([id]) => id));
+  return { settings, owners };
 }
 
+const mergedSettings = mergeSettings();
+
 export const SETTINGS: typeof BASE_SETTINGS & Readonly<Record<string, SettingEntry>> =
-  mergeSettings() as typeof BASE_SETTINGS & Readonly<Record<string, SettingEntry>>;
+  mergedSettings.settings as typeof BASE_SETTINGS & Readonly<Record<string, SettingEntry>>;
+
+/** The pack that adds each setting base does not hold, by anchor. */
+const SETTING_OWNERS = mergedSettings.owners;
 
 const ENTRIES: readonly SettingEntry[] = Object.values(SETTINGS);
 
@@ -296,16 +306,18 @@ export function settingAt(hash: string): SettingEntry | undefined {
   return anchor ? ENTRIES.find((entry) => entry.anchor === anchor) : undefined;
 }
 
-/** Every setting the search can find on this surface. */
+/** Every setting the search can find on this surface, with these packs offered. */
 export function searchableSettings(
   desktop: boolean,
   featureOn: (key: string) => boolean = () => true,
+  offered: OfferedPacks = BUILD_PACKS,
 ): SettingEntry[] {
   return ENTRIES.filter(
     (entry) =>
       (desktop || !entry.desktopOnly) &&
       (!entry.feature || featureOn(entry.feature)) &&
-      sectionShown(entry.section),
+      ownerOffered(SETTING_OWNERS.get(entry.anchor), offered) &&
+      sectionShown(entry.section, offered),
   );
 }
 
@@ -334,8 +346,8 @@ function asSection(param: string | null): Section | null {
  * link written when that setting lived elsewhere (Trading permission under
  * `?tab=preferences`) still opens on it.
  */
-export function readSection(params: URLSearchParams, hash: string): Section {
-  return [settingAt(hash)?.section, asSection(params.get('tab'))].find((s) => s && sectionShown(s)) ?? 'account';
+export function readSection(params: URLSearchParams, hash: string, offered: OfferedPacks = BUILD_PACKS): Section {
+  return [settingAt(hash)?.section, asSection(params.get('tab'))].find((s) => s && sectionShown(s, offered)) ?? 'account';
 }
 
 /**
@@ -350,8 +362,13 @@ export type SettingsView =
   | { kind: 'portal'; page: string }
   | { kind: 'away'; page: string };
 
-export function readSettingsView(params: URLSearchParams, hash: string, portalHere: boolean): SettingsView {
+export function readSettingsView(
+  params: URLSearchParams,
+  hash: string,
+  portalHere: boolean,
+  offered: OfferedPacks = BUILD_PACKS,
+): SettingsView {
   const page = readPortalPage(params);
   if (page !== null) return portalHere ? { kind: 'portal', page } : { kind: 'away', page };
-  return { kind: 'section', section: readSection(params, hash) };
+  return { kind: 'section', section: readSection(params, hash, offered) };
 }

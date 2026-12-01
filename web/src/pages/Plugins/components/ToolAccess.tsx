@@ -3,7 +3,8 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { cn } from '@/lib/utils';
 import type { McpServerBindingPatch, McpToolBinding, McpToolSummary } from '@/pages/ChatAgent/utils/api';
 import type { ServerSwitchesProps } from '@/packs/slots/plugins';
-import { SERVER_SWITCHES, TOOL_BADGES } from '../packParts';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { pluginPartsFor } from '../packParts';
 import { SwitchRow } from './SwitchRow';
 import { bindingOptions, permitsBinding } from './toolSelection';
 
@@ -30,6 +31,7 @@ import { bindingOptions, permitsBinding } from './toolSelection';
 export function ToolAccessSwitches({ catalog, orderModes, busy, onPatch }: ServerSwitchesProps) {
   const { t } = useTranslation();
   const groupDefaults = catalog.binding_preset !== 'ptc_only';
+  const { serverSwitches } = pluginPartsFor(useServerPacks());
   return (
     <ul className="flex flex-col gap-3">
       <SwitchRow
@@ -39,7 +41,7 @@ export function ToolAccessSwitches({ catalog, orderModes, busy, onPatch }: Serve
         disabled={busy}
         onToggle={() => onPatch({ binding_preset: groupDefaults ? 'ptc_only' : null })}
       />
-      {SERVER_SWITCHES.map(({ key, Switches }) => (
+      {serverSwitches.map(({ key, Switches }) => (
         <Switches key={key} catalog={catalog} orderModes={orderModes} busy={busy} onPatch={onPatch} />
       ))}
     </ul>
@@ -72,6 +74,7 @@ export function ToolBindingControl({
   // from the pin: an absent list is an unrestricted tool, never a locked one.
   const pinned = tool.binding_source === 'policy';
   const value = tool.binding ?? 'ptc';
+  const { toolBadges } = pluginPartsFor(useServerPacks());
 
   // Only this tool travels. A stored key that is another spelling of the same
   // name is dropped server-side, which reads the map folded anyway, so the
@@ -86,7 +89,7 @@ export function ToolBindingControl({
   return (
     <div className={cn('flex flex-col items-end gap-0.5 grow', pinned && 'pb-1')}>
       <div className="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 max-w-full">
-        {TOOL_BADGES.map(({ key, Badge }) => <Badge key={key} tool={tool} />)}
+        {toolBadges.map(({ key, Badge }) => <Badge key={key} tool={tool} />)}
         {tool.approval && (
           <span
             className="text-[0.625rem]"

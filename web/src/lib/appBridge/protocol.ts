@@ -11,6 +11,7 @@
 import packs from 'virtual:packs/bridgeProtocol';
 import { KeyOwners, mergeSlot } from '@/packs/merge';
 import { BASE_OWNER } from '@/packs/types';
+import { ownerOffered, type OfferedPacks } from '@/packs/offered';
 import type { PackBridgeScope } from '@/packs/slots/bridgeProtocol';
 
 export const PROTOCOL_VERSION = 1;
@@ -26,10 +27,13 @@ const BASE_SCOPES: readonly Omit<PackBridgeScope, 'place'>[] = [
   { scope: 'threads', askFirst: true, labelKey: 'appBridge.scope.threads' },
 ];
 
-const SCOPE_TABLE = mergeSlot(
+/** A scope with the pack that adds it; base's own have none. */
+type ScopeRow = Omit<PackBridgeScope, 'place'> & { pack?: string };
+
+const SCOPE_TABLE = mergeSlot<ScopeRow>(
   'bridge scopes',
   BASE_SCOPES,
-  packs.flatMap(({ pack, part }) => (part.scopes ?? []).map(({ place, ...entry }) => ({ pack, place, entry }))),
+  packs.flatMap(({ pack, part }) => (part.scopes ?? []).map(({ place, ...entry }) => ({ pack, place, entry: { ...entry, pack } }))),
   (entry) => entry.scope,
 );
 
@@ -42,6 +46,13 @@ const LABEL_KEYS: ReadonlyMap<Scope, string> = new Map(SCOPE_TABLE.map((entry) =
 export const scopeLabelKey = (scope: Scope): string => LABEL_KEYS.get(scope) ?? scope;
 
 export const isScope = (s: unknown): s is Scope => typeof s === 'string' && SCOPES.includes(s);
+
+const SCOPE_OWNERS: ReadonlyMap<Scope, string | undefined> = new Map(SCOPE_TABLE.map((entry) => [entry.scope, entry.pack]));
+
+/** The scopes of `asked` a page is offered: base's, and a pack's while the server runs it. */
+export function offeredScopes(asked: readonly Scope[], offered: OfferedPacks): Scope[] {
+  return asked.filter((scope) => ownerOffered(SCOPE_OWNERS.get(scope), offered));
+}
 
 /** Read in order after base's thread and workspace, so a target naming two kinds opens as it always has. */
 const OPENS = (() => {

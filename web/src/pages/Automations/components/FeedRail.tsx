@@ -20,7 +20,8 @@ import {
   isWatching,
   needsAttention,
 } from '../utils/status';
-import { RECURRING_TEMPLATES, type TemplateId } from '../utils/templates';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { templatesFor, type TemplateId } from '../utils/templates';
 import { formatUpcoming } from '../utils/time';
 import { Cadence } from './CadenceMarks';
 import { StatusGlyph } from './StatusMark';
@@ -43,6 +44,7 @@ interface FeedRailProps {
  *  the recurring kinds. */
 export function FeedRail({ automations, readings, mutations, onOpenAutomation, onManage, onNew }: FeedRailProps) {
   const { t } = useTranslation();
+  const { recurring } = templatesFor(useServerPacks());
   const locale = useLocale();
   const now = useNow();
 
@@ -96,9 +98,9 @@ export function FeedRail({ automations, readings, mutations, onOpenAutomation, o
           <h2 className="automations-kicker">{t('automation:upNext')}</h2>
           <p className="automations-quiet-note">{t('automation:nothingScheduled')}</p>
           {/* The kinds that keep coming back, offered when nothing is set to. */}
-          {RECURRING_TEMPLATES.length > 0 && (
+          {recurring.length > 0 && (
             <ul className="automations-rail-starters">
-              {RECURRING_TEMPLATES.map((tpl) => (
+              {recurring.map((tpl) => (
                 <li key={tpl.id}>
                   <button type="button" className="automations-starter automations-rail-starter" onClick={() => onNew(tpl.id)}>
                     <span className="automations-starter-when">

@@ -24,7 +24,8 @@ import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
 import { isPlatformMode } from '@/config/hostMode';
 import type { SetupStatus } from '@/api/setup';
 import { useSetupStatus } from '@/hooks/useServerSetup';
-import { AFTER_SETUP_PATH } from './afterSetup';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { afterSetupPathFor } from './afterSetup';
 import { nextSetupPath, nextSetupStep, readAnswers, setupRail, type ServerStepState, type SetupFacts } from './setupSteps';
 
 /**
@@ -51,6 +52,7 @@ export const homeMachine = (computers: readonly Computer[]): Computer | null =>
 export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: number | false } = {}) {
   const { progress, isLoading: progressLoading, isError: progressFailed, refetch: refetchProgress } = useOnboardingProgress({ refetchInterval });
   const answers = readAnswers(progress);
+  const afterSetup = afterSetupPathFor(useServerPacks());
   const running = !!answers && !progress?.setup_completed_at;
   const ownAnswer = answers?.runsOn === 'own_computer';
   const computers = useComputers({ enabled: running });
@@ -148,6 +150,6 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
     rail: answers ? setupRail(answers, server) : [],
     next,
     /** Where setup goes from here, what follows it once it is done; null while unknown. */
-    nextPath: next === null ? null : next === 'done' ? AFTER_SETUP_PATH : nextSetupPath(next),
+    nextPath: next === null ? null : next === 'done' ? afterSetup : nextSetupPath(next),
   };
 }

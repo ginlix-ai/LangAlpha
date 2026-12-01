@@ -16,6 +16,7 @@ import { Popover, PopoverDialog, PopoverTrigger } from '@/components/ui/aria-pop
 import { useLocale } from '@/hooks/useLocale';
 import { formatTimezoneName } from '@/lib/format';
 import { dayIn, instantAt, nextOnDay, nextSlot, timeIn } from '../utils/moments';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { quickPicks } from '../utils/quickPicks';
 import { MORNING, type TimeOfDay } from '../utils/timeOfDay';
 import { formatMoment, formatUpcoming, toDate } from '../utils/time';
@@ -50,6 +51,7 @@ export default function DateTimePicker({ value, onChange, timeZone, labelledBy }
   const at = toDate(value);
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  const offered = useServerPacks();
   // Days and times as the zone's clock reads them; instants only at the edges.
   const today = dayIn(now, timeZone);
   const atDay = at ? dayIn(at, timeZone) : null;
@@ -102,7 +104,7 @@ export default function DateTimePicker({ value, onChange, timeZone, labelledBy }
       <Popover placement="bottom start" offset={6} containerPadding={16} className="automation-moment-popover">
         <PopoverDialog aria-label={t('automation:pickMoment')} className="p-0">
           <div className="automation-moment-picks">
-            {quickPicks(now, timeZone).map((p) => (
+            {quickPicks(now, timeZone, offered).map((p) => (
               <button
                 key={p.id}
                 type="button"

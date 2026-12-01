@@ -1,6 +1,7 @@
 import paletteParts from 'virtual:packs/palette';
 import { KeyOwners } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
+import type { OfferedPacks } from '@/packs/offered';
 import type { PaletteFound, PaletteKindEntry, PaletteRowReading } from '@/packs/slots/palette';
 import { KINDS, isBaseKind } from './prefixes';
 import type { Verbs } from './rows';
@@ -11,6 +12,7 @@ const VIEWS = ['all', 'thread', 'about'] as const;
 
 export interface PackKind {
   kind: Kind;
+  pack: string;
   entry: PaletteKindEntry;
 }
 
@@ -23,18 +25,18 @@ function mergeEntries(): PackKind[] {
   for (const kind of KINDS) if (isBaseKind(kind)) owners.claim(kind, BASE_OWNER);
   // The palette's other views, which a kind's name would be read as.
   for (const view of VIEWS) owners.claim(view, BASE_OWNER);
-  const entries = new Map<string, PaletteKindEntry>();
+  const entries = new Map<string, { pack: string; entry: PaletteKindEntry }>();
   for (const { pack, part } of paletteParts) {
     for (const [kind, entry] of Object.entries(part.kinds)) {
       owners.claim(kind, pack);
       if (!KINDS.includes(kind)) throw new PackClash(`palette kinds: ${pack} draws "${kind}", which no pack gives a prefix`);
-      entries.set(kind, entry);
+      entries.set(kind, { pack, entry });
     }
   }
   return KINDS.filter((kind) => !isBaseKind(kind)).map((kind) => {
-    const entry = entries.get(kind);
-    if (!entry) throw new PackClash(`palette kinds: "${kind}" has a prefix and nothing that draws it`);
-    return { kind, entry };
+    const drawn = entries.get(kind);
+    if (!drawn) throw new PackClash(`palette kinds: "${kind}" has a prefix and nothing that draws it`);
+    return { kind, ...drawn };
   });
 }
 
@@ -73,13 +75,19 @@ export interface ViewAsk {
   /** The view is within a workspace or a thread. */
   inPlace: boolean;
   verbs: Verbs;
+  /** The packs the server runs: another pack's kind is asked nothing and finds nothing. */
+  offered: OfferedPacks;
 }
+
+const FOUND_NOTHING: PaletteFound = { hits: [], recent: [], loading: false, waits: false };
 
 /** What each pack's kind found, in `PACK_KINDS` order. */
 export const usePackFinds: (ask: ViewAsk) => PaletteFound[] = chainHooks(
-  PACK_KINDS.map(({ kind, entry }) =>
-    function useKindFind({ query, view, inPlace, verbs }: ViewAsk): PaletteFound {
-      return entry.useFind({ query, verbs, view: view === kind ? 'alone' : view === 'all' && !inPlace ? 'all' : null });
+  PACK_KINDS.map(({ kind, pack, entry }) =>
+    function useKindFind({ query, view, inPlace, verbs, offered }: ViewAsk): PaletteFound {
+      const on = offered.has(pack);
+      const found = entry.useFind({ query, verbs, view: !on ? null : view === kind ? 'alone' : view === 'all' && !inPlace ? 'all' : null });
+      return on ? found : FOUND_NOTHING;
     },
   ),
 );

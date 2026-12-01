@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useLocale } from '@/hooks/useLocale';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { messageOrigin } from '@/pages/ChatAgent/components/viewers/frameHost';
 import { ConsentBar } from './ConsentBar';
 import { kitStrings, readTheme } from './hostContext';
@@ -11,6 +12,7 @@ import { BadRequest } from './entries';
 import { methodEntry } from './methods';
 import {
   ASK_FIRST,
+  offeredScopes,
   PROTOCOL_VERSION,
   parseAppMessage,
   type AppMessage,
@@ -145,6 +147,8 @@ function Bridge({
   const queryClient = useQueryClient();
   const { theme } = useTheme();
   const { granted, grant } = useAppScopes(grantKey);
+  // What a pack the server does not run gives a page (its scopes, its methods) is not offered.
+  const offered = useServerPacks();
   // An app on an origin known only at runtime sits in a frame host, which
   // relays the app's own origin only and speaks for it with the page's.
   const origin = originOf(src) ? messageOrigin(src, sandbox) : null;
@@ -238,7 +242,7 @@ function Bridge({
       leave();
       return;
     }
-    begin({ win: source, id: msg.doc, asked: msg.scopes, sent: { grant: '', theme: '', locale: '' } });
+    begin({ win: source, id: msg.doc, asked: offeredScopes(msg.scopes, offered), sent: { grant: '', theme: '', locale: '' } });
   };
 
   const open = (target: OpenTarget) => {
@@ -278,7 +282,7 @@ function Bridge({
   const call = async (msg: Call, mine: Session) => {
     const { id } = msg;
     const live = () => session.current === mine;
-    const entry = methodEntry(msg.method);
+    const entry = methodEntry(msg.method, offered);
     if (!entry) return fail(id, 'bad_request', `Unknown method ${msg.method}`);
     const refused = () => fail(id, 'scope', `This app has no access to ${entry.scope}.`);
     // Asked again at the answer: a scope taken back while the read was under

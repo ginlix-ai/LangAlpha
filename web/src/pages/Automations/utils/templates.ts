@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import type { ComposerScope } from '@/components/ui/chat-input.types';
 import { mergeSlot } from '@/packs/merge';
+import { perOffered, type OfferedPacks } from '@/packs/offered';
 import type { PackTemplate } from '@/packs/slots/automationForms';
 import { ALL_WORKSPACES, INITIAL_FORM, type FormState } from './form';
 import { PACK_TEMPLATES } from './triggerForms';
@@ -32,29 +33,49 @@ const BLANK: AutomationTemplate = {
   defaults: {},
 };
 
-/** Every starting point, in the order the New automation menu lists them: the blank start, then the packs' templates. */
-export const AUTOMATION_TEMPLATES: AutomationTemplate[] = mergeSlot<AutomationTemplate>(
-  'automation templates',
-  [BLANK],
-  PACK_TEMPLATES.map(({ pack, template }: { pack: string; template: PackTemplate }) => ({ pack, place: template.place.menu, entry: template })),
-  (tpl) => tpl.id,
-);
-
-/** The starting points the empty page lists, blank last: a template is the
- *  easier start. */
-export const STARTER_ORDER: TemplateId[] = mergeSlot<TemplateId>(
-  'automation starters',
-  [BLANK.id],
-  PACK_TEMPLATES.map(({ pack, template }) => ({ pack, place: template.place.starters, entry: template.id })),
-  (id) => id,
-);
-
-export function templatesById(ids: TemplateId[]): AutomationTemplate[] {
-  return ids.flatMap((id) => AUTOMATION_TEMPLATES.filter((tpl) => tpl.id === id));
+export interface Templates {
+  /** Every starting point, in the order the New automation menu lists them: the blank start, then the packs' templates. */
+  all: AutomationTemplate[];
+  /** The starting points the empty page lists, blank last: a template is the easier start. */
+  starterOrder: TemplateId[];
+  /** The kinds that keep coming back, in the starting points' order. */
+  recurring: AutomationTemplate[];
 }
 
-/** The kinds that keep coming back, in the starting points' order. */
-export const RECURRING_TEMPLATES: AutomationTemplate[] = templatesById(STARTER_ORDER).filter((tpl) => tpl.recurring);
+function templatesOf(offered: OfferedPacks): Templates {
+  const packTemplates = PACK_TEMPLATES.filter(({ pack }) => offered.has(pack));
+  const all = mergeSlot<AutomationTemplate>(
+    'automation templates',
+    [BLANK],
+    packTemplates.map(({ pack, template }: { pack: string; template: PackTemplate }) => ({ pack, place: template.place.menu, entry: template })),
+    (tpl) => tpl.id,
+  );
+  const starterOrder = mergeSlot<TemplateId>(
+    'automation starters',
+    [BLANK.id],
+    packTemplates.map(({ pack, template }) => ({ pack, place: template.place.starters, entry: template.id })),
+    (id) => id,
+  );
+  return { all, starterOrder, recurring: templatesById(starterOrder, all).filter((tpl) => tpl.recurring) };
+}
+
+/** The starting points the packs offered add to base's. */
+export const templatesFor = perOffered(templatesOf);
+
+const BUILD_TEMPLATES = templatesFor();
+
+/** `Templates.all` with the build's packs. */
+export const AUTOMATION_TEMPLATES: AutomationTemplate[] = BUILD_TEMPLATES.all;
+
+/** `Templates.starterOrder` with the build's packs. */
+export const STARTER_ORDER: TemplateId[] = BUILD_TEMPLATES.starterOrder;
+
+export function templatesById(ids: TemplateId[], templates: readonly AutomationTemplate[] = AUTOMATION_TEMPLATES): AutomationTemplate[] {
+  return ids.flatMap((id) => templates.filter((tpl) => tpl.id === id));
+}
+
+/** `Templates.recurring` with the build's packs. */
+export const RECURRING_TEMPLATES: AutomationTemplate[] = BUILD_TEMPLATES.recurring;
 
 /** `timezone` is the user's own zone; a template that names a zone of its
  *  own keeps it. */

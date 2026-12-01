@@ -2,6 +2,7 @@ import packParts from 'virtual:packs/onboarding';
 import { DESKTOP_DOWNLOAD_URL, PLATFORM_URL } from '@/config/supportLinks';
 import { COMPUTERS_SETTINGS_URL, openComputersPanel } from '@/pages/ChatAgent/hooks/computerPanelStore';
 import { mergeSlot } from '@/packs/merge';
+import { offeredParts, perOffered } from '@/packs/offered';
 import type { GettingStartedTaskDef } from './types';
 
 type BaseTaskId = 'createWorkspace' | 'firstChat' | 'models' | 'desktopApp' | 'remoteControl' | 'integrations';
@@ -68,10 +69,13 @@ const BASE_TASKS = [
   },
 ] satisfies (GettingStartedTaskDef & { id: BaseTaskId })[];
 
-/** Base's tasks with each pack's where it places them (a pack's pages to tour come first). */
-export const GETTING_STARTED_TASKS: GettingStartedTaskDef[] = mergeSlot<GettingStartedTaskDef>(
+/** Base's tasks with those of each pack offered where it places them (a pack's pages to tour come first). */
+export const tasksFor = perOffered((offered) => mergeSlot<GettingStartedTaskDef>(
   'getting-started tasks',
   BASE_TASKS,
-  packParts.flatMap(({ pack, part }) => (part.tasks ?? []).map(({ place, ...entry }) => ({ pack, place, entry }))),
+  offeredParts(packParts, offered).flatMap(({ pack, part }) => (part.tasks ?? []).map(({ place, ...entry }) => ({ pack, place, entry }))),
   (task) => task.id,
-);
+));
+
+/** Base's tasks with the build's packs' where they place them. */
+export const GETTING_STARTED_TASKS: GettingStartedTaskDef[] = tasksFor();

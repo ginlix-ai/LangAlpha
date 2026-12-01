@@ -13,6 +13,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { integer } from '@/lib/format';
 import { KeyOwners } from '@/packs/merge';
+import { BUILD_PACKS, ownerOffered, type OfferedPacks } from '@/packs/offered';
 import type { PackTrayChip } from '@/packs/slots/chatView';
 import { cn } from '@/lib/utils';
 import type { PlanStep } from '@/types/chat';
@@ -90,28 +91,30 @@ const BASE_FACES: { [K in BaseChipId]: FaceOf<K> } = {
 };
 
 /** The chips the selected packs draw, by entry; two packs drawing one fails at load. */
-function mergePackChips(): Readonly<Partial<Record<PackChipId, PackTrayChip<PackChipId>>>> {
+function mergePackChips() {
   const owners = new KeyOwners('tray chips');
   const chips: Partial<Record<PackChipId, PackTrayChip<PackChipId>>> = {};
+  const packs = new Map<string, string>();
   for (const { pack, part } of chatViewParts) {
     for (const [id, chip] of Object.entries(part.chips ?? {}) as [PackChipId, PackTrayChip<PackChipId> | undefined][]) {
       if (!chip) continue;
       owners.claim(id, pack);
       chips[id] = chip;
+      packs.set(id, pack);
     }
   }
-  return chips;
+  return { chips, packs };
 }
 
-const PACK_CHIPS = mergePackChips();
+const { chips: PACK_CHIPS, packs: CHIP_PACKS } = mergePackChips();
 
 function isPackChip(id: TrayChipId): id is PackChipId {
   return !Object.hasOwn(BASE_FACES, id);
 }
 
-/** Whether the row draws a chip for this entry: every base chip, and a pack's where one draws it. */
-export function drawsChip(id: TrayChipId): boolean {
-  return !isPackChip(id) || !!PACK_CHIPS[id];
+/** Whether the row draws a chip for this entry: every base chip, and a pack's where one draws it and the server runs that pack. */
+export function drawsChip(id: TrayChipId, offered: OfferedPacks = BUILD_PACKS): boolean {
+  return !isPackChip(id) || (!!PACK_CHIPS[id] && ownerOffered(CHIP_PACKS.get(id), offered));
 }
 
 /** The control a pack's chip mounts around its face, if it names one. */

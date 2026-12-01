@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import filePanelParts from 'virtual:packs/filePanel';
 import { KeyOwners, mergeSlot } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
+import { offeredParts, perOffered, type OfferedPacks } from '@/packs/offered';
 import type { PackLauncher, PackTabKind, PackTabProps } from '@/packs/slots/filePanel';
 import { BASE_TAB_KINDS } from './types';
 
@@ -52,10 +53,10 @@ export const PACK_TAB_BODIES: Readonly<Record<string, ComponentType<PackTabProps
 /** A live view in the order the panel offers them: the browser's own place, or a pack's launcher. */
 export type LiveView = { base: (typeof BASE_LIVE_VIEWS)[number] } | { pack: PackLauncher };
 
-function mergeLaunchers(): readonly LiveView[] {
+function mergeLaunchers(offered: OfferedPacks): readonly LiveView[] {
   const owners = new KeyOwners('file panel launchers');
   for (const key of BASE_LAUNCHERS) if (!(BASE_LIVE_VIEWS as readonly string[]).includes(key)) owners.claim(key, BASE_OWNER);
-  const placed = filePanelParts.flatMap(({ pack, part }) => (part.launchers ?? []).map((launcher) => {
+  const placed = offeredParts(filePanelParts, offered).flatMap(({ pack, part }) => (part.launchers ?? []).map((launcher) => {
     owners.claim(launcher.key, pack);
     if (!Object.hasOwn(part.tabs, launcher.kind)) {
       throw new PackClash(`file panel launchers: ${pack}'s "${launcher.key}" opens "${launcher.kind}", which no kind of its own names`);
@@ -66,4 +67,5 @@ function mergeLaunchers(): readonly LiveView[] {
   return mergeSlot('file panel launchers', base, placed, (view) => ('base' in view ? view.base : view.pack.key));
 }
 
-export const LIVE_VIEWS = mergeLaunchers();
+/** The live views offered with these packs: a pack's launcher only while the server runs it. */
+export const liveViewsFor = perOffered(mergeLaunchers);

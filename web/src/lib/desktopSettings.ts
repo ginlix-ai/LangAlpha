@@ -17,6 +17,7 @@ import {
 } from '@/lib/desktop';
 import { KeyOwners } from '@/packs/merge';
 import { BASE_OWNER } from '@/packs/types';
+import { BUILD_PACKS, ownerOffered, type OfferedPacks } from '@/packs/offered';
 
 export type MenubarSettings = DesktopSettings['menubar'];
 export type PanelSettings = DesktopSettings['panel'];
@@ -61,22 +62,26 @@ function withPackDefaults<T extends object>(group: 'menubar' | 'panel', base: T)
 export const DEFAULT_MENUBAR: MenubarSettings = withPackDefaults('menubar', BASE_MENUBAR);
 export const DEFAULT_PANEL: PanelSettings = withPackDefaults('panel', BASE_PANEL);
 
-const SECTION_LABELS: Readonly<Record<string, string>> = (() => {
+const SECTION_LABELS: Readonly<Record<string, { labelKey: string; pack?: string }>> = (() => {
   const owners = new KeyOwners('desktop panel sections');
-  const labels: Record<string, string> = { agent: 'settings:desktop.section.agent' };
+  const labels: Record<string, { labelKey: string; pack?: string }> = { agent: { labelKey: 'settings:desktop.section.agent' } };
   owners.claim('agent', BASE_OWNER);
   for (const { pack, part } of desktopSettingsParts) {
     for (const [id, { labelKey }] of Object.entries(part.sections ?? {})) {
       owners.claim(id, pack);
-      labels[id] = labelKey;
+      labels[id] = { labelKey, pack };
     }
   }
   return labels;
 })();
 
-/** The label key Settings names a panel section by, or null for one nothing draws. */
-export function sectionLabelKey(id: string): string | null {
-  return Object.hasOwn(SECTION_LABELS, id) ? SECTION_LABELS[id] : null;
+/**
+ * The label key Settings names a panel section by, or null for one nothing
+ * draws, which is also a pack's section where the server does not run it.
+ */
+export function sectionLabelKey(id: string, offered: OfferedPacks = BUILD_PACKS): string | null {
+  const label = Object.hasOwn(SECTION_LABELS, id) ? SECTION_LABELS[id] : null;
+  return label && ownerOffered(label.pack, offered) ? label.labelKey : null;
 }
 
 /** One key per thing, so a list holds each once and a drag can name what it moved. */

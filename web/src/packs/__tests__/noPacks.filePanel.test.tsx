@@ -21,7 +21,7 @@ vi.mock('@/pages/ChatAgent/components/SandboxSettingsPanel', () => ({ SandboxSet
 
 import FilePanel from '@/pages/ChatAgent/components/FilePanel';
 import { ActiveTabBody } from '@/pages/ChatAgent/components/filePanel/ActiveTabBody';
-import { LIVE_VIEWS, PACK_TAB_BODIES, packTabKind } from '@/pages/ChatAgent/components/filePanel/tabKinds';
+import { PACK_TAB_BODIES, liveViewsFor, packTabKind } from '@/pages/ChatAgent/components/filePanel/tabKinds';
 import { packTabView } from '@/pages/ChatAgent/components/filePanel/tabViews';
 import { panelWidthFor, panelWidthKind } from '@/pages/ChatAgent/components/filePanel/panelWidths';
 import { useFileTabs, threadTabsStorageKey, type FileTab } from '@/pages/ChatAgent/components/filePanel/useFileTabs';
@@ -35,7 +35,7 @@ beforeEach(() => localStorage.clear());
 
 describe('the file panel with no pack', () => {
   it('has only its own kinds and the browser among its live views', () => {
-    expect(LIVE_VIEWS).toEqual([{ base: 'browser' }]);
+    expect(liveViewsFor()).toEqual([{ base: 'browser' }]);
     expect(packTabKind('chart')).toBeUndefined();
     expect(PACK_TAB_BODIES).toEqual({});
     expect(packTabView('chart')).toBeUndefined();

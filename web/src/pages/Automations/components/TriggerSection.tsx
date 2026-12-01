@@ -9,7 +9,8 @@ import { triggerView } from '../triggerViews';
 import { cronToHuman, DEFAULT_CRON, parseSchedule, scheduleDays } from '../utils/cron';
 import type { FormPatch, FormState } from '../utils/form';
 import { formatDateTimeShort } from '../utils/time';
-import { TRIGGER_CHOICES, isBaseTriggerType, type TriggerChoice } from '../utils/triggerKinds';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { TRIGGER_CHOICES, isBaseTriggerType, triggerChoicesFor, type TriggerChoice } from '../utils/triggerKinds';
 import { OnceMark, UnsetMark, WeekStrip } from './CadenceMarks';
 import CronScheduleBuilder from './CronScheduleBuilder';
 import DateTimePicker from './DateTimePicker';
@@ -43,8 +44,9 @@ function TriggerChoice({
   onChange: (value: TriggerType) => void;
 }) {
   const { t } = useTranslation();
+  const offered = useServerPacks();
   const own = TRIGGER_CHOICES.filter((tr) => tr.id === value);
-  const shown: readonly TriggerChoice[] = locked ? (own.length ? own : [{ id: value, labelKey: '' }]) : TRIGGER_CHOICES;
+  const shown: readonly TriggerChoice[] = locked ? (own.length ? own : [{ id: value, labelKey: '' }]) : triggerChoicesFor(offered);
   return (
     <div className="automation-trigger-choice" role="group" aria-labelledby={labelledBy}>
       {shown.map((tr) => (

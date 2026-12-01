@@ -1,5 +1,6 @@
 import packParts from 'virtual:packs/onboarding';
 import { mergeSlot, type Placed } from '@/packs/merge';
+import { offeredParts, perOffered, type OfferedPacks } from '@/packs/offered';
 import { PackClash } from '@/packs/types';
 import type { BaseIntroVisualId, PageIntroDef, PageIntroStepDef } from './types';
 
@@ -70,15 +71,16 @@ function withSteps(intro: PageIntroDef, placed: readonly Placed<PageIntroStepDef
   return { ...intro, steps: [first, ...rest] };
 }
 
-function pageIntros(): PageIntroDef[] {
+function pageIntros(offered: OfferedPacks): PageIntroDef[] {
+  const parts = offeredParts(packParts, offered);
   const intros = mergeSlot<PageIntroDef>(
     'page intros',
     BASE_INTROS,
-    packParts.flatMap(({ pack, part }) => (part.intros ?? []).map(({ place, ...entry }) => ({ pack, place, entry }))),
+    parts.flatMap(({ pack, part }) => (part.intros ?? []).map(({ place, ...entry }) => ({ pack, place, entry }))),
     (intro) => intro.id,
   );
   const steps = new Map<string, Placed<PageIntroStepDef>[]>();
-  for (const { pack, part } of packParts) {
+  for (const { pack, part } of parts) {
     for (const { intro, place, step } of part.introSteps ?? []) {
       if (!intros.some((held) => held.id === intro)) {
         throw new PackClash(`page intros: ${pack} adds "${step.id}" to the ${intro} intro, which nothing holds`);
@@ -89,5 +91,8 @@ function pageIntros(): PageIntroDef[] {
   return intros.map((intro) => withSteps(intro, steps.get(intro.id) ?? []));
 }
 
-/** Base's intros and the packs', with each step a pack adds in its intro. */
-export const PAGE_INTROS: PageIntroDef[] = pageIntros();
+/** Base's intros and those of the packs offered, with each step such a pack adds in its intro. */
+export const introsFor = perOffered(pageIntros);
+
+/** Base's intros and the build's packs', with each step a pack adds in its intro. */
+export const PAGE_INTROS: PageIntroDef[] = introsFor();

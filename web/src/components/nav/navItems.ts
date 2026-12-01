@@ -22,6 +22,8 @@ export interface NavItem {
    * leads to is the one that explains an empty answer.
    */
   requires?: 'org_library' | 'drive';
+  /** The pack that adds the item, which is drawn only while the server runs it. */
+  pack?: string;
   /** A pack's own condition for drawing the item, answered by that pack's `useGates`. */
   gate?: { pack: string; name: string };
   /** The draft this page's own composer keeps, which the item points at while you are elsewhere. */
@@ -44,7 +46,7 @@ export const NAV_ITEMS: NavItem[] = mergeSlot(
     (part.nav ?? []).map(({ place, gate, ...item }) => ({
       pack,
       place,
-      entry: gate ? { ...item, gate: { pack, name: gate } } : item,
+      entry: gate ? { ...item, pack, gate: { pack, name: gate } } : { ...item, pack },
     })),
   ),
   (item) => item.key,

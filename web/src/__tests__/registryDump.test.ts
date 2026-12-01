@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeAll, describe, it, expect, vi } from 'vitest';
 import { createElement, useEffect, type ComponentType, type ReactNode } from 'react';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -18,6 +18,35 @@ import type { DesktopMenuCommand } from '@/lib/desktop';
 
 const DUMP = process.env.REGISTRY_DUMP;
 const SRC = path.resolve(__dirname, '..');
+
+// What the features request answered, as the app keeps it, put in every query
+// client the dump makes: the main dump runs against a server that runs
+// finance, and a second pass against one that runs no pack.
+const featuresProbe = vi.hoisted(() => ({ key: null as null | readonly unknown[], answer: undefined as unknown }));
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@tanstack/react-query')>();
+  class SeededClient extends original.QueryClient {
+    constructor(config?: ConstructorParameters<typeof original.QueryClient>[0]) {
+      super(config);
+      if (featuresProbe.key && featuresProbe.answer !== undefined) this.setQueryData(featuresProbe.key, featuresProbe.answer);
+    }
+  }
+  return { ...original, QueryClient: SeededClient };
+});
+
+/** The features request answered with `packs`, read through the app's own query. */
+async function answerFeatures(packs: string[]): Promise<void> {
+  const { api } = await import('@/api/client');
+  const { featuresQuery } = await import('@/hooks/useFeatures');
+  featuresProbe.answer = undefined;
+  const spy = vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { features: [], packs }, status: 200, headers: {} } as never);
+  try {
+    featuresProbe.answer = await new QueryClient().fetchQuery(featuresQuery);
+    featuresProbe.key = featuresQuery.queryKey;
+  } finally {
+    spy.mockRestore();
+  }
+}
 
 const probe = vi.hoisted(() => ({
   stubs: [] as { kind: 'motion' | 'plain'; load: () => Promise<{ default: { name: string } }>; copy: string[] | null }[],
@@ -515,6 +544,12 @@ async function openingAt(file: string, site: RegExp): Promise<string> {
   if (!match) throw new Error(`no opening site in ${file}`);
   const named = match[1];
   if (named.startsWith("'")) return named.slice(1, -1);
+  if (named === 'opening') {
+    // Read at run time from the packs the features read offers.
+    const { openingPathFor } = await import('@/lib/appRoutes');
+    const { offeredPacks } = await import('@/packs/offered');
+    return openingPathFor(offeredPacks((featuresProbe.answer as { packs?: string[] } | undefined)?.packs));
+  }
   const routes = (await import('@/lib/appRoutes')) as Record<string, unknown>;
   const value = routes[named];
   if (typeof value !== 'string') throw new Error(`${file} names ${named}, which @/lib/appRoutes does not export`);
@@ -570,152 +605,158 @@ async function catalogsAsLoaded() {
   return { catalogs, absent };
 }
 
-describe.skipIf(!DUMP)('registry dump', () => {
-  it('writes the shell tables', async () => {
-    const { default: Main, preloadRouteChunk } = await import('@/components/Main/Main');
-    const { appSectionOf, appRoutePath } = await import('@/lib/appRoutes');
-    const { NAV_ITEMS } = await import('@/components/nav/navItems');
-    const { useNavItems, useDesktopNavItems } = await import('@/components/nav/useNavItems');
-    const { landAfterSignIn } = await import('@/lib/hostedSignIn');
-    const { SidebarCorner } = await import('@/components/Sidebar/SidebarCorner');
-    const { default: MenuCommandHandler } = await import('@/lib/desktopMenuCommands/MenuCommandHandler');
+async function shellTables(): Promise<Record<string, unknown>> {
+  const { default: Main, preloadRouteChunk } = await import('@/components/Main/Main');
+  const { appSectionOf, appRoutePath } = await import('@/lib/appRoutes');
+  const { NAV_ITEMS } = await import('@/components/nav/navItems');
+  const { useNavItems, useDesktopNavItems } = await import('@/components/nav/useNavItems');
+  const { landAfterSignIn } = await import('@/lib/hostedSignIn');
+  const { SidebarCorner } = await import('@/components/Sidebar/SidebarCorner');
+  const { default: MenuCommandHandler } = await import('@/lib/desktopMenuCommands/MenuCommandHandler');
 
-    // Warmed once the shell is idle, in WARM_ORDER.
-    probe.features = ALL_FEATURES;
+  // Warmed once the shell is idle, in WARM_ORDER.
+  probe.features = ALL_FEATURES;
+  probe.preloaded = [];
+  render(withShell(createElement(Main), '/chat'));
+  await flush();
+  const warmOrder = await Promise.all(probe.preloaded.map(pageOf));
+  cleanup();
+
+  const routes: Record<string, unknown> = {};
+  for (const featuresOn of [true, false]) {
+    probe.features = featuresOn ? ALL_FEATURES : [];
+    for (const at of PROBE_PATHS) {
+      const { container } = render(withShell(createElement(Main), at));
+      await flush();
+      const id = container.querySelector('[data-stub]')?.getAttribute('data-stub');
+      routes[`${at} features=${featuresOn ? 'on' : 'off'}`] = {
+        drawn: id == null ? null : await stubInfo(Number(id)),
+        landedAt: landed,
+      };
+      cleanup();
+    }
+  }
+
+  const queryClient = new QueryClient();
+  const preloads: Record<string, unknown> = {};
+  for (const segment of PROBE_SEGMENTS) {
     probe.preloaded = [];
-    render(withShell(createElement(Main), '/chat'));
-    await flush();
-    const warmOrder = await Promise.all(probe.preloaded.map(pageOf));
-    cleanup();
+    probe.chatPreloads = [];
+    preloadRouteChunk(`/${segment}`, queryClient);
+    preloads[`/${segment}`] = {
+      warms: await Promise.all(probe.preloaded.map(pageOf)),
+      chatRoute: probe.chatPreloads,
+    };
+  }
 
-    const routes: Record<string, unknown> = {};
+  const sections = Object.fromEntries(PROBE_PATHS.map((p) => [p, appSectionOf(p)]));
+  const routePaths = Object.fromEntries(
+    PROBE_PATHS.map((p) => [p, appRoutePath(`http://localhost:3000${p}?q=1#h`, 'http://localhost:3000')]),
+  );
+
+  const navItems = NAV_ITEMS.map((item) => ({
+    key: item.key,
+    icon: iconName(item.icon),
+    labelKey: item.labelKey,
+    match: item.match,
+    state: item.state ?? null,
+    requires: item.requires ?? item.gate?.name ?? null,
+  }));
+  const drawn: Record<string, unknown> = {};
+  for (const orders of [true, false, undefined]) {
+    probe.ordersVisible = orders;
     for (const featuresOn of [true, false]) {
       probe.features = featuresOn ? ALL_FEATURES : [];
-      for (const at of PROBE_PATHS) {
-        const { container } = render(withShell(createElement(Main), at));
-        await flush();
-        const id = container.querySelector('[data-stub]')?.getAttribute('data-stub');
-        routes[`${at} features=${featuresOn ? 'on' : 'off'}`] = {
-          drawn: id == null ? null : await stubInfo(Number(id)),
-          landedAt: landed,
-        };
-        cleanup();
-      }
-    }
-
-    const queryClient = new QueryClient();
-    const preloads: Record<string, unknown> = {};
-    for (const segment of PROBE_SEGMENTS) {
-      probe.preloaded = [];
-      probe.chatPreloads = [];
-      preloadRouteChunk(`/${segment}`, queryClient);
-      preloads[`/${segment}`] = {
-        warms: await Promise.all(probe.preloaded.map(pageOf)),
-        chatRoute: probe.chatPreloads,
+      const wrapper = ({ children }: { children: ReactNode }) => withShell(children, '/chat');
+      const nav = (await import('@testing-library/react')).renderHook(
+        () => ({ items: useNavItems(), desktop: useDesktopNavItems() }),
+        { wrapper },
+      );
+      drawn[`orders=${String(orders)} features=${featuresOn ? 'on' : 'off'}`] = {
+        nav: nav.result.current.items.map((item) => item.key),
+        desktop: nav.result.current.desktop.map((item) => `${item.key}:${item.labelKey}`),
       };
+      nav.unmount();
     }
+  }
 
-    const sections = Object.fromEntries(PROBE_PATHS.map((p) => [p, appSectionOf(p)]));
-    const routePaths = Object.fromEntries(
-      PROBE_PATHS.map((p) => [p, appRoutePath(`http://localhost:3000${p}?q=1#h`, 'http://localhost:3000')]),
-    );
+  const pageDrafts = Object.fromEntries(
+    NAV_ITEMS.flatMap((item) => (item.draftKey ? [[item.key, item.draftKey]] : []))
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
 
-    const navItems = NAV_ITEMS.map((item) => ({
-      key: item.key,
-      icon: iconName(item.icon),
-      labelKey: item.labelKey,
-      match: item.match,
-      state: item.state ?? null,
-      requires: item.requires ?? item.gate?.name ?? null,
-    }));
-    const drawn: Record<string, unknown> = {};
-    for (const orders of [true, false, undefined]) {
-      probe.ordersVisible = orders;
-      for (const featuresOn of [true, false]) {
-        probe.features = featuresOn ? ALL_FEATURES : [];
-        const wrapper = ({ children }: { children: ReactNode }) => withShell(children, '/chat');
-        const nav = (await import('@testing-library/react')).renderHook(
-          () => ({ items: useNavItems(), desktop: useDesktopNavItems() }),
-          { wrapper },
-        );
-        drawn[`orders=${String(orders)} features=${featuresOn ? 'on' : 'off'}`] = {
-          nav: nav.result.current.items.map((item) => item.key),
-          desktop: nav.result.current.desktop.map((item) => `${item.key}:${item.labelKey}`),
-        };
-        nav.unmount();
-      }
-    }
-
-    const pageDrafts = Object.fromEntries(
-      NAV_ITEMS.flatMap((item) => (item.draftKey ? [[item.key, item.draftKey]] : []))
-        .sort(([a], [b]) => a.localeCompare(b)),
-    );
-
-    const menu: Record<string, unknown> = {};
-    for (const orders of [true, false]) {
-      probe.ordersVisible = orders;
-      const { unmount } = render(withShell(createElement(MenuCommandHandler), '/chat'));
-      await flush();
-      const declared = [...probe.declared].sort();
-      const goes: Record<string, string> = {};
-      for (const command of MENU_COMMANDS) {
-        landed = '';
-        act(() => probe.onCommand?.({ command }));
-        await flush();
-        goes[command] = landed;
-        act(() => probe.onCommand?.({ command: 'open', path: '/chat' }));
-        await flush();
-      }
-      for (const at of ['/', ...PROBE_PATHS.slice(1)]) {
-        act(() => probe.onCommand?.({ command: 'open', path: '/chat' }));
-        await flush();
-        act(() => probe.onCommand?.({ command: 'open', path: at }));
-        await flush();
-        goes[`open ${at}`] = landed;
-      }
-      menu[`orders=${orders}`] = { declared, goes };
-      unmount();
-    }
-
-    let signedInTo = '';
-    landAfterSignIn(((to: string) => {
-      signedInTo = to;
-    }) as unknown as Parameters<typeof landAfterSignIn>[0]);
-
-    const peek = { panelHover: undefined, toggleHover: undefined } as unknown as Parameters<typeof SidebarCorner>[0]['peek'];
-    const corner = render(
-      withShell(
-        createElement(SidebarCorner as ComponentType<Parameters<typeof SidebarCorner>[0]>, {
-          hidden: false,
-          onToggleHidden: () => {},
-          peek,
-          cornerRef: null,
-        }),
-        '/chat',
-      ),
-    );
-    const brand = corner.container.querySelector('.sidebar-brand') as HTMLElement;
-    fireEvent.click(brand);
+  const menu: Record<string, unknown> = {};
+  for (const orders of [true, false]) {
+    probe.ordersVisible = orders;
+    const { unmount } = render(withShell(createElement(MenuCommandHandler), '/chat'));
     await flush();
-    const cornerOpening = { goes: landed, label: brand.getAttribute('aria-label') };
-    cleanup();
+    const declared = [...probe.declared].sort();
+    const goes: Record<string, string> = {};
+    for (const command of MENU_COMMANDS) {
+      landed = '';
+      act(() => probe.onCommand?.({ command }));
+      await flush();
+      goes[command] = landed;
+      act(() => probe.onCommand?.({ command: 'open', path: '/chat' }));
+      await flush();
+    }
+    for (const at of ['/', ...PROBE_PATHS.slice(1)]) {
+      act(() => probe.onCommand?.({ command: 'open', path: '/chat' }));
+      await flush();
+      act(() => probe.onCommand?.({ command: 'open', path: at }));
+      await flush();
+      goes[`open ${at}`] = landed;
+    }
+    menu[`orders=${orders}`] = { declared, goes };
+    unmount();
+  }
 
-    const opening = {
-      catchAll: (routes['/nonexistent features=on'] as { landedAt: string }).landedAt,
-      featureRouteOff: (routes['/library features=off'] as { landedAt: string }).landedAt,
-      preloadFallback: (preloads['/nonexistent'] as { warms: string[] }).warms,
-      preloadEmpty: (preloads['/'] as { warms: string[] }).warms,
-      rootRedirect: await openingAt('App.tsx', /resume \?\? ('[^']*'|\w+)\} replace/),
-      hostedSignIn: signedInTo,
-      sidebarCorner: cornerOpening,
-      setupWizard: await openingAt('pages/Setup/SetupWizard.tsx', /skipSetup\(\);\s*navigate\(('[^']*'|\w+)\);/),
-      doneStep: await openingAt('pages/Setup/steps/DoneStep.tsx', /returnFromSetup\(\)\) return;\s*navigate\(('[^']*'|\w+), \{ replace: true \}\);/),
-      menuOpenRoot: (menu['orders=true'] as { goes: Record<string, string> }).goes['open /'],
-      language: i18n.language,
-    };
+  let signedInTo = '';
+  landAfterSignIn(((to: string) => {
+    signedInTo = to;
+  }) as unknown as Parameters<typeof landAfterSignIn>[0]);
 
-    Object.assign(shellDump, { routes, warmOrder, preloads, sections, routePaths, navItems, drawn, pageDrafts, menu, opening });
-    expect(Object.keys(routes).length).toBe(PROBE_PATHS.length * 2);
+  const peek = { panelHover: undefined, toggleHover: undefined } as unknown as Parameters<typeof SidebarCorner>[0]['peek'];
+  const corner = render(
+    withShell(
+      createElement(SidebarCorner as ComponentType<Parameters<typeof SidebarCorner>[0]>, {
+        hidden: false,
+        onToggleHidden: () => {},
+        peek,
+        cornerRef: null,
+      }),
+      '/chat',
+    ),
+  );
+  const brand = corner.container.querySelector('.sidebar-brand') as HTMLElement;
+  fireEvent.click(brand);
+  await flush();
+  const cornerOpening = { goes: landed, label: brand.getAttribute('aria-label') };
+  cleanup();
+
+  const opening = {
+    catchAll: (routes['/nonexistent features=on'] as { landedAt: string }).landedAt,
+    featureRouteOff: (routes['/library features=off'] as { landedAt: string }).landedAt,
+    preloadFallback: (preloads['/nonexistent'] as { warms: string[] }).warms,
+    preloadEmpty: (preloads['/'] as { warms: string[] }).warms,
+    rootRedirect: await openingAt('App.tsx', /resume \?\? ('[^']*'|\w+)\} replace/),
+    hostedSignIn: signedInTo,
+    sidebarCorner: cornerOpening,
+    setupWizard: await openingAt('pages/Setup/SetupWizard.tsx', /skipSetup\(\);\s*navigate\(('[^']*'|\w+)\);/),
+    doneStep: await openingAt('pages/Setup/steps/DoneStep.tsx', /returnFromSetup\(\)\) return;\s*navigate\(('[^']*'|\w+), \{ replace: true \}\);/),
+    menuOpenRoot: (menu['orders=true'] as { goes: Record<string, string> }).goes['open /'],
+    language: i18n.language,
+  };
+
+  expect(Object.keys(routes).length).toBe(PROBE_PATHS.length * 2);
+  return { routes, warmOrder, preloads, sections, routePaths, navItems, drawn, pageDrafts, menu, opening };
+}
+
+describe.skipIf(!DUMP)('registry dump', () => {
+  beforeAll(() => answerFeatures(['finance']));
+
+  it('writes the shell tables', async () => {
+    Object.assign(shellDump, await shellTables());
   });
 
   it('writes the settings and plugins tables', async () => {
@@ -773,6 +814,32 @@ describe.skipIf(!DUMP)('registry dump', () => {
     laterDump.bridge = await bridgeTables();
     expect(Object.keys(laterDump)).toHaveLength(15);
   }, 300_000);
+
+  // The same bundle against a server that runs no pack, in a file of its own
+  // beside the dump: what a pack offers is gone, what draws stored data stays.
+  it('writes the tables again with a server that runs no pack', async () => {
+    await answerFeatures([]);
+    try {
+      const noPacks = {
+        ...(await shellTables()),
+        settings: await settingsTables(),
+        plugins: await pluginsTables(),
+        chat: await chatTables(),
+        status: await statusTables(),
+        pageActions: await pageActionTables(),
+        palette: await paletteTables(),
+        menubar: await menubarTables(),
+        automations: await automationTables(),
+        bridge: await bridgeTables(),
+        // The file panel's own tables draw stored tabs (a chart among them),
+        // which stay whatever the server runs; what it offers is its launchers.
+        filePanel: await offeredTables([]),
+      };
+      writeFileSync(DUMP!.replace(/\.json$/, '.noPacks.json'), `${JSON.stringify(noPacks, null, 2)}\n`);
+    } finally {
+      await answerFeatures(['finance']);
+    }
+  }, 900_000);
 
   // Last, since reading the deployments' filters loads the registry afresh per host mode.
   it('writes the onboarding tables', async () => {
@@ -893,6 +960,22 @@ async function sendSamples(): Promise<Record<string, unknown>> {
     }
   }
   return out;
+}
+
+/** The launchers and onboarding a set of server packs is offered, read from their registries. */
+async function offeredTables(packs: string[]) {
+  const { offeredPacks } = await import('@/packs/offered');
+  const { liveViewsFor } = await import('@/pages/ChatAgent/components/filePanel/tabKinds');
+  const { welcomeFor } = await import('@/pages/Onboarding/registry/welcome');
+  const { deployedIntrosFor, deployedTasksFor, announcementsFor } = await import('@/pages/Onboarding/registry');
+  const offered = offeredPacks(packs);
+  return {
+    launchers: liveViewsFor(offered).map((view) => ('base' in view ? view.base : view.pack.key)),
+    welcome: welcomeFor(offered) !== null,
+    intros: deployedIntrosFor(offered).map(({ id }) => id),
+    tasks: deployedTasksFor(offered).map(({ id }) => id),
+    announcements: announcementsFor(offered).map(({ key }) => key),
+  };
 }
 
 async function filePanelTables() {
@@ -3189,10 +3272,14 @@ function paletteShown() {
   };
 }
 
-/** The row whose text starts with `start`, in the open palette's results. */
-function paletteRow(start: string): HTMLElement {
-  const row = [...document.querySelectorAll<HTMLElement>('.command-palette [role="listbox"] [role="group"] [role="option"]')]
+/** The row whose text starts with `start`, in the open palette's results, if it lists one. */
+function findPaletteRow(start: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('.command-palette [role="listbox"] [role="group"] [role="option"]')]
     .find((el) => el.textContent?.startsWith(start));
+}
+
+function paletteRow(start: string): HTMLElement {
+  const row = findPaletteRow(start);
   if (!row) throw new Error(`no palette row starting "${start}"`);
   return row;
 }
@@ -3204,6 +3291,11 @@ function paletteRow(start: string): HTMLElement {
  */
 async function paletteRowActions(typed: string, row: string, waits: number, run: (label: string) => boolean) {
   await drawPalette(typed, waits);
+  // A row of a kind the server's packs do not offer is not listed at all.
+  if (!findPaletteRow(row)) {
+    cleanup();
+    return null;
+  }
   const more = paletteRow(row).querySelector<HTMLElement>('.command-palette-more');
   if (more) fireEvent.click(more);
   const labels = more ? paletteShown()!.actions : [paletteRow(row).textContent];

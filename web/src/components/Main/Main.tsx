@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useLocation } from 'react-router';
 import type { QueryClient } from '@tanstack/react-query';
 import PageLoading from '@/components/PageLoading/PageLoading';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSyncUserLocale } from '@/hooks/useSyncUserLocale';
 import { ContextOverflowPill } from '@/components/ui/ContextOverflowPill';
@@ -11,7 +12,7 @@ import RulesUnknownBanner from '@/components/organization/RulesUnknownBanner';
 import ClaudeCodeAnnouncement from '@/components/ClaudeCodeAnnouncement/ClaudeCodeAnnouncement';
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import { lazyWithMotion, preloadableLazy } from '@/lib/lazyWithMotion';
-import { OPENING_PATH, OPENING_SECTION, PACK_ROUTES, type AppSection, type BaseSection } from '@/lib/appRoutes';
+import { OPENING_SECTION, PACK_ROUTES, openingPathFor, type AppSection, type BaseSection } from '@/lib/appRoutes';
 import { mergeSlot } from '@/packs/merge';
 import { whenIdle } from '@/lib/whenIdle';
 import { usePreferencesSync } from '@/lib/preferencesChannel';
@@ -55,8 +56,9 @@ const Drive = lazyWithMotion(routeChunks.drive);
  */
 function FeatureRoute({ feature, children }: { feature: string; children: ReactNode }) {
   const { data, isPending } = useFeatures();
+  const opening = openingPathFor(useServerPacks());
   if (isPending) return <PageLoading variant="pane" />;
-  return isFeatureEnabled(data, feature) ? children : <Navigate to={OPENING_PATH} replace />;
+  return isFeatureEnabled(data, feature) ? children : <Navigate to={opening} replace />;
 }
 const Plugins = lazyWithMotion(routeChunks.plugins);
 const Settings = lazyWithMotion(routeChunks.settings);
@@ -142,6 +144,9 @@ function Main() {
   useSyncUserLocale();
   usePreferencesSync();
   useWarmSections();
+  // A pack the server does not run has no pages here: its addresses go where unknown ones go.
+  const offered = useServerPacks();
+  const opening = openingPathFor(offered);
   // Key by top-level path segment so /chat sub-routes share a key (no re-animation)
   const pageKey = location.pathname.split('/')[1] || OPENING_SECTION;
 
@@ -172,8 +177,8 @@ function Main() {
           <Route path="/plugins" element={<Plugins />} />
           <Route path="/connectors" element={<LegacyConnectorsRedirect />} />
           <Route path="/settings" element={<Settings />} />
-          {packPages.flatMap(({ paths, feature, Page }) =>
-            paths.map((path) => (
+          {packPages.flatMap(({ pack, paths, feature, Page }) =>
+            !offered.has(pack) ? [] : paths.map((path) => (
               <Route
                 key={path}
                 path={path}
@@ -181,7 +186,7 @@ function Main() {
               />
             )),
           )}
-          <Route path="*" element={<Navigate to={OPENING_PATH} replace />} />
+          <Route path="*" element={<Navigate to={opening} replace />} />
         </Routes>
       </StaleBuildBoundary>
     </Suspense>

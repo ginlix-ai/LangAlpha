@@ -11,6 +11,7 @@ import { CheckboxChoice } from '@/components/ui/choice';
 import { SortableArea, useSortableItem } from '@/components/ui/sortable';
 import type { PanelSectionId } from '@/lib/desktop';
 import { sectionLabelKey } from '@/lib/desktopSettings';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { cn } from '@/lib/utils';
 import { SettingRow } from '../components/SettingsLayout';
 
@@ -46,12 +47,13 @@ export function SectionList({
   labelledBy: string;
 }) {
   const { t } = useTranslation();
-  const offered = sections.filter((s) => sectionLabelKey(s.id) != null);
+  const packs = useServerPacks();
+  const offered = sections.filter((s) => sectionLabelKey(s.id, packs) != null);
   const ids = offered.map((s) => s.id);
-  const nameOf = (id: UniqueIdentifier) => t(sectionLabelKey(String(id)) ?? '');
+  const nameOf = (id: UniqueIdentifier) => t(sectionLabelKey(String(id), packs) ?? '');
   const writeBack = (next: PanelSection[]) => {
     let at = 0;
-    onChange(sections.map((s) => (sectionLabelKey(s.id) != null ? next[at++] : s)));
+    onChange(sections.map((s) => (sectionLabelKey(s.id, packs) != null ? next[at++] : s)));
   };
   return (
     <SortableArea ids={ids} nameOf={nameOf} column onMove={(from, to) => writeBack(arrayMove([...offered], from, to))}>

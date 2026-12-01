@@ -6,6 +6,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useAppearance } from '@/hooks/useAppearance';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { useSkills } from '@/hooks/useSkills';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { isDesktopShell } from '@/lib/desktop';
@@ -36,6 +37,7 @@ export function useLocalSources(v: Verbs) {
   const { pickTheme } = useAppearance();
   const reportSaveFailure = useSaveFailureToast();
   const features = useFeatures().data;
+  const offered = useServerPacks();
   const openCreateWorkspace = useOpenCreateWorkspace();
   const { data: workspacesData } = useAllWorkspaces({ sortBy: 'activity', includeHome: true });
   // The skills of the place a picked skill's thread runs in, Home's included.
@@ -108,8 +110,8 @@ export function useLocalSources(v: Verbs) {
   // nothing the rail shows, and those pages are found in its place.
   const portalNav = usePortalHost()?.nav ?? null;
   const portalListed = portalNav !== null;
-  const settings = searchableSettings(isDesktopShell(), (key) => isFeatureEnabled(features, key))
-    .filter((entry) => sectionOffered(entry.section, portalListed))
+  const settings = searchableSettings(isDesktopShell(), (key) => isFeatureEnabled(features, key), offered)
+    .filter((entry) => sectionOffered(entry.section, portalListed, offered))
     .map((entry): PaletteItem => {
     const section = SECTIONS[entry.section];
     return {

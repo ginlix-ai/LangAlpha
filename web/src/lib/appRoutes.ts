@@ -1,6 +1,7 @@
 import shellParts from 'virtual:packs/shell';
 import { KeyOwners } from '@/packs/merge';
 import { BASE_OWNER, PackClash } from '@/packs/types';
+import type { OfferedPacks } from '@/packs/offered';
 import type { PackRoute } from '@/packs/slots/shell';
 
 /** The sections base routes; `components/Main/Main.tsx` holds a chunk for each. */
@@ -49,23 +50,34 @@ export function appSectionOf(pathname: string): AppSection | null {
   return SECTIONS.has(first) ? first : null;
 }
 
-function openingPath(): string {
+/** Where the app opens when no pack names a page. */
+const CHAT_OPENING = '/chat';
+
+function opening(): { path: string; pack: string | null } {
   const named = shellParts.filter(({ part }) => part.opening !== undefined);
   if (named.length > 1) {
     throw new PackClash(`opening page: claimed by ${named.map(({ pack }) => pack).join(' and ')}`);
   }
-  const opening = named[0]?.part.opening ?? '/chat';
-  if (appSectionOf(opening) === null) {
-    throw new PackClash(`opening page: ${named[0]?.pack} opens on "${opening}", which no route takes`);
+  const path = named[0]?.part.opening ?? CHAT_OPENING;
+  if (appSectionOf(path) === null) {
+    throw new PackClash(`opening page: ${named[0]?.pack} opens on "${path}", which no route takes`);
   }
-  return opening;
+  return { path, pack: named[0]?.pack ?? null };
 }
+
+const OPENING = opening();
 
 /**
  * The page the app opens on, and where an address it does not know goes: the
- * one selected pack's opening, else the chat.
+ * one selected pack's opening, else the chat. At run time read
+ * `openingPathFor`, since the server may not run that pack.
  */
-export const OPENING_PATH = openingPath();
+export const OPENING_PATH = OPENING.path;
+
+/** The page the app opens on with these packs offered: the chat when the opening's pack is not among them. */
+export function openingPathFor(offered: OfferedPacks): string {
+  return OPENING.pack === null || offered.has(OPENING.pack) ? OPENING.path : CHAT_OPENING;
+}
 
 /** The section of `OPENING_PATH`. */
 export const OPENING_SECTION: AppSection = OPENING_PATH.split('/')[1];

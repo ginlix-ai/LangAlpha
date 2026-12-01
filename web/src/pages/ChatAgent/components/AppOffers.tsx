@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import type { AppAction, AppView } from '@/packs/slots/filePanel';
-import type { OfferedFaces } from './appActions';
+import type { OfferedFaces, PackAppAction } from './appActions';
 
 function offer(
   actions: readonly AppAction[],
@@ -15,13 +16,15 @@ function offer(
 }
 
 /**
- * What a surface showing a running app draws, inside every action's offer so
- * each is mounted as long as the surface is, handed the faces of all of them.
+ * What a surface showing a running app draws, inside the offer of every
+ * action of a pack the server runs, so each is mounted as long as the surface
+ * is, handed the faces of all of them.
  */
 export function AppOffers({ actions, app, children }: {
-  actions: readonly AppAction[];
+  actions: readonly PackAppAction[];
   app: AppView;
   children: (offered: readonly OfferedFaces[]) => ReactNode;
 }): ReactNode {
-  return offer(actions, 0, app, [], children);
+  const packs = useServerPacks();
+  return offer(actions.filter(({ pack }) => packs.has(pack)), 0, app, [], children);
 }

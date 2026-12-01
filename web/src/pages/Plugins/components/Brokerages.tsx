@@ -20,11 +20,10 @@ import { useSectionNav } from '../hooks/useSectionNav';
 import { isPluginOwned } from '../utils/provenance';
 import { BrokerageCard } from './BrokerageCard';
 import { ServerDetail, type ServerDetailData } from './ServerDetail';
-import { PLUGIN_BLOCKS } from '../packParts';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { pluginPartsFor } from '../packParts';
 import { LoadFailed } from './LoadFailed';
 import { AccountsLayout } from './surface/AccountsLayout';
-
-const BrokeragesAside = PLUGIN_BLOCKS.brokeragesAside;
 
 /**
  * The Plugins → Brokerages section: every broker this build ships, listed
@@ -46,6 +45,7 @@ const BrokeragesAside = PLUGIN_BLOCKS.brokeragesAside;
  */
 export function Brokerages() {
   const { t } = useTranslation();
+  const BrokeragesAside = pluginPartsFor(useServerPacks()).blocks.brokeragesAside;
   const { openDetail } = useSectionNav();
   const { data: brokerages, isLoading: loadingOffers, error, refetch } = useBrokerages();
   const {

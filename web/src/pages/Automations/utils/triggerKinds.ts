@@ -2,6 +2,7 @@ import triggerParts from 'virtual:packs/automationTriggers';
 import { KeyOwners, mergeSlot } from '@/packs/merge';
 import type { TriggerKindEntry } from '@/packs/slots/automationTriggers';
 import { BASE_OWNER } from '@/packs/types';
+import { offeredParts, perOffered, type OfferedPacks } from '@/packs/offered';
 import type { BaseTriggerType } from '@/types/automation';
 
 /** A choice in the trigger picker, in its order. */
@@ -31,15 +32,22 @@ function mergeKinds(): ReadonlyMap<string, TriggerKindEntry> {
 
 const KINDS = mergeKinds();
 
-/** Every type the picker offers, base's and the packs', in the order it lists them. */
-export const TRIGGER_CHOICES: readonly TriggerChoice[] = mergeSlot(
+/**
+ * The types the picker offers for a new automation with these packs offered,
+ * base's and theirs, in the order it lists them. An automation of another
+ * pack's type still reads and draws as its type.
+ */
+export const triggerChoicesFor = perOffered((offered: OfferedPacks): readonly TriggerChoice[] => mergeSlot(
   'automation trigger picker',
   BASE_CHOICES,
-  triggerParts.flatMap(({ pack, part }) =>
+  offeredParts(triggerParts, offered).flatMap(({ pack, part }) =>
     Object.entries(part.kinds).map(([id, kind]) => ({ pack, place: kind.place, entry: { id, labelKey: kind.labelKey } })),
   ),
   (choice) => choice.id,
-);
+));
+
+/** Every type the build's picker could offer, base's and the packs', in the order it lists them. */
+export const TRIGGER_CHOICES: readonly TriggerChoice[] = triggerChoicesFor();
 
 /** A pack's trigger type by its name; none for a base type or one nothing in this build claims. */
 export function triggerKind(type: string): TriggerKindEntry | undefined {

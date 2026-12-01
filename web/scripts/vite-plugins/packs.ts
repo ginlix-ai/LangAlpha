@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Plugin } from 'vite';
-import { mergedCatalog, namespacesCode, packLocales } from './packLocales.ts';
+import type { Plugin, ViteDevServer } from 'vite';
+import { mergedCatalog, namespacesCode, packLocales, type PackLocales } from './packLocales.ts';
 
 // A pack adds to a table the app already has by putting a file at
 // `src/packs/<name>/slots/<slot>.ts(x)`. The base module that holds the table
@@ -53,9 +53,65 @@ function gatesCode(imports: { pack: string; local: string }[]): string {
   return `${lines.join('\n')}\n`;
 }
 
+/** The build-time constants: the packs themselves (`__PACKS__`) and each copy site's namespaces. */
+function definesOf(names: readonly string[], locales: PackLocales): Record<string, string> {
+  return {
+    __PACKS__: JSON.stringify(names),
+    ...Object.fromEntries(Object.entries(locales.copy).map(([site, list]) => [site, JSON.stringify(list)])),
+  };
+}
+
+/** What adding or removing a file under `src/packs/` changes in a dev server already running. */
+export type PackFileChange = { kind: 'slot'; slot: string } | { kind: 'locales' } | null;
+
+/**
+ * What `file` is to the selected packs: a slot file (`<pack>/slots/<slot>.ts(x)`),
+ * part of their copy (a namespace folder or a catalog in it, a `+<ns>` fragment,
+ * `copy.json`), or nothing the plugin reads.
+ */
+export function packFileChange(srcDir: string, names: readonly string[], file: string): PackFileChange {
+  const parts = path.relative(path.join(path.resolve(srcDir), 'packs'), path.resolve(file)).split(path.sep);
+  const [pack, area, ...rest] = parts;
+  if (!names.includes(pack) || rest.length === 0 || rest.length > 2) return null;
+  if (area === 'slots') {
+    const slot = rest.length === 1 ? /^(.+)\.tsx?$/.exec(rest[0])?.[1] : undefined;
+    return slot && SLOT.test(slot) ? { kind: 'slot', slot } : null;
+  }
+  if (area !== 'locales') return null;
+  if (rest.length === 1) return rest[0] === 'copy.json' || !rest[0].includes('.') ? { kind: 'locales' } : null;
+  return rest[1].endsWith('.json') ? { kind: 'locales' } : null;
+}
+
+function invalidate(server: ViteDevServer, ids: readonly string[], files: readonly string[]): void {
+  for (const environment of Object.values(server.environments)) {
+    const graph = environment.moduleGraph;
+    for (const id of ids) {
+      const mod = graph.getModuleById(id);
+      if (mod) graph.invalidateModule(mod);
+    }
+    for (const file of files) for (const mod of graph.getModulesByFile(file) ?? []) graph.invalidateModule(mod);
+  }
+  server.ws.send({ type: 'full-reload' });
+}
+
 /** The folders holding the namespaces the selected packs own, for the copy-namespace check. */
 export function packNamespaceDirs(srcDir: string, names: readonly string[]): string[] {
   return packLocales(srcDir, names).dirs;
+}
+
+const listing = (imports: readonly { file: string }[]) => imports.map(({ file }) => file).join('\n');
+
+/** The files the selected packs' copy is read from, to tell a file added or removed from an edit. */
+function localesListing(locales: PackLocales): string {
+  return JSON.stringify([[...locales.namespaces].map(([ns, files]) => [ns, [...files]]), [...locales.fragments]]);
+}
+
+function fragmentTargets(locales: PackLocales): Map<string, string[]> {
+  const targets = new Map<string, string[]>();
+  for (const [target, fragments] of locales.fragments) {
+    for (const fragment of fragments) targets.set(fragment, [...(targets.get(fragment) ?? []), target]);
+  }
+  return targets;
 }
 
 export function packs(srcDir: string, names: readonly string[]): Plugin {
@@ -71,18 +127,25 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
     }
   }
 
-  const locales = packLocales(srcDir, names);
+  let locales = packLocales(srcDir, names);
+  /** Each slot's files as its virtual module last listed them, for the dev server to notice one added or removed. */
+  const slotListing = new Map<string, string>();
+  const slotImports = (slot: string) => {
+    const imports: { pack: string; local: string; file: string }[] = [];
+    for (const pack of names) {
+      const file = slotFile(path.join(root, pack), slot);
+      if (file) imports.push({ pack, local: `part${imports.length}`, file: file.split(path.sep).join('/') });
+    }
+    return imports;
+  };
   /** Each fragment and the base files it merges into, so editing one reloads them. */
-  const mergedInto = new Map<string, string[]>();
-  for (const [target, fragments] of locales.fragments) {
-    for (const fragment of fragments) mergedInto.set(fragment, [...(mergedInto.get(fragment) ?? []), target]);
-  }
+  let mergedInto = fragmentTargets(locales);
 
   return {
     name: 'la-packs',
     enforce: 'pre',
     config() {
-      return { define: Object.fromEntries(Object.entries(locales.copy).map(([site, list]) => [site, JSON.stringify(list)])) };
+      return { define: definesOf(names, locales) };
     },
     resolveId(id) {
       return id.startsWith(PREFIX) ? `\0${id}` : null;
@@ -93,6 +156,38 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
       if (!fragments) return null;
       for (const fragment of fragments) this.addWatchFile(fragment);
       return { code: mergedCatalog(srcDir, file, code, fragments), map: null };
+    },
+    // A file added or removed under a selected pack changes what the plugin
+    // read at start: a slot's list of parts, or the packs' copy. A copy site's
+    // list is a define, which only a restart applies. The watcher may report a
+    // new file as changed, so every event compares what is on disk now with
+    // what was read; an edit that changes neither is the usual hot update.
+    configureServer(server) {
+      server.watcher.on('all', (_event, file) => {
+        const change = packFileChange(srcDir, names, file);
+        if (!change) return;
+        if (change.kind === 'slot') {
+          const read = slotListing.get(change.slot);
+          if (read !== undefined && read !== listing(slotImports(change.slot))) invalidate(server, [`${RESOLVED}${change.slot}`], []);
+          return;
+        }
+        let next: PackLocales;
+        try {
+          next = packLocales(srcDir, names);
+        } catch (error) {
+          server.config.logger.error(String(error instanceof Error ? error.message : error));
+          return;
+        }
+        if (JSON.stringify(definesOf(names, next)) !== JSON.stringify(definesOf(names, locales))) {
+          void server.restart();
+          return;
+        }
+        if (localesListing(next) === localesListing(locales)) return;
+        const targets = new Set([...locales.fragments.keys(), ...next.fragments.keys()]);
+        locales = next;
+        mergedInto = fragmentTargets(next);
+        invalidate(server, [`${RESOLVED}${LOCALES}`], [...targets]);
+      });
     },
     // The dev server records no import for a JSON module, so a fragment's edit
     // reaches the catalog it merges into only through here.
@@ -107,11 +202,8 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
       const slot = id.slice(RESOLVED.length);
       if (slot === LOCALES) return namespacesCode(locales.namespaces);
       if (!SLOT.test(slot)) throw new Error(`[packs] "${PREFIX}${slot}" is not a slot name`);
-      const imports: { pack: string; local: string; file: string }[] = [];
-      for (const pack of names) {
-        const file = slotFile(path.join(root, pack), slot);
-        if (file) imports.push({ pack, local: `part${imports.length}`, file: file.split(path.sep).join('/') });
-      }
+      const imports = slotImports(slot);
+      slotListing.set(slot, listing(imports));
       const head = imports.map(({ local, file }) => `import ${local} from ${JSON.stringify(file)};`);
       const list = imports.map(({ pack, local }) => `{ pack: ${JSON.stringify(pack)}, part: ${local} }`);
       const code = [...head, `export default [${list.join(', ')}];`].join('\n');

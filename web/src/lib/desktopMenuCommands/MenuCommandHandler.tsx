@@ -8,11 +8,13 @@
 import { useEffect, useEffectEvent, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import shellParts, { usePackGates } from 'virtual:packs/shell';
+import shellParts from 'virtual:packs/shell';
 import { useOpenCreateWorkspace } from '@/components/CreateWorkspaceHost';
 import { useNewThread, usePlace } from '@/components/CommandPalette/useVerbs';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
-import { OPENING_PATH, appRoutePath } from '@/lib/appRoutes';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { useShellGates } from '@/components/nav/useNavItems';
+import { appRoutePath, openingPathFor } from '@/lib/appRoutes';
 import { canDesktopSettings, onMenuCommand, setMenuCommands, type DesktopMenuCommand } from '@/lib/desktop';
 import { KeyOwners } from '@/packs/merge';
 import { BASE_OWNER } from '@/packs/types';
@@ -29,7 +31,8 @@ const BASE_ACTIONS: readonly DesktopMenuCommand[] = ['new-thread', 'new-workspac
 interface PackCommand {
   command: DesktopMenuCommand;
   route: string;
-  gate?: { pack: string; name: string };
+  pack: string;
+  gate?: string;
 }
 
 function packCommands(): PackCommand[] {
@@ -42,7 +45,8 @@ function packCommands(): PackCommand[] {
       return [{
         command: command as DesktopMenuCommand,
         route: entry.route,
-        gate: entry.gate ? { pack, name: entry.gate } : undefined,
+        pack,
+        gate: entry.gate,
       }];
     }),
   );
@@ -63,15 +67,18 @@ export default function MenuCommandHandler({ onToggleSidebar }: { onToggleSideba
   const newThread = useNewThread(place.workspaceId);
   const canCreateWorkspace = !!openCreateWorkspace;
   const canToggleSidebar = !!onToggleSidebar;
-  // As the sidebar draws a gated item: offered on its pack's settled `true`.
-  const gates = usePackGates();
+  // As the sidebar draws a pack's item: offered while the server runs the
+  // pack, and a gated one on its pack's settled `true`.
+  const gates = useShellGates();
+  const opening = openingPathFor(useServerPacks());
 
   const commands = useMemo(() => {
     const declared: DesktopMenuCommand[] = ['new-thread', 'open-settings', 'go-chief-of-staff', 'go-automations', 'open'];
     if (canCreateWorkspace) declared.push('new-workspace');
     if (canToggleSidebar) declared.push('toggle-sidebar');
-    for (const { command, gate } of PACK_COMMANDS) {
-      if (!gate || gates[gate.pack]?.[gate.name] === true) declared.push(command);
+    for (const { command, pack, gate } of PACK_COMMANDS) {
+      const answers = gates[pack];
+      if (answers && (!gate || answers[gate] === true)) declared.push(command);
     }
     return declared;
   }, [canCreateWorkspace, canToggleSidebar, gates]);
@@ -110,7 +117,7 @@ export default function MenuCommandHandler({ onToggleSidebar }: { onToggleSideba
         if (!path) return;
         const target = appRoutePath(path);
         if (target) navigate(target);
-        else if (path === '/') navigate(OPENING_PATH);
+        else if (path === '/') navigate(opening);
         return;
       }
       default:

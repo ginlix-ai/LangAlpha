@@ -6,11 +6,12 @@
  */
 import { useTranslation } from 'react-i18next';
 import { Settings } from 'lucide-react';
-import { OPENING_PATH } from '@/lib/appRoutes';
+import { openingPathFor } from '@/lib/appRoutes';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { canDesktopSettings, openInMain } from '@/lib/desktop';
 import { DEFAULT_MENUBAR, DEFAULT_PANEL, useDesktopSettings } from '@/lib/desktopSettings';
 import { usePageVisible } from '@/hooks/usePageVisible';
-import { MENUBAR_FOOTERS, menubarSection } from './menubarParts';
+import { menubarPartsFor, menubarSection } from './menubarParts';
 import { PackMenubarProviders } from './PackMenubarProviders';
 import type { SectionProps } from './panelContext';
 import { useRefetchOnOpen } from './panelReads';
@@ -34,19 +35,20 @@ function PanelBody({ settings }: { settings: SectionProps['settings'] }) {
   useRefetchOnOpen(active);
   const visible = settings.panel.sections.filter((s) => s.visible).map((s) => s.id);
   const settingsPath = canDesktopSettings() ? '/settings?tab=desktop' : '/settings';
+  const offered = useServerPacks();
 
   return (
     <PackMenubarProviders active={active} shown={visible}>
       <div className="mb-panel">
         {visible.map((id) => {
-          const Body = menubarSection(id);
+          const Body = menubarSection(id, offered);
           return Body && <Body key={id} active={active} settings={settings} />;
         })}
         <footer className="mb-footer">
-          <button type="button" className="mb-open" onClick={() => openInMain(OPENING_PATH)}>
+          <button type="button" className="mb-open" onClick={() => openInMain(openingPathFor(offered))}>
             {t('menubar.open')}
           </button>
-          {MENUBAR_FOOTERS.map(({ pack, Footer }) => (
+          {menubarPartsFor(offered).footers.map(({ pack, Footer }) => (
             <Footer key={pack} active={active} />
           ))}
           <button

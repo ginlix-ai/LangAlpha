@@ -1,4 +1,5 @@
-import { PREFIXES } from './prefixes';
+import { BUILD_PACKS, type OfferedPacks } from '@/packs/offered';
+import { PREFIXES, kindOfPrefix } from './prefixes';
 import { isTermLens, type Kind, type Lens, type Place, type ViewSpec } from './types';
 
 /**
@@ -23,7 +24,6 @@ export const ROOT: ViewSpec = { place: null, lens: null };
 
 const frame = (spec: ViewSpec, query = ''): Frame => ({ spec, query, chosenId: null, lead: null });
 
-const BY_PREFIX = new Map([...PREFIXES].map(([kind, char]) => [char, kind]));
 /** What a workspace holds, so what its scope narrows to; there the other prefixes are text. */
 const IN_WORKSPACE: ReadonlySet<Kind> = new Set<Kind>(['files', 'threads', 'turns']);
 
@@ -44,11 +44,12 @@ function pastPrefix(text: string, char: string): string {
  * asks for its kind alone: it becomes the chip and the rest is the query. In
  * a workspace's scope only what a workspace holds narrows it (`/ # "`). In a
  * kind's own scope its prefix typed again is dropped. Anywhere else, a
- * drill-in included, a prefix is text.
+ * drill-in included, a prefix is text, as is the prefix of a pack's kind
+ * the server does not run.
  */
-export function typeInto(spec: ViewSpec, text: string): { enter: Kind | null; text: string } {
+export function typeInto(spec: ViewSpec, text: string, offered: OfferedPacks = BUILD_PACKS): { enter: Kind | null; text: string } {
   const lead = text.trimStart();
-  const kind = BY_PREFIX.get(lead[0]);
+  const kind = kindOfPrefix(lead[0], offered);
   if (!kind || isDrill(spec)) return { enter: null, text };
   const char = PREFIXES.get(kind)!;
   if (!spec.lens && (!spec.place || (spec.place.kind === 'workspace' && IN_WORKSPACE.has(kind)))) {
@@ -61,9 +62,9 @@ export function typeInto(spec: ViewSpec, text: string): { enter: Kind | null; te
 }
 
 /** The stack once `text` is typed into the top view's field: a prefix opens its kind's view over it. */
-export function typeText(frames: readonly Frame[], text: string): readonly Frame[] {
+export function typeText(frames: readonly Frame[], text: string, offered: OfferedPacks = BUILD_PACKS): readonly Frame[] {
   const top = frames[frames.length - 1];
-  const { enter, text: rest } = typeInto(top.spec, text);
+  const { enter, text: rest } = typeInto(top.spec, text, offered);
   if (enter) return [...frames, frame({ place: top.spec.place, lens: { kind: enter, via: 'prefix' } }, rest)];
   return [...frames.slice(0, -1), { ...top, query: rest, chosenId: null }];
 }

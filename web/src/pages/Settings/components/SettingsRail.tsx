@@ -5,6 +5,8 @@ import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isDesktopShell } from '@/lib/desktop';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import type { OfferedPacks } from '@/packs/offered';
 import { isImeComposing } from '@/lib/ime';
 import { matchesAllWords, queryWords } from '@/lib/textMatch';
 import { GROUPS, SECTIONS, searchableSettings, sectionOffered, settingSearchText, type SettingEntry, type SettingsView } from '../sections';
@@ -62,11 +64,11 @@ const portalLink = (item: PortalNavItem): RailLink => ({
  * sections here: the account's own join the Account group, and each
  * organization's follows it as a group of its own.
  */
-function railGroups(t: (key: string) => string, nav: PortalNavGroup[] | null): RailGroup[] {
+function railGroups(t: (key: string) => string, nav: PortalNavGroup[] | null, offered: OfferedPacks): RailGroup[] {
   const personal = nav?.find((group) => group.label === null)?.items.map(portalLink) ?? [];
   const named = nav?.filter((group) => group.label !== null) ?? [];
   return GROUPS.flatMap((group) => {
-    const sections = group.sections.filter((s) => sectionOffered(s, nav !== null));
+    const sections = group.sections.filter((s) => sectionOffered(s, nav !== null, offered));
     const links = sections.map((section): RailLink => ({
       id: `section:${section}`,
       to: `/settings?tab=${section}`,
@@ -127,15 +129,16 @@ export function SettingsRail({ view }: { view: Exclude<SettingsView, { kind: 'aw
   }, []);
 
   const features = useFeatures().data;
+  const offered = useServerPacks();
   // The portal's pages are found here too, as they replace Settings' own
   // Plan and Integrations once listed.
   const results = useMemo((): SearchResult[] => [
-    ...searchableSettings(isDesktopShell(), (key) => isFeatureEnabled(features, key))
-      .filter((entry) => sectionOffered(entry.section, nav !== null))
+    ...searchableSettings(isDesktopShell(), (key) => isFeatureEnabled(features, key), offered)
+      .filter((entry) => sectionOffered(entry.section, nav !== null, offered))
       .map((entry): SearchResult => ({ kind: 'setting', entry })),
     ...portalSearchPages(nav).map((page): SearchResult => ({ kind: 'portal', page })),
-  ], [features, nav]);
-  const groups = railGroups(t, nav);
+  ], [features, nav, offered]);
+  const groups = railGroups(t, nav, offered);
   const currentId = currentLinkId(view, nav);
   const words = queryWords(query);
   const matches = words.length === 0

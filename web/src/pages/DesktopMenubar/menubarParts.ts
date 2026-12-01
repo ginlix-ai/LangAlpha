@@ -7,26 +7,34 @@ import type { ComponentType } from 'react';
 import menubarParts from 'virtual:packs/menubar';
 import type { PanelSectionId } from '@/lib/desktop';
 import { mergeLookup } from '@/packs/merge';
+import { offeredParts, perOffered, type OfferedPacks } from '@/packs/offered';
 import { AgentSection } from './AgentSection';
 import type { SectionProps } from './panelContext';
 
 type Sections = Readonly<Record<string, ComponentType<SectionProps>>>;
 
-const SECTIONS: Sections = mergeLookup<ComponentType<SectionProps>>(
-  'menu bar sections',
-  { agent: AgentSection },
-  menubarParts.map(({ pack, part }) => ({ pack, entries: part.sections as Sections | undefined })),
-);
+function partsOf(offered: OfferedPacks) {
+  const parts = offeredParts(menubarParts, offered);
+  return {
+    sections: mergeLookup<ComponentType<SectionProps>>(
+      'menu bar sections',
+      { agent: AgentSection },
+      parts.map(({ pack, part }) => ({ pack, entries: part.sections as Sections | undefined })),
+    ),
+    providers: parts.flatMap(({ part }) => part.Provider ?? []),
+    footers: parts.flatMap(({ pack, part }) => (part.Footer ? [{ pack, Footer: part.Footer }] : [])),
+    trays: parts.flatMap(({ pack, part }) => (part.Tray ? [{ pack, Tray: part.Tray }] : [])),
+  };
+}
 
-/** What goes around the panel, the first pack's outermost. */
-export const MENUBAR_PROVIDERS = menubarParts.flatMap(({ part }) => part.Provider ?? []);
+/**
+ * What the packs offered add to the menu bar: sections by the shell's ids,
+ * providers around the panel, footers and the tray lines, each in
+ * `VITE_PACKS` order. A section nothing offers is skipped.
+ */
+export const menubarPartsFor = perOffered(partsOf);
 
-/** The footer's parts, between the open button and the settings button, by pack. */
-export const MENUBAR_FOOTERS = menubarParts.flatMap(({ pack, part }) => (part.Footer ? [{ pack, Footer: part.Footer }] : []));
-
-/** What sets the lines beside the icon, by pack. */
-export const MENUBAR_TRAYS = menubarParts.flatMap(({ pack, part }) => (part.Tray ? [{ pack, Tray: part.Tray }] : []));
-
-export function menubarSection(id: PanelSectionId): ComponentType<SectionProps> | null {
-  return Object.hasOwn(SECTIONS, id) ? SECTIONS[id] : null;
+export function menubarSection(id: PanelSectionId, offered?: OfferedPacks): ComponentType<SectionProps> | null {
+  const { sections } = menubarPartsFor(offered);
+  return Object.hasOwn(sections, id) ? sections[id] : null;
 }

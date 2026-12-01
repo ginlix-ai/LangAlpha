@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, Suspense } from 'react';
 import { Activity, BookMarked, FolderTree, Globe, HardDrive, LayoutDashboard, ScrollText, Upload } from 'lucide-react';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import { useTranslation } from 'react-i18next';
 import {
   memoMimeForName,
@@ -46,7 +47,7 @@ import { useFileBackup } from './filePanel/useFileBackup';
 import { useFileFocus } from './filePanel/useFileFocus';
 import { FocusChip } from './filePanel/FocusChip';
 import { useFileTabs, isListingTab, tabKindName, type HistoryDirection } from './filePanel/useFileTabs';
-import { LIVE_VIEWS } from './filePanel/tabKinds';
+import { liveViewsFor } from './filePanel/tabKinds';
 import { useTreeFilter } from './filePanel/useTreeFilter';
 import { useTreeInteraction, useTreeOpen } from './filePanel/useTreeInteraction';
 import { useFileRefOpen } from './filePanel/useFileRefOpen';
@@ -521,6 +522,7 @@ function FilePanel({
   // none is lost to a slow or failed request. An ask made meanwhile waits for
   // the read, and one that failed reads as off, as everywhere.
   const { data: features, isPending: featuresPending, isSuccess: featuresRead } = useFeatures();
+  const offered = useServerPacks();
   const drive = isFeatureEnabled(features, 'drive');
   const driveOff = featuresRead && !drive;
   const driveTabIds = driveOff ? tabs.tabs.filter((tab) => tab.kind === 'drive').map((tab) => tab.id) : [];
@@ -805,7 +807,7 @@ function FilePanel({
 
   // The live views a tab can show besides files, each only where it has a place:
   // none on a share, the browser only beside a computer that has one.
-  const liveViews: PanelLauncher[] = readOnly ? [] : LIVE_VIEWS.flatMap((view): PanelLauncher[] => {
+  const liveViews: PanelLauncher[] = readOnly ? [] : liveViewsFor(offered).flatMap((view): PanelLauncher[] => {
     if ('pack' in view) {
       const { key, labelKey, icon, kind, ask } = view.pack;
       return [{ key, label: t(labelKey), icon, open: () => { cancelPending(); tabs.openTab(kind, ask({ workspaceId, persist: persistStrip })); } }];

@@ -7,6 +7,7 @@ this router only exposes the resolved per-user state and validates writes.
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from src.packs import load_packs
 from src.server.services.features import (
     FeatureNotOverridableError,
     FeatureOffFailed,
@@ -25,14 +26,23 @@ class FeatureListResponse(BaseModel):
     features: list[FeatureState]
 
 
+class FeaturesResponse(FeatureListResponse):
+    # The app's bundle may carry packs this server does not run; it offers
+    # only the ones named here, so none of its pages calls a route that is absent.
+    packs: list[str]
+
+
 class FeatureOverrideRequest(BaseModel):
     enabled: bool | None = None  # None (or omitted) clears the override
 
 
-@router.get("/features", response_model=FeatureListResponse)
+@router.get("/features", response_model=FeaturesResponse)
 async def get_features(x_user_id: CurrentUserId):
-    """Resolved feature flags for the current user."""
-    return FeatureListResponse(features=await list_user_features(x_user_id))
+    """Resolved feature flags for the current user, and the packs this server runs."""
+    return FeaturesResponse(
+        features=await list_user_features(x_user_id),
+        packs=[pack.name for pack in load_packs()],
+    )
 
 
 @router.put("/features/{key}", response_model=FeatureListResponse)

@@ -1,19 +1,20 @@
 import type { ComponentType } from 'react';
 import pluginsParts from 'virtual:packs/plugins';
 import { KeyOwners } from '@/packs/merge';
+import { offeredParts, perOffered, type OfferedPacks } from '@/packs/offered';
 import { PackClash } from '@/packs/types';
 import type { PluginBlockPlace, ServerSwitches, ToolBadge } from '@/packs/slots/plugins';
 
 const BLOCK_PLACES = { brokeragesAside: true } satisfies Record<PluginBlockPlace, true>;
 
-function merge() {
+function merge(offered: OfferedPacks) {
   const badgeKeys = new KeyOwners('tool badges');
   const switchKeys = new KeyOwners('server switches');
   const places = new KeyOwners('plugin blocks');
   const toolBadges: ToolBadge[] = [];
   const serverSwitches: ServerSwitches[] = [];
   const blocks: Partial<Record<PluginBlockPlace, ComponentType>> = {};
-  for (const { pack, part } of pluginsParts) {
+  for (const { pack, part } of offeredParts(pluginsParts, offered)) {
     for (const badge of part.toolBadges ?? []) {
       badgeKeys.claim(badge.key, pack);
       toolBadges.push(badge);
@@ -32,13 +33,14 @@ function merge() {
   return { toolBadges, serverSwitches, blocks };
 }
 
-const merged = merge();
+export interface PluginParts {
+  /** The packs' badges on a tool's row, in `VITE_PACKS` order. */
+  toolBadges: readonly ToolBadge[];
+  /** The packs' rows under a server's row-wide switches, in `VITE_PACKS` order. */
+  serverSwitches: readonly ServerSwitches[];
+  /** The block a pack draws at each place, where one does. */
+  blocks: Readonly<Partial<Record<PluginBlockPlace, ComponentType>>>;
+}
 
-/** The selected packs' badges on a tool's row, in `VITE_PACKS` order. */
-export const TOOL_BADGES: readonly ToolBadge[] = merged.toolBadges;
-
-/** The selected packs' rows under a server's row-wide switches, in `VITE_PACKS` order. */
-export const SERVER_SWITCHES: readonly ServerSwitches[] = merged.serverSwitches;
-
-/** The block a selected pack draws at each place, where one does. */
-export const PLUGIN_BLOCKS: Readonly<Partial<Record<PluginBlockPlace, ComponentType>>> = merged.blocks;
+/** What the packs offered add to the Plugins page. */
+export const pluginPartsFor: (offered?: OfferedPacks) => PluginParts = perOffered(merge);

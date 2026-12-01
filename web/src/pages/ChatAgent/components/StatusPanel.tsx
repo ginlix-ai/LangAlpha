@@ -5,6 +5,8 @@ import statusParts from 'virtual:packs/chatStatus';
 import { scrollMotion } from '@/lib/reducedMotion';
 import { useNow } from '@/hooks/useNow';
 import { mergeSlot } from '@/packs/merge';
+import { offeredParts, perOffered, type OfferedPacks } from '@/packs/offered';
+import { useServerPacks } from '@/hooks/useServerPacks';
 import type { StatusSectionProps } from '@/packs/slots/chatStatus';
 import { WakeupListRows } from './wakeups/WakeupList';
 import { isPending } from './wakeupLabels';
@@ -209,9 +211,10 @@ interface PanelSection {
 
 /**
  * What waits on the reader comes first, then the plan, the work running now,
- * the wakeups, and the work that has ended; a pack places its own among them.
+ * the wakeups, and the work that has ended; a pack the server runs places
+ * its own among them.
  */
-const SECTIONS: readonly PanelSection[] = mergeSlot<PanelSection>(
+const sectionsFor = perOffered((offered: OfferedPacks): readonly PanelSection[] => mergeSlot<PanelSection>(
   'status sections',
   [
     { id: 'needs', Section: NeedsSection },
@@ -220,14 +223,14 @@ const SECTIONS: readonly PanelSection[] = mergeSlot<PanelSection>(
     { id: 'wakeups', Section: WakeupsSection },
     { id: 'done', Section: DoneSection },
   ],
-  statusParts.flatMap(({ pack, part }) => part.sections.map(({ place, ...entry }) => ({ pack, place, entry }))),
+  offeredParts(statusParts, offered).flatMap(({ pack, part }) => part.sections.map(({ place, ...entry }) => ({ pack, place, entry }))),
   (section) => section.id,
-);
+));
 
 /**
  * The file panel's Status tab: what the thread is doing and whether it needs
  * the reader, in full where the tray above the composer only counts, in the
- * order `SECTIONS` gives. A section with nothing in it is left out. A long
+ * order `sectionsFor` gives. A section with nothing in it is left out. A long
  * list folds after its first few rows (`statusFold.ts`), except what needs the
  * reader, which is never hidden. Everything it shows is the chat view's
  * `ThreadStatus`, which the tray reads too; the tab opens only on a chat's
@@ -244,6 +247,7 @@ function StatusPanelBody({ status }: { status: ThreadStatus }): ReactElement {
   // An empty section says so only when nothing else is here, so a thread
   // with work going on does not read as idle beside it.
   const hasOther = counts.needs + counts.working + counts.done > 0 || !!plan;
+  const sections = sectionsFor(useServerPacks());
 
   // A chip asked for a section: bring it to the top of the panel.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -261,7 +265,7 @@ function StatusPanelBody({ status }: { status: ThreadStatus }): ReactElement {
 
   return (
     <div ref={rootRef} className="h-full overflow-y-auto px-4 py-4">
-      {SECTIONS.map(({ id, Section }) => <Section key={id} status={status} hasOther={hasOther} />)}
+      {sections.map(({ id, Section }) => <Section key={id} status={status} hasOther={hasOther} />)}
     </div>
   );
 }

@@ -12,7 +12,8 @@ import type { CommentViewer } from '../viewers/comments/commentViewer';
 import type { ViewerCommentsTarget } from '../viewers/comments/ViewerComments';
 import { ArtifactCrumbs } from './ArtifactCrumbs';
 import type { FileQuoteAnchor } from './types';
-import { PAGE_ACTIONS } from './packActions';
+import { useServerPacks } from '@/hooks/useServerPacks';
+import { pageActionsFor } from './packActions';
 import { useArtifactVersionView, usePanelVersionStores, versionKey, LIVE_VIEW, type VersionStore } from './useArtifactVersionView';
 
 /** A view with no file to keep a version for. */
@@ -73,6 +74,7 @@ export function useFileComments({
   workspaceId, tabId, file, commentViewer, source, active, readAt, ui, threadId = null, dismissSelection,
 }: FileCommentsOptions): FileComments {
   const { t } = useTranslation();
+  const pageActions = pageActionsFor(useServerPacks());
   const root = useWorkspaceFolders()?.rootDir;
   // Comments only where the file can hold them: none on the agent's own files.
   const viewer = file && commentable({ kind: 'file', path: file }, root) ? commentViewer : null;
@@ -125,7 +127,7 @@ export function useFileComments({
           // A version is read only, and the markup has no spots to pick.
           modeDisabled={versionView.version !== null || source}
         />
-        {PAGE_ACTIONS.map(({ key, Action }) => <Action key={key} workspaceId={workspaceId} path={path} threadId={threadId} />)}
+        {pageActions.map(({ key, Action }) => <Action key={key} workspaceId={workspaceId} path={path} threadId={threadId} />)}
       </>
     ),
     view: path && ui ? { tabId, ui, active, versionView } : null,
