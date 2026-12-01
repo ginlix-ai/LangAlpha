@@ -1,67 +1,152 @@
-// How much pack code a build carries, read from the module map a build writes
-// with `MODULE_MAP=<file>` (scripts/vite-plugins/moduleMap.ts):
+// Fails a build that carries a pack it was not built with. Reads the module
+// map a build writes with `MODULE_MAP=<file>` (scripts/vite-plugins/moduleMap.ts)
+// and the files it emitted:
 //
-//   MODULE_MAP=map.json VITE_PACKS= pnpm build && node scripts/check-pack-boundary.mjs map.json
+//   VITE_PACKS= MODULE_MAP=map.json pnpm exec vite build --outDir out
+//   VITE_PACKS= node scripts/check-pack-boundary.mjs map.json out
 //
-// A module counts when it sits in a pack's folder (`src/packs/<name>/`) or on
-// the finance lists the import ratchet keeps (src/__tests__/financeBoundary.test.ts),
-// which are read from that file so the two never disagree. It only reports
-// for now: a build without packs still reaches finance through files not yet
-// split, and the count is what each slice lowers.
+// `pnpm build:no-packs` does both. The packs the build left out are those on
+// disk that `VITE_PACKS` does not name (unset is finance, empty is none), so
+// run this with the build's own `VITE_PACKS`. For each one the build must hold:
+//
+//  - no module from its folder (`src/packs/<name>/`), and for finance none on
+//    the lists the import ratchet keeps (src/__tests__/financeBoundary.test.ts),
+//    which are read from that file so the two never disagree;
+//  - no read of a namespace it owns (`"<ns>:` in any emitted file);
+//  - none of its strings: a sample of every catalog it ships (its namespaces,
+//    the keys it adds to base's, the base strings it rewords), each one that
+//    base's own catalogs and code do not also hold.
 
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 
-const mapFile = process.argv[2]
-if (!mapFile) {
-  console.error('usage: node scripts/check-pack-boundary.mjs <module-map.json>')
+const WEB = join(import.meta.dirname, '..')
+const SRC = join(WEB, 'src')
+const PACKS_DIR = join(SRC, 'packs')
+/** Folders under src/packs/ that are base's side of the seam, as the packs plugin reads it. */
+const NOT_PACKS = new Set(['slots', '__tests__'])
+/** Strings sampled from each catalog file, longest first: the long ones are the pack's own. */
+const PER_FILE = 25
+
+const mapFile = process.argv[2] ?? process.env.MODULE_MAP
+const outDir = resolve(process.argv[3] ?? 'dist')
+if (!mapFile || !existsSync(mapFile) || !existsSync(outDir)) {
+  console.error('usage: VITE_PACKS=<as built> node scripts/check-pack-boundary.mjs <module-map.json> <out-dir>')
   process.exit(2)
 }
 
-const ratchet = readFileSync(join(import.meta.dirname, '../src/__tests__/financeBoundary.test.ts'), 'utf8')
+const selected = process.env.VITE_PACKS === undefined
+  ? ['finance']
+  : process.env.VITE_PACKS.split(',').map((name) => name.trim()).filter(Boolean)
+const onDisk = readdirSync(PACKS_DIR).filter((name) => !NOT_PACKS.has(name) && statSync(join(PACKS_DIR, name)).isDirectory())
+const absent = onDisk.filter((name) => !selected.includes(name))
+
+const ratchet = readFileSync(join(SRC, '__tests__/financeBoundary.test.ts'), 'utf8')
 /** @param {string} name */
 function listed(name) {
   const body = new RegExp(`const ${name} = \\[([^\\]]*)\\]`).exec(ratchet)?.[1]
   if (!body) throw new Error(`no ${name} list in financeBoundary.test.ts`)
   return [...body.matchAll(/'([^']+)'/g)].map((m) => m[1])
 }
-const dirs = listed('FINANCE_DIRS')
-const files = listed('FINANCE_FILES')
+const financeLists = { dirs: listed('FINANCE_DIRS'), files: listed('FINANCE_FILES') }
+const financeDirs = absent.includes('finance') ? financeLists.dirs : []
+const financeFiles = absent.includes('finance') ? financeLists.files : []
 
-/** @param {string} id a module id relative to web/ */
-function packModule(id) {
-  if (!id.startsWith('src/')) return false
+/** The absent pack a module id (relative to web/) belongs to, or null. */
+function ownerOf(/** @type {string} */ id) {
+  if (!id.startsWith('src/')) return null
   const mod = id.slice(4).replace(/\?.*$/, '')
+  const pack = /^packs\/([^/]+)\//.exec(mod)?.[1]
+  if (pack && absent.includes(pack)) return pack
   const bare = mod.replace(/\.(ts|tsx|js|jsx)$/, '').replace(/\/index$/, '')
-  const inPack = /^packs\/(?!slots\/|__tests__\/)[^/]+\//.test(mod)
-  return inPack || dirs.some((dir) => mod.startsWith(`${dir}/`)) || files.includes(bare)
+  return financeDirs.some((dir) => mod.startsWith(`${dir}/`)) || financeFiles.includes(bare) ? 'finance' : null
 }
 
-/** @type {{ name: string; bytes: number; modules: Record<string, number> }[]} */
+/** @type {string[]} */
+const failures = []
+
+/** @type {{ name: string; modules: Record<string, number> }[]} */
 const chunks = JSON.parse(readFileSync(mapFile, 'utf8'))
-/** @type {Map<string, { bytes: number; chunks: string[] }>} */
-const found = new Map()
+/** @type {Map<string, string[]>} */
+const modules = new Map()
 for (const chunk of chunks) {
-  for (const [id, bytes] of Object.entries(chunk.modules)) {
-    if (!packModule(id)) continue
-    const hit = found.get(id) ?? { bytes: 0, chunks: [] }
-    hit.bytes += bytes
-    hit.chunks.push(chunk.name)
-    found.set(id, hit)
+  for (const id of Object.keys(chunk.modules)) {
+    if (ownerOf(id)) modules.set(id, [...(modules.get(id) ?? []), chunk.name])
+  }
+}
+for (const [id, where] of [...modules].sort()) failures.push(`module ${id}  [${where.join(', ')}]`)
+
+/** @param {unknown} node @param {string[]} into */
+function leaves(node, into = []) {
+  if (typeof node === 'string') into.push(node)
+  else if (node && typeof node === 'object') for (const value of Object.values(node)) leaves(value, into)
+  return into
+}
+/** @param {string} dir */
+function jsonFiles(dir) {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+    .map((entry) => join(entry.parentPath, entry.name))
+}
+
+const baseStrings = new Set(jsonFiles(join(SRC, 'locales')).flatMap((file) => leaves(JSON.parse(readFileSync(file, 'utf8')))))
+// Base code's own text, tests aside: a pack string base also writes out (a
+// sentence both say) is no sign of the pack.
+const baseSource = readdirSync(SRC, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile() && /\.(ts|tsx|js|jsx)$/.test(entry.name) && !/\.test\./.test(entry.name))
+  .map((entry) => relative(SRC, join(entry.parentPath, entry.name)).split('\\').join('/'))
+  .filter((file) => {
+    const bare = file.replace(/\.(ts|tsx|js|jsx)$/, '').replace(/\/index$/, '')
+    return !/(^|\/)__tests__\//.test(file)
+      && !/^packs\/(?!slots\/)[^/]+\//.test(file)
+      && !financeLists.dirs.some((dir) => file.startsWith(`${dir}/`))
+      && !financeLists.files.includes(bare)
+  })
+  .map((file) => readFileSync(join(SRC, file), 'utf8'))
+  .join('\n')
+// A string a chunk may hold escaped is left out of the sample rather than
+// searched for in every escaping a bundler might pick.
+const plain = (/** @type {string} */ value) => !/["'`\\\n]/.test(value)
+const telling = (/** @type {string} */ value) => /[\u4e00-\u9fff]{6}/.test(value) || (value.length >= 16 && value.includes(' '))
+
+/** @type {{ pack: string; probe: string; from: string }[]} */
+const probes = []
+for (const pack of absent) {
+  const locales = join(PACKS_DIR, pack, 'locales')
+  if (!existsSync(locales)) continue
+  for (const entry of readdirSync(locales, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const owned = !/^[+=]/.test(entry.name)
+    if (owned) {
+      for (const quote of ['"', "'", '`']) probes.push({ pack, probe: `${quote}${entry.name}:`, from: `${entry.name}/` })
+    }
+    for (const file of jsonFiles(join(locales, entry.name))) {
+      const sample = [...new Set(leaves(JSON.parse(readFileSync(file, 'utf8'))))]
+        .filter((value) => plain(value) && telling(value) && !baseStrings.has(value) && !baseSource.includes(value))
+        .sort((a, b) => b.length - a.length || a.localeCompare(b))
+        .slice(0, PER_FILE)
+      const from = relative(locales, file)
+      for (const probe of sample) probes.push({ pack, probe, from })
+    }
   }
 }
 
-const total = [...found.values()].reduce((sum, hit) => sum + hit.bytes, 0)
-console.log(`pack modules in the bundle: ${found.size} (${(total / 1024).toFixed(1)} kB rendered)`)
-const top = [...found].sort(([, a], [, b]) => b.bytes - a.bytes).slice(0, 15)
-for (const [id, { bytes, chunks: where }] of top) {
-  console.log(`  ${(bytes / 1024).toFixed(1).padStart(7)} kB  ${id}  [${where.join(', ')}]`)
+const emitted = readdirSync(outDir, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile() && /\.(js|mjs|html|json)$/.test(entry.name))
+  .map((entry) => join(entry.parentPath, entry.name))
+for (const file of emitted) {
+  const text = readFileSync(file, 'utf8')
+  for (const { pack, probe, from } of probes) {
+    if (text.includes(probe)) failures.push(`${pack} string from ${from} in ${relative(outDir, file)}: ${JSON.stringify(probe)}`)
+  }
 }
-/** @type {Map<string, number>} */
-const byArea = new Map()
-for (const id of found.keys()) {
-  const area = id.slice(4).split('/').slice(0, 2).join('/')
-  byArea.set(area, (byArea.get(area) ?? 0) + 1)
+
+const left = absent.length ? absent.join(', ') : 'none'
+console.log(`packs left out: ${left}; ${modules.size} of their modules, ${probes.length} probe strings over ${emitted.length} files`)
+if (failures.length) {
+  console.error(`✗ the build carries ${failures.length} piece(s) of a pack it was built without:`)
+  for (const line of failures.slice(0, 50)) console.error(`  ${line}`)
+  if (failures.length > 50) console.error(`  … and ${failures.length - 50} more`)
+  process.exit(1)
 }
-console.log('by area:')
-for (const [area, count] of [...byArea].sort((a, b) => b[1] - a[1])) console.log(`  ${String(count).padStart(4)}  ${area}`)
+console.log('✓ no pack it was built without')

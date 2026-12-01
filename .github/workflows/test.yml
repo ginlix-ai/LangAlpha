@@ -340,6 +340,14 @@ jobs:
           VITE_SUPABASE_URL: https://example.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
       - run: node scripts/check-critical-path.mjs
+      # The same app built with no pack, which must carry none of a pack's
+      # modules, namespaces or strings (scripts/check-pack-boundary.mjs).
+      - run: pnpm build:no-packs
+        if: ${{ !cancelled() }}
+        env:
+          VITE_HOST_MODE: platform
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
 
   # The page bridge the server splices into agent HTML is plain script typed
   # against the viewer's message protocol in web/, and tested on web's Vitest.
@@ -429,3 +437,14 @@ jobs:
         with:
           name: playwright-report
           path: web/playwright-report/
+      # The app built with no pack, served on its own, against e2e/no-packs.spec.js.
+      - run: pnpm exec playwright test
+        if: ${{ !cancelled() }}
+        env:
+          E2E_PACKS: none
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-no-packs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report-no-packs
+          path: web/playwright-report-no-packs/

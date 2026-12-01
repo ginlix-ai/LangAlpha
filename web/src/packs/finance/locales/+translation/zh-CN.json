@@ -429,5 +429,12 @@
       "earnings": "财报日历",
       "portfolio": "持仓"
     }
+  },
+  "report": {
+    "thumbs": {
+      "categories": {
+        "wrongTicker": "股票代码或公司错误"
+      }
+    }
   }
 }

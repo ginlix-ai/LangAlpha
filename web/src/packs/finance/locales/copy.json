@@ -1,6 +1,7 @@
 {
   "__PACK_COPY_AUTOMATIONS__": ["marketView"],
-  "__PACK_COPY_CHAT__": ["customDashboard", "dashboard", "marketView", "orders"],
+  "__PACK_COPY_CHAT__": ["customDashboard", "marketView", "orders"],
+  "__PACK_COPY_FILE_PANEL__": ["dashboard"],
   "__PACK_COPY_HTML_VIEWER__": ["marketView"],
   "__PACK_COPY_MENUBAR__": ["marketView"],
   "__PACK_COPY_PALETTE__": ["marketView"],

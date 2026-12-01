@@ -58,6 +58,7 @@ const chat: ChatPart = {
   // A person deciding on a trade, drawn in the shape of the receipt it becomes.
   approvals: { order: OrderApprovalCard },
   appActions: [{ key: 'dashboard', Offer: PinAppOffer }],
+  issueCategories: [{ value: 'Wrong ticker or company', key: 'wrongTicker', place: { after: 'incorrectData' } }],
 };
 
 export default chat;

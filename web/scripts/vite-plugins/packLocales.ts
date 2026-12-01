@@ -8,6 +8,10 @@ import path from 'node:path';
 //  - `+<ns>/<locale>.json`: keys the pack adds to a base namespace (`+translation`
 //    is the main catalog), merged into the base file as it loads, so a key keeps
 //    its name and arrives in the same chunk whichever side holds it.
+//  - `=<ns>/<locale>.json`: base strings the pack words its own way, for copy that
+//    names what only the pack brings ("search threads, files, tickers"). Base
+//    holds the wording for a build without it; each leaf here must be a string
+//    base holds, and two selected packs may not reword one.
 //  - `copy.json`: what a base lazy import also loads when the pack is in, keyed by
 //    the `__PACK_COPY_*__` constant that import's `withCopy` list spreads
 //    (src/packs/slots/copySites.d.ts), since the chunk it loads reads the pack's keys.
@@ -21,8 +25,10 @@ const isTree = (value: unknown): value is Tree => typeof value === 'object' && v
 export interface PackLocales {
   /** Each owned namespace, its locales and their files, in pack order. */
   namespaces: Map<string, Map<string, string>>;
-  /** Each base catalog file a selected pack adds to, and the fragments, in pack order. */
+  /** Each base catalog file a selected pack adds to or rewords, and the fragments, in pack order. */
   fragments: Map<string, string[]>;
+  /** The fragments among them that reword base's strings rather than add keys. */
+  rewords: Set<string>;
   /** Every copy site base declares, with what the selected packs add to it. */
   copy: Record<string, string[]>;
   /** The folders the owned namespaces sit in. */
@@ -78,6 +84,7 @@ export function packLocales(srcDir: string, names: readonly string[]): PackLocal
   const result: PackLocales = {
     namespaces: new Map(),
     fragments: new Map(),
+    rewords: new Set(),
     copy: Object.fromEntries([...sites].map((site) => [site, []])),
     dirs: [],
   };
@@ -87,22 +94,25 @@ export function packLocales(srcDir: string, names: readonly string[]): PackLocal
     if (!fs.existsSync(dir)) continue;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory() || entry.name === 'copy.json') continue;
-      throw new Error(`[packs] ${shown(path.join(dir, entry.name))}: a pack's locales/ holds namespace folders, +fragments and copy.json`);
+      throw new Error(`[packs] ${shown(path.join(dir, entry.name))}: a pack's locales/ holds namespace folders, +fragments, =rewordings and copy.json`);
     }
     const owned = new Set<string>();
     for (const ns of folders(dir)) {
       const files = jsonFiles(path.join(dir, ns));
-      if (ns.startsWith('+')) {
+      if (ns.startsWith('+') || ns.startsWith('=')) {
         const target = ns.slice(1);
+        const verb = ns.startsWith('+') ? 'adds to' : 'rewords';
         if (!baseNamespaces.has(target)) {
-          throw new Error(`[packs] ${shown(path.join(dir, ns))} adds to "${target}", which is no base namespace`);
+          throw new Error(`[packs] ${shown(path.join(dir, ns))} ${verb} "${target}", which is no base namespace`);
         }
         const targetDir = target === 'translation' ? base : path.join(base, target);
         for (const file of files) {
           const into = path.join(targetDir, file);
-          if (!fs.existsSync(into)) throw new Error(`[packs] ${shown(path.join(dir, ns, file))} adds to ${shown(into)}, which does not exist`);
+          if (!fs.existsSync(into)) throw new Error(`[packs] ${shown(path.join(dir, ns, file))} ${verb} ${shown(into)}, which does not exist`);
           const key = fs.realpathSync(into);
-          result.fragments.set(key, [...(result.fragments.get(key) ?? []), path.join(dir, ns, file)]);
+          const fragment = path.join(dir, ns, file);
+          result.fragments.set(key, [...(result.fragments.get(key) ?? []), fragment]);
+          if (ns.startsWith('=')) result.rewords.add(fragment);
         }
         continue;
       }
@@ -138,13 +148,48 @@ export function namespacesCode(namespaces: PackLocales['namespaces']): string {
   return `export default {\n${rows.join('\n')}\n};\n`;
 }
 
-/** A base catalog with the selected packs' fragments merged in, named by file in an error. */
-export function mergedCatalog(srcDir: string, file: string, code: string, fragments: readonly string[]): string {
+/**
+ * Base's catalog with its strings reworded: each leaf a source sets must be a
+ * string base's catalog holds, and no two sources may set one.
+ */
+export function rewordCatalog(base: { source: string; catalog: Tree }, rewords: readonly { source: string; catalog: Tree }[]): Tree {
+  const owners = new Map<string, string>();
+  // A string only ever replaces a string, so base's shape is the same throughout.
+  const into = (target: Tree, words: Tree, source: string, at: string): void => {
+    for (const [key, value] of Object.entries(words)) {
+      const where = at ? `${at}.${key}` : key;
+      const prior = Object.hasOwn(target, key) ? target[key] : undefined;
+      if (isTree(value)) {
+        if (!isTree(prior)) throw new Error(`[packs] ${source} rewords "${where}", which ${base.source} holds no group of strings at`);
+        into(prior, value, source, where);
+      } else if (typeof value !== 'string' || typeof prior !== 'string') {
+        throw new Error(`[packs] ${source} rewords "${where}", which is no string of ${base.source}`);
+      } else if (owners.has(where)) {
+        throw new Error(`[packs] the string "${where}" is reworded by both ${owners.get(where)} and ${source}; give it a slot instead`);
+      } else {
+        owners.set(where, source);
+        target[key] = value;
+      }
+    }
+  };
+  for (const { source, catalog } of rewords) into(base.catalog, catalog, source, '');
+  return base.catalog;
+}
+
+/** A base catalog with the selected packs' fragments merged in and their rewordings applied, named by file in an error. */
+export function mergedCatalog(
+  srcDir: string,
+  file: string,
+  code: string,
+  fragments: readonly string[],
+  rewords: ReadonlySet<string> = new Set(),
+): string {
   const web = path.dirname(path.resolve(srcDir));
   const shown = (f: string) => path.relative(web, f).split(path.sep).join('/');
-  const sources = [{ source: shown(file), catalog: JSON.parse(code) as Tree }];
-  for (const fragment of fragments) {
-    sources.push({ source: shown(fragment), catalog: JSON.parse(fs.readFileSync(fragment, 'utf8')) as Tree });
-  }
-  return JSON.stringify(mergeCatalog(sources));
+  const read = (fragment: string) => ({ source: shown(fragment), catalog: JSON.parse(fs.readFileSync(fragment, 'utf8')) as Tree });
+  const base = { source: shown(file), catalog: JSON.parse(code) as Tree };
+  const words = fragments.filter((fragment) => rewords.has(fragment)).map(read);
+  const reworded = { source: base.source, catalog: rewordCatalog(base, words) };
+  const added = fragments.filter((fragment) => !rewords.has(fragment)).map(read);
+  return JSON.stringify(mergeCatalog([reworded, ...added]));
 }

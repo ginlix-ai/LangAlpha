@@ -307,8 +307,8 @@
     "cosTryAsking": "Try asking",
     "cosAllThreads": "All threads",
     "cosStarter1": "What have my Analysts been working on this week?",
-    "cosStarter2": "Set up a workspace to track semiconductor breadth",
-    "cosStarter3": "What moved in my watchlist today, and why?",
+    "cosStarter2": "Set up a workspace for a new project",
+    "cosStarter3": "What did my automations find today?",
     "createWorkspace": "Create Workspace",
     "failedLoadWorkspaces": "Failed to load workspaces. Please refresh the page.",
     "failedDeleteWorkspace": "Failed to delete workspace. Please try again.",
@@ -1839,6 +1839,10 @@
       "imageFailed": "Couldn't add the image",
       "addToMessage": "Add to message"
     },
+    "preview": {
+      "empty": "(empty)",
+      "noContent": "(no preview content)"
+    },
     "addToContext": "Add to context",
     "addLinesToContext": "Add L{{start}}-{{end}} to context",
     "addLineToContext": "Add L{{line}} to context",
@@ -1961,7 +1965,7 @@
         },
         "firstChat": {
           "title": "Run your first analysis",
-          "desc": "Ask about any ticker, sector, or filing."
+          "desc": "Ask a question, or hand the agent a task."
         },
         "models": {
           "title": "Choose your models",
@@ -2018,7 +2022,7 @@
           },
           "when_needed": {
             "title": "When it matters",
-            "desc": "Only when something needs your attention, like a big move in a holding."
+            "desc": "Only when something needs your attention, like a result you were waiting for."
           },
           "on_request": {
             "title": "Only when asked",
@@ -2726,8 +2730,8 @@
   "palette": {
     "copyFailed": "Couldn't copy to the clipboard",
     "title": "Search and commands",
-    "label": "Search threads, files, tickers, settings, or ask anything",
-    "placeholder": "Search threads, files, tickers, settings, or ask anything",
+    "label": "Search threads, files, settings, or ask anything",
+    "placeholder": "Search threads, files, settings, or ask anything",
     "untitledThread": "Untitled thread",
     "analystIn": "Analyst in {{workspace}}",
     "askTitle": "Ask “{{query}}”",
@@ -2893,7 +2897,6 @@
       "submit": "Submit report",
       "categories": {
         "incorrectData": "Incorrect data or numbers",
-        "wrongTicker": "Wrong ticker or company",
         "outdated": "Outdated information",
         "flawedAnalysis": "Flawed analysis",
         "missingRisks": "Missing risk factors",
@@ -3019,7 +3022,7 @@
     },
     "signedOut": {
       "title": "Sign in to LangAlpha",
-      "body": "The market, your portfolio and your agent's work show here once you're signed in.",
+      "body": "Your agent's work shows here once you're signed in.",
       "action": "Sign in"
     }
   },
@@ -3254,7 +3257,7 @@
       "title": "New shared workspace",
       "description": "A workspace on its own cloud computer for people in {{organization}}. Each person's turns use their own seat and rules.",
       "name": "Name",
-      "namePlaceholder": "Q4 earnings review",
+      "namePlaceholder": "Q4 planning",
       "purpose": "What it's for",
       "everyoneBody": "Anyone in the organization can open it and work in it.",
       "people": "People",

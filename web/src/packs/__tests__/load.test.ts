@@ -97,8 +97,9 @@ describe('the selected packs', () => {
         import('@/pages/Onboarding/engine/introScenes/charts'),
         import('@/lib/appBridge/protocol'),
         import('@/lib/appBridge/methods'),
+        import('@/pages/ChatAgent/components/thumbDownCategories'),
       ]),
-    ).resolves.toHaveLength(47);
+    ).resolves.toHaveLength(48);
   });
 
   it('register a scene for every intro step', async () => {
@@ -386,6 +387,16 @@ describe('a pack that clashes in the chat', () => {
     await expect(import('@/pages/ChatAgent/components/charts/panelArtifacts')).rejects.toThrow('detail panels: "automations" is claimed by base and by p');
     packs([], [['p', { panels: { mine: { Panel: Card } } }], ['q', { panels: { mine: { Panel: Card } } }]]);
     await expect(import('@/pages/ChatAgent/components/charts/panelArtifacts')).rejects.toThrow('detail panels: "mine" is claimed by p and by q');
+  });
+
+  it('fails the thumbs-down categories on a key base or another pack holds, or an anchor that names nothing', async () => {
+    const at = { after: 'incorrectData' } as const;
+    packs([['p', { issueCategories: [{ value: 'Too slow', key: 'tooSlow', place: 'end' }] }]]);
+    await expect(import('@/pages/ChatAgent/components/thumbDownCategories')).rejects.toThrow('thumbs-down categories: "tooSlow" is claimed by base and by p');
+    packs([['p', { issueCategories: [{ value: 'A', key: 'mine', place: at }] }], ['q', { issueCategories: [{ value: 'B', key: 'mine', place: at }] }]]);
+    await expect(import('@/pages/ChatAgent/components/thumbDownCategories')).rejects.toThrow('thumbs-down categories: "mine" is claimed by p and by q');
+    packs([['p', { issueCategories: [{ value: 'A', key: 'mine', place: { after: 'nothing' } }] }]]);
+    await expect(import('@/pages/ChatAgent/components/thumbDownCategories')).rejects.toThrow('thumbs-down categories: p places "mine" next to "nothing", which nothing holds');
   });
 
   it('fails the tool names on one base or another pack holds', async () => {

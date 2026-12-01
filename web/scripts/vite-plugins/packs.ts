@@ -155,7 +155,7 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
       const fragments = file.endsWith('.json') ? locales.fragments.get(file) : undefined;
       if (!fragments) return null;
       for (const fragment of fragments) this.addWatchFile(fragment);
-      return { code: mergedCatalog(srcDir, file, code, fragments), map: null };
+      return { code: mergedCatalog(srcDir, file, code, fragments, locales.rewords), map: null };
     },
     // A file added or removed under a selected pack changes what the plugin
     // read at start: a slot's list of parts, or the packs' copy. A copy site's

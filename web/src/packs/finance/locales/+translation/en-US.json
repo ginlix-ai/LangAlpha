@@ -429,5 +429,12 @@
       "earnings": "earnings calendar",
       "portfolio": "portfolio"
     }
+  },
+  "report": {
+    "thumbs": {
+      "categories": {
+        "wrongTicker": "Wrong ticker or company"
+      }
+    }
   }
 }

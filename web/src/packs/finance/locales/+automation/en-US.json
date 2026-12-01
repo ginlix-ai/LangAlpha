@@ -32,5 +32,10 @@
   "instructionSymbolUnfilled": "Replace {symbol} in the instruction with the company or ticker to cover.",
   "priceValuePositive": "Enter a level above zero.",
   "pctFrom": "from",
-  "quoteSinceOpen": "since open"
+  "quoteSinceOpen": "since open",
+  "templatePriceAlertDesc": "When a stock crosses your level, the agent explains the move.",
+  "templateMorningBriefingDesc": "Overnight moves, today's data and earnings, before the open.",
+  "templateWeeklyReviewDesc": "How the week went against benchmarks, with charts.",
+  "templateEarningsWatch": "Earnings watch",
+  "templateEarningsWatchDesc": "A deep report on one company before it reports."
 }

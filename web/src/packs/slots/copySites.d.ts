@@ -4,6 +4,7 @@
 // The plugin reads this file for the names, so every one declared is defined.
 declare const __PACK_COPY_AUTOMATIONS__: readonly string[];
 declare const __PACK_COPY_CHAT__: readonly string[];
+declare const __PACK_COPY_FILE_PANEL__: readonly string[];
 declare const __PACK_COPY_HTML_VIEWER__: readonly string[];
 declare const __PACK_COPY_MENUBAR__: readonly string[];
 declare const __PACK_COPY_PALETTE__: readonly string[];

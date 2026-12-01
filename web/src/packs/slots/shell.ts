@@ -56,6 +56,12 @@ export interface ShellPart {
    * records them (a list of pages the server keeps a copy of).
    */
   keptOnPreferenceReset?: readonly string[];
+  /**
+   * The words of the wall behind the page loader, in the order they repeat
+   * along each row: set dressing in the pack's own vocabulary. With none from
+   * any pack the loader draws its label alone.
+   */
+  loadingWall?: readonly string[];
 }
 
 /** Every pack's gates, keyed by pack. */

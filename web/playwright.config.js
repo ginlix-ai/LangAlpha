@@ -29,6 +29,14 @@ const PERF_BUILD = PERF && !!process.env.PERF_BUILD;
 // code as edited with no build in between; E2E_BUILD=1 opts in, E2E_BUILD=0
 // opts CI out. The benchmarks keep to PERF_BUILD.
 const E2E_BUILD = !PERF && (process.env.E2E_BUILD ? process.env.E2E_BUILD !== '0' : CI);
+// The specs are written against the default build, which carries the finance
+// pack. E2E_PACKS=none serves the app built with no pack instead and runs only
+// e2e/no-packs.spec.js, which holds that product to what it should be.
+if (process.env.E2E_PACKS !== undefined && process.env.E2E_PACKS !== 'none') {
+  throw new Error(`E2E_PACKS takes only "none", not "${process.env.E2E_PACKS}"`);
+}
+const NO_PACKS = process.env.E2E_PACKS === 'none';
+const NO_PACKS_SPEC = /no-packs\.spec\.js/;
 
 /**
  * Serves the app on `port`: the dev server, or a production build into
@@ -55,13 +63,13 @@ const appServer = PERF_BUILD
   // So the smoothness benchmark (e2e/perf) measures shipped code rather than
   // the dev JSX runtime and HMR client. Everything else is identical.
   ? serve(E2E_PORT, 'dist-perf', process.env.PERF_UNMINIFIED ? ' --minify false' : '')
-  : serve(E2E_PORT, E2E_BUILD ? 'dist-e2e/oss' : null);
+  : serve(E2E_PORT, E2E_BUILD ? (NO_PACKS ? 'dist-e2e/no-packs' : 'dist-e2e/oss') : null);
 const authServer = serve(E2E_AUTH_PORT, E2E_BUILD ? 'dist-e2e/auth' : null);
 
 /** Origins a dev server answers, which e2e/global-setup.js warms. */
 const devServerOrigins = [
   !PERF_BUILD && !E2E_BUILD && `http://127.0.0.1:${E2E_PORT}`,
-  !E2E_BUILD && `http://127.0.0.1:${E2E_AUTH_PORT}`,
+  !E2E_BUILD && !NO_PACKS && `http://127.0.0.1:${E2E_AUTH_PORT}`,
 ].filter(Boolean);
 
 export default defineConfig({
@@ -105,9 +113,11 @@ export default defineConfig({
         VITE_SUPABASE_URL: '',
         VITE_SUPABASE_PUBLISHABLE_KEY: '',
         VITE_API_BASE_URL: `http://127.0.0.1:${E2E_MOCK_PORT}`,
+        ...(NO_PACKS ? { VITE_PACKS: '' } : {}),
       },
     },
-    {
+    // The sign-in surface has no spec in the no-pack run, so its server is not started.
+    ...(NO_PACKS ? [] : [{
       ...authServer,
       port: E2E_AUTH_PORT,
       reuseExistingServer: false,
@@ -124,18 +134,20 @@ export default defineConfig({
         VITE_PRIVACY_URL: 'https://example.com/privacy',
         VITE_API_BASE_URL: `http://127.0.0.1:${E2E_MOCK_PORT}`,
       },
-    },
+    }]),
   ],
-  projects: [
-    {
-      name: 'chromium',
-      testIgnore: /auth-surface\..*\.spec\.js/,
-      use: { browserName: 'chromium' },
-    },
-    {
-      name: 'auth-surface',
-      testMatch: /auth-surface\..*\.spec\.js/,
-      use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${E2E_AUTH_PORT}` },
-    },
-  ],
+  projects: NO_PACKS
+    ? [{ name: 'no-packs', testMatch: NO_PACKS_SPEC, use: { browserName: 'chromium' } }]
+    : [
+      {
+        name: 'chromium',
+        testIgnore: [/auth-surface\..*\.spec\.js/, NO_PACKS_SPEC],
+        use: { browserName: 'chromium' },
+      },
+      {
+        name: 'auth-surface',
+        testMatch: /auth-surface\..*\.spec\.js/,
+        use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${E2E_AUTH_PORT}` },
+      },
+    ],
 });

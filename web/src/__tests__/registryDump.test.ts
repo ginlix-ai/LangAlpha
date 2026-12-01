@@ -582,7 +582,7 @@ function namespaceCandidates(): string[] {
     }
   };
   const packs = folders(path.join(SRC, 'packs')).flatMap((pack) => folders(path.join(SRC, 'packs', pack, 'locales')));
-  const names = [...folders(path.join(SRC, 'locales')), ...packs].filter((ns) => !ns.startsWith('+') && ns !== '__tests__');
+  const names = [...folders(path.join(SRC, 'locales')), ...packs].filter((ns) => !/^[+=]/.test(ns) && ns !== '__tests__');
   return ['translation', ...[...new Set(names)].sort()];
 }
 
@@ -815,6 +815,11 @@ describe.skipIf(!DUMP)('registry dump', () => {
     expect(Object.keys(laterDump)).toHaveLength(15);
   }, 300_000);
 
+  it('writes the copy a build with no pack words its own way, the loading screen, and the feedback categories', async () => {
+    laterDump.copy = await copyTables();
+    expect(Object.keys(laterDump)).toHaveLength(16);
+  });
+
   // The same bundle against a server that runs no pack, in a file of its own
   // beside the dump: what a pack offers is gone, what draws stored data stays.
   it('writes the tables again with a server that runs no pack', async () => {
@@ -847,7 +852,7 @@ describe.skipIf(!DUMP)('registry dump', () => {
     const { filePanel, ...earlier } = laterDump;
     const dump = { ...shellDump, ...earlier, onboarding, filePanel };
     writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
-    expect(Object.keys(laterDump)).toHaveLength(15);
+    expect(Object.keys(laterDump)).toHaveLength(16);
   });
 });
 
@@ -4496,4 +4501,44 @@ async function bridgeTables() {
     await act(async () => { await i18n.changeLanguage(language); });
   }
   return out;
+}
+
+// --- Copy whose wording a build with no pack replaces, and the screens and lists beside it. ---
+
+/** Every string a pack rewords in base's catalogs, by key as base code reads it. */
+const REWORDED = [
+  'palette.label',
+  'palette.placeholder',
+  'menubar.signedOut.body',
+  'workspace.cosStarter1',
+  'workspace.cosStarter2',
+  'workspace.cosStarter3',
+  'onboarding.gettingStarted.tasks.firstChat.desc',
+  'onboarding.welcome.agent.proactivity.when_needed.desc',
+  'sharedWorkspace.create.namePlaceholder',
+  'report.thumbs.categories.wrongTicker',
+  'automation:tagline',
+  'automation:namePlaceholder',
+  'settings:desktop.menubarIconDesc',
+  'settings:desktop.notifyWakeup',
+  'settings:desktop.notifyWakeupDesc',
+  'settings:desktop.notifyStartedDesc',
+] as const;
+
+async function copyTables(): Promise<Record<string, unknown>> {
+  const strings: Record<string, Record<string, string>> = {};
+  for (const locale of ['en-US', 'zh-CN']) {
+    const t = i18n.getFixedT(locale);
+    strings[locale] = Object.fromEntries(REWORDED.map((key) => [key, t(key)]));
+  }
+  // The shell's tables draw it as nothing; here it is the screen itself.
+  const { default: PageLoading } = await vi.importActual<typeof import('@/components/PageLoading/PageLoading')>('@/components/PageLoading/PageLoading');
+  const loading: Record<string, string> = {};
+  for (const variant of ['screen', 'pane'] as const) {
+    const { container } = render(createElement(PageLoading, { variant }));
+    loading[variant] = container.innerHTML;
+    cleanup();
+  }
+  const { ISSUE_CATEGORIES } = await import('@/pages/ChatAgent/components/thumbDownCategories');
+  return { language: i18n.language, strings, loading, feedbackCategories: ISSUE_CATEGORIES };
 }

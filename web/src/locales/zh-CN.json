@@ -307,8 +307,8 @@
     "cosTryAsking": "试着问问",
     "cosAllThreads": "全部对话",
     "cosStarter1": "这周我的分析师们都在做什么？",
-    "cosStarter2": "建一个工作区，跟踪半导体板块的广度",
-    "cosStarter3": "我的自选股今天有什么异动？为什么？",
+    "cosStarter2": "为一个新项目建一个工作区",
+    "cosStarter3": "我的自动化今天有什么发现？",
     "createWorkspace": "创建工作区",
     "failedLoadWorkspaces": "加载工作区失败，请刷新页面。",
     "failedDeleteWorkspace": "删除工作区失败，请重试。",
@@ -1821,6 +1821,10 @@
       "imageFailed": "无法添加图片",
       "addToMessage": "添加到消息"
     },
+    "preview": {
+      "empty": "（空）",
+      "noContent": "（无预览内容）"
+    },
     "addToContext": "添加到上下文",
     "addLinesToContext": "添加 L{{start}}-{{end}} 到上下文",
     "addLineToContext": "添加 L{{line}} 到上下文",
@@ -1942,7 +1946,7 @@
         },
         "firstChat": {
           "title": "开始第一次分析",
-          "desc": "询问任意股票、行业或财报。"
+          "desc": "提一个问题，或交给 Agent 一项任务。"
         },
         "models": {
           "title": "选择模型",
@@ -1999,7 +2003,7 @@
           },
           "when_needed": {
             "title": "重要变动时",
-            "desc": "只在需要你留意时提醒，比如持仓大幅波动。"
+            "desc": "只在需要你留意时提醒，比如你在等的结果出来了。"
           },
           "on_request": {
             "title": "仅在你要求时",
@@ -2707,8 +2711,8 @@
   "palette": {
     "copyFailed": "无法复制到剪贴板",
     "title": "搜索与命令",
-    "label": "搜索对话、文件、股票代码、设置，或直接提问",
-    "placeholder": "搜索对话、文件、股票代码、设置，或直接提问",
+    "label": "搜索对话、文件、设置，或直接提问",
+    "placeholder": "搜索对话、文件、设置，或直接提问",
     "untitledThread": "未命名对话",
     "analystIn": "{{workspace}} 的分析师",
     "askTitle": "提问“{{query}}”",
@@ -2874,7 +2878,6 @@
       "submit": "提交报告",
       "categories": {
         "incorrectData": "数据或数字错误",
-        "wrongTicker": "股票代码或公司错误",
         "outdated": "信息过时",
         "flawedAnalysis": "分析有误",
         "missingRisks": "遗漏风险因素",
@@ -3000,7 +3003,7 @@
     },
     "signedOut": {
       "title": "登录 LangAlpha",
-      "body": "登录后，这里会显示市场行情、您的投资组合和 Agent 的工作进度。",
+      "body": "登录后，这里会显示 Agent 的工作进度。",
       "action": "登录"
     }
   },
@@ -3233,7 +3236,7 @@
       "title": "新建共享工作区",
       "description": "供 {{organization}} 成员使用的工作区，运行在它自己的云端电脑上。每个人的轮次都使用本人的席位和规则。",
       "name": "名称",
-      "namePlaceholder": "第四季度财报复盘",
+      "namePlaceholder": "第四季度规划",
       "purpose": "用途",
       "everyoneBody": "组织里的任何人都可以打开并在其中工作。",
       "people": "成员",

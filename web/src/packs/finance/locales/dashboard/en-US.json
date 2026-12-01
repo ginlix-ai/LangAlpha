@@ -598,10 +598,6 @@
       "untitled": "Untitled thread",
       "empty": "No recent threads",
       "emptyHint": "Start a conversation to fill this log."
-    },
-    "contextPreview": {
-      "empty": "(empty)",
-      "noContent": "(no preview content)"
     }
   },
   "brief": {

@@ -6,6 +6,7 @@ import type { WakeNotice } from '@/types/wakeups';
 import type { InlineCardProps, PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import type { ContentSegmentRecord, MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
 import type { ProjectedMessage } from '@/pages/ChatAgent/components/messageList/turnProjection';
+import type { Anchor } from '../types';
 import type { AppAction, PackTabView, PackTarget } from './filePanel';
 
 /**
@@ -125,6 +126,16 @@ export interface ApprovalCardProps {
 }
 
 /**
+ * A reason the thumbs-down form offers. `value` is what the rating stores and
+ * the team's report lists, so it stays English and stable; the label is
+ * `report.thumbs.categories.<key>` in the user's language.
+ */
+export interface IssueCategory {
+  value: string;
+  key: string;
+}
+
+/**
  * What a pack adds to the transcript's cards, from
  * `src/packs/<name>/slots/chat.ts(x)`. Read where the cards are, so its
  * components ride the chat's own chunk. `tabs` is how the chat lays out the
@@ -146,6 +157,8 @@ export interface ChatPart {
   userDecks?: readonly ComponentType<{ message: UserMessage }>[];
   approvals?: Readonly<Record<string, ComponentType<ApprovalCardProps>>>;
   appActions?: readonly AppAction[];
+  /** Reasons the thumbs-down form offers about what the pack brings, placed among base's by key. */
+  issueCategories?: readonly (IssueCategory & { place: Anchor })[];
 }
 
 /** The detail panel an artifact type opens in. */

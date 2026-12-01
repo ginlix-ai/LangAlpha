@@ -14,6 +14,7 @@ import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import { lazyWithMotion, preloadableLazy } from '@/lib/lazyWithMotion';
 import { OPENING_SECTION, PACK_ROUTES, openingPathFor, type AppSection, type BaseSection } from '@/lib/appRoutes';
 import { mergeSlot } from '@/packs/merge';
+import { offeredParts, perOffered } from '@/packs/offered';
 import { whenIdle } from '@/lib/whenIdle';
 import { usePreferencesSync } from '@/lib/preferencesChannel';
 import { withCopy } from '@/i18n';
@@ -97,13 +98,15 @@ export function preloadRouteChunk(pathname: string, queryClient: QueryClient): v
   if (segment === 'chat') preloadChatRoute(pathname, queryClient);
 }
 
-// Warmed in the order the rail lists them, the likeliest next stops first.
-const WARM_ORDER: readonly AppSection[] = mergeSlot<AppSection>(
+// Warmed in the order the rail lists them, the likeliest next stops first,
+// and only the pages of packs the server runs, which are the only ones a
+// person can reach.
+const warmOrderFor = perOffered((offered): readonly AppSection[] => mergeSlot<AppSection>(
   'warm order',
   ['chat', 'automations', 'plugins', 'settings'] satisfies readonly BaseSection[],
-  packPages.flatMap(({ pack, section, warm }) => (warm ? [{ pack, place: warm, entry: section }] : [])),
+  offeredParts(packPages, offered).flatMap(({ pack, section, warm }) => (warm ? [{ pack, place: warm, entry: section }] : [])),
   (section) => section,
-);
+));
 const WARM_IDLE_TIMEOUT_MS = 2000;
 
 /** Warms every section's chunk once the shell is idle, one at a time so none
@@ -111,6 +114,7 @@ const WARM_IDLE_TIMEOUT_MS = 2000;
  * visit then renders at once: its keyed Suspense mounts fresh, with nothing of
  * its own to hold, so a chunk still in flight showed the pane's loader. */
 function useWarmSections(): void {
+  const order = warmOrderFor(useServerPacks());
   useEffect(() => {
     let cancelled = false;
     let cancelWait = () => {};
@@ -118,15 +122,15 @@ function useWarmSections(): void {
       cancelWait = whenIdle(run, { timeout: WARM_IDLE_TIMEOUT_MS, fallbackMs: WARM_IDLE_TIMEOUT_MS });
     };
     const warm = (i: number) => {
-      if (cancelled || i >= WARM_ORDER.length) return;
-      void routePreloads[WARM_ORDER[i]]().then(() => idle(() => warm(i + 1)));
+      if (cancelled || i >= order.length) return;
+      void routePreloads[order[i]]().then(() => idle(() => warm(i + 1)));
     };
     idle(() => warm(0));
     return () => {
       cancelled = true;
       cancelWait();
     };
-  }, []);
+  }, [order]);
 }
 
 /** Permanent alias for the pre-rename Connectors page. Keeps search + hash:

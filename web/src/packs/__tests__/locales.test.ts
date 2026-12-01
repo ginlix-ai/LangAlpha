@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Plugin, Rollup } from 'vite';
-import { mergeCatalog } from '../../../scripts/vite-plugins/packLocales';
+import { mergeCatalog, mergedCatalog, packLocales, rewordCatalog } from '../../../scripts/vite-plugins/packLocales';
 import { packs } from '../../../scripts/vite-plugins/packs';
 
 /**
@@ -72,12 +72,46 @@ describe('a build with finance', () => {
     }
   });
 
-  it('adds finance’s keys after base’s, and watches the fragment', () => {
+  it('adds finance’s keys after base’s, and watches the fragments', () => {
     const merged = transform(plugin, MAIN);
-    expect(merged?.watched).toEqual([path.join(SRC, 'packs/finance/locales/+translation/en-US.json')]);
+    expect(merged?.watched).toEqual([
+      path.join(SRC, 'packs/finance/locales/+translation/en-US.json'),
+      path.join(SRC, 'packs/finance/locales/=translation/en-US.json'),
+    ]);
     const keys = Object.keys(sidebarOf(merged!.code));
     expect(keys.slice(-3)).toEqual(MOVED);
     expect(keys.slice(0, -3)).toEqual(Object.keys(sidebarOf(fs.readFileSync(MAIN, 'utf8'))));
+  });
+});
+
+describe('the strings finance rewords', () => {
+  it('read finance’s way in a build with it, and base’s in one without', () => {
+    const palette = (code: string) => (JSON.parse(code) as { palette: Record<string, string> }).palette;
+    const finance = transform(packs(SRC, ['finance']), MAIN);
+    expect(palette(finance!.code).placeholder).toBe('Search threads, files, tickers, settings, or ask anything');
+    expect(finance?.watched).toContain(path.join(SRC, 'packs/finance/locales/=translation/en-US.json'));
+    expect(transform(packs(SRC, []), MAIN)).toBeNull();
+    expect(palette(fs.readFileSync(MAIN, 'utf8')).placeholder).toBe('Search threads, files, settings, or ask anything');
+  });
+});
+
+describe('rewordCatalog', () => {
+  const base = () => ({ source: 'base', catalog: { a: { x: '1', y: '2' }, b: '3' } });
+
+  it('words base’s strings the pack’s way, keeping every key in its place', () => {
+    const reworded = rewordCatalog(base(), [{ source: 'p', catalog: { a: { y: 'two' } } }, { source: 'q', catalog: { b: 'three' } }]);
+    expect(JSON.stringify(reworded)).toBe('{"a":{"x":"1","y":"two"},"b":"three"}');
+  });
+
+  it('refuses a string base does not hold, or a group where base holds a string', () => {
+    expect(() => rewordCatalog(base(), [{ source: 'p', catalog: { a: { z: 'new' } } }])).toThrow('p rewords "a.z", which is no string of base');
+    expect(() => rewordCatalog(base(), [{ source: 'p', catalog: { b: { c: 'x' } } }])).toThrow('p rewords "b", which base holds no group of strings at');
+    expect(() => rewordCatalog(base(), [{ source: 'p', catalog: { a: 'flat' } }])).toThrow('p rewords "a", which is no string of base');
+  });
+
+  it('refuses a string two packs reword, naming both', () => {
+    expect(() => rewordCatalog(base(), [{ source: 'p', catalog: { b: 'P' } }, { source: 'q', catalog: { b: 'Q' } }]))
+      .toThrow('the string "b" is reworded by both p and q; give it a slot instead');
   });
 });
 
@@ -151,6 +185,24 @@ describe('a pack’s locales folder', () => {
     const src = tree({ 'src/packs/p/locales/x/en-US.json': '{}', 'src/packs/q/locales/x/en-US.json': '{}' });
     expect(() => packs(src, ['p', 'q'])).toThrow('the "x" namespace is claimed by p and by q');
     expect(() => packs(src, ['q'])).not.toThrow();
+  });
+
+  it('rewords only a base namespace, and only the strings base holds', () => {
+    expect(() => packs(tree({ 'src/packs/p/locales/=nope/en-US.json': '{}' }), ['p'])).toThrow('rewords "nope", which is no base namespace');
+    const src = tree({
+      'src/packs/p/locales/=translation/en-US.json': '{"a":"one"}',
+      'src/packs/q/locales/=translation/en-US.json': '{"z":"new"}',
+      'src/packs/r/locales/+translation/en-US.json': '{"a":"added"}',
+    });
+    const main = path.join(src, 'locales/en-US.json');
+    const merge = (names: string[]) => {
+      const locales = packLocales(src, names);
+      const fragments = locales.fragments.get(fs.realpathSync(main)) ?? [];
+      return mergedCatalog(src, main, fs.readFileSync(main, 'utf8'), fragments, locales.rewords);
+    };
+    expect(merge(['p'])).toBe('{"a":"one"}');
+    expect(() => merge(['q'])).toThrow('src/packs/q/locales/=translation/en-US.json rewords "z", which is no string of src/locales/en-US.json');
+    expect(() => merge(['p', 'r'])).toThrow('the key "a" is in both src/locales/en-US.json and src/packs/r/locales/+translation/en-US.json');
   });
 
   it('adds only to a base namespace', () => {

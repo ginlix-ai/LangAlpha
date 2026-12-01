@@ -598,10 +598,6 @@
       "untitled": "未命名对话",
       "empty": "暂无近期对话",
       "emptyHint": "开始一段对话，记录会出现在这里。"
-    },
-    "contextPreview": {
-      "empty": "（空）",
-      "noContent": "（无预览内容）"
     }
   },
   "brief": {

@@ -32,6 +32,7 @@ dist-ssr
 # Playwright
 /test-results/
 /playwright-report/
+/playwright-report-no-packs/
 /blob-report/
 /playwright/.cache/
 
@@ -41,3 +42,6 @@ dist-ssr
 
 # production builds the e2e suite serves on CI (E2E_BUILD)
 /dist-e2e/
+
+# the build with no pack that scripts/build-no-packs.mjs checks
+/dist-no-packs/

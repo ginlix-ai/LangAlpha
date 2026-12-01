@@ -26,6 +26,8 @@
     "scripts/*.ts",
     "scripts/vite-plugins/*.ts",
     "scripts/check-critical-path.mjs",
+    "scripts/check-pack-boundary.mjs",
+    "scripts/build-no-packs.mjs",
     "e2e/global-setup.js"
   ]
 }

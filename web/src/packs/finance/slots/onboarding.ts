@@ -17,7 +17,7 @@ type FinanceSteps = [FinanceStep & { platformOnly?: false }, ...FinanceStep[]];
 const FINANCE_WELCOME: PackWelcome = {
   // The flow renders in place of the whole app layout, so it is the shell's
   // to load rather than one of Main's routes.
-  load: withCopy(() => import('../welcome/Welcome'), ['filePanel', 'mcp', 'plugins', 'settings', 'dashboard']),
+  load: withCopy(() => import('../welcome/Welcome'), ['filePanel', 'mcp', 'plugins', 'settings']),
   autoOpen: shouldAutoOpenWelcome,
   holdsBanner: (pathname) => pathname === '/dashboard',
 };
