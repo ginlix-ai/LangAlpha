@@ -3,5 +3,15 @@
     "dashboard": "Dashboard",
     "marketView": "Market View",
     "orders": "Orders"
+  },
+  "onboarding": {
+    "welcome": {
+      "edit": "Edit investing profile"
+    }
+  },
+  "organization": {
+    "trading": {
+      "off": "{{who}} doesn't allow trading. The agent can't place or change live orders for this account."
+    }
   }
 }

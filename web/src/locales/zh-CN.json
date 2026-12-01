@@ -2063,7 +2063,6 @@
       "saveFailed": "投资画像保存失败，请重试。",
       "loadFailed": "投资画像加载失败。",
       "entry": "设置投资画像",
-      "edit": "编辑投资画像",
       "chat": {
         "greeting": "你好，{{name}}。",
         "greetingNoName": "你好。",
@@ -3531,9 +3530,6 @@
       "cardBody": "{{who}}不允许在你自己的机器上工作。",
       "cantBeUsed": "无法使用。",
       "heldBody": "{{who}}不允许在你自己的机器上工作。它的工作区和文件都会保留。"
-    },
-    "trading": {
-      "off": "{{who}}不允许交易。Agent 无法为此账户下达或修改实盘订单。"
     },
     "features": {
       "on": "开启",

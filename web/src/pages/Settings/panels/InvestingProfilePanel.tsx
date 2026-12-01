@@ -12,7 +12,7 @@ import { welcomeUrl } from '@/pages/Onboarding/welcome/paths';
 import { useWelcomeOffer } from '@/pages/Onboarding/welcome/useWelcomeOffer';
 import { SettingRow, SettingsCardBody, SettingsGroup } from '../components/SettingsLayout';
 import { useSettingCopy } from '../components/useSettingCopy';
-import { SETTINGS } from '../sections';
+import { FINANCE_SETTINGS } from '@/packs/finance/slots/settingsMeta';
 import type { Preferences } from './types';
 
 // The visibility test and the renderer used to disagree about what "empty"
@@ -95,8 +95,8 @@ export function InvestingProfilePanel() {
       )}
 
       <SettingsGroup
-        title={t(SETTINGS.investingAnswers.labelKey)}
-        description={t(SETTINGS.investingAnswers.descKey)}
+        title={t(FINANCE_SETTINGS.investingAnswers.labelKey)}
+        description={t(FINANCE_SETTINGS.investingAnswers.descKey)}
         action={hasAnswers && (
           <Button
             type="button"
@@ -112,7 +112,7 @@ export function InvestingProfilePanel() {
       >
         {hasAnswers ? (
           prefSections.map(({ label, entries }, index) => (
-            <SettingsCardBody key={label} id={index === 0 ? SETTINGS.investingAnswers.anchor : undefined}>
+            <SettingsCardBody key={label} id={index === 0 ? FINANCE_SETTINGS.investingAnswers.anchor : undefined}>
               <h3 className="settings-row-label mb-2">{label}</h3>
               <dl className="settings-facts grid grid-cols-[minmax(0,38%)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[0.8125rem] sm:grid-cols-[minmax(0,180px)_minmax(0,1fr)] sm:gap-x-4">
                 {entries.map(([key, value]) => (
@@ -129,7 +129,7 @@ export function InvestingProfilePanel() {
             </SettingsCardBody>
           ))
         ) : (
-          <SettingsCardBody id={SETTINGS.investingAnswers.anchor} className="flex flex-col items-center gap-3 py-8 text-center">
+          <SettingsCardBody id={FINANCE_SETTINGS.investingAnswers.anchor} className="flex flex-col items-center gap-3 py-8 text-center">
             <div>
               <p className="settings-row-label">{t('settings:completeProfile')}</p>
               <p className="settings-row-desc">{t('settings:completeProfileDesc')}</p>
@@ -149,10 +149,10 @@ export function InvestingProfilePanel() {
 
       <SettingsGroup>
         <SettingRow
-          {...copy(SETTINGS.resetPreferences)}
+          {...copy(FINANCE_SETTINGS.resetPreferences)}
           description={error
             ? <span style={{ color: 'var(--color-loss)' }}>{error}</span>
-            : t(SETTINGS.resetPreferences.descKey)}
+            : t(FINANCE_SETTINGS.resetPreferences.descKey)}
         >
           <Button
             type="button"

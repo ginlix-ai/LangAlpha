@@ -15,6 +15,8 @@ const RESOLVED = `\0${PREFIX}`;
 /** Not a slot: the selected packs' own namespaces, generated from their locales folders. */
 const LOCALES = 'locales';
 const NAME = /^[a-z][a-z0-9-]*$/;
+/** A slot is named like the part it fills (`settingsMeta`). */
+const SLOT = /^[a-z][a-zA-Z0-9]*$/;
 /** Folders under src/packs/ that hold base's side of the seam, not a pack. */
 const NOT_PACKS = new Set(['slots']);
 
@@ -104,7 +106,7 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
       if (!id.startsWith(RESOLVED)) return null;
       const slot = id.slice(RESOLVED.length);
       if (slot === LOCALES) return namespacesCode(locales.namespaces);
-      if (!NAME.test(slot)) throw new Error(`[packs] "${PREFIX}${slot}" is not a slot name`);
+      if (!SLOT.test(slot)) throw new Error(`[packs] "${PREFIX}${slot}" is not a slot name`);
       const imports: { pack: string; local: string; file: string }[] = [];
       for (const pack of names) {
         const file = slotFile(path.join(root, pack), slot);

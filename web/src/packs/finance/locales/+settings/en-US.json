@@ -1,0 +1,46 @@
+{
+  "tradingPermission": {
+    "desc": "How the agent handles orders at your connected brokerages. Paper orders are not affected. What you tell the agent in a conversation can narrow this, but only this setting lets orders skip your approval.",
+    "noTrading": "No trading",
+    "noTradingDesc": "The agent doesn't start trades. If you ask it for a specific order, it still waits for your approval.",
+    "approveEach": "Approve each order",
+    "approveEachDesc": "Every live order and staged instruction waits for your approval before it is sent.",
+    "planFirst": "Trade without approval, plan first",
+    "planFirstDesc": "The agent agrees a plan with you, then can place orders inside it without waiting for your approval on each one. Useful when it works while you're away.",
+    "autonomous": "Full autonomy",
+    "autonomousDesc": "The agent trades on its own judgment toward what you've asked of it. It may place orders you aren't aware of or haven't approved.",
+    "defaultTag": "Default",
+    "agreedOn": "Agreed on {{date}}",
+    "saveFailed": "Couldn't change your trading permission",
+    "loadFailed": "Couldn't load your trading permission.",
+    "agreement": {
+      "title": "Let orders go out without your approval?",
+      "planFirst": "Live orders and staged instructions at your connected brokerages will no longer wait for your approval. The agent is told to agree a plan with you before trading, but nothing enforces that.",
+      "autonomous": "The agent can trade on its own judgment toward what you have asked of it, until you tell it otherwise. It may place orders you are not aware of or have not approved.",
+      "common": "Orders are real and can lose money. The agent can misread data, misunderstand an instruction, or act on information that is out of date. You are responsible for every order placed through your accounts, including ones you did not see before they were sent. You can go back to approving each order at any time in Settings, and every order is recorded on the <orders>Orders page</orders>.",
+      "checkbox": "I understand that orders the agent places are my responsibility.",
+      "agree": "Agree and turn on",
+      "changed": "This agreement has changed since the page loaded. Reload to read the current version.",
+      "reload": "Reload"
+    }
+  },
+  "preferencesDesc": "You can also ask the agent to change these in any chat.",
+  "riskTolerance": "Risk tolerance",
+  "investmentStyle": "Investment style",
+  "resetPreferences": "Reset preferences",
+  "resetConfirmMsg": "This will clear your risk tolerance, investment style, agent settings and dashboard layout. Your models, model settings and API keys stay as they are. You can set everything up again anytime in Settings or via the agent. Are you sure?",
+  "resetting": "Resetting...",
+  "completeProfile": "Set up your investing profile",
+  "completeProfileDesc": "A few questions so the agent's research fits how you invest.",
+  "failedToResetPreferences": "Failed to reset preferences",
+  "section": {
+    "preferences": "Investing profile",
+    "trading": "Trading"
+  },
+  "definition": {
+    "preferences": "What you told the agent about how you invest, so its research fits you.",
+    "trading": "How far the agent may go with orders at your brokerages."
+  },
+  "investingAnswers": "Your answers",
+  "resetPreferencesDesc": "Clears your investing answers and agent settings. Your models and API keys stay as they are."
+}

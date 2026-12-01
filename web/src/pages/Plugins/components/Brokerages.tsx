@@ -20,9 +20,11 @@ import { useSectionNav } from '../hooks/useSectionNav';
 import { isPluginOwned } from '../utils/provenance';
 import { BrokerageCard } from './BrokerageCard';
 import { ServerDetail, type ServerDetailData } from './ServerDetail';
-import { TradingPermissionBlock } from './TradingPermissionBlock';
+import { PLUGIN_BLOCKS } from '../packParts';
 import { LoadFailed } from './LoadFailed';
 import { AccountsLayout } from './surface/AccountsLayout';
+
+const BrokeragesAside = PLUGIN_BLOCKS.brokeragesAside;
 
 /**
  * The Plugins → Brokerages section: every broker this build ships, listed
@@ -159,7 +161,7 @@ export function Brokerages() {
         // the button it stops; said again up here it was the same sentence
         // twice on one screen.
         lead={t('plugins:brokerages.intro')}
-        aside={<TradingPermissionBlock />}
+        aside={BrokeragesAside && <BrokeragesAside />}
       >
         {/* Where the column stacks, the aside falls below every card, and
             what a brokerage connection is would be read after the choice it

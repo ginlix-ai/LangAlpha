@@ -1,0 +1,20 @@
+{
+  "brokerages": {
+    "manageTradingPermission": "在设置中更改",
+    "manageTradingPermissionLabel": "管理交易权限"
+  },
+  "detail": {
+    "orderApprovalLive": "每笔实盘订单前先询问",
+    "orderApprovalLiveDesc": "你的交易权限允许实盘订单无需你批准即可发出。开启后，这家券商的每笔订单仍会先询问你。",
+    "orderApprovalPaper": "每笔模拟订单前先询问",
+    "orderApprovalPaperDesc": "模拟订单不涉及真实资金，默认直接执行。开启后，每笔也会等你确认。",
+    "orderApprovalStaged": "在券商挂出预设订单前先询问",
+    "orderApprovalStagedDesc": "你的交易权限允许预设订单无需你批准即可发出。开启后，这家券商的每笔预设订单仍会先询问你。",
+    "orderApprovalLiveLockedDesc": "在你当前的交易权限下始终开启。如果想让实盘订单无需你批准即可发出，请<setting>修改交易权限</setting>。",
+    "orderApprovalStagedLockedDesc": "在你当前的交易权限下始终开启。如果想让预设订单无需你批准即可发出，请<setting>修改交易权限</setting>。",
+    "orderModeLive": "实盘",
+    "orderModePaper": "模拟",
+    "orderModeStaged": "预设",
+    "orderModeTitle": "该工具作用的订单类型"
+  }
+}

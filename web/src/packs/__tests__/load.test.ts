@@ -3,6 +3,8 @@ import { LayoutDashboard } from 'lucide-react';
 import { mergeSlot } from '../merge';
 import { PackClash } from '../types';
 import type { ShellPart } from '../slots/shell';
+import type { PackSection, PackSetting, SettingsMetaPart, SettingsPart } from '../slots/settings';
+import type { PluginsPart } from '../slots/plugins';
 
 /**
  * Every table a pack joins is merged when its module loads, so importing them
@@ -10,8 +12,10 @@ import type { ShellPart } from '../slots/shell';
  * rather than in front of a user.
  */
 
+const SLOTS = ['shell', 'settingsMeta', 'settings', 'plugins'] as const;
+
 afterEach(() => {
-  vi.doUnmock('virtual:packs/shell');
+  for (const slot of SLOTS) vi.doUnmock(`virtual:packs/${slot}`);
   vi.resetModules();
 });
 
@@ -23,8 +27,11 @@ describe('the selected packs', () => {
         import('@/components/nav/navItems'),
         import('@/components/Main/Main'),
         import('@/lib/desktopMenuCommands/MenuCommandHandler'),
+        import('@/pages/Settings/sections'),
+        import('@/pages/Settings/Settings'),
+        import('@/pages/Plugins/packParts'),
       ]),
-    ).resolves.toHaveLength(4);
+    ).resolves.toHaveLength(7);
   });
 });
 
@@ -102,5 +109,100 @@ describe('a pack that clashes', () => {
     await expect(import('@/lib/desktopMenuCommands/MenuCommandHandler')).rejects.toThrow(
       'menu commands: "new-thread" is claimed by base and by p',
     );
+  });
+});
+
+describe('a pack that clashes in Settings', () => {
+  function packs(meta: [string, SettingsMetaPart][], panels: [string, SettingsPart][] = []) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/settingsMeta', () => ({ default: meta.map(([pack, part]) => ({ pack, part })) }));
+    vi.doMock('virtual:packs/settings', () => ({ default: panels.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const section = (extra: Partial<PackSection> = {}): PackSection => ({
+    labelKey: 'x', descKey: 'y', icon: LayoutDashboard, group: 'account', place: 'end', ...extra,
+  });
+  const setting = (extra: Partial<PackSetting> = {}): PackSetting => ({
+    section: 'account', anchor: 'mine', labelKey: 'x', place: 'end', ...extra,
+  });
+  const Panel = () => null;
+
+  it('fails the sections on one base holds', async () => {
+    packs([['p', { sections: { account: section() } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow('settings sections: "account" is claimed by base and by p');
+  });
+
+  it('fails the sections on one another pack holds, in any group', async () => {
+    packs([['p', { sections: { mine: section() } }], ['q', { sections: { mine: section({ group: 'labs' }) } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow('settings sections: "mine" is claimed by p and by q');
+  });
+
+  it('fails the sections on a group nothing holds', async () => {
+    packs([['p', { sections: { mine: section({ group: 'nope' as PackSection['group'] }) } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow('p puts "mine" in the group "nope", which nothing holds');
+  });
+
+  it('fails the sections on an anchor that names nothing', async () => {
+    packs([['p', { sections: { mine: section({ place: { after: 'nowhere' } }) } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow('settings sections in account: p places "mine" next to "nowhere"');
+  });
+
+  it('fails the portal place on two claims, or on a group that takes none', async () => {
+    packs([['p', { sections: { a: section({ portalAnchor: true }) } }], ['q', { sections: { b: section({ portalAnchor: true }) } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow("the portal's place in the account group is claimed by p and by q");
+    packs([['p', { sections: { a: section({ group: 'app', portalAnchor: true }) } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow('the app group takes none');
+  });
+
+  it('fails the searchable settings on an id or an anchor base holds', async () => {
+    packs([['p', { settings: { photo: setting() } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow('searchable settings: "photo" is claimed by base and by p');
+    packs([['p', { settings: { mine: setting({ anchor: 'theme' }) } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow('setting anchors: "theme" is claimed by base and by p');
+  });
+
+  it('fails the searchable settings on a section or an anchor that names nothing', async () => {
+    packs([['p', { settings: { mine: setting({ section: 'nowhere' }) } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow('p puts "mine" in the section "nowhere", which nothing holds');
+    packs([['p', { settings: { mine: setting({ place: { before: 'nowhere' } }) } }]]);
+    await expect(import('@/pages/Settings/sections')).rejects.toThrow('searchable settings: p places "mine" next to "nowhere"');
+  });
+
+  it('fails the page on a panel for a section the pack does not add', async () => {
+    packs([['p', { sections: { mine: section() } }]], [['p', { panels: { mine: Panel } }], ['q', { panels: { mine: Panel } }]]);
+    await expect(import('@/pages/Settings/Settings')).rejects.toThrow('settings panels: "mine" is claimed by p and by q');
+    packs([], [['p', { panels: { account: Panel } }]]);
+    await expect(import('@/pages/Settings/Settings')).rejects.toThrow('settings panels: "account" is claimed by base and by p');
+    packs([['p', { sections: { mine: section() } }]], [['q', { panels: { mine: Panel } }]]);
+    await expect(import('@/pages/Settings/Settings')).rejects.toThrow('settings panels: q draws "mine", which p adds');
+  });
+
+  it('fails the page on a section with no panel', async () => {
+    packs([['p', { sections: { mine: section() } }]]);
+    await expect(import('@/pages/Settings/Settings')).rejects.toThrow('p adds the section "mine" and draws no panel for it');
+  });
+});
+
+describe('a pack that clashes on the Plugins page', () => {
+  function packs(...parts: [string, PluginsPart][]) {
+    vi.resetModules();
+    vi.doMock('virtual:packs/plugins', () => ({ default: parts.map(([pack, part]) => ({ pack, part })) }));
+  }
+  const Block = () => null;
+
+  it('fails the blocks on a place two packs draw', async () => {
+    packs(['p', { blocks: { brokeragesAside: Block } }], ['q', { blocks: { brokeragesAside: Block } }]);
+    await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('plugin blocks: "brokeragesAside" is claimed by p and by q');
+  });
+
+  it('fails the blocks on a place the page does not have', async () => {
+    packs(['p', { blocks: { nowhere: Block } as PluginsPart['blocks'] }]);
+    await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('p draws a block at "nowhere", which the page does not have');
+  });
+
+  it('fails the badges and switches on a key two packs use', async () => {
+    packs(['p', { toolBadges: [{ key: 'b', Badge: Block }] }], ['q', { toolBadges: [{ key: 'b', Badge: Block }] }]);
+    await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('tool badges: "b" is claimed by p and by q');
+    packs(['p', { serverSwitches: [{ key: 's', Switches: Block }] }], ['q', { serverSwitches: [{ key: 's', Switches: Block }] }]);
+    await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('server switches: "s" is claimed by p and by q');
   });
 });

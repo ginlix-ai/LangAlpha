@@ -88,6 +88,88 @@ vi.mock('@/hooks/useFeatures', async (importOriginal) => ({
   useFeatures: () => ({ data: probe.features, isPending: false }),
 }));
 vi.mock('@/hooks/useOrdersVisible', () => ({ useOrdersVisible: () => probe.ordersVisible }));
+
+// The Settings page and the Plugins page's parts, drawn with every section's
+// panel as a named stub, so the dump holds which panel each section draws.
+const settingsProbe = vi.hoisted(() => ({
+  on: false,
+  portal: null as null | { nav: unknown; status: string; want: () => void; open: () => void; setSlot: () => void },
+  tradingLevel: undefined as string | undefined,
+  tradingAllowed: true,
+}));
+const panelStub = vi.hoisted(() => (name: string, isDefault = false) => async () => {
+  const { createElement: h } = await import('react');
+  const Panel = () => h('i', { 'data-panel': name });
+  return isDefault ? { default: Panel } : { [name]: Panel };
+});
+vi.mock('@/pages/Settings/panels/AccountPanel', panelStub('AccountPanel'));
+vi.mock('@/pages/Settings/panels/InvestingProfilePanel', panelStub('InvestingProfilePanel'));
+vi.mock('@/pages/Settings/panels/GeneralPanel', panelStub('GeneralPanel'));
+vi.mock('@/pages/Settings/panels/AppearancePanel', panelStub('AppearancePanel'));
+vi.mock('@/pages/Settings/panels/ChatPanel', panelStub('ChatPanel'));
+vi.mock('@/pages/Settings/panels/ArtifactsPanel', panelStub('ArtifactsPanel'));
+vi.mock('@/pages/Settings/panels/DesktopPanel', panelStub('DesktopPanel'));
+vi.mock('@/pages/Settings/panels/AgentPanel', panelStub('AgentPanel'));
+vi.mock('@/pages/Settings/panels/ComputersPanel', panelStub('ComputersPanel'));
+vi.mock('@/pages/Settings/panels/ModelsPanel', panelStub('ModelsPanel'));
+vi.mock('@/pages/Settings/panels/TradingPermissionSection', panelStub('TradingPermissionSection'));
+vi.mock('@/pages/Settings/panels/ExperimentsPanel', panelStub('ExperimentsPanel'));
+vi.mock('@/pages/Settings/panels/PlanPanel', panelStub('PlanPanel'));
+vi.mock('@/pages/Settings/panels/IntegrationsPanel', panelStub('IntegrationsPanel'));
+vi.mock('@/pages/Settings/panels/ServerPanel', panelStub('ServerPanel', true));
+vi.mock('@/pages/ChatAgent/components/ComputersDialogHost', async (importOriginal) => {
+  const { createElement: h } = await import('react');
+  const Original = (await importOriginal<typeof import('@/pages/ChatAgent/components/ComputersDialogHost')>()).default;
+  return {
+    default: (props: Parameters<typeof Original>[0]) => (settingsProbe.on ? null : h(Original, props)),
+  };
+});
+vi.mock('@/hooks/useUser', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/hooks/useUser')>();
+  return {
+    ...original,
+    useUser: (...args: Parameters<typeof original.useUser>) => {
+      const read = original.useUser(...args);
+      return settingsProbe.on ? { ...read, isLoading: false } : read;
+    },
+  };
+});
+vi.mock('@/hooks/usePreferences', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/hooks/usePreferences')>();
+  return {
+    ...original,
+    usePreferences: () => {
+      const read = original.usePreferences();
+      return settingsProbe.on ? { ...read, isLoading: false } : read;
+    },
+  };
+});
+vi.mock('@/components/AccountPortal/PortalHost', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/AccountPortal/PortalHost')>()),
+  usePortalHost: () => settingsProbe.portal,
+}));
+vi.mock('@/hooks/useTradingPermission', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/hooks/useTradingPermission')>();
+  return {
+    ...original,
+    useTradingPermission: () => {
+      const read = original.useTradingPermission();
+      return settingsProbe.on ? { ...read, data: settingsProbe.tradingLevel ? { level: settingsProbe.tradingLevel } : undefined } : read;
+    },
+  };
+});
+vi.mock('@/hooks/useAccount', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/hooks/useAccount')>();
+  return {
+    ...original,
+    useRule: (rule: Parameters<typeof original.useRule>[0]) => {
+      const read = original.useRule(rule);
+      return settingsProbe.on && rule === 'trading'
+        ? { allowed: settingsProbe.tradingAllowed, who: { start: 'Acme', mid: 'Acme' } }
+        : read;
+    },
+  };
+});
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' }) }));
 vi.mock('@/components/CreateWorkspaceHost', () => ({ useOpenCreateWorkspace: () => () => {} }));
 vi.mock('@/components/CommandPalette/useVerbs', () => ({
@@ -362,10 +444,222 @@ describe.skipIf(!DUMP)('registry dump', () => {
       language: i18n.language,
     };
 
-    const i18nCatalogs = await catalogsAsLoaded();
-
-    const dump = { routes, warmOrder, preloads, sections, routePaths, navItems, drawn, pageDrafts, menu, opening, i18n: i18nCatalogs };
-    writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
+    Object.assign(shellDump, { routes, warmOrder, preloads, sections, routePaths, navItems, drawn, pageDrafts, menu, opening });
     expect(Object.keys(routes).length).toBe(PROBE_PATHS.length * 2);
   });
+
+  it('writes the settings and plugins tables', async () => {
+    const settings = await settingsTables();
+    const plugins = await pluginsTables();
+    const i18nCatalogs = await catalogsAsLoaded();
+    const dump = { ...shellDump, settings, plugins, i18n: i18nCatalogs };
+    writeFileSync(DUMP!, `${JSON.stringify(dump, null, 2)}\n`);
+    expect(Object.keys(shellDump)).toHaveLength(10);
+  });
 });
+
+const shellDump: Record<string, unknown> = {};
+
+/** React's generated ids, numbered by first use, since their count depends on what rendered before. */
+function stableIds(html: string): string {
+  const seen = new Map<string, string>();
+  return html.replace(/«[^»]+»|_r_[0-9a-z]+_|:r[0-9a-z]+:/g, (id) => {
+    if (!seen.has(id)) seen.set(id, `<id${seen.size}>`);
+    return seen.get(id)!;
+  });
+}
+
+const FAKE_PORTAL_NAV = [
+  { label: null, items: [{ path: '/billing', label: 'Billing', icon: 'credit-card' }, { path: '/security', label: 'Security', icon: 'shield' }] },
+  { label: 'Acme', items: [{ path: '/org/acme', label: 'Members', icon: 'users' }] },
+];
+
+async function settingsTables() {
+  const sectionsModule = await import('@/pages/Settings/sections');
+  const { SECTIONS, GROUPS, SETTINGS, searchableSettings, sectionShown, sectionOffered, portalPageFor, readSettingsView, settingSearchText } = sectionsModule;
+  const t = (key: string) => i18n.t(key);
+  const meta = (id: string) => {
+    const s = (SECTIONS as Record<string, { labelKey: string; descKey: string; icon: unknown; platformOnly?: boolean; desktopOnly?: boolean; selfHostedOnly?: boolean; portalPage?: string }>)[id];
+    return {
+      id,
+      labelKey: s.labelKey,
+      descKey: s.descKey,
+      icon: iconName(s.icon),
+      platformOnly: s.platformOnly ?? false,
+      desktopOnly: s.desktopOnly ?? false,
+      selfHostedOnly: s.selfHostedOnly ?? false,
+      portalPage: s.portalPage ?? null,
+      shown: sectionShown(id as never),
+      offeredWithPortal: sectionOffered(id as never, true),
+      portalPageFor: portalPageFor(id as never) ?? null,
+    };
+  };
+  const groups = GROUPS.map((group) => ({
+    labelKey: group.labelKey,
+    sections: [...group.sections],
+    portalAfter: group.portalAfter ?? null,
+  }));
+  const drawnSections = GROUPS.flatMap((group) =>
+    group.sections.map((id, position) => ({ ...meta(id), group: group.labelKey, position })),
+  );
+  const sectionKeys = Object.keys(SECTIONS);
+  const searchable = Object.entries(SETTINGS as Record<string, {
+    section: string; anchor: string; labelKey: string; descKey?: string; desktopOnly?: boolean; advanced?: boolean; feature?: string; alsoKeys?: readonly string[];
+  }>).map(([id, entry]) => ({
+    id,
+    section: entry.section,
+    anchor: entry.anchor,
+    labelKey: entry.labelKey,
+    descKey: entry.descKey ?? null,
+    desktopOnly: entry.desktopOnly ?? false,
+    advanced: entry.advanced ?? false,
+    feature: entry.feature ?? null,
+    alsoKeys: entry.alsoKeys ? [...entry.alsoKeys] : null,
+  }));
+  const found: Record<string, unknown> = {};
+  for (const desktop of [false, true]) {
+    for (const featuresOn of [false, true]) {
+      for (const portalListed of [false, true]) {
+        found[`desktop=${desktop} features=${featuresOn} portal=${portalListed}`] = searchableSettings(desktop, () => featuresOn)
+          .filter((entry) => sectionOffered(entry.section, portalListed))
+          .map((entry) => ({ anchor: entry.anchor, text: settingSearchText(entry, t) }));
+      }
+    }
+  }
+  const views: Record<string, unknown> = {};
+  const tabs = [...sectionKeys, 'userInfo', 'nonexistent', 'console', ''];
+  const hashes = ['', '#investing-profile', '#reset-preferences', '#trading-permission', '#market-data', '#theme', '#nowhere'];
+  for (const tab of tabs) {
+    for (const hash of hashes) {
+      const params = new URLSearchParams(tab ? `tab=${tab}${tab === 'console' ? '&page=/billing' : ''}` : '');
+      views[`${params} ${hash}`] = [readSettingsView(params, hash, false), readSettingsView(params, hash, true)];
+    }
+  }
+
+  // The page as drawn: the rail's groups and links, the head and the panel for each address.
+  const { default: Settings } = await vi.importActual<typeof import('@/pages/Settings/Settings')>('@/pages/Settings/Settings');
+  const page: Record<string, unknown> = {};
+  settingsProbe.on = true;
+  try {
+    for (const portalListed of [false, true]) {
+      settingsProbe.portal = portalListed
+        ? { nav: FAKE_PORTAL_NAV, status: 'ready', want: () => {}, open: () => {}, setSlot: () => {} }
+        : null;
+      const addresses = [
+        ...sectionKeys.map((id) => `/settings?tab=${id}`),
+        '/settings', '/settings?tab=userInfo', '/settings?tab=nonexistent',
+        '/settings?tab=account#investing-profile', '/settings?tab=account#trading-permission',
+        '/settings?tab=preferences#trading-permission', '/settings?tab=server#market-data',
+      ];
+      for (const at of addresses) {
+        landed = '';
+        const { container } = render(withShell(createElement(Settings), at));
+        await flush();
+        page[`portal=${portalListed} ${at}`] = {
+          landedAt: landed,
+          title: container.querySelector('.settings-head h1')?.textContent ?? null,
+          def: container.querySelector('.settings-head p')?.textContent ?? null,
+          panel: container.querySelector('[data-panel]')?.getAttribute('data-panel') ?? null,
+          rail: [...container.querySelectorAll('.settings-rail a')].map((a) => ({
+            text: a.textContent,
+            href: a.getAttribute('href'),
+            current: a.getAttribute('aria-current'),
+          })),
+          railHtml: stableIds(container.querySelector('.settings-rail')?.outerHTML ?? ''),
+        };
+        cleanup();
+      }
+    }
+  } finally {
+    settingsProbe.on = false;
+    settingsProbe.portal = null;
+  }
+
+  // The palette's settings rows, as the palette's own hook builds them.
+  const { useLocalSources } = await import('@/components/CommandPalette/useLocalSources');
+  const { renderHook } = await import('@testing-library/react');
+  const palette: Record<string, unknown> = {};
+  for (const featuresOn of [false, true]) {
+    probe.features = featuresOn ? [{ key: 'shared_workspaces_member_context', enabled: true }] : [];
+    const verbs = {
+      t,
+      newWork: { workspaceId: undefined, canStartThread: false, where: '' },
+      openInNewTab: null,
+    } as unknown as Parameters<typeof useLocalSources>[0];
+    const wrapper = ({ children }: { children: ReactNode }) => withShell(children, '/chat');
+    const hook = renderHook(() => useLocalSources(verbs), { wrapper });
+    palette[`features=${featuresOn}`] = hook.result.current.settings.map((item) => ({
+      id: item.id,
+      icon: iconName(item.icon),
+      title: item.title,
+      meta: item.meta ?? null,
+      keywords: item.keywords ?? null,
+    }));
+    hook.unmount();
+  }
+  probe.features = [];
+
+  return { groups, drawnSections, sectionKeys, searchable, found, views, page, palette };
+}
+
+async function pluginsTables() {
+  const { ToolAccessSwitches, ToolBindingControl } = await import('@/pages/Plugins/components/ToolAccess');
+  const { Brokerages } = await import('@/pages/Plugins/components/Brokerages');
+  const switches: Record<string, string> = {};
+  const modeSets: (string[] | undefined)[] = [['live', 'paper', 'staged'], ['paper'], ['staged', 'live'], [], undefined];
+  for (const level of [undefined, 'no_trading', 'approve_each', 'plan_first', 'autonomous']) {
+    for (const modes of modeSets) {
+      for (const approval of [undefined, { live: true, paper: false, staged: true }]) {
+        const catalog = { binding_preset: null, order_approval: approval, trading_permission: level };
+        const { container } = render(withShell(createElement(ToolAccessSwitches, {
+          catalog: catalog as never,
+          orderModes: modes as never,
+          busy: false,
+          onPatch: () => {},
+        }), '/plugins'));
+        switches[`level=${String(level)} modes=${modes ? modes.join(',') : 'none'} approval=${approval ? 'set' : 'unset'}`] = stableIds(container.innerHTML);
+        cleanup();
+      }
+    }
+  }
+  const badges: Record<string, string> = {};
+  for (const mode of [undefined, 'live', 'paper', 'staged']) {
+    for (const approval of [false, true]) {
+      const tool = {
+        name: 'some_tool',
+        description: '',
+        input_schema: {},
+        binding: 'direct',
+        binding_source: 'group',
+        approval,
+        ...(mode ? { order: { mode } } : {}),
+      };
+      const { container } = render(withShell(createElement(ToolBindingControl, {
+        tool: tool as never,
+        busy: false,
+        onPatch: () => {},
+      }), '/plugins'));
+      badges[`mode=${String(mode)} approval=${approval}`] = stableIds(container.innerHTML);
+      cleanup();
+    }
+  }
+  const aside: Record<string, string> = {};
+  settingsProbe.on = true;
+  try {
+    for (const level of [undefined, 'approve_each', 'autonomous']) {
+      for (const allowed of [true, false]) {
+        settingsProbe.tradingLevel = level;
+        settingsProbe.tradingAllowed = allowed;
+        const { container } = render(withShell(createElement(Brokerages), '/plugins?section=brokerages'));
+        await flush();
+        aside[`level=${String(level)} allowed=${allowed}`] = stableIds(container.querySelector('.accounts-aside')?.innerHTML ?? '<none>');
+        cleanup();
+      }
+    }
+  } finally {
+    settingsProbe.on = false;
+    settingsProbe.tradingLevel = undefined;
+    settingsProbe.tradingAllowed = true;
+  }
+  return { switches, badges, aside };
+}
