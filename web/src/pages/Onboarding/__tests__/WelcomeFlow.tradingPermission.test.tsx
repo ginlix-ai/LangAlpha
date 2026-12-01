@@ -48,8 +48,8 @@ vi.mock('@/components/ui/use-toast', async () => {
   const harness = await import('./welcomeHarness');
   return { ...harness.toastMock(), useToast: () => ({ toast: harness.toast }) };
 });
-vi.mock('@/pages/Dashboard/utils/api', async (importOriginal) =>
-  (await import('./welcomeHarness')).dashboardApiMock(importOriginal),
+vi.mock('@/api/user', async (importOriginal) =>
+  (await import('./welcomeHarness')).userApiMock(importOriginal),
 );
 vi.mock('@/hooks/useSyncUserLocale', async () => (await import('./welcomeHarness')).syncUserLocaleMock());
 vi.mock('@/hooks/useUser', async () => (await import('./welcomeHarness')).userMock());

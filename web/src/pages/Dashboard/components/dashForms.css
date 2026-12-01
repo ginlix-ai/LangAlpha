@@ -4,13 +4,8 @@
    labelled in the cards' label type, so a form reads in the card style the
    reader picked in Settings. */
 
-/* The window takes the page's ground, as the dashboard's cards sit on it.
-   Tailwind's utilities are unlayered, so these rules outrank the primitives'
-   own fill by specificity rather than by load order. */
-[role='dialog'].dash-form {
-  background-color: var(--color-bg-page);
-  border-color: var(--color-border-default);
-}
+@import '../../../components/ui/confirm-dialog.css';
+
 /* A card's title cuts its edge in the fill behind it. Balanced fills its cards
    and sets its own, which outranks this. */
 .dash-form .term-card {

@@ -16,7 +16,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { DOCS_URL, INTEGRATIONS_URL, PLATFORM_URL, SUPPORT_URL } from '@/config/supportLinks';
 import { useLocale } from '@/hooks/useLocale';
 import type { ReportSubject } from '@/components/report/ReportDialog';

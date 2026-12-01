@@ -12,7 +12,7 @@ import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
  * outranks it, and the fail-safe when neither declares one.
  */
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   getPreferences: vi.fn(async () => ({})),
   updatePreferences: vi.fn(async () => ({})),
 }));

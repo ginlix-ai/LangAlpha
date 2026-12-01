@@ -7,7 +7,7 @@ import { useHomeTimezone } from '@/hooks/useHomeTimezone';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
 import { ListError, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { useScrollMemory } from '@/lib/scrollMemory';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import AutomationsHeader, { type AutomationsView } from './components/AutomationsHeader';
 import AutomationInlineForm, { type FormSubmission } from './components/AutomationInlineForm';
 import ConfirmDeleteDialog from './components/ConfirmDeleteDialog';

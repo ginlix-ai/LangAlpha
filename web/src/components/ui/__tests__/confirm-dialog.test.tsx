@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import ConfirmDialog from '../ConfirmDialog';
+import ConfirmDialog from '../confirm-dialog';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => ({ 'common.cancel': 'Cancel' })[k] ?? k }),

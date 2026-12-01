@@ -10,7 +10,7 @@ import Markdown from '@/pages/ChatAgent/components/Markdown';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { createDateFormatter } from '@/lib/format';
-import type { WidgetContextSnapshot } from './contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 /**
  * Subset of `WidgetContextSnapshot` the preview actually needs. Live

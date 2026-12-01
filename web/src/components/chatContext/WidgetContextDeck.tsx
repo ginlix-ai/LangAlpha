@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BarChart3, Newspaper, LayoutGrid, ListOrdered, FileText, MousePointerClick } from 'lucide-react';
 import { WidgetContextPreview, type WidgetContextPreviewShape } from './WidgetContextPreview';
 import { deckHeight, deckSlot, useDeckCollapse, type DeckGeometry } from '@/components/ui/cardDeck';
-import { SHOW_WIDGET_CONTEXT_TYPE } from './contextSnapshot';
+import { SHOW_WIDGET_CONTEXT_TYPE } from '@/lib/chatContext/contextSnapshot';
 
 /** Pick a thumb icon for a widget snapshot based on its type slug. Shared by
  *  the chat-input live deck and the chat-view inline deck so a given widget

@@ -58,12 +58,12 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { createDateFormatter, createFormatter, grouped2, integer } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import type { WidgetRenderProps, WidgetSettingsProps } from '../types';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeOhlcvToMarkdown,
   summarizeOhlcv,
-  wrapWidgetContext,
 } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 
 // Compact volumes ("1.23B", "1.23M", "1.2K"). Intl.NumberFormat with
 // notation: 'compact' produces locale-appropriate scale suffixes — `1.23亿`

@@ -1,9 +1,9 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './dialog';
 import { lastInputWasPointer } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
-import './dashForms.css';
+import './confirm-dialog.css';
 
 interface ConfirmDialogProps {
   open: boolean;

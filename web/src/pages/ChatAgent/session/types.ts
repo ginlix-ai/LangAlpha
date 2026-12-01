@@ -161,7 +161,7 @@ interface ModelOptions {
    * UserMessage so the chat history can render them as inline chip cards
    * below the user bubble (like attachments).
    */
-  widgetSnapshots?: import('@/pages/Dashboard/widgets/framework/contextSnapshot').WidgetContextSnapshot[];
+  widgetSnapshots?: import('@/lib/chatContext/contextSnapshot').WidgetContextSnapshot[];
   /**
    * The subagents setting for the thread this send creates. A send on a live
    * thread carries none: the row's PATCH is its only writer.

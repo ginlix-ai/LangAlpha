@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText, ImageIcon, Ruler, SquareDashedMousePointer } from 'lucide-react';
-import type { WidgetContextPreviewShape } from '@/pages/Dashboard/widgets/framework/WidgetContextPreview';
-import { WidgetContextDeck } from '@/pages/Dashboard/widgets/framework/WidgetContextDeck';
+import type { WidgetContextPreviewShape } from '@/components/chatContext/WidgetContextPreview';
+import { WidgetContextDeck } from '@/components/chatContext/WidgetContextDeck';
 import type { SelectionPreviewShape } from '@/types/chat';
 import { SelectionContextPreview } from '../SelectionContextPreview';
 import { selectionPriceBounds } from '../../utils/selectionBounds';

@@ -31,7 +31,7 @@ import { formatList } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import { scrollMotion } from '@/lib/reducedMotion';
 import { warmWorkspace } from '@/pages/ChatAgent/utils/warmWorkspace';
-import { getPreferences } from '@/pages/Dashboard/utils/api';
+import { getPreferences } from '@/api/user';
 import { discardAttachment } from '@/pages/ChatAgent/utils/attachmentUpload';
 import { useOnboarding } from '../OnboardingProvider';
 import { AgentPending, AgentTurn, ConversationShell, TurnCard, UserTurn } from './conversation';

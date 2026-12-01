@@ -24,7 +24,7 @@ import { AnimatePresence } from '@/lib/framer';
 import { isImeComposing } from '@/lib/ime';
 import { focusWithoutRing } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 import './chat-input.css';
 import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, ModelOptions, ReadyAttachment, SlashCommand, ThreadTuning, Workspace } from './chat-input.types';
 import { isLargePaste, getModelDisplayName } from './chat-input.helpers';

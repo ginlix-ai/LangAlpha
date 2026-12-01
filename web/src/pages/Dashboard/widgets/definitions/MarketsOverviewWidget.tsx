@@ -4,11 +4,11 @@ import { LineChart } from 'lucide-react';
 import IndexMovementCard from '../../components/IndexMovementCard';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeRowsToMarkdown,
-  wrapWidgetContext,
 } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { MarketsOverviewConfigSchema } from '../framework/configSchemas';
 import type { WidgetRenderProps } from '../types';
 

@@ -12,7 +12,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { SERVER_KEY, useConfiguredProviders, type ConfiguredProvider } from '@/hooks/useConfiguredProviders';
 import { useUser } from '@/hooks/useUser';
-import { getCurrentUser } from '@/pages/Dashboard/utils/api';
+import { getCurrentUser } from '@/api/user';
 import { RemoveAccessDialog } from '@/components/modelAccess/RemoveAccessDialog';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import { llmProviderArt } from '@/lib/providerArt';

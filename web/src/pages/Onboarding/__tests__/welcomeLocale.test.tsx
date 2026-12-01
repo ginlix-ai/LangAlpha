@@ -48,8 +48,8 @@ vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light' })
 vi.mock('@/components/ui/use-toast', () => ({ toast: () => {} }));
 
 const updateCurrentUser = vi.fn(async (_data: Record<string, unknown>): Promise<Record<string, unknown>> => ({}));
-vi.mock('@/pages/Dashboard/utils/api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/pages/Dashboard/utils/api')>()),
+vi.mock('@/api/user', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/user')>()),
   updateCurrentUser: (data: Record<string, unknown>) => updateCurrentUser(data),
 }));
 /** The account as /users/me returns it; null while it is still loading. */

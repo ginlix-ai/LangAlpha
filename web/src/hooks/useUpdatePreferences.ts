@@ -6,7 +6,7 @@ import { readOtherPreference } from '../lib/otherPreference';
 import { preferenceWriteLock } from '../lib/preferenceLock';
 import { announcePreferencesChanged } from '../lib/preferencesChannel';
 import { queryKeys } from '../lib/queryKeys';
-import { clearPreferences, getPreferences, updatePreferences } from '../pages/Dashboard/utils/api';
+import { clearPreferences, getPreferences, updatePreferences } from '@/api/user';
 import type { UserPreferences } from '../types/api';
 
 /** Every preference write shares one mutation identity, so a save indicator can

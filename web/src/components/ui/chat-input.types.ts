@@ -1,5 +1,5 @@
 import type { UploadFailure } from '@/lib/partUpload';
-import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
+import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
 
 /** Where a composer file's upload stands. */
 export type TileUpload =

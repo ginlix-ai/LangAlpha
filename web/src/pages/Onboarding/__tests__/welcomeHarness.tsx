@@ -219,7 +219,7 @@ export const themeMock = () => ({ useTheme: () => ({ theme: 'light' }) });
 
 export const toastMock = () => ({ toast: (...a: unknown[]) => toast(...a) });
 
-export async function dashboardApiMock(importOriginal: () => Promise<typeof import('@/pages/Dashboard/utils/api')>) {
+export async function userApiMock(importOriginal: () => Promise<typeof import('@/api/user')>) {
   return {
     ...(await importOriginal()),
     getPreferences: () => getPreferences(),

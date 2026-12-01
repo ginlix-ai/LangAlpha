@@ -11,8 +11,9 @@ import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import type { Workspace } from '@/types/api';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
-import { useWidgetContextExport } from '../framework/contextSnapshot';
-import { serializeRowsToMarkdown, wrapWidgetContext } from '../framework/snapshotSerializers';
+import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
+import { serializeRowsToMarkdown } from '../framework/snapshotSerializers';
+import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { WorkspacePickerConfigSchema } from '../framework/configSchemas';
 import type { WidgetRenderProps } from '../types';
 

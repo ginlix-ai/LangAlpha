@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 
 export interface ConfirmRequest {
   title: string;

@@ -144,10 +144,13 @@ vi.mock('@/components/model/FallbackModelsPicker', () => ({
 }));
 
 // Dashboard API surface Settings imports — model tab load calls three of these.
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   updateCurrentUser: vi.fn(async () => ({})),
   clearPreferences: vi.fn(async () => ({})),
   uploadAvatar: vi.fn(async () => ({ avatar_url: '' })),
+}));
+
+vi.mock('@/pages/Dashboard/utils/api', () => ({
   getUserApiKeys: vi.fn(async () => ({ providers: [] })),
 }));
 

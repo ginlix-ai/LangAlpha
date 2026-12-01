@@ -40,7 +40,7 @@ vi.mock('@/hooks/useUser', () => ({ useUser: () => ({ user: mockUser }) }));
 vi.mock('@/hooks/useOnboardingRoute', () => ({ useOnboardingRoute: () => ({ kind: 'done' }) }));
 
 let mockSnoozed = false;
-vi.mock('@/pages/Dashboard/hooks/useOnboarding', () => ({
+vi.mock('../personalizationBanner', () => ({
   isPersonalizationSnoozed: () => mockSnoozed,
   subscribePersonalizationSnooze: () => () => {},
 }));

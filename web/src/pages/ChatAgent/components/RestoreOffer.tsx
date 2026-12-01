@@ -19,7 +19,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { cn } from '@/lib/utils';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 
 import { useComputers } from '../hooks/useComputers';
 import { useFilesRestoreChoice } from '../hooks/useFilesRestoreChoice';

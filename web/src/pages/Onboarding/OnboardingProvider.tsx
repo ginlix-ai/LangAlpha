@@ -21,7 +21,7 @@ import { openAfterStamp } from './consoleHandOff';
 import {
   isPersonalizationSnoozed,
   subscribePersonalizationSnooze,
-} from '@/pages/Dashboard/hooks/useOnboarding';
+} from './personalizationBanner';
 import { useOnboardingPrefs } from './useOnboardingPrefs';
 import { useFirstTurnThread } from './useFirstTurnThread';
 import { useThisMacTask } from './useThisMacTask';

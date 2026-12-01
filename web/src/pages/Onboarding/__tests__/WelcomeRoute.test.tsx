@@ -21,8 +21,8 @@ vi.mock('@/hooks/useHomeWorkspace', async () => (await import('./welcomeHarness'
 vi.mock('../welcome/marketBrief', async () => (await import('./welcomeHarness')).marketBriefMock());
 vi.mock('@/contexts/ThemeContext', async () => (await import('./welcomeHarness')).themeMock());
 vi.mock('@/components/ui/use-toast', async () => (await import('./welcomeHarness')).toastMock());
-vi.mock('@/pages/Dashboard/utils/api', async (importOriginal) =>
-  (await import('./welcomeHarness')).dashboardApiMock(importOriginal),
+vi.mock('@/api/user', async (importOriginal) =>
+  (await import('./welcomeHarness')).userApiMock(importOriginal),
 );
 vi.mock('@/hooks/useSyncUserLocale', async () => (await import('./welcomeHarness')).syncUserLocaleMock());
 vi.mock('@/hooks/useUser', async () => (await import('./welcomeHarness')).userMock());

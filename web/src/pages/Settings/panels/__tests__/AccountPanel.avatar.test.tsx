@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
   uploads: [] as Array<{ resolve: (v: { avatar_url: string }) => void; reject: (e: Error) => void }>,
 }));
 
-vi.mock('@/pages/Dashboard/utils/api', () => ({
+vi.mock('@/api/user', () => ({
   updateCurrentUser: vi.fn(),
   uploadAvatar: () => new Promise((resolve, reject) => { h.uploads.push({ resolve, reject }); }),
 }));

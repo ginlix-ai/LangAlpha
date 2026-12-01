@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useClearPreferences } from '@/hooks/useUpdatePreferences';
 import { queryKeys } from '@/lib/queryKeys';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { welcomeUrl } from '@/pages/Onboarding/welcome/paths';
 import { useWelcomeOffer } from '@/pages/Onboarding/welcome/useWelcomeOffer';
 import { SettingRow, SettingsCardBody, SettingsGroup } from '../components/SettingsLayout';

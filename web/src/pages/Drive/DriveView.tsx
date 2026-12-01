@@ -8,7 +8,7 @@ import { usePageTabLeaveGuard } from '@/components/PageTabs/usePageTabLeaveGuard
 import { cn } from '@/lib/utils';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { withFile, type DriveLocation, type ReadLocation } from '@/lib/driveLinks';
-import ConfirmDialog from '@/pages/Dashboard/components/ConfirmDialog';
+import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { LinkActionsContext, useLinkActions, type LinkActions } from '@/pages/ChatAgent/contexts/LinkActionsContext';
 import { driveLocationOf, driveRouteLocation } from '@/pages/ChatAgent/utils/agentArtifactRouting';
 import { classifyAgentPath } from '@/pages/ChatAgent/utils/agentPaths';

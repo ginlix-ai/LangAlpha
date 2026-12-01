@@ -1,6 +1,6 @@
 import { type QueryClient, queryOptions, useQuery } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
-import { getCurrentUser } from '../pages/Dashboard/utils/api';
+import { getCurrentUser } from '@/api/user';
 import { apiErrorStatus } from '@/api/errors';
 import type { User } from '../types/api';
 
