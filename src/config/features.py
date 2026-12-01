@@ -18,12 +18,13 @@ Three definition layers, resolved in order (with an organization tier between
 the last two, when the auth service places the user in one; see
 ``effective_flags``):
 
-1. **Catalog** (this module): every feature the codebase knows about, with its
-   hard defaults and the frontend-facing copy (label, description and what
-   Experiments shows a user deciding), in English; a web locale translates
-   them under ``settings.featureCatalog.<key>`` (``web/src/locales``) and
-   falls back to this copy. A feature must be
-   declared here to exist anywhere else.
+1. **Catalog** (this module, with what each installed agent part declares
+   placed in by ``AgentPart.features``): every feature the codebase knows about, with
+   its hard defaults and the frontend-facing copy (label, description and
+   what Experiments shows a user deciding), in English; a web locale
+   translates them under ``settings.featureCatalog.<key>``
+   (``web/src/locales``) and falls back to this copy. A feature must be
+   declared here or by a pack to exist anywhere else.
 2. **Deployment posture** (``config.yaml`` ``features:`` section): per-deploy
    override of ``enabled`` / ``gate`` / ``min_tier``; unset fields inherit
    the catalog.
@@ -35,12 +36,19 @@ Server code resolves per-user via ``src.server.services.features``; this
 module stays user-agnostic so the agent library can consult defaults.
 """
 
+from __future__ import annotations
+
+import functools
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal, Mapping, NamedTuple
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Literal, Mapping, NamedTuple
 
 from src.config import settings
 from src.config.settings import get_infrastructure_config
+
+if TYPE_CHECKING:
+    from ptc_agent.agent.parts import AgentPart
 
 
 class FeatureGate(StrEnum):
@@ -109,7 +117,23 @@ class FeatureSpec:
     requires: tuple[str, ...] = ()
 
 
-FEATURES: dict[str, FeatureSpec] = {
+@dataclass(frozen=True)
+class PlacedFeature:
+    """A pack's feature and its place in the catalog.
+
+    ``after`` names the feature this one follows: the catalog's own, or one
+    this or an earlier pack placed; None places it first. It goes after its
+    anchor and after everything already placed on that anchor or on a
+    feature placed on it, so what one pack places stays together.
+    """
+
+    spec: FeatureSpec
+    after: str | None
+
+
+# The catalog's own features. Read through ``feature_catalog``, which places
+# the loaded packs' among them.
+_OWN: dict[str, FeatureSpec] = {
     "agent_plan": FeatureSpec(
         key="agent_plan",
         label="Show the agent's plan",
@@ -130,34 +154,6 @@ FEATURES: dict[str, FeatureSpec] = {
             good_to_know=(
                 "Plan updates travel with calls the agent is already making. Quick "
                 "answers show no plan."
-            ),
-        ),
-    ),
-    "market_watch": FeatureSpec(
-        key="market_watch",
-        label="Market watch",
-        description=(
-            "Adds a Market watch toggle to chat: keep a list of symbols for a "
-            "thread, and their live quotes stream into the conversation while "
-            "you work."
-        ),
-        enabled=True,
-        gate=FeatureGate.OPT_IN,
-        category=FeatureCategory.CHAT,
-        guide=FeatureGuide(
-            on_if=(
-                "you trade intraday and want the agent working from the current "
-                "price, not one it looked up earlier."
-            ),
-            off_if=(
-                "your research runs on filings and fundamentals, where live quotes "
-                "only add noise."
-            ),
-            cost="Slower, costlier turns while a watch list is on",
-            good_to_know=(
-                "Each quote update is added to what the model reads. That can pull "
-                "the agent off its main task, and the model re-reads more of the "
-                "thread on every turn, which is where the time and cost go."
             ),
         ),
     ),
@@ -279,34 +275,6 @@ FEATURES: dict[str, FeatureSpec] = {
             caution="Turning this off cancels every pending wakeup.",
         ),
     ),
-    "order_wakeups": FeatureSpec(
-        key="order_wakeups",
-        label="Order wakeups",
-        description=(
-            "When the agent places an order that does not fill at once, it sets "
-            "a wakeup that brings it back to the thread when the order fills, "
-            "partly fills or ends unfilled."
-        ),
-        enabled=True,
-        gate=FeatureGate.OPT_OUT,
-        category=FeatureCategory.AUTONOMY,
-        guide=FeatureGuide(
-            on_if=(
-                "you let the agent place orders and want it to follow through, "
-                "like setting the exit once the entry fills."
-            ),
-            off_if=(
-                "you watch your orders yourself and would rather not pay for a "
-                "turn on each fill."
-            ),
-            cost="Each fill can start a turn",
-            good_to_know=(
-                "Turned off, the agent hears how an order ends only if it sets a "
-                "wakeup itself or you ask."
-            ),
-        ),
-        requires=("wakeups",),
-    ),
     "scratchpad": FeatureSpec(
         key="scratchpad",
         label="Scratchpad and working notes",
@@ -419,17 +387,6 @@ FEATURES: dict[str, FeatureSpec] = {
                 "summary, which costs about what a turn does."
             ),
         ),
-    ),
-    "a_share_pack": FeatureSpec(
-        key="a_share_pack",
-        label="A-share market pack",
-        description=(
-            "Switches the dashboard news widget to the Chinese-language CN "
-            "market feed (Chinese locales only)."
-        ),
-        enabled=True,
-        gate=FeatureGate.OPT_IN,
-        category=FeatureCategory.DASHBOARD,
     ),
     # On for everyone. The models are listed only where the backend can run
     # them (``src.llms.claude_code.rows_available``: the ``claude-code`` extra
@@ -552,7 +509,78 @@ def _check_requires(catalog: Mapping[str, FeatureSpec]) -> None:
         seen.add(key)
 
 
-_check_requires(FEATURES)
+def _after_all_placed_on(
+    anchor: str | None, order: list[str], placed_on: Mapping[str | None, list[str]]
+) -> int:
+    """Where a feature placed on ``anchor`` goes in ``order``: after the
+    anchor and after every feature already placed on it, or on one of those."""
+    last = -1 if anchor is None else order.index(anchor)
+    stack = list(placed_on.get(anchor, ()))
+    while stack:
+        key = stack.pop()
+        last = max(last, order.index(key))
+        stack.extend(placed_on.get(key, ()))
+    return last + 1
+
+
+class _Catalogs(NamedTuple):
+    running: Mapping[str, FeatureSpec]
+    #: What the absent parts would add: their keys read off, not unknown.
+    absent: Mapping[str, FeatureSpec]
+
+
+@functools.lru_cache(maxsize=8)
+def _catalogs(installed: tuple[AgentPart, ...], absent: tuple[AgentPart, ...]) -> _Catalogs:
+    # Keyed on the parts, as the skill registry is: a process that installs
+    # once builds it once, and a test that swaps them reads its own.
+    from ptc_agent.agent.parts import merge_by_part
+
+    def declared(parts: tuple[AgentPart, ...]) -> list[tuple[str, tuple[PlacedFeature, ...]]]:
+        return [(p.name, tuple(p.features())) for p in parts if p.features is not None]
+
+    running, away = declared(installed), declared(absent)
+    # Installed and absent alike, so installing a part never decides who
+    # owns a key.
+    merge_by_part(
+        "feature",
+        ((name, {f.spec.key: f for f in placed}) for name, placed in (*running, *away)),
+        taken=dict.fromkeys(_OWN, "the catalog"),
+    )
+    specs = dict(_OWN)
+    order = list(_OWN)
+    placed_on: dict[str | None, list[str]] = {}
+    for name, placed in running:
+        for feature in placed:
+            key, anchor = feature.spec.key, feature.after
+            # An anchor is the catalog's own or placed before, so the order
+            # never depends on a feature still to come.
+            if anchor is not None and anchor not in specs:
+                raise ValueError(
+                    f"the {name!r} agent part places the feature {key!r} "
+                    f"after {anchor!r}, which no feature has"
+                )
+            order.insert(_after_all_placed_on(anchor, order, placed_on), key)
+            placed_on.setdefault(anchor, []).append(key)
+            specs[key] = feature.spec
+    catalog = {key: specs[key] for key in order}
+    _check_requires(catalog)
+    absent_specs = {f.spec.key: f.spec for _, placed in away for f in placed}
+    return _Catalogs(MappingProxyType(catalog), MappingProxyType(absent_specs))
+
+
+def _built() -> _Catalogs:
+    # Lazy: the agent package reads this module while it loads.
+    from ptc_agent.agent.parts import absent, installed
+
+    return _catalogs(installed(), absent())
+
+
+def feature_catalog() -> Mapping[str, FeatureSpec]:
+    """Every feature this deployment has, in catalog order: the order
+    Experiments lists them in and ``requires`` is checked against. The
+    installed agent parts' flags are placed among the catalog's own; a
+    process that installs none has the catalog's own alone."""
+    return _built().running
 
 
 class SystemFlag(NamedTuple):
@@ -562,14 +590,21 @@ class SystemFlag(NamedTuple):
 
 
 def get_feature_specs() -> dict[str, FeatureSpec]:
-    return dict(FEATURES)
+    return dict(feature_catalog())
 
 
 def system_flag(key: str) -> SystemFlag:
     """Deployment-level state of a feature: catalog defaults overlaid with the
     config.yaml ``features:`` entry (unset fields inherit the catalog). A
-    feature whose parent is switched off is switched off with it."""
-    spec = FEATURES[key]
+    feature whose parent is switched off is switched off with it.
+
+    A feature of an absent part is off, whatever ``config.yaml`` says, so
+    code that asks for it needs no pack check; a key nothing installed or
+    absent declares raises ``KeyError``."""
+    spec = feature_catalog().get(key)
+    if spec is None:
+        absent = _built().absent[key]
+        return SystemFlag(enabled=False, gate=absent.gate, min_tier=absent.min_tier)
     override = get_infrastructure_config().features.get(key)
     enabled = spec.enabled
     gate = spec.gate
@@ -598,7 +633,9 @@ def is_feature_enabled_system(key: str) -> bool:
 def has_plan_gated_features() -> bool:
     """Whether any cataloged feature currently resolves to a plan gate —
     lets callers skip the platform tier fetch entirely when none does."""
-    return any(system_flag(key).gate is FeatureGate.PLAN for key in FEATURES)
+    return any(
+        system_flag(key).gate is FeatureGate.PLAN for key in feature_catalog()
+    )
 
 
 def org_value(org_features: Mapping[str, object] | None, key: str) -> bool | None:
@@ -616,7 +653,8 @@ def effective_flags(
     account_unknown: bool = False,
     forced: Mapping[str, bool] | None = None,
 ) -> dict[str, bool]:
-    """Resolve every cataloged feature for one user.
+    """Resolve every cataloged feature for one user; one of an absent part
+    is left out, and any override of it ignored.
 
     ``user_overrides`` is the raw ``feature_overrides`` mapping from the
     user's preferences; non-bool values and overrides on non-opt gates are
@@ -638,8 +676,9 @@ def effective_flags(
     if platform_mode is None:
         platform_mode = settings.HOST_MODE == "platform"
 
+    catalog = feature_catalog()
     resolved: dict[str, bool] = {}
-    for key in FEATURES:
+    for key in catalog:
         flag = system_flag(key)
         if not flag.enabled or account_unknown:
             resolved[key] = False
@@ -667,7 +706,7 @@ def effective_flags(
     for key, value in (forced or {}).items():
         if key in resolved:
             resolved[key] = value
-    for key, spec in FEATURES.items():
+    for key, spec in catalog.items():
         resolved[key] = resolved[key] and all(resolved[p] for p in spec.requires)
     return resolved
 

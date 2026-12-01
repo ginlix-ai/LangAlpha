@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     )
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.core.sandbox.jobs.protocol import Outbox
+    from src.config.features import PlacedFeature
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
@@ -239,6 +240,12 @@ async def _user_data_counts(user_id: str) -> Mapping[str, Any]:
     return await read_user_data_counts(user_id)
 
 
+def _features() -> tuple[PlacedFeature, ...]:
+    from src.packs.finance.features import features
+
+    return features()
+
+
 def _bundles() -> tuple[str, ...]:
     """The market-data servers and the research skills. Finance's skills in
     the deliverables and service bundles are named by ``_skills``."""
@@ -266,4 +273,5 @@ AGENT = AgentPart(
     profile=_profile,
     user_data_counts=_user_data_counts,
     bundles=_bundles,
+    features=_features,
 )

@@ -2,11 +2,11 @@
 
 import ptc_agent.agent.middleware.skills.registry as registry
 from ptc_agent.agent.middleware.skills.registry import get_skill_registry
-from src.config.features import FEATURES, FeatureGate
+from src.config.features import FeatureGate, feature_catalog
 
 
 def test_the_browser_is_opt_in_and_owns_its_skill():
-    assert FEATURES["browser"].gate is FeatureGate.OPT_IN
+    assert feature_catalog()["browser"].gate is FeatureGate.OPT_IN
     assert registry.builtin_skills()["browser"].feature == "browser"
 
 

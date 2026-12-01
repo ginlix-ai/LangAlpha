@@ -19,7 +19,7 @@ import yaml
 
 from ptc_agent.agent.parts import AgentPart, installed
 from ptc_agent.config.plugins import BUNDLES_DIR
-from src.config.features import FEATURES, system_flag
+from src.config.features import feature_catalog, system_flag
 
 _PROMPTS = Path(__file__).parent
 _AGENT = _PROMPTS.parent
@@ -78,7 +78,7 @@ def _source_digest(parts: tuple[AgentPart, ...]) -> str:
         digest.update(b"\0")
         digest.update(path.read_bytes())
         digest.update(b"\0")
-    for key in sorted(FEATURES):
+    for key in sorted(feature_catalog()):
         digest.update(repr((key, *system_flag(key))).encode())
     return digest.hexdigest()
 

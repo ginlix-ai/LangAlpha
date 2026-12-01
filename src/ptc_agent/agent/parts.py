@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from ptc_agent.agent.provenance import ProvenanceSource
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.core.sandbox.jobs.protocol import Outbox
+    from src.config.features import PlacedFeature
 
 # (request, result) of one finished tool call -> the sources it accessed.
 ProvenanceExtractor = Callable[[Any, Any], Iterable["ProvenanceSource"]]
@@ -363,6 +364,14 @@ class AgentPart:
     skill or listing of theirs reaches the deployment, though their names
     stay reserved. A bundle two parts name, or one no bundle on disk has, is
     refused.
+
+    ``features`` returns the part's feature flags, each placed among the
+    catalog's own (``src.config.features``), so Experiments lists them and
+    ``requires`` is checked in the order it always had. It is read for an
+    absent part too, whose flags read off rather than unknown, so it returns
+    plain data and imports nothing else. A key the catalog or another part,
+    installed or absent, already has is refused, as is an anchor no feature
+    has.
     """
 
     name: str
@@ -389,6 +398,7 @@ class AgentPart:
     profile: Callable[[], ProfilePart] | None = None
     user_data_counts: Callable[[str], Awaitable[Mapping[str, Any]]] | None = None
     bundles: Callable[[], Sequence[str]] | None = None
+    features: Callable[[], Sequence[PlacedFeature]] | None = None
 
 
 V = TypeVar("V")
@@ -470,6 +480,7 @@ def _put_together() -> None:
     from ptc_agent.agent.subagents.compiler import server_classes
     from ptc_agent.agent.subagents.tool_sets import tool_word_sets
     from ptc_agent.agent.tools.command_handoff import job_outbox
+    from src.config.features import feature_catalog
 
     tool_word_sets()
     builtin_subagents()
@@ -482,6 +493,7 @@ def _put_together() -> None:
     turn_calendar()
     job_outbox()
     turn_keys()
+    feature_catalog()
     # A loader of its own: the shared one fixes its session date when first
     # made, which is the first turn's to set.
     PromptLoader().env

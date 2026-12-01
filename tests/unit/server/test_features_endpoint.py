@@ -219,11 +219,11 @@ class TestPlanGate:
         """A -1 no-access tier normalizes to None, so a plan-gated feature
         fails closed (resolves False) instead of leaking the sentinel."""
         import src.config.settings as settings_module
-        from src.config.features import FEATURES, FeatureGate, FeatureSpec
+        from src.config.features import FeatureGate, FeatureSpec
+        from tests.unit.config.catalog import put_feature
 
-        monkeypatch.setitem(
-            FEATURES,
-            "pro_widget",
+        put_feature(
+            monkeypatch,
             FeatureSpec(
                 key="pro_widget",
                 label="Pro widget",
@@ -349,12 +349,12 @@ class TestRequires:
     def child(self, monkeypatch):
         """A grant feature that requires ``teams``, on in the deployment."""
         import src.config.features as features_module
-        from src.config.features import FEATURES, FeatureGate, FeatureSpec
+        from src.config.features import FeatureGate, FeatureSpec
         from src.config.models import FeatureFlagOverride, InfrastructureConfig
+        from tests.unit.config.catalog import put_feature
 
-        monkeypatch.setitem(
-            FEATURES,
-            "child",
+        put_feature(
+            monkeypatch,
             FeatureSpec(key="child", label="c", description="", enabled=True,
                         gate=FeatureGate.GRANT, requires=("teams",)),
         )

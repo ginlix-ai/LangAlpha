@@ -19,6 +19,7 @@ from src.server.services import idle_compaction
 from src.server.services.idle_compaction import Firing, IdleCompactionSweeper, arm_after_turn, plan_firing, start_sweeper
 from src.server.services.llm.config import apply_compaction
 from src.llms.preferences import Tuning
+from tests.unit.config.catalog import put_feature
 
 T = 1_000_000.0
 SETTINGS = CompactionConfig()
@@ -26,8 +27,8 @@ LEAD = SETTINGS.idle_compact.lead_seconds
 
 
 def _feature(monkeypatch, on: bool) -> None:
-    spec = features.FEATURES["idle_compaction"]
-    monkeypatch.setitem(features.FEATURES, "idle_compaction", dataclasses.replace(spec, enabled=on))
+    spec = features.feature_catalog()["idle_compaction"]
+    put_feature(monkeypatch, dataclasses.replace(spec, enabled=on))
 
 
 @pytest.fixture(autouse=True)

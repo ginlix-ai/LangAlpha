@@ -21,12 +21,12 @@ from pydantic import BaseModel
 
 from src.config import settings
 from src.config.features import (
-    FEATURES,
     USER_CONTROLLABLE_GATES,
     FeatureCategory,
     FeatureGate,
     FeatureGuide,
     effective_flags,
+    feature_catalog,
     has_plan_gated_features,
     org_value,
     system_flag,
@@ -158,7 +158,9 @@ async def effective_flags_for_user(
 def granted_override_keys() -> list[str]:
     """The features on the ``grant`` gate, whose override only the server
     writes: Reset preferences keeps them, since the user never set them."""
-    return [key for key in FEATURES if system_flag(key).gate is FeatureGate.GRANT]
+    return [
+        key for key in feature_catalog() if system_flag(key).gate is FeatureGate.GRANT
+    ]
 
 
 async def user_feature_enabled(user_id: str, key: str) -> bool:
@@ -236,7 +238,7 @@ async def list_user_features(user_id: str) -> list[FeatureState]:
     resolved = _resolve(overrides, account, access_tier)
     org_features = account.features if account is not None else None
     features = []
-    for key, spec in FEATURES.items():
+    for key, spec in feature_catalog().items():
         flag = system_flag(key)
         if not flag.enabled:
             continue
@@ -363,7 +365,7 @@ async def set_feature_override(
     ``upsert_user_preferences`` is shallow; an emptied dict deletes the key
     outright (``None`` value = per-key delete in the DB layer).
     """
-    if key not in FEATURES:
+    if key not in feature_catalog():
         raise UnknownFeatureError(key)
     if system_flag(key).gate not in USER_CONTROLLABLE_GATES:
         raise FeatureNotOverridableError(key)

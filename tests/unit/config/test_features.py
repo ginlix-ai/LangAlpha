@@ -2,15 +2,16 @@
 
 import src.config.features as features_module
 from src.config.features import (
-    FEATURES,
     FeatureGate,
     FeatureSpec,
     default_feature_enabled,
     effective_flags,
+    feature_catalog,
     is_feature_enabled_system,
     system_flag,
 )
 from src.config.models import FeatureFlagOverride, InfrastructureConfig
+from tests.unit.config.catalog import put_feature
 
 
 def _stub_config(monkeypatch, **overrides):
@@ -21,20 +22,18 @@ def _stub_config(monkeypatch, **overrides):
 
 
 def _add_feature(monkeypatch, key, **kwargs):
-    monkeypatch.setitem(
-        FEATURES, key, FeatureSpec(key=key, label=key, description="", **kwargs)
-    )
+    put_feature(monkeypatch, FeatureSpec(key=key, label=key, description="", **kwargs))
 
 
 def test_every_feature_in_experiments_is_grouped():
     """Experiments lists the user-controllable features under their category."""
-    for spec in FEATURES.values():
+    for spec in feature_catalog().values():
         if spec.gate in (FeatureGate.OPT_IN, FeatureGate.OPT_OUT) and spec.home is None:
             assert spec.category is not None, spec.key
 
 
 def test_market_watch_is_cataloged_enabled_opt_in():
-    spec = FEATURES["market_watch"]
+    spec = feature_catalog()["market_watch"]
     assert spec.enabled is True
     assert spec.gate is FeatureGate.OPT_IN
     assert spec.label and spec.description
@@ -42,7 +41,7 @@ def test_market_watch_is_cataloged_enabled_opt_in():
 
 
 def test_scratchpad_is_on_unless_the_user_stored_false():
-    spec = FEATURES["scratchpad"]
+    spec = feature_catalog()["scratchpad"]
     assert spec.enabled is True
     assert spec.gate is FeatureGate.OPT_OUT
     assert spec.label and spec.description
@@ -65,7 +64,7 @@ def test_claude_code_runtime_is_on_for_everyone_unless_a_deployment_gates_it(mon
 
 def test_idle_compaction_is_off_until_the_user_opts_in(monkeypatch):
     _stub_config(monkeypatch)
-    spec = FEATURES["idle_compaction"]
+    spec = feature_catalog()["idle_compaction"]
     assert spec.gate is FeatureGate.OPT_IN
     assert spec.guide
     assert is_feature_enabled_system("idle_compaction") is True
@@ -193,13 +192,13 @@ def test_default_feature_enabled_no_user_context(monkeypatch):
 
 def test_teams_is_dark_until_a_deployment_turns_it_on(monkeypatch):
     _stub_config(monkeypatch)
-    assert FEATURES["teams"].gate is FeatureGate.GRANT
+    assert feature_catalog()["teams"].gate is FeatureGate.GRANT
     assert is_feature_enabled_system("teams") is False
     assert effective_flags(None, org_features={"teams": True})["teams"] is False
 
 
 def test_org_connectors_is_granted_by_the_organization_behind_teams(monkeypatch):
-    spec = FEATURES["org_connectors"]
+    spec = feature_catalog()["org_connectors"]
     assert spec.enabled is False
     assert spec.gate is FeatureGate.GRANT
     assert spec.requires == ("teams",)
