@@ -16,7 +16,12 @@ if TYPE_CHECKING:
 
     from collections.abc import Mapping, Sequence
 
-    from src.server.services.connector_families import ConnectorFamily, Preset
+    from src.server.services.connector_families import (
+        ConnectorFamily,
+        Curation,
+        Group,
+        Preset,
+    )
     from src.server.services.mcp_config import ResolvedMCP
 
 logger = logging.getLogger(__name__)
@@ -295,6 +300,17 @@ class _Brokerages:
             )
             for b in BROKERAGES
         }
+
+    # Read only while finance runs, so these may load the capability map.
+    def groups(self) -> tuple[Group, ...]:
+        from src.server.services.brokerage_capabilities import FAMILY_GROUPS
+
+        return FAMILY_GROUPS
+
+    def curation(self, member: str) -> Curation | None:
+        from src.server.services.brokerage_capabilities import curation
+
+        return curation(member)
 
 
 def _connector_families() -> tuple[ConnectorFamily, ...]:

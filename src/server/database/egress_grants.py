@@ -121,11 +121,12 @@ def _policy(
     vendor: str | None, granted: Sequence[str], row: Any
 ) -> tuple[str | None, str | None, bool, str | None]:
     """One grant's policy columns, derived once for every path that writes them."""
-    from src.server.services.brokerage_capabilities import denied_tools, tools_for
+    from src.server.services.connector_families import curated
     from src.server.services.tool_binding import inputs_from_row, resolve_plan
 
-    tools = denied_tools(vendor, granted)
-    permitted = tools_for(vendor, granted)
+    policy = curated(vendor)
+    tools = policy.denied_tools(granted)
+    permitted = policy.tools_for(granted)
     bound = resolve_plan(vendor, granted, inputs_from_row(row)).sandbox_excluded
     return (
         None if tools is None else json.dumps(sorted(tools)),

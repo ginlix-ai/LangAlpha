@@ -26,7 +26,6 @@ from src.config.settings import get_mcp_descriptions_config
 from src.server.database import mcp_descriptions as db
 from src.server.models.mcp_names import DESCRIPTION_MAX
 from src.server.services import connector_families
-from src.server.services.brokerage_capabilities import denied_tools
 from src.server.services.mcp_descriptions.jobs import enqueue_if_new, owners_of
 from src.server.services.mcp_descriptions.keys import (
     Scope,
@@ -70,7 +69,7 @@ def _checked(text: str, scope: Scope) -> str:
         raise ValueError(f"description of {len(line)} characters")
     named = [
         tool
-        for tool in denied_tools(scope.brokerage, scope.groups) or ()
+        for tool in connector_families.denied_tools(scope.brokerage, scope.groups) or ()
         if "_" in tool and re.search(rf"\b{re.escape(tool)}\b", line)
     ]
     if named:

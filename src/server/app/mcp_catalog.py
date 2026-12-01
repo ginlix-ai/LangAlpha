@@ -209,12 +209,13 @@ async def get_server_tools(name: str, user_id: CurrentUserId) -> dict:
     useful for deciding whether to turn it back on, and the panel badges the
     suppression beside them. Delivery is decided in one place,
     ``list_enabled_user_servers``, and a catalog reader is not it."""
-    from src.server.services.brokerage_capabilities import (
+    # Order modes are finance's own question, not the curation's.
+    from src.server.services.brokerage_capabilities import order_modes
+    from src.server.services.connector_families import (
         group_of_tool,
         is_always_denied,
-        order_modes,
+        member_for_url,
     )
-    from src.server.services.connector_families import member_for_url
     from src.server.services.mcp_config import user_row_to_server_config
     from src.server.services.mcp_discovery import ToolSnapshotIndex
     from src.server.services.tool_binding import inputs_from_row

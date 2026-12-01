@@ -60,12 +60,7 @@ from src.server.database.mcp_servers import (
 from src.server.database.pool import get_db_connection
 from src.server.database.workspace import get_running_workspace_ids_for_user
 from src.server.database.org_keys import org_connector_id
-from src.server.services.brokerage_capabilities import (
-    LIVE_ORDER_GROUPS,
-    group_keys_for,
-    required_groups,
-    vendor_for_url,
-)
+from src.server.services.brokerage_capabilities import LIVE_ORDER_GROUPS
 from src.server.services import connector_families, mcp_saves, pending_work
 from src.server.services.connector_families import Preset
 from src.server.services.mcp_apply import schedule_proactive_apply
@@ -892,8 +887,8 @@ def _consented_capabilities(
     it stopped beats one that silently connects to a broker that then does
     nothing.
     """
-    vendor = vendor_for_url(server_url)
-    available = group_keys_for(vendor)
+    policy = connector_families.curated(connector_families.member_for_url(server_url))
+    available = policy.group_keys()
     if not available:
         return None
     if requested is None:
@@ -907,23 +902,15 @@ def _consented_capabilities(
     # the user switched off, and dropping the dependent one would store less
     # than they asked for without telling them.
     for key in chosen:
-        missing = [req for req in required_groups(vendor, key) if req not in wanted]
+        missing = [req for req in policy.required_groups(key) if req not in wanted]
         if missing:
-            needed = " and ".join(_group_words(req) for req in missing)
+            # Plain words rather than keys: the page shows the message as sent.
+            needed = " and ".join(policy.group_words(req) for req in missing)
             raise McpOAuthError(
-                f"{_group_words(key).capitalize()} can't be granted without "
-                f"{needed}. Turn on {needed}, or turn off {_group_words(key)}."
+                f"{policy.group_words(key).capitalize()} can't be granted without "
+                f"{needed}. Turn on {needed}, or turn off {policy.group_words(key)}."
             )
     return chosen
-
-
-# What a refusal calls a group. The page shows the message as sent and the
-# labels are the client's, so these are plain words rather than the keys.
-_GROUP_WORDS = {"account": "account and positions", "trading": "live orders"}
-
-
-def _group_words(key: str) -> str:
-    return _GROUP_WORDS.get(key, key.replace("_", " "))
 
 
 async def start_connect(
@@ -1424,8 +1411,8 @@ async def complete_callback(
         # have corrected does not exist yet. So it fails the way ConnectState
         # says an older-shaped record must, like an expired one, and the retry
         # goes through a phase 1 that asks the question.
-        if record.granted_capabilities is None and group_keys_for(
-            vendor_for_url(record.server_url)
+        if record.granted_capabilities is None and connector_families.group_keys_for(
+            connector_families.member_for_url(record.server_url)
         ):
             return _fail(CallbackError.INVALID_STATE)
 

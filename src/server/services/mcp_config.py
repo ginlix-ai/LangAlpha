@@ -52,11 +52,6 @@ from src.server.services.tool_binding import (
     inputs_from_row,
     resolve_plan,
 )
-from src.server.services.brokerage_capabilities import (
-    denied_tools,
-    group_keys_for,
-    vendor_for_url,
-)
 from src.server.services.mcp_descriptions.prompt_text import (
     effective_description,
     profiles_by_server,
@@ -645,16 +640,18 @@ async def resolve_mcp_config(
         """
         connection = connection_by_server.get(cfg.name)
         if connection is None:
-            return denied_tools(vendor_for_url(cfg.url), ())
-        vendor = vendor_for_url(connection.get("server_url"))
+            return connector_families.denied_tools(
+                connector_families.member_for_url(cfg.url), ()
+            )
+        vendor = connector_families.member_for_url(connection.get("server_url"))
         capabilities = connection.get("granted_capabilities")
-        if capabilities is None and group_keys_for(vendor):
+        if capabilities is None and connector_families.group_keys_for(vendor):
             logger.warning(
                 "[MCP] user %s connection %r has no recorded capability "
                 "consent; refusing every curated tool until it is reconnected",
                 user_id, cfg.name,
             )
-        return denied_tools(vendor, capabilities or ())
+        return connector_families.denied_tools(vendor, capabilities or ())
 
     def _binding_plan(cfg: MCPServerConfig) -> tuple[BindingPlan, bool]:
         """Which path each granted tool takes, and whether a probe still gates
@@ -674,14 +671,14 @@ async def resolve_mcp_config(
         inputs = inputs_from_row(user_row_by_name.get(cfg.name))
         if connection is not None:
             return resolve_plan(
-                vendor_for_url(connection.get("server_url")),
+                connector_families.member_for_url(connection.get("server_url")),
                 connection.get("granted_capabilities") or (),
                 inputs,
             ), False
         # Planning off ``()`` is deliberate: a row that never went through a
         # consent screen is denied a curated vendor's whole curation, while
         # its uncurated tools still take the path the row asked for.
-        vendor = vendor_for_url(cfg.url)
+        vendor = connector_families.member_for_url(cfg.url)
         plan = resolve_plan(vendor, (), inputs)
         snapshot = snapshots.snapshot(cfg) if snapshots is not None else None
         if not inputs.relayable or probe_ok(snapshot):

@@ -13,8 +13,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from src.server.services.brokerage_tool_overlays import overlay_tool_schemas
-from src.server.services.connector_families import member_for_url
+from src.server.services.connector_families import member_for_url, overlay_tool_schemas
 from src.server.services.egress import fold_tool_name, folded_contains
 from src.server.services.tool_binding import BindingPlan, Resolved
 

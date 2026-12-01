@@ -14,8 +14,10 @@ import pytest
 import src.packs as packs
 from src.packs import Pack, PackError, ServerPart
 from src.server.services import connector_families
-from src.server.services.connector_families import Preset
+from src.server.services.connector_families import Curation, Group, Preset
+from src.server.services import brokerage_capabilities as capabilities
 from src.server.services.brokerage_capabilities import vendor_for_url
+from src.server.services.brokerage_tool_overlays import PARAM_OVERLAYS
 from src.server.services.brokerages import BROKERAGES, brokerage_for_url
 
 
@@ -50,7 +52,13 @@ def finance_only(deploy):
     deploy("finance")
 
 
-def _family(name: str, hosts: set[str], members: tuple[str, ...] = ()):
+def _family(
+    name: str,
+    hosts: set[str],
+    members: tuple[str, ...] = (),
+    groups: tuple[Group, ...] = (),
+    curations: dict[str, Curation] | None = None,
+):
     class Family:
         def member_for_url(self, url):
             host = urlsplit(url or "").hostname
@@ -59,6 +67,12 @@ def _family(name: str, hosts: set[str], members: tuple[str, ...] = ()):
         def presets(self):
             return {m: Preset(name=m, label=m.title(), url=f"https://{m}.test", description="")
                     for m in members}
+
+        def groups(self):
+            return groups
+
+        def curation(self, member):
+            return (curations or {}).get(member)
 
     family = Family()
     family.name = name
@@ -253,3 +267,116 @@ def test_reading_finance_families_imports_only_the_hosts():
         [sys.executable, "-c", probe], capture_output=True, text=True, timeout=120, env=env
     )
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.usefixtures("finance_only")
+def test_the_brokerage_curation_is_finances_tables():
+    (family,) = packs.available_packs()["finance"].server.connector_families()
+    assert [(g.key, g.order, g.requires) for g in family.groups()] == [
+        (g.key, g.order, g.requires) for g in capabilities.GROUPS
+    ]
+    assert {g.key: g.words for g in family.groups() if g.words} == {
+        "account": "account and positions",
+        "trading": "live orders",
+    }
+    for b in BROKERAGES:
+        curation = family.curation(b.name)
+        assert curation.tools == capabilities._CURATION[b.name]
+        assert curation.always_denied == frozenset(capabilities.UNCURATED.get(b.name, ()))
+        assert curation.overlays == PARAM_OVERLAYS.get(b.name, {})
+    assert family.curation("github") is None
+
+
+@pytest.mark.usefixtures("finance_only")
+@pytest.mark.parametrize("brokerage", [b.name for b in BROKERAGES])
+def test_the_registry_answers_as_finance_does(brokerage):
+    every = capabilities.group_keys_for(brokerage)
+    tools = sorted(frozenset().union(*capabilities._CURATION[brokerage].values()))
+    tools += sorted(capabilities.UNCURATED.get(brokerage, ())) + ["no_such_tool"]
+    assert connector_families.group_keys_for(brokerage) == every
+    for granted in ((), every, ("trading",), ("account", "trading")):
+        assert connector_families.denied_tools(brokerage, granted) == capabilities.denied_tools(
+            brokerage, granted
+        )
+        assert connector_families.effective_capabilities(
+            brokerage, granted
+        ) == capabilities.effective_capabilities(brokerage, granted)
+    for tool in tools:
+        assert connector_families.group_of_tool(brokerage, tool.upper()) == (
+            capabilities.group_of_tool(brokerage, tool)
+        )
+        assert connector_families.is_always_denied(brokerage, tool) is (
+            capabilities.is_always_denied(brokerage, tool)
+        )
+
+
+_SIDE = {"name": "place", "input_schema": {"properties": {"side": {"description": "Side"}}}}
+
+
+@pytest.fixture
+def curating(made_up):
+    """``acme`` curated, ``beta`` known with no map yet; anything else unknown."""
+    family = _family(
+        "x",
+        {"a.test"},
+        ("acme", "beta"),
+        groups=(
+            Group("read", 10),
+            Group("write", 20, requires=("read",), words="changes"),
+        ),
+        curations={
+            "acme": Curation(
+                tools={"read": ("look",), "write": ("place",)},
+                always_denied=frozenset({"leak"}),
+                overlays={"place": {"side": "1=BUY."}},
+            ),
+            "beta": Curation(),
+        },
+    )
+    made_up(_pack("one", family), running=1)
+
+
+@pytest.mark.usefixtures("curating")
+def test_a_curated_member_is_policed():
+    assert connector_families.group_keys_for("acme") == ("read", "write")
+    assert connector_families.effective_capabilities("acme", ["write"]) == ()
+    assert connector_families.denied_tools("acme", ["read"]) == {"place", "leak"}
+    assert connector_families.curated("acme").tools_for(["read", "write"]) == {"look", "place"}
+    assert connector_families.group_of_tool("acme", " PLACE ") == "write"
+    assert connector_families.is_always_denied("acme", "LEAK")
+    assert connector_families.curated("acme").group_words("write") == "changes"
+    assert connector_families.curated("acme").group_words("read") == "read"
+    assert connector_families.curated("acme").curates()
+    (out,) = connector_families.overlay_tool_schemas("acme", [_SIDE])
+    assert out["input_schema"]["properties"]["side"]["description"] == "Side 1=BUY."
+
+
+@pytest.mark.usefixtures("curating")
+def test_a_member_with_no_map_has_a_policy_that_refuses_nothing_and_an_unknown_one_none():
+    for member, empty in (("beta", frozenset()), ("zeta", None), (None, None)):
+        assert connector_families.denied_tools(member, ["write"]) == empty
+        assert connector_families.curated(member).tools_for(["write"]) == empty
+        assert connector_families.group_keys_for(member) == ()
+        assert connector_families.curated(member).required_groups("write") == ()
+        assert connector_families.effective_capabilities(member, ["write"]) == ("write",)
+        assert connector_families.group_of_tool(member, "place") is None
+        assert connector_families.is_always_denied(member, "leak") is False
+        assert connector_families.curated(member).curates() is False
+        tools = [_SIDE]
+        assert connector_families.overlay_tool_schemas(member, tools) is tools
+
+
+@pytest.mark.usefixtures("without_finance")
+@pytest.mark.parametrize("brokerage", [b.name for b in BROKERAGES])
+def test_with_no_pack_running_a_brokerage_is_an_uncurated_server(brokerage):
+    every = capabilities.group_keys_for(brokerage)
+    assert connector_families.curated(brokerage).curation is None
+    assert connector_families.denied_tools(brokerage, every) is None
+    assert connector_families.curated(brokerage).tools_for(every) is None
+    assert connector_families.group_keys_for(brokerage) == ()
+    assert connector_families.effective_capabilities(brokerage, ["trading"]) == ("trading",)
+    for tool in [*capabilities._CURATION[brokerage]["account"], *capabilities.UNCURATED.get(brokerage, ())]:
+        assert connector_families.group_of_tool(brokerage, tool) is None
+        assert connector_families.is_always_denied(brokerage, tool) is False
+    tools = [{"name": "sim_trade_input_order", "input_schema": {"properties": {"order_side": {}}}}]
+    assert connector_families.overlay_tool_schemas(brokerage, tools) is tools

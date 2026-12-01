@@ -8,12 +8,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from src.server.services.brokerage_capabilities import (
-    denied_tools,
-    effective_capabilities,
-    group_keys_for,
-    vendor_for_url,
-)
+from src.server.services import connector_families
 from src.server.services.egress import fold_tool_name
 
 
@@ -34,7 +29,8 @@ class Scope:
 
     @classmethod
     def at_brokerage(cls, brokerage: str, granted: Iterable[str]) -> Scope:
-        in_force = set(effective_capabilities(brokerage, granted)) & set(group_keys_for(brokerage))
+        policy = connector_families.curated(brokerage)
+        in_force = set(policy.effective_capabilities(granted)) & set(policy.group_keys())
         return cls(brokerage, tuple(sorted(in_force)))
 
     @classmethod
@@ -62,7 +58,7 @@ class Scope:
             connection = None
         if connection is not None:
             url = consented
-        vendor = vendor_for_url(url)
+        vendor = connector_families.member_for_url(url)
         if vendor is None:
             address = _sha(dials or url or "")[:16]
             return cls(None, owner=f"{user_id}:{server_name}:{address}")
@@ -109,7 +105,10 @@ def described_tools(scope: Scope, tools: Iterable[dict[str, Any]]) -> list[dict[
     the server does what the agent cannot call. A release that changes the
     curation changes the set, and with it the digest.
     """
-    refused = {fold_tool_name(t) for t in denied_tools(scope.brokerage, scope.groups) or ()}
+    refused = {
+        fold_tool_name(t)
+        for t in connector_families.denied_tools(scope.brokerage, scope.groups) or ()
+    }
     return [t for t in tools if fold_tool_name(t.get("name") or "") not in refused]
 
 
