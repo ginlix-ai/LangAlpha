@@ -363,6 +363,23 @@ def bundled_mcp_servers() -> list[MCPServerConfig]:
     return servers
 
 
+def absent_server_names() -> frozenset[str]:
+    """The servers declared by the bundles an absent pack ships.
+
+    The operator's list overrides a shipped server by name, so an override
+    left in place for one of these would otherwise be read as a server of
+    the operator's own, built from the override's keys alone.
+    """
+    absent = absent_bundles()
+    return frozenset(
+        key
+        for bundle in bundles_on_disk()
+        if bundle.package in absent
+        for key in bundle.servers
+        if isinstance(key, str)
+    )
+
+
 def bundled_skill_dirs(*, on_disk: bool = False) -> list[Path]:
     """Each loaded bundle's ``skills/`` directory, in bundle order, or with
     ``on_disk`` every bundle's.

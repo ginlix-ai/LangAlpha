@@ -275,7 +275,7 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         Configured MCPConfig object
     """
     from ptc_agent.config.core import MCPConfig, MCPServerConfig
-    from ptc_agent.config.plugins import bundled_mcp_servers
+    from ptc_agent.config.plugins import absent_server_names, bundled_mcp_servers
 
     validate_section_fields(data, MCP_REQUIRED_FIELDS, "mcp")
     # The bundles under plugins/ are where the shipped servers are declared;
@@ -299,8 +299,18 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
     bundled = len(mcp_servers)
     overridden = 0
     index = {s.name: i for i, s in enumerate(mcp_servers)}
+    absent = absent_server_names()
     for server in data.get("servers") or []:
         fields = {k: v for k, v in server.items() if k != "source"}
+        if fields.get("name") in absent:
+            # An override of a server whose pack does not run here has
+            # nothing to lay over, and is not a server of the operator's own.
+            logger.info(
+                "agent_config.yaml overrides MCP server %r, whose pack does "
+                "not run here; left out",
+                fields.get("name"),
+            )
+            continue
         position = index.get(fields.get("name"))
         if position is None:
             config = MCPServerConfig(**fields)

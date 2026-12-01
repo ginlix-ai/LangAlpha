@@ -1309,6 +1309,27 @@ def test_with_no_pack_running_only_the_bases_bundles_load(deployed):
     assert [d.parent.name for d in bundled_skill_dirs()] == BASE_BUNDLES
 
 
+def test_an_override_of_an_absent_packs_server_is_not_the_operators_own(deployed):
+    from ptc_agent.config.utils import create_mcp_config
+    from src.packs import available_packs
+
+    data = {
+        "tool_discovery_enabled": True,
+        "servers": [
+            {"name": "price_data", "transport": "http", "url": "http://data.test/mcp"},
+            {"name": "scrape", "enabled": False},
+        ],
+    }
+
+    deployed()
+    without = {server.name: server for server in create_mcp_config(data).servers}
+    assert "price_data" not in without
+    assert without["scrape"].enabled is False
+
+    deployed(available_packs()["finance"])
+    assert "price_data" in {server.name for server in create_mcp_config(data).servers}
+
+
 def test_with_no_pack_running_no_finance_skill_reaches_a_computer_or_a_listing(
     deployed,
 ):
