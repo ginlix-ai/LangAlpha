@@ -525,10 +525,11 @@ async def _pending_block(
         wid = row["wakeup_id"]
         if wid in new:
             shown, entry = new[wid]
-            lines.append(set_line(shown, now, user_tz, last=entry.last, level=entry.level))
+            reading = price_reading.PriceReading(entry.last, entry.level)
+            lines.append(set_line(shown, now, user_tz, reading=reading))
         else:
             reading = prices.get(wid, price_reading.PriceReading())
-            lines.append(pending_line(row, now, user_tz, last=reading.last, level=reading.level))
+            lines.append(pending_line(row, now, user_tz, reading=reading))
     return header(user_tz, now) + "\n" + "\n".join(lines)
 
 

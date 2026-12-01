@@ -52,7 +52,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from src.server.services.wakeups.message import last_quote
+from src.packs.finance.wakeups.notices import last_quote
 
 logger = logging.getLogger(__name__)
 

@@ -26,10 +26,23 @@ from src.tools.wakeups.wording import ALL_KINDS
 if TYPE_CHECKING:
     from src.server.database.wakeups.cancel import CancelOutcome
     from src.server.models.wakeup import WakeupOut
+    from src.server.services.wakeups.message import WakeNotice
+    from src.tools.wakeups.clock import Zone
 
 #: The kinds the wakeup service fires itself; a pack adds the ones its own
 #: services fire.
 BASE_KINDS = ("at", "cron")
+
+
+class NoticeDetail(Protocol):
+    """A pack kind's part of a fire's notice, sent under the kind's own key."""
+
+    @property
+    def timezone(self) -> str | None:
+        """The clock the notice's times read on when its row names none."""
+
+    def to_json(self) -> dict[str, Any]:
+        """What the reader is sent."""
 
 
 class LegacyRows(Protocol):
@@ -58,6 +71,18 @@ class WakeupKind:
     ``out`` gives the listing's extra fields for a row and its reading (None
     when none was read). A row past its window shows ``expired_state``.
     ``legacy`` serves the kind's rows from before wakeups.
+
+    A fire's notice: ``notice`` builds the kind's part of it from the row and
+    the notice's name, ``prefetch`` reads what its line needs first (within
+    ``timeout``, None when it cannot), and ``wake_line`` words it from the
+    WakeNotice, what was read and the user's zone, with no label prefix.
+
+    A row said back to the agent: ``body`` is its part of a set or pending
+    line (``reading`` as ``readings`` gives it, or None), ``what`` its short
+    description (``parens`` for the form a list of cancels shows), ``zone``
+    the clock its times read on when it is not the row's own (None to fall
+    back on that), and ``fired_detail`` what a fired row adds to its line.
+    The base gives a plain line naming the kind where one is missing.
     """
 
     changed: Callable[[str], Awaitable[None]] | None = None
@@ -66,6 +91,13 @@ class WakeupKind:
     out: Callable[[Mapping[str, Any], Any], Mapping[str, Any]] | None = None
     expired_state: Literal["expired", "lapsed"] = "expired"
     legacy: LegacyRows | None = None
+    notice: Callable[[Mapping[str, Any], str], NoticeDetail] | None = None
+    prefetch: Callable[..., Awaitable[Any]] | None = None
+    wake_line: Callable[[WakeNotice, Any, str], str] | None = None
+    body: Callable[[Mapping[str, Any], datetime, str, Any], str] | None = None
+    what: Callable[[Mapping[str, Any], str, bool], str] | None = None
+    zone: Callable[[Mapping[str, Any], datetime], Zone | None] | None = None
+    fired_detail: Callable[[Mapping[str, Any]], str] | None = None
 
 
 def offered() -> tuple[str, ...]:

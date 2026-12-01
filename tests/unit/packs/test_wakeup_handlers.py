@@ -4,6 +4,7 @@ sweeps and hints only for the kinds a running pack fires."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
@@ -11,8 +12,8 @@ import pytest
 
 from src.packs import Pack, PackError, ServerPart
 from src.server.database.wakeups import fire as fire_db
-from src.server.services.wakeups import changes, listing
-from src.tools.wakeups import kinds
+from src.server.services.wakeups import changes, listing, message
+from src.tools.wakeups import describe, kinds
 from src.tools.wakeups.kinds import WakeupKind
 from tests.unit.server.services.wakeups.rows import base_row
 
@@ -133,3 +134,107 @@ def test_without_a_handler_a_row_lists_with_the_base_fields_or_not_at_all(made_u
     assert (out.kind, out.state, out.price, out.order) == ("price", "expired", None, None)
     assert listing._listed(base_row(kind="tide"), NOW, None) is None
     assert "unknown kind" in caplog.text
+
+
+# --- notices and lines --------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Swell:
+    height: float
+    timezone: str | None = "Pacific/Auckland"
+
+    def to_json(self) -> dict:
+        return {"height": self.height}
+
+
+def _tide_line(wake, prefetched, user_tz) -> str:
+    return f"The tide reached {wake.detail.height}m with {prefetched}."
+
+
+async def _read_gauge(row, notice, user_id, *, timeout):
+    return "the gauge read"
+
+
+def test_a_notice_has_a_key_per_pack_kind_in_pack_kinds_order(made_up):
+    tide = WakeupKind(notice=lambda row, notice: _Swell(2.5), wake_line=_tide_line)
+    made_up(
+        _pack("zeta", {"tide": tide, "ebb": WakeupKind()}, "tide", "ebb"),
+        _pack("alpha", {"comet": WakeupKind()}, "comet"),
+    )
+    sent = message.notice_payload(base_row(kind="tide"), "fire", 1).to_json()
+    assert list(sent)[-4:] == ["cron", "comet", "tide", "ebb"]
+    assert (sent["comet"], sent["tide"], sent["ebb"]) == (None, {"height": 2.5}, None)
+    # A row with no zone of its own reads on the kind's.
+    assert sent["timezone"] == "Pacific/Auckland"
+
+
+def test_finance_s_notice_keys_are_price_then_order(deploy):
+    deploy("finance")
+    sent = message.notice_payload(base_row(kind="at", schedule=[NOW]), "fire", 1).to_json()
+    assert list(sent)[-3:] == ["cron", "price", "order"]
+
+
+@pytest.mark.asyncio
+async def test_a_kind_reads_what_its_line_needs_before_it(made_up):
+    tide = WakeupKind(
+        notice=lambda row, notice: _Swell(2.5), prefetch=_read_gauge, wake_line=_tide_line
+    )
+    made_up(_pack("sea", {"tide": tide}, "tide"))
+    row = base_row(kind="tide", label="Harbour", last_fired_at=NOW)
+    line, _ = await message.render_notice(row, "fire", 1, user_tz="UTC")
+    assert line == "Harbour: The tide reached 2.5m with the gauge read."
+
+
+def test_a_kind_with_no_handler_is_worded_plainly_and_never_raises(made_up):
+    made_up()
+    row = base_row(
+        kind="price", symbol="NVDA", price_kind="below", price_value=1.0,
+        status="fired", last_fired_seq=1, last_fired_at=NOW, fired_price=0.9,
+    )  # fmt: skip
+    wake = message.notice_payload(row, "fire", 1)
+    assert wake.detail is None and wake.to_json()["kind"] == "price"
+    assert message.wake_line(wake) == "Your price wakeup fired at 14:00 UTC."
+    assert describe.set_line(row, NOW, "UTC") == "- w_3f2a: a price wakeup."
+    assert describe.pending_line(row, NOW, "UTC") == "- w_3f2a: a price wakeup."
+    assert describe.short_desc(row) == "a price wakeup"
+    assert describe.cancel_label(row, "UTC", NOW) == (
+        "a price wakeup, set at Tue 2026-10-20 13:57 UTC, which had fired at 14:00 UTC"
+        " before it reached you"
+    )
+
+
+_PRICE = dict(
+    kind="price", symbol="NVDA", market="stock", price_kind="below", price_value=200.0,
+    expires_at=datetime(2026, 10, 21, 20, 0, tzinfo=timezone.utc),
+)  # fmt: skip
+
+
+def _worded(row: dict) -> tuple:
+    return (
+        describe.pending_line(row, NOW, "UTC"),
+        describe.short_desc(row),
+        describe.cancel_label(row, "UTC", NOW),
+    )
+
+
+def test_finance_words_its_rows_whether_or_not_it_runs(deploy):
+    order = base_row(kind="order", timezone="America/New_York", vendor_order_id="7712045")
+    price = base_row(**_PRICE)
+    deploy("finance")
+    running = (_worded(price), _worded(order))
+    deploy()
+    assert not kinds.runs("price")
+    assert (_worded(price), _worded(order)) == running
+    assert running[0][0] == "- w_3f2a: NVDA below $200.00; lapses Wed 2026-10-21 16:00 EDT (Wed 20:00 for the user)."
+    assert running[0][2] == "NVDA below $200.00, set at Tue 2026-10-20 09:57 EDT"
+    assert running[1][1] == "order 7712045"
+
+
+def test_a_reading_reaches_the_kind_s_line(deploy):
+    from src.server.services.wakeups.price_reading import PriceReading
+
+    deploy("finance")
+    row = base_row(**{**_PRICE, "price_kind": "pct_up", "price_value": 3.0, "pct_from": "previous_close"})
+    line = describe.set_line(row, NOW, "UTC", reading=PriceReading(204.1, 206.0))
+    assert "last $204.10, trigger $206.00, 0.93% away" in line

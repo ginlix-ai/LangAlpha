@@ -18,6 +18,7 @@ from src.tools.wakeups.kinds import WakeupKind
 if TYPE_CHECKING:
     from src.server.database.wakeups.cancel import CancelOutcome
     from src.server.models.wakeup import WakeupOut
+    from src.server.services.wakeups.message import WakeNotice
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,72 @@ def _order_out(row: Mapping[str, Any], reading: Any) -> Mapping[str, Any]:
     return order_out(row, reading)
 
 
+def _price_notice(row: Mapping[str, Any], notice: str) -> Any:
+    from src.packs.finance.wakeups.notices import price_notice
+
+    return price_notice(row, notice)
+
+
+def _order_notice(row: Mapping[str, Any], notice: str) -> Any:
+    from src.packs.finance.wakeups.notices import order_notice
+
+    return order_notice(row, notice)
+
+
+async def _lapse_price(row: Mapping[str, Any], notice: str, user_id: str, *, timeout: float) -> Any:
+    from src.packs.finance.wakeups.notices import lapse_price
+
+    return await lapse_price(row, notice, user_id, timeout=timeout)
+
+
+def _price_line(wake: WakeNotice, prefetched: Any, user_tz: str) -> str:
+    from src.packs.finance.wakeups.notices import price_line
+
+    return price_line(wake, prefetched, user_tz)
+
+
+def _order_line(wake: WakeNotice, prefetched: Any, user_tz: str) -> str:
+    from src.packs.finance.wakeups.notices import order_line
+
+    return order_line(wake, prefetched, user_tz)
+
+
+def _price_body(row: Mapping[str, Any], now: datetime, user_tz: str, reading: Any) -> str:
+    from src.packs.finance.wakeups.describe import price_body
+
+    return price_body(row, now, user_tz, reading)
+
+
+def _order_body(row: Mapping[str, Any], now: datetime, user_tz: str, reading: Any) -> str:
+    from src.packs.finance.wakeups.describe import order_body
+
+    return order_body(row, now, user_tz, reading)
+
+
+def _price_what(row: Mapping[str, Any], user_tz: str, parens: bool) -> str:
+    from src.packs.finance.wakeups.describe import price_what
+
+    return price_what(row, user_tz, parens)
+
+
+def _order_what(row: Mapping[str, Any], user_tz: str, parens: bool) -> str:
+    from src.packs.finance.wakeups.describe import order_what
+
+    return order_what(row, user_tz, parens)
+
+
+def _price_zone(row: Mapping[str, Any], at: datetime) -> Any:
+    from src.packs.finance.wakeups.describe import price_zone
+
+    return price_zone(row, at)
+
+
+def _price_fired(row: Mapping[str, Any]) -> str:
+    from src.packs.finance.wakeups.describe import price_fired
+
+    return price_fired(row)
+
+
 class _PriceTargets:
     """The price targets from before wakeups, served as price wakeups until
     the last of them drains."""
@@ -117,8 +184,24 @@ def handlers() -> Mapping[str, WakeupKind]:
             out=_price_out,
             expired_state="lapsed",
             legacy=_PriceTargets(),
+            notice=_price_notice,
+            # A lapse reminder quotes the last price when it comes in time.
+            prefetch=_lapse_price,
+            wake_line=_price_line,
+            body=_price_body,
+            what=_price_what,
+            # A price's times read on its venue's clock.
+            zone=_price_zone,
+            fired_detail=_price_fired,
         ),
         # The order reconciler fires an order wakeup; the sweep catches what
         # it could not.
-        "order": WakeupKind(sweep=_order_backstop, out=_order_out),
+        "order": WakeupKind(
+            sweep=_order_backstop,
+            out=_order_out,
+            notice=_order_notice,
+            wake_line=_order_line,
+            body=_order_body,
+            what=_order_what,
+        ),
     }
