@@ -1,0 +1,207 @@
+"""The kinds of wakeup: the base kinds the wakeup service fires itself, and
+what each pack kind brings to the generic code that stores, sweeps, lists and
+cancels every kind's rows.
+
+A pack names its kinds (``ServerPart.wakeup_kinds``) and gives a handler for
+each (``ServerPart.wakeup_handlers``). The generic code asks here rather than
+naming a kind, so a deployment without the pack still lists and cancels the
+rows it left behind (``handler``), and sweeps and hints only for the kinds
+something here runs (``sweeps``, ``changed_hooks``).
+
+Names only reach the tool (``offered``): building it calls no handler factory.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, List, Literal, Protocol
+
+import src.packs as packs
+from src.packs import PackError, wakeup_kinds
+from src.tools.wakeups.wording import ALL_KINDS
+
+if TYPE_CHECKING:
+    from src.server.database.wakeups.cancel import CancelOutcome
+    from src.server.models.wakeup import WakeupOut
+
+#: The kinds the wakeup service fires itself; a pack adds the ones its own
+#: services fire.
+BASE_KINDS = ("at", "cron")
+
+
+class LegacyRows(Protocol):
+    """Rows a kind still serves from before it was a wakeup, which the panel
+    lists beside the kind's own and is the only place left to cancel."""
+
+    async def list(self, thread_id: str, now: datetime) -> List[WakeupOut]:
+        """The thread's rows in the listing's shape, in any order."""
+
+    async def cancel(self, thread_id: str, row_id: str | None) -> List[CancelOutcome]:
+        """End one row by id, or every open one on the thread with None; an
+        outcome per row it ended, none for an id it does not hold."""
+
+    async def cancel_workspace(self, workspace_id: str) -> List[str]:
+        """End every open row in a workspace; the threads it touched."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class WakeupKind:
+    """What one pack kind brings, each member optional.
+
+    ``changed`` is told that a thread's rows of the kind changed, best effort.
+    ``sweep`` is the kind's share of each sweeper pass, its counts by name.
+    ``readings`` reads, for a batch of the kind's armed rows, what the listing
+    shows beside each (``{wakeup_id: reading}``), within a time limit;
+    ``out`` gives the listing's extra fields for a row and its reading (None
+    when none was read). A row past its window shows ``expired_state``.
+    ``legacy`` serves the kind's rows from before wakeups.
+    """
+
+    changed: Callable[[str], Awaitable[None]] | None = None
+    sweep: Callable[[], Awaitable[Mapping[str, int]]] | None = None
+    readings: Callable[..., Awaitable[Mapping[str, Any]]] | None = None
+    out: Callable[[Mapping[str, Any], Any], Mapping[str, Any]] | None = None
+    expired_state: Literal["expired", "lapsed"] = "expired"
+    legacy: LegacyRows | None = None
+
+
+def offered() -> tuple[str, ...]:
+    """The kinds of wakeup this deployment fires: the base kinds, then the
+    loaded packs'. The server reads it at boot, so a pack kind nothing here
+    can offer stops the start, not a turn."""
+    return _offered(wakeup_kinds())
+
+
+@lru_cache(maxsize=8)
+def _offered(added: tuple[str, ...]) -> tuple[str, ...]:
+    # Keyed on what the packs declare, so a test that runs other packs reads
+    # its own answer and nothing has to be reset.
+    for kind in added:
+        if kind in BASE_KINDS:
+            raise PackError(f"a pack declares the wakeup kind {kind!r}, which is a base kind")
+        if kind not in ALL_KINDS:
+            raise PackError(
+                f"a pack declares the wakeup kind {kind!r}, which schedule_wakeup has no wording for"
+            )
+    return (*BASE_KINDS, *added)
+
+
+@dataclass(frozen=True)
+class _Registry:
+    #: Every pack kind on disk: packs by name, each in its declared order.
+    pack_kinds: tuple[str, ...]
+    #: Each of those kinds' handler, whether or not its pack runs.
+    handlers: Mapping[str, WakeupKind]
+    #: The pack kinds of the running packs, in ``pack_kinds`` order.
+    running: tuple[str, ...]
+
+
+def registry() -> _Registry:
+    """The pack kinds on disk and their handlers; the server reads it at boot
+    so a pack whose handlers do not match its kinds stops the start."""
+    return _registry(packs.declared("wakeup_kinds"), packs.declared("wakeup_handlers"))
+
+
+@lru_cache(maxsize=8)
+def _registry(names: packs.Declared, factories: packs.Declared) -> _Registry:
+    # Keyed on what the packs declare, running and not, as the connector
+    # families are, so a test that runs other packs reads its own kinds.
+    declared = dict(names.all)
+    made = dict(factories.all)
+    running_packs = {name for name, _ in names.running}
+    pack_kinds: list[str] = []
+    handlers: dict[str, WakeupKind] = {}
+    running: list[str] = []
+    for pack_name in sorted(set(declared) | set(made)):
+        kinds = tuple(declared.get(pack_name, ()))
+        for kind in kinds:
+            # Spliced into the sweep's SQL, and a base kind's rows are the
+            # wakeup service's own to close.
+            if not kind.isidentifier():
+                raise PackError(
+                    f"the pack {pack_name!r} declares the wakeup kind {kind!r}, "
+                    f"which is not an identifier"
+                )
+            if kind in BASE_KINDS:
+                raise PackError(
+                    f"the pack {pack_name!r} declares the wakeup kind {kind!r}, which is a base kind"
+                )
+        factory = made.get(pack_name)
+        if factory is None:
+            if kinds:
+                raise PackError(
+                    f"the pack {pack_name!r} declares the wakeup kinds {list(kinds)} "
+                    f"and no wakeup handlers for them"
+                )
+            continue
+        given = dict(factory())
+        if sorted(given) != sorted(kinds):
+            raise PackError(
+                f"the pack {pack_name!r} gives wakeup handlers for {sorted(given)}, "
+                f"and declares the wakeup kinds {sorted(kinds)}"
+            )
+        for kind in kinds:
+            pack_kinds.append(kind)
+            handlers[kind] = given[kind]
+            if pack_name in running_packs:
+                running.append(kind)
+    return _Registry(pack_kinds=tuple(pack_kinds), handlers=handlers, running=tuple(running))
+
+
+def pack_kinds() -> tuple[str, ...]:
+    """Every pack kind on disk, packs by name and each pack's in the order it
+    declares them: never the order of ``config.yaml``, so what is built from
+    it (an SQL list, a JSON key order) stays put when that list changes."""
+    return registry().pack_kinds
+
+
+def handler(kind: str) -> WakeupKind | None:
+    """The handler of a pack kind whether or not its pack runs, since rows of
+    a kind no longer fired still list and cancel; None for a base kind or an
+    unknown one."""
+    return registry().handlers.get(kind)
+
+
+def runs(kind: str) -> bool:
+    """Whether the pack that fires ``kind`` runs here."""
+    return kind in registry().running
+
+
+def sweeps() -> tuple[tuple[str, Callable[[], Awaitable[Mapping[str, int]]]], ...]:
+    """The running kinds' sweeps, in ``pack_kinds`` order."""
+    reg = registry()
+    return tuple(
+        (kind, sweep)
+        for kind in reg.running
+        if (sweep := reg.handlers[kind].sweep) is not None
+    )
+
+
+def changed_hooks() -> tuple[Callable[[str], Awaitable[None]], ...]:
+    """The running kinds' ``changed`` hooks, each once however many kinds
+    share it, so a thread is told of a change once."""
+    reg = registry()
+    seen: list[Callable[[str], Awaitable[None]]] = []
+    for kind in reg.running:
+        hook = reg.handlers[kind].changed
+        if hook is not None and not any(hook is other for other in seen):
+            seen.append(hook)
+    return tuple(seen)
+
+
+def hinted(kinds: Iterable[str]) -> bool:
+    """Whether a change to rows of ``kinds`` is one a running kind is told of."""
+    reg = registry()
+    return any(k in reg.running and reg.handlers[k].changed is not None for k in kinds)
+
+
+def legacies() -> tuple[LegacyRows, ...]:
+    """Every pack kind's older rows it still serves, running or not, in
+    ``pack_kinds`` order."""
+    reg = registry()
+    return tuple(
+        legacy for kind in reg.pack_kinds if (legacy := reg.handlers[kind].legacy) is not None
+    )

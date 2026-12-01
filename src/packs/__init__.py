@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from src.server.services.connector_families import ConnectorFamily
     from src.server.services.mcp_config import ResolvedMCP
     from src.server.services.pending_work import PendingWork
+    from src.tools.wakeups.kinds import WakeupKind
 
 
 class PackError(RuntimeError):
@@ -104,6 +105,13 @@ class ServerPart:
     offered only where something will fire it. No two packs on disk declare
     one name, whether or not they run.
 
+    ``wakeup_handlers`` returns a handler for each of the pack's wakeup
+    kinds, by name (``src.tools.wakeups.kinds``): how the generic code sweeps,
+    lists and cancels that kind's rows. Like ``connector_families`` it is
+    called for a pack on disk that does not run, whose rows still list and
+    cancel, so the function imports nothing but the handlers' types. A pack
+    with wakeup kinds gives one for each of them and no other.
+
     ``connector_families`` returns the families of connector the pack
     governs, each known by the hosts its members answer at
     (``src.server.services.connector_families``). The server also calls it
@@ -156,6 +164,7 @@ class ServerPart:
     turn_starters: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = ()
     turn_inputs: Callable[[TurnIds], Any] | None = None
     wakeup_kinds: tuple[str, ...] = ()
+    wakeup_handlers: Callable[[], Mapping[str, WakeupKind]] | None = None
     automation_triggers: tuple[str, ...] = ()
     connector_families: Callable[[], tuple[ConnectorFamily, ...]] | None = None
     pending_work: Callable[[], PendingWork] | None = None

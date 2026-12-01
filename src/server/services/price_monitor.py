@@ -166,15 +166,15 @@ def _wakeup_as_target(row: Dict[str, Any]) -> Dict[str, Any]:
 
 async def _armed_rows(thread_ids: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """Armed targets and price wakeups, of every thread or of *thread_ids*."""
+    from src.packs.finance.wakeups import fire as wakeups_fire
     from src.server.database import market_targets as targets_db
-    from src.server.database.wakeups import read as wakeups_read
 
     if thread_ids is None:
         targets = await targets_db.list_armed_targets()
-        wakeups = await wakeups_read.list_armed_price_wakeups()
+        wakeups = await wakeups_fire.list_armed_price_wakeups()
     else:
         targets = await targets_db.list_armed_targets(thread_ids=thread_ids)
-        wakeups = await wakeups_read.list_armed_price_wakeups(thread_ids)
+        wakeups = await wakeups_fire.list_armed_price_wakeups(thread_ids)
     return [*targets, *(_wakeup_as_target(row) for row in wakeups)]
 
 
@@ -1001,7 +1001,7 @@ class PriceMonitorService:
     async def _claim_wakeups(
         self, targets: List[Dict[str, Any]], price: float, traded_at: Optional[datetime]
     ) -> None:
-        from src.server.database.wakeups import fire as wakeups_fire
+        from src.packs.finance.wakeups import fire as wakeups_fire
 
         wakeup_ids = [target["target_id"] for target in targets]
         try:

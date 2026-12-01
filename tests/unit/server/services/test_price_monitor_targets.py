@@ -58,7 +58,7 @@ def _target(
 def _no_price_wakeups():
     """The monitor reads price wakeups beside targets; these tests hold none."""
     with patch(
-        "src.server.database.wakeups.read.list_armed_price_wakeups",
+        "src.packs.finance.wakeups.fire.list_armed_price_wakeups",
         AsyncMock(return_value=[]),
     ):
         yield

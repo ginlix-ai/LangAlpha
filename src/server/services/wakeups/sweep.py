@@ -1,9 +1,9 @@
 """The clock side of wakeups: fire what has come due, in every worker.
 
-Each pass consumes the timer slots that are due, claims the lapse reminders
-of price wakeups, closes the price and order wakeups whose window passed,
-and fires any order wakeup whose order filled or ended through a writer
-other than the reconciler. Every one of those is a guarded UPDATE that
+Each pass consumes the timer slots that are due, runs each running pack
+kind's own sweep (``WakeupKind.sweep``: a reminder that a wakeup is about to
+lapse, a fire its own service could not make), and closes the pack kinds'
+wakeups whose window passed. Every one of those is a guarded UPDATE that
 enqueues its notice in the same transaction, so every worker sweeps at once
 and none doubles another's fire; nothing is kept between passes, and a
 sweeper that is down only makes a fire late (a late pass consumes the slots
@@ -24,7 +24,6 @@ _LOG = "[WakeupSweeper]"
 INTERVAL = 10.0
 # Spread so the workers' passes do not land on the database together.
 JITTER = 2.0
-_LAPSE_BATCH = 50
 STOP_GRACE = 10.0
 
 
@@ -88,44 +87,37 @@ class WakeupSweeper:
                 logger.error(f"{_LOG} pass failed", exc_info=True)
 
     async def sweep_once(self) -> dict[str, int]:
-        """One pass; how many slots fired and were skipped, lapse reminders
-        claimed, wakeups closed, and order wakeups fired. Each step stands
+        """One pass; how many slots fired and were skipped, each running
+        kind's own counts, and how many wakeups were closed. Each step stands
         alone, so a failure in one leaves the others to run."""
         from src.server.database.wakeups import fire as fire_db
+        from src.tools.wakeups import kinds
 
-        counts = {"fired": 0, "skipped": 0, "lapses": 0, "expired": 0, "orders": 0}
+        counts = {"fired": 0, "skipped": 0}
         try:
             slots = await fire_db.fire_due_slots()
             counts["fired"] = sum(1 for row in slots if row.get("fired"))
             counts["skipped"] = len(slots) - counts["fired"]
         except Exception:
             logger.error(f"{_LOG} timer slots failed", exc_info=True)
+        swept: dict[str, int] = {}
+        for kind, sweep in kinds.sweeps():
+            try:
+                swept.update(await sweep())
+            except Exception:
+                logger.error(f"{_LOG} {kind} wakeups failed", exc_info=True)
+        counts.update(swept)
+        counts["expired"] = 0
         try:
-            while True:
-                claimed = await fire_db.claim_due_lapses(limit=_LAPSE_BATCH)
-                counts["lapses"] += len(claimed)
-                if len(claimed) < _LAPSE_BATCH:
-                    break
-        except Exception:
-            logger.error(f"{_LOG} lapse reminders failed", exc_info=True)
-        try:
-            counts["expired"] = await fire_db.expire_due_wakeups()
+            counts["expired"] = await fire_db.expire_due_wakeups(kinds.pack_kinds())
         except Exception:
             logger.error(f"{_LOG} closing lapsed wakeups failed", exc_info=True)
-        try:
-            # The backstop for a fire the reconciler's own write could not
-            # make: a wakeup set while its observation committed, or a fire
-            # its savepoint lost.
-            counts["orders"] = len(await fire_db.fire_order_wakeups())
-        except Exception:
-            logger.error(f"{_LOG} order wakeups failed", exc_info=True)
 
-        if counts["fired"] or counts["lapses"] or counts["orders"]:
+        # Closing sends no notice, so only a fire or a kind's own work does.
+        if counts["fired"] or any(swept.values()):
             _nudge_hook_drainer()
         if any(counts.values()):
             logger.info(
-                f"{_LOG} fired={counts['fired']} skipped={counts['skipped']} "
-                f"lapses={counts['lapses']} expired={counts['expired']} "
-                f"orders={counts['orders']}"
+                f"{_LOG} " + " ".join(f"{name}={count}" for name, count in counts.items())
             )
         return counts

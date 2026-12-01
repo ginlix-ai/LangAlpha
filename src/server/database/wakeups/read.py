@@ -1,7 +1,7 @@
-"""Reading wakeups: the tool, the thread API, the price monitor, delivery."""
+"""Reading wakeups: the tool, the thread API, delivery."""
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional
 
 from psycopg.rows import dict_row
 
@@ -9,7 +9,6 @@ from src.server.database.pool import get_db_connection
 from src.server.database.runs.outbox import waiting_alert_sql
 from src.server.database.wakeups.contract import (
     TOO_LATE_SQL,
-    WAKEUP_COLUMNS,
     attempt_sql,
     cols,
     is_uuid,
@@ -18,7 +17,6 @@ from src.server.database.wakeups.contract import (
     open_sql,
     pending_sql,
     unread_fire_sql,
-    uuids,
 )
 
 
@@ -130,24 +128,5 @@ async def list_thread_wakeups(
                          w.updated_at DESC
                 """,
                 {"thread": thread_id, "since": ended_since, "limit": ended_limit},
-            )
-            return [normalize(r) for r in await cur.fetchall()]
-
-
-async def list_armed_price_wakeups(
-    thread_ids: Optional[Sequence[str]] = None,
-) -> List[Dict[str, Any]]:
-    """Armed price wakeups of every thread, or of ``thread_ids`` only: a change
-    names the thread it touched, so a monitor re-reads that thread alone."""
-    clauses = [pending_sql(), "kind = 'price'"]
-    params: List[Any] = []
-    if thread_ids is not None:
-        clauses.append("conversation_thread_id = ANY(%s::uuid[])")
-        params.append(uuids(thread_ids))
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"SELECT {WAKEUP_COLUMNS} FROM wakeups WHERE {' AND '.join(clauses)}",
-                params,
             )
             return [normalize(r) for r in await cur.fetchall()]

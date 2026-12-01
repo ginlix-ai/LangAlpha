@@ -12,21 +12,22 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import cache, lru_cache
+from functools import cache
 from typing import Any, Literal, Optional, Sequence
 from zoneinfo import ZoneInfo, available_timezones
 
 from croniter import croniter
 from pydantic import ValidationError
 
-from src.packs import PackError, wakeup_kinds
 from src.server.database.wakeups.arm import WakeupSpec
 from src.server.models.automation import _refuse_misread_cron
 from src.tools.wakeups.clock import Zone, clock, user_zone_of, utc, zone_name
 from src.tools.wakeups.describe import quoted_line
+# Read here under these names by the tool and the server.
+from src.tools.wakeups.kinds import BASE_KINDS as BASE_KINDS
+from src.tools.wakeups.kinds import offered as kinds
 from src.tools.wakeups.models import LABEL_MAX, OrderTarget, trigger_model
 from src.tools.wakeups.wording import (
-    ALL_KINDS,
     BUILD_TOOL_RESULTS,
     TEMPLATES,
     TOOL_RESULTS,
@@ -42,9 +43,6 @@ MIN_CRON_GAP = timedelta(minutes=5)
 MAX_FIRES = 24
 MAX_CRON_CHARS = 120  # the column's width
 
-#: The kinds the wakeup service fires itself; a pack adds the ones its own
-#: services fire.
-BASE_KINDS = ("at", "cron")
 PRICE_KINDS = ("above", "below", "pct_up", "pct_down")
 PCT_KINDS = ("pct_up", "pct_down")
 
@@ -77,27 +75,6 @@ class Refused(Exception):
         super().__init__(*lines)
         self.lines = list(lines)
         self.label = label
-
-
-def kinds() -> tuple[str, ...]:
-    """The kinds of wakeup this deployment fires: the base kinds, then the
-    loaded packs'. The server reads it at boot, so a pack kind nothing here
-    can offer stops the start, not a turn."""
-    return _kinds(wakeup_kinds())
-
-
-@lru_cache(maxsize=8)
-def _kinds(added: tuple[str, ...]) -> tuple[str, ...]:
-    # Keyed on what the packs declare, so a test that runs other packs reads
-    # its own answer and nothing has to be reset.
-    for kind in added:
-        if kind in BASE_KINDS:
-            raise PackError(f"a pack declares the wakeup kind {kind!r}, which is a base kind")
-        if kind not in ALL_KINDS:
-            raise PackError(
-                f"a pack declares the wakeup kind {kind!r}, which schedule_wakeup has no wording for"
-            )
-    return (*BASE_KINDS, *added)
 
 
 @cache

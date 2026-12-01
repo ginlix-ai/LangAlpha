@@ -551,7 +551,7 @@ async def _watch(thread, attempt_id: str, baseline: float):
 
 
 async def test_the_backstop_fires_a_wakeup_whose_order_filled_or_ended(thread, db_conn):
-    from src.server.database.wakeups.fire import fire_order_wakeups
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
 
     untouched = await _watch(
         thread, await _attempt(db_conn, thread, status="working", filled=0), 0
@@ -590,7 +590,7 @@ async def test_the_backstop_fires_a_wakeup_whose_order_filled_or_ended(thread, d
 async def test_the_backstop_names_how_an_order_ended(
     thread, db_conn, status, filled, unlisted, outcome
 ):
-    from src.server.database.wakeups.fire import fire_order_wakeups
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
 
     row = await _watch(
         thread,
@@ -608,7 +608,7 @@ async def test_the_backstop_names_how_an_order_ended(
 async def test_a_fill_already_there_when_the_wakeup_was_set_does_not_fire_it(
     thread, db_conn
 ):
-    from src.server.database.wakeups.fire import fire_order_wakeups
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
 
     row = await _watch(
         thread, await _attempt(db_conn, thread, status="working", filled=40), 40
@@ -670,7 +670,7 @@ async def test_setting_an_order_wakeup_again_moves_its_lapse_out(thread, db_conn
 
 
 async def test_a_fired_order_wakeup_leaves_room_to_watch_the_rest(thread, db_conn):
-    from src.server.database.wakeups.fire import fire_order_wakeups
+    from src.packs.finance.wakeups.fire import fire_order_wakeups
 
     attempt = await _attempt(db_conn, thread, status="working", filled=0)
     first = await _watch(thread, attempt, 0)

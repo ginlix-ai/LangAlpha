@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from src.server.services.commands.outbox import CommandOutboxTaker
     from src.server.services.egress.order_ledger import OrderAttemptLedger
     from src.server.services.mcp_config import ResolvedMCP
+    from src.tools.wakeups.kinds import WakeupKind
 
 logger = logging.getLogger(__name__)
 
@@ -401,6 +402,14 @@ class _Brokerages:
         )
 
 
+def _wakeup_handlers() -> Mapping[str, WakeupKind]:
+    # A server without finance calls this too, so its price and order rows
+    # still list and cancel; the handlers load finance's code only when used.
+    from src.packs.finance.wakeups.kinds import handlers
+
+    return handlers()
+
+
 def _connector_families() -> tuple[ConnectorFamily, ...]:
     # A server without finance calls this too, to refuse a brokerage's host,
     # so it reads the hosts and nothing that governs them.
@@ -546,6 +555,7 @@ PACK = Pack(
         # The price monitor fires price wakeups and price automations, the
         # order reconciler order wakeups.
         wakeup_kinds=("price", "order"),
+        wakeup_handlers=_wakeup_handlers,
         automation_triggers=("price",),
         connector_families=_connector_families,
         pending_work=_OrdersInFlight,
