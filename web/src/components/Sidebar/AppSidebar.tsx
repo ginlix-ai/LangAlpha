@@ -13,7 +13,6 @@ import AccountMenu from './AccountMenu';
 import { MountOnceOpen } from '@/components/MountOnceOpen';
 import { canShowUpdates } from '@/lib/desktop';
 import { withCopy } from '@/i18n';
-import { draftKeys } from '@/lib/composerDrafts';
 import { DraftPencil } from '@/components/ui/draft-mark';
 import { useChatRoute } from './useChatRoute';
 import { paletteKeyShortcuts, paletteShortcut, useCommandPalette } from '../CommandPalette/CommandPaletteProvider';
@@ -28,13 +27,6 @@ import './Sidebar.css';
 // Off first load: only the desktop app has an update to offer, so a browser
 // never fetches the button or its copy.
 const AppUpdate = lazy(withCopy(() => import('./AppUpdate'), ['appUpdate']));
-
-/** The pages whose own composer keeps a draft, which their item points at
- *  while you are elsewhere. */
-const PAGE_DRAFTS: Record<string, string> = {
-  '/dashboard': draftKeys.dashboard,
-  '/market': draftKeys.market,
-};
 
 interface AppSidebarProps {
   /** Out of the layout, Arc-style; the shell owns it and the content column. */
@@ -190,9 +182,9 @@ function AppSidebar({ hidden, width, onWidthChange, peek, panelRef }: AppSidebar
             >
               <Icon className="sidebar-panel-item-icon" />
               <span>{t(item.labelKey)}</span>
-              {PAGE_DRAFTS[item.key] && (
+              {item.draftKey && (
                 <span className="ml-auto flex items-center">
-                  <DraftPencil draftKey={PAGE_DRAFTS[item.key]} />
+                  <DraftPencil draftKey={item.draftKey} />
                 </span>
               )}
             </button>

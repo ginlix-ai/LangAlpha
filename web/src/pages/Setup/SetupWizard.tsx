@@ -21,6 +21,7 @@ import { isPlatformMode } from '@/config/hostMode';
 import { ONBOARDING_USE_URL } from '@/config/supportLinks';
 import React from 'react';
 import { withCopy } from '@/i18n';
+import { OPENING_PATH } from '@/lib/appRoutes';
 
 const MethodStep = React.lazy(() => import('./steps/MethodStep'));
 const ProviderStep = React.lazy(() => import('./steps/ProviderStep'));
@@ -174,7 +175,7 @@ export default function SetupWizard() {
       return;
     }
     skipSetup();
-    navigate('/dashboard');
+    navigate(OPENING_PATH);
   };
 
   return (

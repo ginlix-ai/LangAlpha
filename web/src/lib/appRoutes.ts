@@ -1,11 +1,12 @@
-/** The sections the app shell routes; `components/Main/Main.tsx` holds a chunk for each. */
-export const APP_SECTIONS = [
-  'dashboard',
+import shellParts from 'virtual:packs/shell';
+import { KeyOwners } from '@/packs/merge';
+import { BASE_OWNER, PackClash } from '@/packs/types';
+import type { PackRoute } from '@/packs/slots/shell';
+
+/** The sections base routes; `components/Main/Main.tsx` holds a chunk for each. */
+export const BASE_SECTIONS = [
   'chat',
-  'market',
-  'news',
   'automations',
-  'orders',
   'library',
   'drive',
   'plugins',
@@ -13,15 +14,61 @@ export const APP_SECTIONS = [
   'connectors',
 ] as const;
 
-export type AppSection = (typeof APP_SECTIONS)[number];
+export type BaseSection = (typeof BASE_SECTIONS)[number];
 
-const SECTIONS: ReadonlySet<string> = new Set(APP_SECTIONS);
+/** A section base routes, or one a pack's routes name. */
+export type AppSection = BaseSection | (string & {});
+
+/** Each selected pack's routes, with the pack that owns them, in `VITE_PACKS` order. */
+export const PACK_ROUTES: readonly (PackRoute & { pack: string })[] = shellParts.flatMap(({ pack, part }) =>
+  (part.routes ?? []).map((route) => ({ ...route, pack })),
+);
+
+function claimSections(): ReadonlySet<string> {
+  const sections = new KeyOwners('route sections');
+  const paths = new KeyOwners('route paths');
+  for (const section of BASE_SECTIONS) sections.claim(section, BASE_OWNER);
+  for (const { pack, section, paths: routePaths } of PACK_ROUTES) {
+    sections.claim(section, pack);
+    for (const routePath of routePaths) {
+      // A path outside its own section could shadow one base or another pack routes.
+      if (routePath.split('/')[1] !== section) {
+        throw new PackClash(`route paths: ${pack} routes "${routePath}" outside its section "${section}"`);
+      }
+      paths.claim(routePath, pack);
+    }
+  }
+  return new Set([...BASE_SECTIONS, ...PACK_ROUTES.map((route) => route.section)]);
+}
+
+const SECTIONS = claimSections();
 
 /** The app section a router path is in, or null outside the app shell. */
 export function appSectionOf(pathname: string): AppSection | null {
   const first = pathname.split('/')[1];
-  return SECTIONS.has(first) ? (first as AppSection) : null;
+  return SECTIONS.has(first) ? first : null;
 }
+
+function openingPath(): string {
+  const named = shellParts.filter(({ part }) => part.opening !== undefined);
+  if (named.length > 1) {
+    throw new PackClash(`opening page: claimed by ${named.map(({ pack }) => pack).join(' and ')}`);
+  }
+  const opening = named[0]?.part.opening ?? '/chat';
+  if (appSectionOf(opening) === null) {
+    throw new PackClash(`opening page: ${named[0]?.pack} opens on "${opening}", which no route takes`);
+  }
+  return opening;
+}
+
+/**
+ * The page the app opens on, and where an address it does not know goes: the
+ * one selected pack's opening, else the chat.
+ */
+export const OPENING_PATH = openingPath();
+
+/** The section of `OPENING_PATH`. */
+export const OPENING_SECTION: AppSection = OPENING_PATH.split('/')[1];
 
 /**
  * The router path of `href` when it is a page of this app, otherwise null.

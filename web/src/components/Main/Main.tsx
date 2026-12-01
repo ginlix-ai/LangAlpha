@@ -11,7 +11,8 @@ import RulesUnknownBanner from '@/components/organization/RulesUnknownBanner';
 import ClaudeCodeAnnouncement from '@/components/ClaudeCodeAnnouncement/ClaudeCodeAnnouncement';
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import { lazyWithMotion, preloadableLazy } from '@/lib/lazyWithMotion';
-import type { AppSection } from '@/lib/appRoutes';
+import { OPENING_PATH, OPENING_SECTION, PACK_ROUTES, type AppSection, type BaseSection } from '@/lib/appRoutes';
+import { mergeSlot } from '@/packs/merge';
 import { whenIdle } from '@/lib/whenIdle';
 import { usePreferencesSync } from '@/lib/preferencesChannel';
 import { withCopy } from '@/i18n';
@@ -21,23 +22,15 @@ const pluginsChunk = withCopy(() => import('../../pages/Plugins/Plugins'), ['mcp
 
 // Chunk thunks shared by the lazy components and preloadRouteChunk — import()
 // is deduped by the module system, so a preload and the lazy mount share one
-// network fetch. Keyed by every section `APP_SECTIONS` names, so a link the
-// chat routes in place always has a page here.
+// network fetch. Keyed by every section `BASE_SECTIONS` names, and a pack's
+// routes bring their own, so a link the chat routes in place always has a page.
 const routeChunks = {
-  dashboard: withCopy(() => import('../../pages/Dashboard/Dashboard'), [
-    'automation', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'settings',
-  ]),
   chat: withCopy(() => import('../../pages/ChatAgent/ChatAgent'), [
     'automation', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'orders', 'pageViewer', 'plugins', 'settings', 'setup', 'toolArtifact',
   ]),
-  market: withCopy(() => import('../../pages/MarketView/MarketView'), [
-    'automation', 'customDashboard', 'dashboard', 'filePanel', 'marketView', 'mcp', 'orders', 'pageViewer', 'plugins', 'settings', 'toolArtifact',
-  ]),
-  news: () => import('../../pages/Detail/NewsDetailPage'),
   automations: withCopy(() => import('../../pages/Automations/Automations'), [
     'automation', 'marketView', 'mcp', 'settings',
   ]),
-  orders: withCopy(() => import('../../pages/Orders/Orders'), ['mcp', 'orders', 'plugins', 'toolArtifact']),
   library: withCopy(() => import('../../pages/Library/Library'), ['mcp']),
   drive: withCopy(() => import('../../pages/Drive/Drive'), [
     'drive', 'filePanel', 'mcp', 'pageViewer', 'toolArtifact',
@@ -48,15 +41,10 @@ const routeChunks = {
   ]),
   // Alias so preloading /connectors (the legacy path) warms the right chunk.
   connectors: pluginsChunk,
-} satisfies Record<AppSection, () => Promise<unknown>>;
+} satisfies Record<BaseSection, () => Promise<unknown>>;
 
-const Dashboard = lazyWithMotion(routeChunks.dashboard);
 const ChatAgent = lazyWithMotion(routeChunks.chat);
-const MarketView = lazyWithMotion(routeChunks.market);
-// Animates nothing, so it skips the framer download (see lib/lazyWithMotion).
-const NewsDetailPage = preloadableLazy(routeChunks.news);
 const Automations = lazyWithMotion(routeChunks.automations);
-const Orders = lazyWithMotion(routeChunks.orders);
 const Library = lazyWithMotion(routeChunks.library);
 const Drive = lazyWithMotion(routeChunks.drive);
 
@@ -68,41 +56,52 @@ const Drive = lazyWithMotion(routeChunks.drive);
 function FeatureRoute({ feature, children }: { feature: string; children: ReactNode }) {
   const { data, isPending } = useFeatures();
   if (isPending) return <PageLoading variant="pane" />;
-  return isFeatureEnabled(data, feature) ? children : <Navigate to="/dashboard" replace />;
+  return isFeatureEnabled(data, feature) ? children : <Navigate to={OPENING_PATH} replace />;
 }
 const Plugins = lazyWithMotion(routeChunks.plugins);
 const Settings = lazyWithMotion(routeChunks.settings);
 
+/** Each pack route's page, made once here as the base pages are above. */
+const packPages = PACK_ROUTES.map((route) => ({
+  ...route,
+  Page: route.motion === false ? preloadableLazy(route.load) : lazyWithMotion(route.load),
+}));
+
 // What a preload warms for each section: the page itself, not only its chunk,
 // so a page warmed ahead renders on its first mount rather than behind the
 // pane's spinner (see lib/lazyWithMotion).
-const routePreloads = {
-  dashboard: Dashboard.preload,
+const basePreloads = {
   chat: ChatAgent.preload,
-  market: MarketView.preload,
-  news: NewsDetailPage.preload,
   automations: Automations.preload,
-  orders: Orders.preload,
   library: Library.preload,
   drive: Drive.preload,
   plugins: Plugins.preload,
   settings: Settings.preload,
   connectors: Plugins.preload,
-} satisfies Record<AppSection, () => Promise<unknown>>;
+} satisfies Record<BaseSection, () => Promise<unknown>>;
+
+const routePreloads: Readonly<Record<AppSection, () => Promise<boolean>>> = {
+  ...basePreloads,
+  ...Object.fromEntries(packPages.map(({ section, Page }) => [section, Page.preload])),
+};
 
 /** Start downloading the chunk for `pathname` without rendering it, so the
  * shell can warm the target route while the /users/me gate is still
  * resolving instead of serializing the two network legs. Unknown segments
- * warm the dashboard chunk (the catch-all redirect's target). */
+ * warm the opening page's chunk (the catch-all redirect's target). */
 export function preloadRouteChunk(pathname: string, queryClient: QueryClient): void {
-  const chunkFor: Record<string, () => Promise<unknown>> = routePreloads;
-  const segment = pathname.split('/')[1] || 'dashboard';
-  void (chunkFor[segment] ?? routePreloads.dashboard)();
+  const segment = pathname.split('/')[1] || OPENING_SECTION;
+  void (routePreloads[segment] ?? routePreloads[OPENING_SECTION])();
   if (segment === 'chat') preloadChatRoute(pathname, queryClient);
 }
 
 // Warmed in the order the rail lists them, the likeliest next stops first.
-const WARM_ORDER = ['dashboard', 'chat', 'market', 'automations', 'plugins', 'settings', 'orders', 'news'] as const satisfies readonly AppSection[];
+const WARM_ORDER: readonly AppSection[] = mergeSlot<AppSection>(
+  'warm order',
+  ['chat', 'automations', 'plugins', 'settings'] satisfies readonly BaseSection[],
+  packPages.flatMap(({ pack, section, warm }) => (warm ? [{ pack, place: warm, entry: section }] : [])),
+  (section) => section,
+);
 const WARM_IDLE_TIMEOUT_MS = 2000;
 
 /** Warms every section's chunk once the shell is idle, one at a time so none
@@ -144,7 +143,7 @@ function Main() {
   usePreferencesSync();
   useWarmSections();
   // Key by top-level path segment so /chat sub-routes share a key (no re-animation)
-  const pageKey = location.pathname.split('/')[1] || 'dashboard';
+  const pageKey = location.pathname.split('/')[1] || OPENING_SECTION;
 
   // A chunk a deploy deleted rejects rather than stays pending, so Suspense
   // hands the throw straight up; without a boundary it reaches the root and
@@ -163,21 +162,26 @@ function Main() {
     <Suspense fallback={<PageLoading variant="pane" />}>
       <StaleBuildBoundary key={pageKey} variant="pane">
         <Routes location={location}>
-          <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/chat" element={<ChatAgent />} />
           <Route path="/chat/t/:threadId/:taskId" element={<ChatAgent />} />
           <Route path="/chat/t/:threadId" element={<ChatAgent />} />
           <Route path="/chat/:workspaceId" element={<ChatAgent />} />
-          <Route path="/market" element={<MarketView />} />
           <Route path="/automations" element={<Automations />} />
-          <Route path="/orders" element={<Orders />} />
           <Route path="/library" element={<FeatureRoute feature="org_library"><Library /></FeatureRoute>} />
           <Route path="/drive" element={<FeatureRoute feature="drive"><Drive /></FeatureRoute>} />
           <Route path="/plugins" element={<Plugins />} />
           <Route path="/connectors" element={<LegacyConnectorsRedirect />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/news/:id" element={<NewsDetailPage />} />
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          {packPages.flatMap(({ paths, feature, Page }) =>
+            paths.map((path) => (
+              <Route
+                key={path}
+                path={path}
+                element={feature ? <FeatureRoute feature={feature}><Page /></FeatureRoute> : <Page />}
+              />
+            )),
+          )}
+          <Route path="*" element={<Navigate to={OPENING_PATH} replace />} />
         </Routes>
       </StaleBuildBoundary>
     </Suspense>

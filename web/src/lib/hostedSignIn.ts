@@ -15,6 +15,7 @@
  */
 import type { NavigateFunction } from 'react-router';
 import { PLATFORM_URL } from '@/config/supportLinks';
+import { OPENING_PATH } from '@/lib/appRoutes';
 import { desktop } from '@/lib/desktop';
 
 // When the window last left for the portal. Back here signed out moments later
@@ -104,10 +105,10 @@ export function forgetHostedSignIn(): void {
 /**
  * Where a sign-in finished on this app's pages goes next. In a shell with a
  * portal that is the portal's sign-in, which finds the session and sends the
- * account on, into setup or back here; everywhere else the dashboard.
+ * account on, into setup or back here; everywhere else the opening page.
  */
 export function landAfterSignIn(navigate: NavigateFunction): void {
   const url = hostedSignInUrl();
   if (url && leaveForHostedSignIn(url)) return;
-  navigate('/dashboard', { replace: true });
+  navigate(OPENING_PATH, { replace: true });
 }

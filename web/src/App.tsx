@@ -48,7 +48,7 @@ import { HostedSignInGate } from './components/HostedSignInGate';
 import { SuspendedGate } from './components/organization/SuspendedAccount';
 import { forgetHostedSignIn, hostedSignInReturn, landAfterSignIn } from './lib/hostedSignIn';
 import { markBooted, reloadIfStale, watchStaleBuild } from './lib/staleBuild';
-import { appSectionOf } from './lib/appRoutes';
+import { OPENING_PATH, appSectionOf } from './lib/appRoutes';
 import { lazyWithMotion } from './lib/lazyWithMotion';
 import { CommandPaletteProvider } from './components/CommandPalette/CommandPaletteProvider';
 import { CreateWorkspaceHost } from './components/CreateWorkspaceHost';
@@ -217,11 +217,11 @@ function CallbackRoute() {
 }
 
 /**
- * Redirects to dashboard or a ?redirect= target after login. A desktop window
+ * Redirects to the opening page or a ?redirect= target after login. A desktop window
  * that signed in on the portal comes back here without the query, so the target
  * it left with stands in. Read once: `App` clears that note once signed in.
  * With page tabs on, the page the tab in front was showing takes the
- * dashboard's place.
+ * opening page's place.
  */
 function RootRedirect() {
   const [redirectTo] = useState(() =>
@@ -233,7 +233,7 @@ function RootRedirect() {
     return null;
   }
   if (resume === undefined) return null;
-  return <Navigate to={resume ?? '/dashboard'} replace />;
+  return <Navigate to={resume ?? OPENING_PATH} replace />;
 }
 
 /** Leaves the app for an address outside it, without a history entry to come back to. */

@@ -6,8 +6,13 @@ import logoLight from '../../assets/img/logo.svg';
 import logoDark from '../../assets/img/logo-dark.svg';
 import { useTheme } from '../../contexts/ThemeContext';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { NAV_ITEMS } from '@/components/nav/navItems';
+import { OPENING_PATH } from '@/lib/appRoutes';
 import type { SidebarPeek } from './useSidebarPeek';
 import { toggleKeyShortcuts, toggleShortcutLabel } from './sidebarShortcut';
+
+/** The brand goes to the opening page, so it is named as that page's nav item is. */
+const OPENING_LABEL = NAV_ITEMS.find((item) => item.key === OPENING_PATH)?.labelKey;
 
 interface NavigationLike {
   canGoBack: boolean;
@@ -105,8 +110,8 @@ export function SidebarCorner({ hidden, onToggleHidden, peek, cornerRef }: {
         <button
           type="button"
           className="sidebar-brand"
-          onClick={() => navigate('/dashboard')}
-          aria-label={t('sidebar.dashboard')}
+          onClick={() => navigate(OPENING_PATH)}
+          aria-label={OPENING_LABEL ? t(OPENING_LABEL) : undefined}
         >
           <img src={theme === 'light' ? logoDark : logoLight} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain' }} />
           <span className="sidebar-wordmark title-font">LangAlpha</span>

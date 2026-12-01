@@ -75,6 +75,7 @@ Streaming perf benchmarks live in `e2e/perf/`, are gated behind `PERF=1`, and th
 | Variable | Default | Purpose |
 |---|---|---|
 | `VITE_HOST_MODE` | `oss` | `platform` → Supabase auth mode; `oss` → local-dev, no auth |
+| `VITE_PACKS` | `finance` | Comma list of the product packs the build carries (`src/packs/<name>/`); empty for none. Each pack's `slots/<slot>.ts(x)` reaches base through `virtual:packs/<slot>` (`scripts/vite-plugins/packs.ts`); an unknown name fails the build |
 | `VITE_API_BASE_URL` | (empty = same-origin) | Backend base URL for the API client and raw streams (dev: same-origin, proxied) |
 | `VITE_PROXY_BACKEND` | `http://localhost:8000` | Dev-server proxy target for `/api/v1` + `/ws/v1` |
 | `VITE_DEV_ALLOWED_HOSTS` | (unset = Vite default) | Comma-separated extra Host headers the dev server accepts, for tunnels (ngrok etc.) |

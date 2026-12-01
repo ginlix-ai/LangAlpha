@@ -70,7 +70,7 @@ beforeEach(() => {
 
 describe('the primary nav', () => {
   it('draws every ungated item whatever the gate answers', () => {
-    const ungated = NAV_ITEMS.filter((item) => !item.requires).map((item) => item.key);
+    const ungated = NAV_ITEMS.filter((item) => !item.requires && !item.gate).map((item) => item.key);
     expect(keys()).toEqual(ungated);
     servers = [httpCatalogServer({ url: MOOMOO.url, oauth_status: 'connected' })];
     expect(keys()).toEqual(expect.arrayContaining(ungated));

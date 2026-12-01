@@ -4,9 +4,11 @@ import path from 'path'
 import { criticalPathGroups } from './scripts/chunking.ts'
 import { copyNamespaces } from './scripts/vite-plugins/copyNamespaces.ts'
 import { framePolicy } from './scripts/vite-plugins/framePolicy.ts'
+import { packs, selectedPacks } from './scripts/vite-plugins/packs.ts'
 import { accountPortalOrigin } from './src/lib/framePolicy.ts'
 import { authPreconnect } from './scripts/vite-plugins/authPreconnect.ts'
 import { localePreload } from './scripts/locale-preload.ts'
+import { moduleMap } from './scripts/vite-plugins/moduleMap.ts'
 import { monacoVersionDefine } from './scripts/monaco-version.ts'
 import { pdfjsData } from './scripts/vite-plugins/pdfjsData.ts'
 import { sentrySourcemaps } from './scripts/vite-plugins/sentrySourcemaps.ts'
@@ -37,6 +39,9 @@ export default defineConfig(({ command, mode }) => {
     base: env.VITE_CDN_BASE || '/',
     define: monacoVersionDefine(import.meta.dirname),
     plugins: [
+      // The packs this build carries: VITE_PACKS as a comma list, finance when
+      // unset, none when set empty.
+      packs(path.resolve(import.meta.dirname, 'src'), selectedPacks(env.VITE_PACKS)),
       ...reactPlugins(),
       versionManifest(),
       skipEntryPreload(),
@@ -52,6 +57,7 @@ export default defineConfig(({ command, mode }) => {
       // Read with the SENTRY_ prefix, which never reaches the client the way
       // VITE_ does: the token stays in the build.
       ...sentrySourcemaps(loadEnv(mode, process.cwd(), ['SENTRY_', 'VITE_SENTRY_']), command),
+      moduleMap(process.env.MODULE_MAP, import.meta.dirname),
     ],
     resolve: {
       // `@/` and the tests' `@e2e/` come from the tsconfig projects' `paths`,

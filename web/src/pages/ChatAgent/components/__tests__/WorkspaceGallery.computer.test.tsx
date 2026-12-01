@@ -102,7 +102,10 @@ vi.mock('../../hooks/workspaceRowActions', () => ({ pinWorkspaceRow: vi.fn() }))
 vi.mock('../../hooks/useNavigationData', () => ({
   isEffectivelyPinned: (ws: { is_home?: boolean; is_pinned?: boolean }) => !!ws.is_pinned || !!ws.is_home,
 }));
-vi.mock('../../hooks/utils/chatSessionRestore', () => ({ clearChatSession: vi.fn() }));
+vi.mock('../../hooks/utils/chatSessionRestore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/utils/chatSessionRestore')>()),
+  clearChatSession: vi.fn(),
+}));
 vi.mock('../../hooks/computerPanelStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/computerPanelStore')>()),
   openComputersPanel: vi.fn(),

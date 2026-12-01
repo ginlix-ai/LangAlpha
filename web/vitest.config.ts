@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import { reactPlugins } from './scripts/react-plugins.ts';
 import { monacoVersionDefine } from './scripts/monaco-version.ts';
+import { packs, selectedPacks } from './scripts/vite-plugins/packs.ts';
 
 // Date tests pin local-day boundaries, and on a UTC host (CI) the local and the
 // UTC date agree, so a bug that mixes them up passes there. A zone west of UTC
@@ -35,7 +36,8 @@ const FORKS_FILES = [
 ];
 
 export default defineConfig({
-  plugins: reactPlugins(),
+  // As the app build selects them: VITE_PACKS, finance when unset.
+  plugins: [packs(`${import.meta.dirname}/src`, selectedPacks(process.env.VITE_PACKS)), ...reactPlugins()],
   define: monacoVersionDefine(import.meta.dirname),
   test: {
     globals: true,

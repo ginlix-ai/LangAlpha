@@ -1,0 +1,54 @@
+import type { ComponentType } from 'react';
+import type { NavItem } from '@/components/nav/navItems';
+import type { DesktopMenuCommand } from '@/lib/desktop';
+import type { Anchor } from '../types';
+
+/**
+ * A page's chunk. Written as `withCopy(() => import('...'), [...])` in the
+ * pack's own file, since the build checks that list against the chunk it
+ * loads only where the literal is.
+ */
+export type RouteLoad = () => Promise<{ default: ComponentType }>;
+
+export interface PackRoute {
+  /** The first segment of every path, unique across base and packs. */
+  section: string;
+  paths: readonly string[];
+  load: RouteLoad;
+  /** False for a page with no motion below it, which then skips the framer download. */
+  motion?: false;
+  /** Drawn only where this feature flag is on; elsewhere the address goes where unknown ones go. */
+  feature?: string;
+  /** Warmed once the shell is idle, at this place among the sections; not warmed without one. */
+  warm?: Anchor;
+}
+
+export interface PackNavItem extends Omit<NavItem, 'requires' | 'gate'> {
+  /** Next to a nav item's key (its route path). */
+  place: Anchor;
+  /** Drawn only on a settled `true` for this name from the pack's `useGates`. */
+  gate?: string;
+}
+
+export interface PackMenuCommand {
+  route: string;
+  /** Declared to the shell only on a settled `true` for this name from the pack's `useGates`. */
+  gate?: string;
+}
+
+/** A pack's answers to its gates, each `undefined` while it is still being worked out. */
+export type PackGates = Readonly<Record<string, boolean | undefined>>;
+
+/** What a pack adds to the app shell, from `src/packs/<name>/slots/shell.tsx`. */
+export interface ShellPart {
+  routes?: readonly PackRoute[];
+  nav?: readonly PackNavItem[];
+  menuCommands?: Partial<Record<DesktopMenuCommand, PackMenuCommand>>;
+  /** The page the app opens on; at most one selected pack may name one. */
+  opening?: string;
+  /** Called on every render of what draws gated entries, so it follows the rules of hooks. */
+  useGates?: () => PackGates;
+}
+
+/** Every pack's gates, keyed by pack. */
+export type AllPackGates = Readonly<Record<string, PackGates | undefined>>;
