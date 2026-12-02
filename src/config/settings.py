@@ -25,13 +25,13 @@ from src.config.models import (
 
 # Re-export env-var constants for backward compatibility
 from src.config.env import (  # noqa: F401
-    AUTH_SERVICE_URL,
+    PLATFORM_SERVICE_URL,
     AUTOMATION_WEBHOOK_SECRET,
     AUTOMATION_WEBHOOK_URL,
-    GINLIX_DATA_ENABLED,
-    GINLIX_DATA_SEC_ENABLED,
-    GINLIX_DATA_URL,
-    GINLIX_DATA_WS_URL,
+    LANGALPHA_DATA_ENABLED,
+    LANGALPHA_DATA_SEC_ENABLED,
+    LANGALPHA_DATA_URL,
+    LANGALPHA_DATA_WS_URL,
     HOST_MODE,
     LOCAL_DEV_USER_ID,
     SEARCH_PROVIDER_MIN_TIER,
@@ -484,11 +484,6 @@ def get_max_stream_bytes_per_run() -> int:
 
 def get_subagent_collector_timeout() -> float:
     return get_infrastructure_config().background_execution.subagent_collector_timeout
-
-
-def get_subagent_orphan_collector_timeout() -> float:
-    """Orphan collector idle timeout; resets on any subagent progress."""
-    return get_infrastructure_config().background_execution.subagent_orphan_collector_timeout
 
 
 def get_event_storage_backend() -> str:

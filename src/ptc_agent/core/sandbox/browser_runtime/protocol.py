@@ -8,6 +8,7 @@ to the engine that the server needs to know sits here.
 from __future__ import annotations
 
 import fcntl
+import importlib
 import json
 import os
 import re
@@ -16,23 +17,65 @@ from contextlib import contextmanager
 from dataclasses import MISSING, asdict, dataclass, fields
 from pathlib import Path
 from typing import IO, Literal, Optional, TypeVar, Union, get_args, get_origin, get_type_hints
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urlsplit
 
 #: The package directory under ``_internal/src/``, run as ``python3 -I <it> <command>``:
 #: ``agent-browser`` with the CLI's own arguments is the wrapper on the agent's
 #: PATH, and the commands ``machine.main`` reads answer the server.
 PACKAGE_NAME = "browser_runtime"
 
-#: The engine's release, one binary per platform, keyed by the release's name
-#: for each, with the release's own digest. A computer's image bakes in the
-#: Linux one; a person's own machine downloads the one for its platform (``install``).
-ENGINE_VERSION = "0.41.1"
-ENGINE_SHA256 = {
-    "linux-x64": "2a89295b62ddd497986a9a80b52e1dbe4c1f6bd68ffde67eaae82eec2206af61",
-    "linux-arm64": "f0b3bdaa40abf2a5111ec08e6d242110aaf56045ef5108cbc633bacc8e53ca17",
-    "darwin-x64": "7802f053e7fb25e10548ee10ca60d892c73d42ed2dbb7fc30c2d5925a5c82859",
-    "darwin-arm64": "63b0a97b85a54b4c9b2871318af74104c29b80abd507b53a30316884e062854b",
-}
+#: The engine's unit in the toolset's table (``toolset_runtime``), which pins
+#: its release once for every computer.
+ENGINE_UNIT = "agent-browser"
+
+
+@dataclass(frozen=True)
+class EngineRelease:
+    """The engine's release for one platform, checked against its digest."""
+
+    version: str
+    url: str
+    sha256: str
+
+
+def engine_release(platform: str) -> EngineRelease | None:
+    """The engine's release for *platform*, as the release names it, or None
+    where it has none. A computer's toolset installs the Linux one; a person's
+    own machine downloads the one for its platform (``install``).
+
+    Read when asked, not at import, as every wrapper command imports this
+    module. A table that cannot be read raises rather than answering None,
+    which an install would report as an unsupported platform.
+    """
+    unit = next((u for u in _toolset_runtime("units").load().units if u["name"] == ENGINE_UNIT), None)
+    if unit is None:
+        raise LookupError(f"the toolset's table has no {ENGINE_UNIT} unit")
+    release = unit["platforms"].get(platform)
+    return EngineRelease(unit["version"], release["url"], release["sha256"]) if release else None
+
+
+def toolset_seen() -> Toolset | None:
+    """What the computer's toolset holds, read from its state file and the
+    marker a converge leaves, as the computer's user, so the server learns it
+    from the browser's own ``status`` rather than asking root a second time.
+    None where the runtime that reads them did not ship beside this one.
+    """
+    try:
+        units, converge = _toolset_runtime("units"), _toolset_runtime("converge")
+    except ImportError:
+        return None
+    root = units.DEFAULT_ROOT
+    return Toolset(converge.read_state(root)["version"], converge.converging(root))
+
+
+def _toolset_runtime(module: str):
+    """The toolset runtime's *module*, which ships beside this package:
+    top-level on the machine, whose path starts at ``_internal/src``, and in
+    the same parent package on the host."""
+    parent = (__package__ or "").rpartition(".")[0]
+    name = f"toolset_runtime.{module}"
+    return importlib.import_module(f"{parent}.{name}" if parent else name)
+
 
 #: Where the image installs the real CLI. ``agent-browser`` on a command's PATH
 #: is the wrapper, which runs this one.
@@ -41,11 +84,19 @@ ENGINE_BIN = "/usr/local/lib/agent-browser/agent-browser"
 #: path carries a revision. The engine starts Chrome by it, which is how one the
 #: agent's code starts itself is told apart.
 CHROME_BIN = "/usr/local/bin/chrome-for-testing"
+#: Where the image's Chrome reads the managed policy that keeps it off cloud
+#: metadata hosts and the computer's service ports (``chrome_policy``).
+CHROME_POLICY_FILE = "/etc/opt/chrome_for_testing/policies/managed/langalpha.json"
 #: How the engine names the throwaway profile it starts each Chrome on, in the
 #: temporary directory. A Chrome the agent starts from the same path on a
 #: profile of its own is not the engine's, and neither it nor its profile is
 #: ever the runtime's to end.
 ENGINE_PROFILE_PREFIX = "agent-browser-chrome-"
+#: How the engine names the authority file of a virtual screen it starts for a
+#: headed browser (``window.on_own_screen``).
+ENGINE_SCREEN_AUTH_PREFIX = "agent-browser-xauth-"
+#: The program the engine starts that virtual screen with.
+VIRTUAL_SCREEN = "Xvfb"
 
 #: Where the engine's stream listens, on loopback only.
 STREAM_PORT = 9223
@@ -77,6 +128,40 @@ METADATA_HOSTS = (
 DOCKER_HOSTS = ("host.docker.internal", "gateway.docker.internal")
 
 
+def chrome_policy() -> dict:
+    """Chrome's managed policy on a cloud computer, which the toolset's
+    ``chrome-policy`` unit carries (``scripts/gen_toolset_pins.py`` writes it
+    there). Playwright's Chromium is Chrome for Testing, which reads it only
+    from /etc/opt/chrome_for_testing.
+
+    The proxy every request goes through enforces what the browser may reach,
+    by the address a name resolves to (``proxy.py``). The policy asks the same
+    of Chrome where it can: the list stops a navigation to the metadata
+    services and the agents beside it on loopback by name, local network
+    access stays gated (on by default in the pinned Chrome, whose only switch
+    for it is this opt-out), and WebRTC sends nothing the proxy does not carry.
+    The rest of loopback stays open, where the agent's own apps run. Nothing
+    asks to be remembered.
+    """
+    return {
+        "URLBlocklist": [
+            # An IPv6 address is matched as a URL writes it, in brackets.
+            *(f"[{host}]" if ":" in host else host for host in METADATA_HOSTS),
+            *DOCKER_HOSTS,
+            # localhost and the address are one place reached by two names, so
+            # each port is listed for both.
+            *(f"{host}:{port}" for host in ("localhost", "127.0.0.1", "[::1]") for port in SERVICE_PORTS),
+        ],
+        "LocalNetworkAccessRestrictionsTemporaryOptOut": False,
+        "WebRtcIPHandling": "disable_non_proxied_udp",
+        "PasswordManagerEnabled": False,
+        "AutofillAddressEnabled": False,
+        "AutofillCreditCardEnabled": False,
+        "BrowserSignin": 0,
+        "SyncDisabled": True,
+    }
+
+
 @dataclass(frozen=True)
 class StreamQuality:
     """How the stream draws the page: frames at most ``width`` by ``height``, JPEG
@@ -99,6 +184,19 @@ STREAM_QUALITIES: dict[StreamQualityName, StreamQuality] = {
     "sharp": StreamQuality(1280, 800, 85),
     "retina": StreamQuality(2560, 1600, 70, scale=2),
 }
+#: The sizes, in page pixels, a page takes to fit the view it is watched in
+#: (``fit``): anything outside is brought to the nearest edge. A cloud
+#: computer's largest is smaller, since every pixel is drawn and encoded by the
+#: CPU its agent works on; a person's own machine's CPU is theirs.
+FIT_MIN = (320, 240)
+FIT_MAX_OWN = (1920, 1600)
+FIT_MAX_CLOUD = (1600, 1000)
+
+
+def fit_max(own: bool) -> tuple[int, int]:
+    """The largest page a view is fitted to on a machine of the person's own,
+    or *own* False, on a cloud computer."""
+    return FIT_MAX_OWN if own else FIT_MAX_CLOUD
 #: Retina's frames take a whole CPU to draw, so a computer with fewer than this
 #: many gets ``sharp`` in its place, and one with ``RETINA_BY_DEFAULT`` or more
 #: gets retina when no one has chosen.
@@ -167,6 +265,10 @@ NAVIGATE_ACTIONS: tuple[NavigateAction, ...] = get_args(NavigateAction)
 #: browser is open, the address is not a web page's, or the engine failed.
 NavigateRefusal = Literal["not_held", "not_running", "bad_address", "failed"]
 NAVIGATE_REFUSALS: tuple[NavigateRefusal, ...] = get_args(NavigateRefusal)
+#: Why a person's close left the browser open: someone else holds its page, or
+#: it did not end.
+CloseRefusal = Literal["held", "failed"]
+CLOSE_REFUSALS: tuple[CloseRefusal, ...] = get_args(CloseRefusal)
 #: Why bringing in an everyday browser's sign-ins did nothing, as the machine
 #: answers: no such profile here, sign-ins are not kept, the browser's key could
 #: not be read, memory is short, or anything else.
@@ -177,7 +279,14 @@ BRING_REFUSALS: tuple[BringRefusal, ...] = get_args(BringRefusal)
 #: Chrome-family browser to drive.
 InstallRefusal = Literal["unsupported", "engine", "ports", "no_chrome"]
 INSTALL_REFUSALS: tuple[InstallRefusal, ...] = get_args(InstallRefusal)
+#: What hosts the open browser: the desktop app on the person's own Mac, which
+#: draws its tabs in its own window, or a Chrome the engine started.
+BrowserHost = Literal["desktop", "engine"]
+#: The most a person may type into the address field.
 MAX_ADDRESS_LENGTH = 2048
+#: The longest page address opened: what a search for the longest text typed
+#: becomes, every character of it taking up to twelve once percent-encoded.
+MAX_URL_LENGTH = 32 * 1024
 # Typed without a scheme, these are the person's own apps, which serve plain HTTP,
 # the wildcard addresses included, which a dev server prints as where it listens.
 _LOCAL_HOSTS = re.compile(
@@ -190,7 +299,7 @@ def page_address(text: str) -> str | None:
     typed without a scheme, or None for anything but an http or https page:
     another scheme reaches Chrome's own pages or the machine's files."""
     text = text.strip()
-    if not text or len(text) > MAX_ADDRESS_LENGTH or any(c.isspace() or not c.isprintable() for c in text):
+    if not text or len(text) > MAX_URL_LENGTH or any(c.isspace() or not c.isprintable() for c in text):
         return None
     if "://" not in text:
         text = ("http://" if _LOCAL_HOSTS.match(text) else "https://") + text
@@ -201,6 +310,87 @@ def page_address(text: str) -> str | None:
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         return None
     return text
+
+
+#: Where text that names no site is searched for. DuckDuckGo and Google put a
+#: robot check in front of a browser on a cloud computer's address.
+SEARCH_URL = "https://www.bing.com/search?q="
+#: Schemes a person may type that open no web page; refused rather than searched.
+_OTHER_SCHEMES = re.compile(r"^(file|javascript|data|chrome|about|view-source|ftp|blob|mailto|tel):", re.IGNORECASE)
+_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+_HOST = re.compile(r"^(?P<host>\[[0-9a-f:.]+\]|[^\s/:?#@\[\]]+)(?::(?P<port>\d{1,5}))?(?P<rest>[/?#].*)?$", re.IGNORECASE)
+_IPV4 = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$")
+_LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$", re.IGNORECASE)
+#: Top-level names kept for local use, which no TLD list carries: multicast
+#: DNS's ``local``, private-use ``internal`` and RFC 6761's ``test`` and
+#: ``example``. Chrome reads a name under one as a site.
+_LOCAL_TLDS = frozenset({"local", "internal", "test", "example"})
+
+
+def typed_address(text: str) -> str | None:
+    """Where text typed into a browser's address bar goes, as Chrome's reads it:
+    an http or https address, a search for what names no site, or None for
+    another scheme, which reaches Chrome's own pages or the machine's files.
+
+    A site is named with a scheme at the start, or as ``localhost``, an IP
+    address, or a name whose last label is a top-level domain (``tlds``) or one
+    kept for local use such as ``local``, in any script, with or without a port
+    and a path; a bare name with a port or a path names one too, as an intranet
+    host does. Anything else, spaces included, is searched for, and a leading
+    ``?`` searches whatever follows it.
+    """
+    text = text.strip()
+    if not text or len(text) > MAX_ADDRESS_LENGTH or not text.isprintable():
+        return None
+    if text.startswith("?"):
+        return _search(text[1:])
+    if _OTHER_SCHEMES.match(text):
+        return None
+    if _SCHEME.match(text):
+        return page_address(text.replace(" ", "%20"))
+    if any(c.isspace() for c in text):
+        return _search(text)
+    named = _HOST.match(text)
+    if named is None:
+        return _search(text)
+    host = named["host"].lower().rstrip(".")
+    scheme = _site_scheme(host, bare_ok=bool(named["port"] or named["rest"]))
+    if scheme is None:
+        return _search(text)
+    # The scheme given here, so a ``://`` later in the text is not read as one.
+    return page_address(f"{scheme}://{text}")
+
+
+def _site_scheme(host: str, *, bare_ok: bool) -> str | None:
+    """The scheme a site named *host* is opened on, or None for no site. As
+    Chrome does, a public name is opened on https, and a local name, an IP
+    address or a bare intranet name, which serve plain http, on http."""
+    if host == "localhost" or host.endswith(".localhost") or host.startswith("["):
+        return "http"
+    ip = _IPV4.match(host)
+    if ip:
+        return "http" if all(int(part) <= 255 for part in ip.groups()) else None
+    try:
+        # A name in another script is checked as the ASCII it is looked up by.
+        host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return None
+    labels = host.split(".")
+    if not all(_LABEL.match(label) for label in labels):
+        return None
+    if len(labels) == 1:
+        return "http" if bare_ok else None
+    from .tlds import TLDS
+
+    tld = labels[-1]
+    if tld in _LOCAL_TLDS:
+        return "http"
+    return "https" if tld in TLDS else None
+
+
+def _search(text: str) -> str | None:
+    text = text.strip()
+    return SEARCH_URL + quote_plus(text) if text else None
 
 
 #: The machine's state, in one directory beside the ``src`` this package ships into.
@@ -345,6 +535,9 @@ NO_CHROME_MESSAGE = (
     "agent-browser: this computer has no Chrome, Edge, Brave, Arc or Chromium for the browser. "
     "The person can get Chrome from the Browser tab; use `web-scraping` meanwhile."
 )
+DESKTOP_APP_MESSAGE = (
+    "agent-browser: The desktop app isn't answering, and this Mac has no Chrome to open the browser in."
+)
 HELD_MESSAGE = (
     "browser: the person has taken control of this browser. Nothing was done. "
     "Reading the page still works; anything else is refused until they hand it back."
@@ -352,6 +545,30 @@ HELD_MESSAGE = (
 CHANGED_MESSAGE = (
     "browser: the person used this browser since you last read it. Nothing was done. "
     "Read the page again, then repeat the command if it still makes sense."
+)
+REOPEN_MESSAGE = (
+    "browser: the browser restarted for a tool update and could not open {} again. "
+    "Nothing was done. Open that address with `agent-browser open`, then repeat the command."
+)
+#: Set on a command the runtime runs for a person (opening the browser from the
+#: Browser tab), which is not the agent's and is told nothing meant for it. Its
+#: value is the count of closes the start saw (``gate.person_closes``).
+FOR_PERSON_ENV = "LANGALPHA_BROWSER_FOR_PERSON"
+PERSON_CLOSED_MESSAGE = (
+    "browser: the user closed this computer's browser from the Browser tab, so the tabs it "
+    "had open are gone and this command runs in a new browser. Open again any page you still need."
+)
+TABS_CLOSED_MESSAGE = (
+    "browser: the browser restarted for a tool update and kept only the tab that was "
+    "showing. It closed these tabs: {}. Open any you still need with `agent-browser tab new <url>`."
+)
+SIGNINS_RESTARTED_MESSAGE = (
+    "browser: the browser restarted to apply the person's sign-in choice, so the tabs it "
+    "had open are gone. Open again any page you still need."
+)
+TABS_CLOSING_MESSAGE = (
+    "browser: the desktop app has not closed the last browser's tabs yet. Nothing was done. "
+    "Try again in a moment."
 )
 MEMORY_MESSAGE = (
     "browser: this computer is short of memory. Nothing was done. Close a tab with "
@@ -365,13 +582,26 @@ USER_AGENT_MESSAGE = (
 
 
 @dataclass(frozen=True)
+class Toolset:
+    """The toolset as ``status`` reports it: the set version its state file
+    records (None until every unit is current) and whether a converge holds
+    its lock."""
+
+    version: Optional[str] = None
+    converging: bool = False
+
+
+@dataclass(frozen=True)
 class Status:
     """What ``status`` and ``start`` print: whether the image has the engine,
     whether a browser is up behind a bridge, and the token its stream opens on.
     ``low_memory`` is a start that opened nothing because memory is short;
     ``kept``, a running browser on the kept profile, which keeps its sign-ins;
     ``port``, where the bridge listens; ``installing``, a machine with no
-    browser yet that is setting one up (``install``)."""
+    browser yet that is setting one up (``install``); ``toolset``, on a cloud
+    computer with no browser, which its toolset may be bringing, what that
+    toolset holds, and None from a runtime that does not report it; ``host``,
+    what hosts a running browser, ``engine`` from a runtime that does not say."""
 
     installed: bool
     running: bool = False
@@ -380,6 +610,8 @@ class Status:
     kept: bool = False
     port: int = BRIDGE_PORT
     installing: bool = False
+    toolset: Optional[Toolset] = None
+    host: BrowserHost = "engine"
 
     def to_wire(self) -> dict[str, object]:
         return asdict(self)
@@ -404,7 +636,16 @@ class Status:
             # A runtime from before a machine's ports were its own says none.
             port=port if type(port) is int and 0 < port < 65536 else BRIDGE_PORT,
             installing=answer.get("installing") is True,
+            toolset=_read_toolset(answer.get("toolset")),
+            host="desktop" if running and answer.get("host") == "desktop" else "engine",
         )
+
+
+def _read_toolset(answer: object) -> Toolset | None:
+    if not isinstance(answer, dict):
+        return None
+    version = answer.get("version")
+    return Toolset(version if isinstance(version, str) else None, answer.get("converging") is True)
 
 
 #: A revision: fixed-width lowercase hex nanoseconds, so text order is save order.

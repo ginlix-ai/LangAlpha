@@ -16,20 +16,29 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from psycopg.rows import dict_row
 
 from src.server.database import pool
 from src.server.utils.pg_sanitize import normalize_uuid
 
+def personal_workspace_sql(workspace_id: str) -> str:
+    """SQL true when the workspace ``workspace_id`` (a column) is personal:
+    no row of ``shared_workspaces`` makes it a shared one."""
+    return f"""NOT EXISTS (
+        SELECT 1 FROM shared_workspaces s WHERE s.workspace_id = {workspace_id})"""
+
+
 def served_on_computer_sql(thread: str) -> str:
     """SQL true for a thread whose transcript its computer serves to any agent
     there, where no person asks: every thread of a personal workspace, and a
     shared workspace's once shared with it. The workspace's own row decides
     which kind it is."""
-    return f"""({thread}.workspace_shared_at IS NOT NULL OR NOT EXISTS (
-        SELECT 1 FROM shared_workspaces s WHERE s.workspace_id = {thread}.workspace_id))"""
+    return (
+        f"({thread}.workspace_shared_at IS NOT NULL"
+        f" OR {personal_workspace_sql(f'{thread}.workspace_id')})"
+    )
 
 
 def reaches_sql(thread: str, user: str) -> str:
@@ -120,6 +129,23 @@ async def unreached_folders(
             )
             reached = {row[0] for row in await cur.fetchall()}
     return set(names) - reached
+
+
+async def served_on_computer(thread_id: str, *, conn=None) -> bool:
+    """Whether the thread's computer serves its transcript to any agent there
+    (``served_on_computer_sql``); False for no such thread."""
+    thread_id = normalize_uuid(thread_id)
+    if thread_id is None:
+        return False
+    async with pool.get_db_connection(conn) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                f"SELECT {served_on_computer_sql('t')} FROM conversation_threads t"
+                " WHERE t.conversation_thread_id = %s",
+                (thread_id,),
+            )
+            row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def private_to(thread_id: str, *, conn=None) -> Optional[str]:
@@ -238,3 +264,44 @@ async def _visibility(cur, thread_id: str) -> Optional[Visibility]:
     )
     row = await cur.fetchone()
     return Visibility(**row) if row else None
+
+
+async def is_live(thread_id: str, *, conn: Any = None) -> bool:
+    """Whether the thread exists in a workspace not deleted, read on ``conn``
+    when the caller holds one."""
+    thread_id = normalize_uuid(thread_id)
+    if thread_id is None:
+        return False
+    if conn is None:
+        async with pool.get_db_connection() as own:
+            return await is_live(thread_id, conn=own)
+    async with conn.cursor() as cur:
+        await cur.execute(
+            "SELECT 1 FROM conversation_threads t JOIN workspaces w ON w.workspace_id = t.workspace_id"
+            " WHERE t.conversation_thread_id = %s AND w.status <> 'deleted'",
+            (thread_id,),
+        )
+        return await cur.fetchone() is not None
+
+
+async def titled(
+    thread_ids: Iterable[str], user_id: str
+) -> dict[str, tuple[str | None, str, str]]:
+    """Of ``thread_ids``, those whose live workspace is ``user_id``'s own or
+    a shared one, by id: the title, the workspace's owner and the
+    workspace, the thread's own rule (:func:`visible_sql`) applied. Whether
+    the caller reaches a shared workspace is theirs to ask, per workspace,
+    of what comes back."""
+    ids = {i for i in (normalize_uuid(t) for t in thread_ids) if i}
+    if not ids:
+        return {}
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT t.conversation_thread_id::text, t.title, w.user_id, w.workspace_id::text"
+                " FROM conversation_threads t JOIN workspaces w ON w.workspace_id = t.workspace_id"
+                " WHERE t.conversation_thread_id = ANY(%(ids)s::uuid[]) AND w.status <> 'deleted'"
+                f" AND {visible_sql('t', 'w.user_id', '%(user)s')}",
+                {"ids": sorted(ids), "user": user_id},
+            )
+            return {row[0]: (row[1], row[2], row[3]) for row in await cur.fetchall()}

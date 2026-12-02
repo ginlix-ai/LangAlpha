@@ -28,16 +28,21 @@ import importlib
 import logging
 import os
 import re
+import signal
 import certifi
 
 os.environ["SSL_CERT_FILE"] = certifi.where()
 os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
 
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.gzip import GZipMiddleware
@@ -65,11 +70,13 @@ from src.server.utils.request_client import RequestClientMiddleware
 from src.server.services.background_registry_store import BackgroundRegistryStore
 from src.server.utils.api import caller_of
 from src.server.utils.api import find_malformed_route_ids  # TEMP (malformed-id-diag)
+from src.config.env import RenamedSettingError
 from src.server.services.preview_base import (
     PreviewProxyConfigurationError,
     check_preview_proxy_config,
     preview_proxy_requirements,
 )
+from src.server.utils.pg_sanitize import drop_non_finite
 from src.server.utils.error_sanitization import (
     COMPUTER_UNREACHABLE_HEADER,
     sandbox_failure_http,
@@ -215,8 +222,96 @@ def _log_container_hardening() -> None:
 # ============================================================================
 # Lifespan Context Manager
 # ============================================================================
+async def _close_db_pools() -> None:
+    """Close the writer-guard, checkpointer and database pools.
+
+    Shutdown calls it after BTM shutdown; a startup refused after the pools
+    opened calls it too, since their workers keep the process from exiting.
+    """
+    # 6c. Close the writer-guard pool AFTER BTM shutdown: the final
+    # finalizes run on pinned guard sessions checked out of this pool.
+    try:
+        from src.server.services.writer_guard import close_writer_pool
+
+        await close_writer_pool()
+    except Exception as e:
+        logger.warning(f"Error closing writer-guard pool: {e}")
+
+    # 6d. Close the checkpointer pool AFTER BTM shutdown, for the same reason
+    # as 6b/6c: cancelling a live run flushes its checkpoint on the way out.
+    # Closing first left that flush — and the history projection behind it —
+    # retrying against a dead pool and falling back to a slow listing, which
+    # dragged graceful shutdown past the deploy's grace period.
+    if checkpointer is not None:
+        try:
+            from src.server.utils.checkpointer import close_checkpointer_pool
+
+            logger.info("Closing PTC Agent checkpointer pool...")
+            await close_checkpointer_pool(checkpointer)
+            logger.info("PTC Agent checkpointer pool closed")
+        except Exception as e:
+            logger.warning(f"Error closing PTC Agent checkpointer pool: {e}")
+
+    # 7. Close database pools, and the session folder holds share
+    try:
+        from src.server.database.session_lock import close_shared_lock_session
+
+        await close_shared_lock_session()
+    except Exception as e:
+        logger.warning(f"Error closing shared lock session: {e}")
+
+    try:
+        from src.server.database.pool import get_or_create_pool
+
+        conv_pool = get_or_create_pool()
+        if not conv_pool.closed:
+            logger.info("Closing conversation database pool...")
+            await conv_pool.close()
+            logger.info("Conversation database pool closed successfully")
+    except Exception as e:
+        logger.warning(f"Error closing conversation database pool: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Run the server; a startup that fails once the database pools are open
+    closes them, so the process exits instead of waiting on their workers.
+
+    Under several workers a refusal at launch also stops the supervisor
+    (server.py), which would otherwise start a new worker in its place for ever.
+    """
+    started = False
+    try:
+        async with _lifespan(app):
+            if refusals := os.environ.get("LANGALPHA_STARTUP_REFUSALS"):
+                Path(f"{refusals}.ready").touch()
+            started = True
+            yield
+    except BaseException as exc:
+        if not started:
+            await _close_db_pools()
+            if isinstance(exc, Exception):
+                _stop_supervisor(exc)
+        raise
+
+
+def _stop_supervisor(exc: Exception) -> None:
+    """Under several workers, a refusal before any worker started records why
+    and stops the supervisor (server.py), which exits non-zero with it, as one
+    worker would. A worker refused once others serve is left to uvicorn to
+    start again, since its failure may be its own."""
+    refusals = os.environ.get("LANGALPHA_STARTUP_REFUSALS")
+    if not refusals or os.path.exists(f"{refusals}.ready"):
+        return
+    try:
+        with open(refusals, "a") as f:
+            f.write(f"{type(exc).__name__}: {exc}\n")
+    finally:
+        os.kill(os.getppid(), signal.SIGTERM)
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
     """Initialize resources when server starts, cleanup when stops."""
     global \
         agent_config, \
@@ -228,6 +323,11 @@ async def lifespan(app: FastAPI):
 
     # Configure logging based on environment settings (first thing on startup)
     configure_logging()
+    logger.info(f"Event loop: {type(asyncio.get_running_loop()).__module__}")
+    # Before anything starts a child: MCP servers below, CLIs and commands later.
+    from src.server.utils.child_fds import keep_descriptors_from_children
+
+    keep_descriptors_from_children()
 
     # Phase 2 of the OTel bootstrap (see module-top init_otel comment). Runs
     # per-worker so BatchSpanProcessor / PeriodicExportingMetricReader daemon
@@ -247,6 +347,13 @@ async def lifespan(app: FastAPI):
     # orphaned browser subprocesses will accumulate until cgroup exhausts.
     _log_container_hardening()
 
+    # Where each URL setting came from, and the URL settings a managed
+    # deployment cannot run on, checked before anything opens: a refusal once
+    # the pools are open leaves the process waiting on their tasks.
+    from src.config.urls import check_at_boot
+
+    check_at_boot()
+
     # Security warnings (one-time, startup only)
     from src.config.env import HOST_MODE
 
@@ -262,6 +369,12 @@ async def lifespan(app: FastAPI):
             "User API keys are encrypted with a publicly known key. "
             "Set a unique BYOK_ENCRYPTION_KEY (openssl rand -hex 32)."
         )
+
+    # A routing ruleset under a renamed provider fails the boot here, before
+    # the pools open, rather than at the first uncached market-data read.
+    from src.data_client.registry import read_routing_ruleset
+
+    read_routing_ruleset()
 
     # Initialize and open conversation database pool
     from src.server.database.pool import get_or_create_pool
@@ -508,6 +621,16 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"Failed to start PlatformSecretSweeper: {e}")
 
+        # Tool-table sweep: converges running computers whose tools are behind
+        # the server's table, which always-on computers' warm sessions would
+        # otherwise never reach. Needs the ComputerManager, as above.
+        try:
+            from src.server.services.toolset_sweep import ToolsetSweeper
+
+            ToolsetSweeper.get_instance().start()
+        except Exception as e:
+            logger.warning(f"Failed to start ToolsetSweeper: {e}")
+
         # Initialize PTC Agent checkpointer for state persistence
         from src.server.utils.checkpointer import (
             get_checkpointer,
@@ -584,6 +707,10 @@ async def lifespan(app: FastAPI):
         # The same kind of gate: private computers with nowhere to serve
         # their previews would hand out only dead links.
         raise
+    except RenamedSettingError:
+        # A config file still naming a renamed setting would load with that
+        # value missing.
+        raise
     except Exception as e:
         logger.warning(f"Failed to initialize PTC Agent: {e}")
         logger.warning("PTC Agent endpoints may not work correctly")
@@ -593,8 +720,11 @@ async def lifespan(app: FastAPI):
     # one of its computers as too small.
     if agent_config is not None:
         from src.server.services.claude_code.hosted import check_sandbox_tiers
+        from src.server.services.egress.reachability import check_sandbox_urls
 
         check_sandbox_tiers(agent_config.sandbox)
+        # Whether the provider's sandboxes can dial the addresses minted for them.
+        check_sandbox_urls(agent_config.sandbox)
 
     setup_settings.start()
 
@@ -700,7 +830,7 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"Failed to start {name}: {e}")
 
-    # Start MarketDataFeed (shared upstream WS to ginlix-data)
+    # Start MarketDataFeed (shared upstream WS to LangAlpha Data)
     try:
         from src.server.services.market_data_feed import (
             DEFAULT_WS_FEEDS,
@@ -795,6 +925,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Failed to start ProvenanceGCService: {e}")
 
+    # Start the Drive's trash sweep (purges what the trash has kept long enough)
+    try:
+        from src.server.services.drive.sweep import DriveTrashSweep
+
+        await DriveTrashSweep.get_instance().start()
+    except Exception as e:
+        logger.warning(f"Failed to start DriveTrashSweep: {e}")
+
     # Start WorkspaceFileGCService (condemn-then-reap of unreferenced file blobs)
     try:
         from src.server.services.workspace_file_gc import WorkspaceFileGCService
@@ -807,18 +945,27 @@ async def lifespan(app: FastAPI):
     # only the bucket's own expiry rule reclaims its parts. The check only
     # feeds a warning, so an unresponsive store must not hold up startup.
     try:
+        from src.server.database.blob_keys import UPLOAD_KEY_PREFIX
+        from src.server.database.drive.uploads import MAX_AGE
         from src.utils.storage import has_multipart_cleanup_rule
 
         if (
             await asyncio.wait_for(
-                asyncio.to_thread(has_multipart_cleanup_rule), timeout=5
+                asyncio.to_thread(
+                    has_multipart_cleanup_rule,
+                    min_days=MAX_AGE.days + 1,
+                    prefix=UPLOAD_KEY_PREFIX,
+                ),
+                timeout=5,
             )
             is False
         ):
             logger.warning(
-                "Storage bucket has no rule expiring incomplete multipart uploads; "
-                "parts of an upload interrupted mid-transfer will be kept and billed. "
-                "Add an AbortIncompleteMultipartUpload lifecycle rule (e.g. 1 day)."
+                "Storage bucket has no rule expiring incomplete multipart uploads, "
+                "or one sooner than 7 days; parts of an upload interrupted "
+                "mid-transfer are kept and billed without one, and a Drive file "
+                "sent in parts may stay open up to 6 days before one aborts it. "
+                "Add an AbortIncompleteMultipartUpload lifecycle rule of at least 7 days."
             )
     except Exception as e:
         logger.info(f"Skipped the multipart cleanup rule check: {e!r}")
@@ -930,6 +1077,13 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Error stopping PlatformSecretSweeper: {e}")
 
     try:
+        from src.server.services.toolset_sweep import ToolsetSweeper
+
+        await ToolsetSweeper.get_instance().stop()
+    except Exception as e:
+        logger.warning(f"Error stopping ToolsetSweeper: {e}")
+
+    try:
         from src.server.services.egress.relay import close_relay_client
 
         await close_relay_client()
@@ -966,6 +1120,13 @@ async def lifespan(app: FastAPI):
         await ProvenanceGCService.get_instance().stop()
     except Exception as e:
         logger.warning(f"Error shutting down ProvenanceGCService: {e}")
+
+    try:
+        from src.server.services.drive.sweep import DriveTrashSweep
+
+        await DriveTrashSweep.get_instance().stop()
+    except Exception as e:
+        logger.warning(f"Error stopping DriveTrashSweep: {e}")
 
     try:
         from src.server.services.workspace_file_gc import WorkspaceFileGCService
@@ -1146,48 +1307,9 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Error draining activity writes: {e}")
 
-    # 6c. Close the writer-guard pool AFTER BTM shutdown: the final
-    # finalizes run on pinned guard sessions checked out of this pool.
-    try:
-        from src.server.services.writer_guard import close_writer_pool
-
-        await close_writer_pool()
-    except Exception as e:
-        logger.warning(f"Error closing writer-guard pool: {e}")
-
-    # 6d. Close the checkpointer pool AFTER BTM shutdown, for the same reason
-    # as 6b/6c: cancelling a live run flushes its checkpoint on the way out.
-    # Closing first left that flush — and the history projection behind it —
-    # retrying against a dead pool and falling back to a slow listing, which
-    # dragged graceful shutdown past the deploy's grace period.
-    if checkpointer is not None:
-        try:
-            from src.server.utils.checkpointer import close_checkpointer_pool
-
-            logger.info("Closing PTC Agent checkpointer pool...")
-            await close_checkpointer_pool(checkpointer)
-            logger.info("PTC Agent checkpointer pool closed")
-        except Exception as e:
-            logger.warning(f"Error closing PTC Agent checkpointer pool: {e}")
-
-    # 7. Close database pools, and the session folder holds share
-    try:
-        from src.server.database.session_lock import close_shared_lock_session
-
-        await close_shared_lock_session()
-    except Exception as e:
-        logger.warning(f"Error closing shared lock session: {e}")
-
-    try:
-        from src.server.database.pool import get_or_create_pool
-
-        conv_pool = get_or_create_pool()
-        if not conv_pool.closed:
-            logger.info("Closing conversation database pool...")
-            await conv_pool.close()
-            logger.info("Conversation database pool closed successfully")
-    except Exception as e:
-        logger.warning(f"Error closing conversation database pool: {e}")
+    # 6c-7. The writer-guard, checkpointer and database pools, AFTER BTM
+    # shutdown (see _close_db_pools).
+    await _close_db_pools()
 
     # 8. Close the Redis pools. All three, unconditionally — the status pubsub
     # pool used to be closed only when a workspace manager existed, so some
@@ -1384,9 +1506,13 @@ def _gzip_exempt(path: str) -> bool:
 
     A ticker logo is an already compressed image whose ETag a browser sends
     back to revalidate it, for the same reason.
+
+    The Drive's file content answers ranges, whose Content-Range counts the
+    stored bytes: compressed, the bytes sent no longer match it.
     """
     return (
         path.endswith("/files/download")
+        or (path.startswith("/api/v1/drive/") and path.endswith("/content"))
         or path.startswith(f"{LIVEFS_PREFIX}/")
         or path.startswith(f"{LOGOS_PREFIX}/")
     )
@@ -1473,11 +1599,13 @@ app.add_middleware(
     allow_headers=["*"],  # Now allow all headers, but can be restricted further
     # A ranged file download is read by script, which sees only these past the
     # safelisted few when the app is served from another origin; the file panel
-    # words an unreachable computer's 503 from the last.
+    # words an unreachable computer's 503 from the last, and the Drive waits
+    # as long as ``Retry-After`` says for a text still being read out.
     expose_headers=[
         "Content-Range",
         "Accept-Ranges",
         "ETag",
+        "Retry-After",
         COMPUTER_UNREACHABLE_HEADER,
     ],
 )
@@ -1535,6 +1663,42 @@ async def _sandbox_failure_handler(request: Request, exc: Exception) -> JSONResp
     )
 
 
+# The most of one refused text a 422 quotes back.
+_QUOTED_BACK_CHARS = 2000
+
+
+def _quoted_back(value: Any) -> Any:
+    """What a 422 says of a refused request, each long text in it cut short."""
+    if isinstance(value, bytes):
+        # Read as text here: the encoder decodes bytes strictly, so a cut that
+        # splits a character, or a body that is no UTF-8, would end as a 500.
+        return value[:_QUOTED_BACK_CHARS].decode(errors="replace")
+    if isinstance(value, str) and len(value) > _QUOTED_BACK_CHARS:
+        return value[:_QUOTED_BACK_CHARS]
+    if isinstance(value, dict):
+        return {k: _quoted_back(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_quoted_back(v) for v in value]
+    return value
+
+
+async def _request_validation_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """FastAPI's own 422, with any non-finite number it quotes back as null
+    and any long text it quotes back cut short.
+
+    A body is read by Python's JSON, which takes a raw ``NaN`` or
+    ``Infinity``, and an error that quotes the value it refused cannot be
+    written as JSON with one in it: the 422 would end as a 500. A body may
+    also carry megabytes in one field (a picture as base64), and an error
+    quotes the field it refused, or the whole body: sent back whole, a
+    refused request would cost its size again to answer."""
+    # Cut before it is encoded: a body that is no JSON is quoted as its bytes.
+    detail = jsonable_encoder(_quoted_back(exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": drop_non_finite(detail)})
+
+
 async def _policy_denied_handler(request: Request, exc: PolicyDenied):
     """Answer a refusal by policy exactly as any ``HTTPException`` is answered,
     recording it first in the organization's activity log: every route's
@@ -1545,6 +1709,7 @@ async def _policy_denied_handler(request: Request, exc: PolicyDenied):
 
 
 app.add_exception_handler(PolicyDenied, _policy_denied_handler)
+app.add_exception_handler(RequestValidationError, _request_validation_handler)
 app.add_exception_handler(SandboxGoneError, _sandbox_failure_handler)
 app.add_exception_handler(SandboxTransientError, _sandbox_failure_handler)
 # A refusal a caller let through unwrapped, which would otherwise answer 500.
@@ -1606,6 +1771,8 @@ from src.server.app.oauth import OAuthRefusal, router as oauth_router
 from src.server.app.orders import router as orders_router
 from src.server.app.activity import router as activity_router
 from src.server.app.org_library import router as org_library_router
+from src.server.app.drive import router as drive_router
+from src.server.app.drive_memo import router as drive_memo_router
 from src.server.app.shared_workspaces import router as shared_workspaces_router
 from src.server.app.public import router as public_router
 from src.server.app.share_links import (
@@ -1620,6 +1787,7 @@ from src.server.app.memory import router as memory_router
 from src.server.app.workflows import include_workflow_router
 from src.server.app.egress_relay import router as egress_relay_router
 from src.server.app.livefs import router as livefs_router
+from src.server.app.drive_mount import router as drive_mount_router
 from src.server.app.mcp_catalog import router as mcp_catalog_router
 from src.server.app.mcp_brokerages import router as mcp_brokerages_router
 from src.server.app.mcp_builtin import router as mcp_builtin_router
@@ -1633,13 +1801,13 @@ from src.server.app.mcp_servers import router as mcp_servers_router
 from src.server.app.search import router as search_router
 from src.server.app.web_dist import serve_web_dist
 
-# Conditionally import ginlix-data WS proxy (only when GINLIX_DATA_WS_URL is set)
-from src.config.settings import GINLIX_DATA_ENABLED
+# The LangAlpha Data WS proxy, only when LANGALPHA_DATA_URL is set
+from src.config.settings import LANGALPHA_DATA_ENABLED
 
-if GINLIX_DATA_ENABLED:
+if LANGALPHA_DATA_ENABLED:
     from src.server.app.market_data_ws import router as market_data_ws_router
 
-    logger.info("ginlix-data WS proxy enabled")
+    logger.info("LangAlpha Data WS proxy enabled")
 else:
     # Register a minimal status endpoint so the frontend preflight check
     # gets a clean 200 instead of a noisy 404.
@@ -1651,7 +1819,7 @@ else:
     async def market_data_ws_status_disabled():
         return {"enabled": False}
 
-    logger.info("ginlix-data WS proxy disabled (GINLIX_DATA_URL not set)")
+    logger.info("LangAlpha Data WS proxy disabled (LANGALPHA_DATA_URL not set)")
 
 # The setup step exists only where the owner sets the server up in the app.
 from src.server.services.setup_settings import self_hosted
@@ -1761,6 +1929,8 @@ app.include_router(
 app.include_router(
     org_library_router
 )  # /api/v1/org-library - The organization library (flag org_library)
+app.include_router(drive_router)  # /api/v1/drive/* - The user's Drive (flag drive)
+app.include_router(drive_memo_router)  # /api/v1/drive/* - Its memos, records and undo
 app.include_router(
     shared_workspaces_router
 )  # /api/v1/shared-workspaces, /api/v1/workspaces/{id}/members (flag shared_workspaces)
@@ -1818,6 +1988,9 @@ app.include_router(
 app.include_router(
     livefs_router
 )  # /api/v1/livefs/* - Sandbox file mount (mount-token auth, not user auth)
+app.include_router(
+    drive_mount_router
+)  # /api/v1/livefs/drive/* - Sandbox Drive mount (mount-token auth, flag drive)
 app.include_router(
     mcp_servers_router
 )  # /api/v1/workspaces/{id}/mcp/servers - Per-workspace MCP server config

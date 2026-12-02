@@ -117,25 +117,42 @@
    too: its text is already the whole notice, and it compares nothing with a
    frozen block.
 
+   A `comment_guidance` row (`turn.COMMENT_GUIDANCE_ROW_KIND`) says how to
+   answer the comments a send carries, only the parts no row in view says
+   yet (`middleware/comment_guidance.py`). It renders bare too: its text is
+   the whole guidance, and the comments themselves stay in the send.
+
    A `subagents_switched` row (`turn.SUBAGENTS_ROW_KIND`) says the
    user flipped the thread's subagent switch, which `provenance.allowed`
    carries; its text is empty and every word is here. It names no tool, since
    a row outlives the tool list it was written under, and it compares nothing
    with a frozen block, so it has no paragraph explaining one: the next such
-   row is simply the later word. A kind this template has no words for
+   row is simply the later word.
+
+   A `file_mount` row (`turn.FILE_MOUNT_ROW_KIND`) says the file mount was
+   found not serving under a prompt that says it serves, or serves again,
+   which `provenance.serving` carries; its text is empty and every word is
+   here (`middleware/file_mount_notice.py`). It is the later word the same
+   way. A kind this template has no words for
    keeps the labelled form, so a new kind reads as unlabelled rather than as
    prose that quietly describes the wrong thing.
 
    State only, so it renders the same at both guidance levels. The standing
    rules for reading a row are static prose in the system prefix. #}
 {% if update %}
-{% if update.kind in ("turn_opened", "wakeup_cancelled", "market_watch") %}
+{% if update.kind in ("turn_opened", "wakeup_cancelled", "market_watch", "comment_guidance") %}
 {{ update.text }}
 {% elif update.kind == "subagents_switched" %}
 {% if update.provenance.get("allowed") is false %}
 The user turned subagents off for this thread. Do the work yourself rather than delegating it: starting, resuming, or redirecting a subagent will be refused until the user turns them back on. Subagents already running keep going, and their results can still be collected.
 {% else %}
 The user turned subagents back on for this thread. Delegate to them when it helps.
+{% endif %}
+{% elif update.kind == "file_mount" %}
+{% if update.provenance.get("serving") is false %}
+The file mount is not serving on this computer for now. Bash and code cannot open the files kept on the server (memory, memos, profile, automations, workflows); use Read, Edit and Write for them. Transcripts of past conversations are out of reach until it serves again.
+{% else %}
+The file mount is serving again on this computer.
 {% endif %}
 {% else %}
 {% set writer = update.provenance.get("writer") if update.provenance is mapping else none %}

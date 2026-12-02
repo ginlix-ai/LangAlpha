@@ -10,6 +10,8 @@ import { useKeptWhileFading } from './useKeptWhileFading';
 const AREA_PAD = 3;
 /** How far the box around a word under the pointer stands off its glyphs at either side, in px. */
 const WORD_PAD = 2;
+/** The room an outline's label takes above its spot, in pixels: its line, its padding and the gap, as `CommentLayer.css` sets them. */
+const LABEL_ROOM = 24;
 
 // The selection's chip fades when the words are deselected, and just goes
 // when it becomes the draft, whose box pops from the same spot.
@@ -19,6 +21,7 @@ const CHIP_VARIANTS = {
 
 type Outline = { rect: FrameRect; label: string | null; picked: boolean };
 type Area = { rect: FrameRect; live: boolean; key: number };
+type Parts = { rects: FrameRect[]; tone: 'picked' | 'marked'; key: number };
 
 function sameRect(a: FrameRect, b: FrameRect): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
@@ -30,6 +33,10 @@ function sameOutline(a: Outline, b: Outline): boolean {
 
 function sameArea(a: Area, b: Area): boolean {
   return sameRect(a.rect, b.rect) && a.live === b.live && a.key === b.key;
+}
+
+function sameParts(a: Parts, b: Parts): boolean {
+  return a.tone === b.tone && a.key === b.key && a.rects.length === b.rects.length && a.rects.every((r, i) => sameRect(r, b.rects[i]));
 }
 
 /** How many times `shown` has turned on: each is a fresh appearance, drawn in place rather than glided to. */
@@ -122,6 +129,12 @@ export function PickOverlays({
   const areaShows = useAppearances(areaShown);
   const area = useKeptWhileFading<Area>(areaRect && { rect: areaRect, live: liveArea !== null, key: areaShows }, sameArea);
 
+  // The parts one by one, kept once they go so they fade with the box over
+  // them; each fresh show is new outlines, drawn in place, as an area's is.
+  const partsShown = parts !== null;
+  const partsShows = useAppearances(partsShown);
+  const keptParts = useKeptWhileFading<Parts>(parts && { ...parts, key: partsShows }, sameParts);
+
   // Outside comment mode only: in it, words picked open their box at once.
   let chip: { right: number; top: number; above: boolean } | null = null;
   if (selection && !mode && size.width > 0) {
@@ -131,69 +144,82 @@ export function PickOverlays({
     const left = Math.min(Math.max(r.x + r.width, onAsk ? 200 : 96), size.width - 8);
     chip = { right: size.width - left, top: above ? Math.max(4, r.y - 34) : below, above };
   }
+  // A spot at the layer's top has no room above it for its label.
+  const labelInside = !!outline && outline.rect.y < LABEL_ROOM;
 
   return (
     <>
-      {outline && (
-        <div
-          className="page-comments-outline"
-          data-shown={outlineShown || undefined}
-          data-picked={outline.picked || undefined}
-          data-still={outlineFresh || scrolling || undefined}
-          style={{
-            transform: `translate(${outline.rect.x}px, ${outline.rect.y}px)`,
-            width: outline.rect.width,
-            height: outline.rect.height,
-          }}
-        >
-          {outline.label && <span className="page-comments-outline-label">{outline.label}</span>}
-        </div>
-      )}
+      <div className="page-comments-marks">
+        {outline && (
+          <div
+            className="page-comments-outline"
+            data-shown={outlineShown || undefined}
+            data-picked={outline.picked || undefined}
+            data-still={outlineFresh || scrolling || undefined}
+            style={{
+              transform: `translate(${outline.rect.x}px, ${outline.rect.y}px)`,
+              width: outline.rect.width,
+              height: outline.rect.height,
+            }}
+          >
+            {outline.label && (
+              <span
+                className="page-comments-outline-label"
+                data-inside={labelInside || undefined}
+                style={labelInside ? { top: Math.max(4, 4 - outline.rect.y) } : undefined}
+              >
+                {outline.label}
+              </span>
+            )}
+          </div>
+        )}
 
-      {hoverWord && (
-        <div
-          className="page-comments-word"
-          style={{
-            transform: `translate(${hoverWord.x - WORD_PAD}px, ${hoverWord.y}px)`,
-            width: hoverWord.width + 2 * WORD_PAD,
-            height: hoverWord.height,
-          }}
-        />
-      )}
+        {hoverWord && (
+          <div
+            className="page-comments-word"
+            style={{
+              transform: `translate(${hoverWord.x - WORD_PAD}px, ${hoverWord.y}px)`,
+              width: hoverWord.width + 2 * WORD_PAD,
+              height: hoverWord.height,
+            }}
+          />
+        )}
 
-      {area && (
-        <div
-          key={area.key}
-          className="page-comments-area"
-          data-shown={areaShown || undefined}
-          data-live={area.live || undefined}
-          data-still={scrolling || undefined}
-          style={area.live ? {
-            transform: `translate(${area.rect.x}px, ${area.rect.y}px)`,
-            width: area.rect.width,
-            height: area.rect.height,
-          } : {
-            transform: `translate(${area.rect.x - AREA_PAD}px, ${area.rect.y - AREA_PAD}px)`,
-            width: area.rect.width + 2 * AREA_PAD,
-            height: area.rect.height + 2 * AREA_PAD,
-          }}
-        />
-      )}
+        {area && (
+          <div
+            key={area.key}
+            className="page-comments-area"
+            data-shown={areaShown || undefined}
+            data-live={area.live || undefined}
+            data-still={scrolling || undefined}
+            style={area.live ? {
+              transform: `translate(${area.rect.x}px, ${area.rect.y}px)`,
+              width: area.rect.width,
+              height: area.rect.height,
+            } : {
+              transform: `translate(${area.rect.x - AREA_PAD}px, ${area.rect.y - AREA_PAD}px)`,
+              width: area.rect.width + 2 * AREA_PAD,
+              height: area.rect.height + 2 * AREA_PAD,
+            }}
+          />
+        )}
 
-      {parts?.rects.map((r, i) => (
-        <div
-          // A part has no id here; by its place, each outline glides as the parts move.
-          key={i}
-          className="page-comments-part"
-          data-tone={parts.tone}
-          data-still={scrolling || undefined}
-          style={{
-            transform: `translate(${r.x - AREA_PAD}px, ${r.y - AREA_PAD}px)`,
-            width: r.width + 2 * AREA_PAD,
-            height: r.height + 2 * AREA_PAD,
-          }}
-        />
-      ))}
+        {keptParts?.rects.map((r, i) => (
+          <div
+            // A part has no id here; by its place, each outline glides as the parts move.
+            key={`${keptParts.key}:${i}`}
+            className="page-comments-part"
+            data-tone={keptParts.tone}
+            data-still={scrolling || undefined}
+            data-gone={!partsShown || undefined}
+            style={{
+              transform: `translate(${r.x - AREA_PAD}px, ${r.y - AREA_PAD}px)`,
+              width: r.width + 2 * AREA_PAD,
+              height: r.height + 2 * AREA_PAD,
+            }}
+          />
+        ))}
+      </div>
 
       <AnimatePresence custom={drafting}>
         {chip && selection && (

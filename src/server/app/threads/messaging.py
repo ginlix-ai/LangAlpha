@@ -7,11 +7,12 @@ from uuid import UUID, uuid4
 
 import asyncio
 
-from fastapi import Depends, Header, HTTPException, Query, Request
+from fastapi import Depends, Header, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from ptc_agent.config.agent import RunModel
 from src.config.settings import get_sse_keepalive_interval
-from src.llms.model_identity import client_effort
+from src.server.services.llm.subagents import run_effort
 from src.server.utils.api import (
     CurrentUserId,
     database_unavailable,
@@ -33,7 +34,7 @@ from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
 from src.server.services.shared_workspaces.access import ThreadWatch, thread_access
 from src.server.services.shared_workspaces.turn import TurnIdentity
-from src.server.services.shared_workspaces.viewer import name_steer_senders, name_turn_senders
+from src.server.services.shared_workspaces.viewer import name_steer_senders
 from src.server.database.shared_workspaces import is_holder
 from src.server.services.shared_workspaces.turns import (
     refuse_crossing_workspaces,
@@ -46,6 +47,7 @@ from src.server.dependencies.principal import (
     Principal,
     ReadUserId,
     RunPrincipal,
+    RunUserId,
     stamp_origin,
 )
 from src.server.services.platform_client import quota_service_unavailable
@@ -401,8 +403,18 @@ async def _settle_against_branch(
         settle_fork_request,
         settle_resume_request,
     )
+    from src.server.services.history.branch import read_borrowing
 
     try:
+        # Checked on its own: a request naming no checkpoint skips the
+        # settle below, and a borrowed turn has no rows here to rewrite.
+        # Before the settle, whose branch lists only the fork's own turns: a
+        # borrowed turn's number can ride the snapshot's own checkpoint,
+        # which forks a real turn.
+        if request.fork_from_turn is not None:
+            borrow = await read_borrowing(thread_id)
+            if borrow is not None:
+                borrow.require_own(request.fork_from_turn)
         if request.fork_from_turn is not None and request.checkpoint_id:
             return await settle_fork_request(thread_id, request)
         if request.hitl_response:
@@ -730,7 +742,8 @@ async def _handle_send_message(
         user_id=user_id,
         workspace_id=workspace_id,
         model=_model,
-        effort=client_effort(getattr(config, "llm_client", None)),
+        effort=run_effort(config.llm_client, _model),
+        runs_on=config.runs_on,
     )
 
 
@@ -745,11 +758,13 @@ async def _prime_dispatch(
     workspace_id: str,
     model: str,
     effort: str | None,
+    runs_on: RunModel | None,
 ) -> JSONResponse:
     """Drive a background dispatch's turn to its START, answer with the run,
     the workspace, the model and the level it sends that the turn resolved
     to (None for a model with no levels: the ladder may have stepped a named
-    effort down), then drain ``gen`` in the background.
+    effort down), then drain ``gen`` in the background. ``runs_on`` is the
+    turn's model as a run's card names it, for the hand-off's card.
 
     Every exit that does not hand ``gen`` to that drain releases ``scope``'s
     slot.
@@ -946,6 +961,7 @@ async def _prime_dispatch(
         "workspace_id": workspace_id,
         "llm_model": model,
         "reasoning_effort": effort,
+        "runs_on": runs_on,
     })
 
 
@@ -1102,6 +1118,8 @@ async def replay_thread_messages(
     - user_message: emitted once per turn_index (query content)
     - message_chunk/tool_* events: projected from checkpoints; a turn they
       cannot cover sends only its closing rows (``source=auto``)
+    - fork_divider: in a fork that shows its source's turns, once, after
+      them and before its own (``history/replay/borrowed.py``)
     - snapshot: cursors for the runs replay could not project (newest page only)
     - replay_done: terminal sentinel; on the newest page it also names the
       thread's newest run (``latest_run_id``), read before the transcript
@@ -1119,9 +1137,8 @@ async def replay_thread_messages(
         from src.server.services.history.replay import (
             CheckpointReplayUnavailable,
             PageBudget,
-            finish_lines,
-            read_replay_page,
         )
+        from src.server.services.history.replay.borrowed import read_thread_page
 
         budget = (
             PageBudget(min_turns=min_turns, max_bytes=max_bytes)
@@ -1129,8 +1146,11 @@ async def replay_thread_messages(
             else None
         )
         try:
-            page, resolved_source = await read_replay_page(
+            # A fork's turns before its own are read from the threads that
+            # hold them, as this viewer.
+            page = await read_thread_page(
                 rows,
+                x_user_id,
                 source=source,
                 before_turn=before_turn,
                 limit=limit,
@@ -1144,11 +1164,10 @@ async def replay_thread_messages(
 
         # After source selection and outside the stored lines: task artifacts
         # replay their spawn-time payload, so the card's status is stamped
-        # here from current liveness (see history/task_status.py).
-        replay_lines = page.lines
-        await finish_lines(thread_id, replay_lines)
-        if is_holder(rows.owner_id):
-            await name_turn_senders(thread_id, replay_lines)
+        # here from current liveness (see history/task_status.py), against
+        # the thread each part's turns belong to.
+        replay_lines = await page.finish()
+        resolved_source = page.source
         paged = limit is not None or before_turn is not None
 
         async def event_generator():
@@ -1454,6 +1473,21 @@ async def cancel_thread(
     return await cancel_workflow(thread_id, target)
 
 
+@router.post("/{thread_id}/steers/{request_key}/send-now")
+async def send_steer_now(
+    thread_id: str,
+    request_key: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
+    x_user_id: RunUserId,
+):
+    """Send a queued message now: a command the agent waits on moves to the
+    background, however busy it is, and nothing is stopped. ``sent_now`` is
+    false once the message was read or settled, which leaves nothing to do."""
+    await thread_access(thread_id, x_user_id)
+    from src.server.services.runs.admission import send_steer_now as mark_send_now
+
+    return {"sent_now": await mark_send_now(thread_id, request_key, x_user_id)}
+
+
 @router.post("/{thread_id}/summarize", status_code=200)
 async def summarize_thread(
     thread_id: str,
@@ -1502,13 +1536,16 @@ async def get_thread_turns(thread_id: str, x_user_id: ReadUserId):
     - retry_checkpoint_id: most recent checkpoint (for retrying after failure)
     """
     await thread_access(thread_id, x_user_id)
+    from src.server.database.conversation import threads_read
     from src.server.handlers.checkpoint_handler import (
         get_thread_turns as _get_thread_turns,
     )
-    from src.server.database.conversation import get_thread_checkpoint_id
+    from src.server.services.history.branch import borrowing_of
 
-    branch_tip = await get_thread_checkpoint_id(thread_id)
-    return await _get_thread_turns(thread_id, branch_tip_checkpoint_id=branch_tip)
+    branch = await threads_read.get_thread_branch_read(thread_id)
+    return await _get_thread_turns(
+        thread_id, branch_tip_checkpoint_id=branch.checkpoint_id, borrow=borrowing_of(branch)
+    )
 
 
 @router.post("/{thread_id}/retry")

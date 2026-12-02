@@ -105,6 +105,24 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
     facts.consoleReturns === true ? ['integration-login', 'integration-install', 'console-return'] : [],
   ),
 
+  // The app shows the console's pages in a frame of its own Settings, where
+  // this bridge does not reach: the console hands each way out to the app,
+  // and a return the browser hands back goes to that frame. Only in an
+  // edition with a console.
+  ...(facts.consoleReturns === true
+    ? {
+        /**
+         * Whether this page now shows the console in a frame of its own. A
+         * console return the browser hands back while it does goes to the
+         * page (`onConsoleReturn`), not to a console window. Forgotten when
+         * the page loads again.
+         */
+        setConsoleFramed: (framed) => ipcRenderer.send('shell:console-framed', framed === true),
+        /** A console return for the page's frame: the console URL the link named. */
+        onConsoleReturn: (callback) => subscribe('shell:console-return', callback),
+      }
+    : {}),
+
   /**
    * Tell the shell which theme the page settled on, so the window background
    * matches the page. A mismatch shows as a coloured band during a live resize,
@@ -237,6 +255,68 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
   /** A menu command for this page: `{ command, path? }`. Answers the way to stop listening. */
   onMenuCommand: (callback) => subscribe('shell:menu-command', callback),
 
+  // The agent's browser, when this Mac hosts it: native tabs the shell draws
+  // over part of this page. Main window only.
+
+  /**
+   * Draw the active tab over `bounds` (`{ x, y, width, height }`, CSS pixels in
+   * this page's viewport), above the page, until `hideBrowser`. Call again when
+   * the bounds move. Answers whether the placement was taken, not whether a
+   * tab is on show: with none yet, the first to come to the front is drawn there.
+   */
+  showBrowser: (bounds) => ipcRenderer.invoke('shell:browser-show', bounds),
+
+  /** Take the tab off this window; the agent's browser keeps running. */
+  hideBrowser: () => ipcRenderer.invoke('shell:browser-hide'),
+
+  /**
+   * While on, the tab is lifted off the window so this page's own overlays can
+   * draw where it was, since nothing in the page can draw above a native view.
+   * Turning it on answers a still of the tab as an image data URL (or null), for
+   * the page to draw in the tab's place under its overlay.
+   */
+  coverBrowser: (on) => ipcRenderer.invoke('shell:browser-cover', on),
+
+  /**
+   * The browser as the person sees it, on every navigation, title or tab change:
+   * `{ url, title, canGoBack, canGoForward, tabs: [{ id, url, title, active }],
+   * needsChrome, chromeSignin }`, `needsChrome` while the tab is on a Google
+   * sign-in page, which refuses an embedded browser, and `chromeSignin` `'open'`
+   * while the person signs in in Chrome instead. Answers the way to stop listening.
+   */
+  onBrowserPage: (callback) => subscribe('shell:browser-page', callback),
+
+  /**
+   * Whether the person holds the page now: say so on every placing and every
+   * change. Once this page has said, the shell keeps their input off a page they
+   * do not hold, and their first click or key there only reaches `onBrowserTouched`.
+   */
+  setBrowserHeld: (on) => ipcRenderer.send('shell:browser-held', on === true),
+
+  /** The person's first click or key in the shown tab, once per `showBrowser`. Answers the way to stop listening. */
+  onBrowserTouched: (callback) => subscribe('shell:browser-touched', callback),
+
+  /**
+   * The person using the shown tab, any input of theirs, at most every ten
+   * seconds: their hold on the page stays alive while they use it. Answers the
+   * way to stop listening.
+   */
+  onBrowserActive: (callback) => subscribe('shell:browser-active', callback),
+
+  /** Shift+Esc in the shown tab: the person hands the page back. Answers the way to stop listening. */
+  onBrowserHandBack: (callback) => subscribe('shell:browser-hand-back', callback),
+
+  /** The browser as it is now, the same shape `onBrowserPage` pushes; null with no browser here. */
+  getBrowserPage: () => ipcRenderer.invoke('shell:browser-page-now'),
+
+  /**
+   * Sign in to Google in the person's own Chrome, which Google accepts, for the
+   * tab on its sign-in page: `{ ok }`, or `{ ok: false, reason: 'no_chrome' }`
+   * on a Mac with none. The page's `chromeSignin` is `'open'` until it is done,
+   * when the tab goes on signed in.
+   */
+  openChromeSignin: () => ipcRenderer.invoke('shell:browser-chrome-signin'),
+
   // --- Any window showing the app.
 
   /**
@@ -251,6 +331,24 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
 
   /** The settings, each time they change from anywhere. Answers the way to stop listening. */
   onDesktopSettings: (callback) => subscribe('shell:desktop-settings', callback),
+
+  /**
+   * The app's own update: `status` is `idle`, `available` (found, to download:
+   * from `mode: 'notify'`'s page, or here with `automatic` off), `downloading`
+   * or `ready` (downloaded, installed by a restart, and on quit when
+   * `installsOnQuit`), with what a restart stops (`stopsServer`). Asking also
+   * tells the shell this page shows it, so the shell holds back its own prompt.
+   */
+  getUpdateState: () => ipcRenderer.invoke('shell:get-update-state'),
+
+  /** Restart into the ready update, download an available one, or in notify mode open the download page. */
+  installUpdate: () => ipcRenderer.invoke('shell:install-update'),
+
+  /** The update state, each time it changes. Answers the way to stop listening. */
+  onUpdateState: (callback) => subscribe('shell:update-state', callback),
+
+  /** This page no longer shows the update, so the shell offers it again itself. */
+  hideUpdates: () => ipcRenderer.invoke('shell:hide-updates'),
 })
 
 // The outage page is a local file loaded into this same window, so it shares

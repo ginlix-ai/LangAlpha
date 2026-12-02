@@ -7,7 +7,18 @@ These models define the schema for config.yaml (infrastructure settings).
 from datetime import date
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator, model_validator
+
+#: Provider names a release renamed, each to its current name. Refused, never read,
+#: so a config or ruleset naming one fails the boot.
+RENAMED_PROVIDERS: dict[str, str] = {"ginlix-data": "langalpha-data"}
+
+
+def current_provider_name(name: str | None) -> str | None:
+    """*name*, refused when a release renamed it."""
+    if name in RENAMED_PROVIDERS:
+        raise ValueError(f"provider {name!r} was renamed to {RENAMED_PROVIDERS[name]!r}: use the new name")
+    return name
 
 
 class BackgroundExecutionConfig(BaseModel):
@@ -46,9 +57,6 @@ class BackgroundExecutionConfig(BaseModel):
     )
     subagent_collector_timeout: float = Field(
         default=120, description="Initial subagent collector timeout in seconds"
-    )
-    subagent_orphan_collector_timeout: float = Field(
-        default=600, description="Orphan subagent collector idle timeout in seconds"
     )
 
     # Streaming & queue settings
@@ -221,6 +229,8 @@ class MarketDataProviderConfig(BaseModel):
     daily_markets: Optional[List[str]] = None
     snapshot_markets: Optional[List[str]] = None
 
+    _current_name = field_validator("name")(current_provider_name)
+
 
 class MarketDataConfig(BaseModel):
     """Market data provider chain configuration."""
@@ -245,6 +255,8 @@ class NewsPollFeedConfig(BaseModel):
 
     provider: str | None = Field(default=None)
     limit: int = Field(default=50, ge=1, le=100)
+
+    _current_provider = field_validator("provider")(current_provider_name)
 
 
 class NewsPollConfig(BaseModel):
@@ -595,6 +607,104 @@ class SharedWorkspacesConfig(BaseModel):
     )
 
 
+class DriveHistoryConfig(BaseModel):
+    """What an ordinary Drive file keeps of its history: the copy from before
+    its last save, for a while, as a one-step undo. A memo keeps every
+    version, whatever its size."""
+
+    max_bytes: int | None = Field(
+        default=100 * 1024 * 1024,
+        ge=1,
+        description=(
+            "A replaced copy this size or larger is not kept as an undo copy; "
+            "null keeps every size"
+        ),
+    )
+    undo_days: int = Field(
+        default=7,
+        ge=1,
+        description=(
+            "Days the copy from before a file's last save is kept. The agent's "
+            "instructions, its Drive doc page and the CLI state the defaults, "
+            "7 days and 100 MB"
+        ),
+    )
+    replaced_grace_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=(
+            "Seconds the bytes of a copy that is not kept stay readable by "
+            "their digest, for a reader already holding them, before they are freed"
+        ),
+    )
+
+
+class DriveConfig(BaseModel):
+    """Limits on the Drive (the on/off flag lives in the features registry)."""
+
+    history: DriveHistoryConfig = Field(default_factory=DriveHistoryConfig)
+
+    max_file_bytes: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Largest file the Drive keeps; unset, a file may be as large as the "
+            "space's allowance when object storage takes uploads in parts"
+        ),
+    )
+    max_request_bytes: int = Field(
+        default=50 * 1024 * 1024,
+        ge=1,
+        description=(
+            "Largest file one request carries whole in a worker's memory: a "
+            "plain save, the file mount's save and the agent's own save"
+        ),
+    )
+    max_file_bytes_in_database: int = Field(
+        default=10 * 1024 * 1024,
+        ge=1,
+        description=(
+            "Largest binary file when no object storage is configured, since "
+            "the database then holds its bytes"
+        ),
+    )
+    max_space_bytes: int = Field(
+        default=5 * 1024 * 1024 * 1024,
+        ge=0,
+        description=(
+            "Bytes one space's live files may keep with object storage, their "
+            "old versions included; the trash is not counted. A personal "
+            "space whose owner the deployment's account service gives an "
+            "allowance takes that instead"
+        ),
+    )
+    max_space_bytes_in_database: int = Field(
+        default=512 * 1024 * 1024,
+        ge=0,
+        description=(
+            "Bytes one space's live files may keep when no object storage is "
+            "configured, whatever allowance the account service gives, since "
+            "the database then holds them"
+        ),
+    )
+    max_entries: int = Field(
+        default=100_000,
+        ge=1,
+        description="Files and folders one space may hold, the trash included",
+    )
+    trash_days: int = Field(
+        default=14, ge=1, description="Days a trashed entry is kept before it is purged"
+    )
+    trash_max_ratio: float = Field(
+        default=1.0,
+        ge=0,
+        description=(
+            "Bytes the trash alone may keep, as a multiple of the space's "
+            "allowance; past it the oldest trashed items are purged early"
+        ),
+    )
+
+
 class PromptConfig(BaseModel):
     """Deployment-wide prompt settings."""
 
@@ -682,6 +792,7 @@ class InfrastructureConfig(BaseModel):
     shared_workspaces: SharedWorkspacesConfig = Field(
         default_factory=SharedWorkspacesConfig
     )
+    drive: DriveConfig = Field(default_factory=DriveConfig)
 
     # SSE Event Logging
     sse_event_log_enabled: bool = Field(default=True, description="Enable SSE event logging")

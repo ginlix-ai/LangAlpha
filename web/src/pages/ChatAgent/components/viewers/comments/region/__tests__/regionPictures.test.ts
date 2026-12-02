@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegionAnchor } from '@/types/artifacts';
 
 const upload = vi.fn();
 vi.mock('../../../../../utils/api/files', () => ({ uploadWorkspaceFile: (...args: unknown[]) => upload(...args) }));
 
-const { cropOf, imageSource, pictureName, withPictures } = await import('../regionPictures');
+const { attachedPictures, cropOf, imageSource, pictureName, withPictures } = await import('../regionPictures');
 
 const AT = new Date(2026, 10, 18, 14, 12, 5);
 
@@ -50,6 +50,42 @@ describe('withPictures', () => {
     const unread = { maxScale: 1, size: async () => null, paint: vi.fn() };
     await expect(withPictures(anchor, { workspaceId: 'w', path: 'a.png', source: unread })).resolves.toEqual(anchor);
     expect(upload).not.toHaveBeenCalled();
+  });
+});
+
+describe('attachedPictures', () => {
+  const anchor: RegionAnchor = {
+    kind: 'region',
+    boxes: [{ page: 1, x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, { page: 1, x: 0.5, y: 0.5, w: 0, h: 0 }, { page: 1, x: 0.4, y: 0.4, w: 0.2, h: 0.2 }],
+  };
+  const source = { maxScale: 1, size: async () => ({ width: 100, height: 100 }), paint: async () => undefined };
+  /** Every canvas encodes to `png` bytes as a PNG and `jpeg` bytes as a JPEG. */
+  const encodes = (png: number, jpeg: number) => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ strokeRect: vi.fn(), fillRect: vi.fn(), drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done, type) => {
+      done(new Blob([new Uint8Array(type === 'image/jpeg' ? jpeg : png)], { type }));
+    });
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('sends each box\'s picture with the comment, by the box\'s place in the anchor, and none for a point', async () => {
+    encodes(3, 2);
+    expect(await attachedPictures(source)(anchor)).toEqual([{ box: 0, data: btoa('\0\0\0') }, { box: 2, data: btoa('\0\0\0') }]);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('sends a JPEG where the PNG is over what one picture may weigh, and nothing where neither fits', async () => {
+    encodes(1024 * 1024 + 1, 4);
+    expect(await attachedPictures(source)(anchor)).toEqual([{ box: 0, data: btoa('\0\0\0\0') }, { box: 2, data: btoa('\0\0\0\0') }]);
+    encodes(1024 * 1024 + 1, 1024 * 1024 + 1);
+    expect(await attachedPictures(source)(anchor)).toEqual([]);
+  });
+
+  it('leaves an anchor of words alone', async () => {
+    await expect(attachedPictures(source)({ kind: 'text', quote: 'net revenue' })).resolves.toEqual([]);
   });
 });
 

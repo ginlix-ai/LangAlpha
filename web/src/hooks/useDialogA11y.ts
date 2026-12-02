@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent, useRef, type MouseEvent as ReactMouseEvent } from 'react';
+import { holdModal } from '@/lib/overlayLayer';
 import { useStableHandler } from './useStableHandler';
+import { focusIsLost } from '@/lib/inputModality';
 
 /**
  * Keyboard and focus behaviour for a hand-rolled modal overlay.
@@ -113,6 +115,9 @@ export function useDialogA11y<T extends HTMLElement>(onClose: () => void) {
     // focus that leaves it, and would pull this move straight back.
     openDialogs.push(node);
     reconcileExposure();
+    // A modal covers the page wherever it is drawn, a native view included,
+    // and nothing from a cached view hidden from the page.
+    const releaseOverlay = holdModal(node);
     // A dialog can stop being the acting one without the stack moving at all:
     // switching threads hides the cached view one sits in and reveals another,
     // and no React render reaches the dialog itself. Watch the box, which
@@ -213,6 +218,7 @@ export function useDialogA11y<T extends HTMLElement>(onClose: () => void) {
       document.removeEventListener('focusin', onFocusIn);
       boxWatch?.disconnect();
       inertWatch.disconnect();
+      releaseOverlay();
       const i = openDialogs.indexOf(node);
       if (i !== -1) openDialogs.splice(i, 1);
       // Unhide before restoring focus, never after: the opener is typically a
@@ -227,9 +233,7 @@ export function useDialogA11y<T extends HTMLElement>(onClose: () => void) {
       // Focus still nowhere: the opener went with what this dialog did (a
       // removed row), or was in a panel made inert while this one was open
       // over it. A dialog still open underneath takes it back, not <body>.
-      if (!document.activeElement || document.activeElement === document.body) {
-        openDialogs.findLast(isShown)?.focus();
-      }
+      if (focusIsLost()) openDialogs.findLast(isShown)?.focus();
     };
   }, []);
 

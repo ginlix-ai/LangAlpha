@@ -27,6 +27,8 @@ interface TrayInputs {
   cards: Parameters<typeof taskRoster>[0]['cards'];
   /** The tasks the page's history loaded, by agent id. */
   taskHistory: Parameters<typeof taskRoster>[0]['history'];
+  /** A task's runs, for the model each row names. */
+  getTaskRuns: Parameters<typeof taskRoster>[0]['runsOf'];
   /** The main agent's transcript. */
   messages: ChatMessage[];
   isLoading: boolean;
@@ -126,7 +128,7 @@ export function owedReportKey(kinds: readonly OwedReportKind[] | null, isHome: b
  * chip changes, so the status built on it holds across the chat's renders.
  */
 export function useTrayWork({
-  marketWatch, commands, wakeups, cards, taskHistory, messages, isLoading, hasActiveSubagents, owedThreads, isHome,
+  marketWatch, commands, wakeups, cards, taskHistory, getTaskRuns, messages, isLoading, hasActiveSubagents, owedThreads, isHome,
 }: TrayInputs): WorkChips {
   const watch = marketWatch && marketWatch.symbols.length ? marketWatch : null;
   // A wakeup fires server-side between turns, so it keeps the chip up.
@@ -144,7 +146,9 @@ export function useTrayWork({
   // A task's status can read live after its run ended unseen; one runs only
   // while this turn does or a task channel is open.
   const tasks = useStableArray(
-    taskRoster({ cards, history: taskHistory, messages, turnStarts, workRunning: hasActiveSubagents || isLoading }),
+    taskRoster({
+      cards, history: taskHistory, messages, turnStarts, workRunning: hasActiveSubagents || isLoading, runsOf: getTaskRuns,
+    }),
     rosterTasksEqual,
   );
   const analysts = useAnalystRoster(isHome ? analystCandidates(messages, owedThreads) : NO_CANDIDATES, turnStarts);

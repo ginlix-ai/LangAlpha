@@ -23,7 +23,7 @@ import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
 } from '../../../components/ui/context-menu';
 import { copyWithToast } from '@/lib/clipboard';
-import { isDesktopShell } from '@/lib/desktop';
+import { useOpenInNewTab } from '@/components/PageTabs/useOpenInNewTab';
 import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../../../components/ui/hover-card';
@@ -33,15 +33,21 @@ import { useTitleFade } from '@/hooks/useTitleFade';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
+import { draftKeys, useWaitingDraft } from '@/lib/composerDrafts';
+import { DraftMark, DraftPencil } from '@/components/ui/draft-mark';
+import { NewThreadDraftRow, ThreadDraftLine } from './navDraftRows';
 import { HomeRowIcon } from '@/hooks/useHomeWorkspace';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { useThreadFlags } from '@/lib/threadLifecycle/store';
+import { usePendingForks } from '../hooks/forkMutation';
+import { PendingForkRow } from './PendingForkRow';
 import { sidebarAgentRowLabel, type SidebarAgentRow } from '../session/subagents/subagentStatus';
 import { SubagentStatusIcon } from './taskStatusUi';
 import type { NavWorkspace } from '../hooks/useNavigationData';
 import { WorkspaceMenuItems } from './workspaceActions';
 import type { WorkspaceActions } from './workspaceActions';
 import { clampWorkspaceName } from '../utils/workspaceName';
+import { threadPath } from '../utils/chatRoutes';
 import { useNavTree, type DragGate } from './navTreeKit';
 import { computerIdentity } from './ComputerBadge';
 import { FolderCommand, FolderTerminal } from './computerFolderIcons';
@@ -49,6 +55,7 @@ import { useComputer } from '../hooks/useComputers';
 import { colleagueName, threadStanding } from '@/lib/sharedThreads';
 import type { SharedThreadInfo } from '@/types/sharedWorkspaces';
 import { SharedThreadTrailing, SharedWorkspaceMenuItems, type SharedNavRow } from './sharedNavRows';
+import { useLoadMoreFocus } from './loadMoreFocus';
 
 export interface ThreadEntry {
   thread_id: string;
@@ -130,6 +137,7 @@ function ThreadRowTitle({ tid, title, active, onActivate }: {
   tid: string; title: string; active: boolean; onActivate: () => void;
 }) {
   const fading = useTitleFade(title);
+  const draft = useWaitingDraft(draftKeys.thread(tid));
   return (
     <span
       data-nav-key={`thread:${tid}:title`}
@@ -143,6 +151,7 @@ function ThreadRowTitle({ tid, title, active, onActivate }: {
       className={cn('text-sm truncate', fading && 'animate-fade-in', active && 'rail-prompt')}
       style={{ color: active ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
     >
+      {draft !== null && <><DraftMark prefix />{' '}</>}
       {title}
     </span>
   );
@@ -213,6 +222,7 @@ function ThreadMetaCard({ thread, title, t }: {
         {title}
       </div>
       <ThreadMetaRows thread={thread} t={t} />
+      <ThreadDraftLine tid={thread.thread_id} />
     </HoverCardContent>
   );
 }
@@ -322,14 +332,14 @@ export interface ThreadTreeRowProps {
 
 /** The thread's own address in the app, for a new tab or the clipboard. */
 function threadHref(threadId: string): string {
-  return new URL(`/chat/t/${threadId}`, window.location.origin).href;
+  return new URL(threadPath(threadId), window.location.origin).href;
 }
 
 interface ThreadRowMenuProps {
   isPinned: boolean;
   onCloseAutoFocus: (event: Event) => void;
-  /** Absent in the desktop app, which hands a new window of its own pages to the system browser. */
-  onOpenInNewTab?: () => void;
+  /** The thread's path in the app, for opening it in a new tab where one can open (useOpenInNewTab). */
+  threadPath: string;
   onCopyLink: () => void;
   onTogglePin?: () => void;
   onRename?: () => void;
@@ -340,9 +350,11 @@ interface ThreadRowMenuProps {
 
 // A thread row's right-click menu. Mounted only while open.
 function ThreadRowMenu({
-  isPinned, onCloseAutoFocus, onOpenInNewTab, onCopyLink, onTogglePin, onRename, onShare, onArchive, onDelete,
+  isPinned, onCloseAutoFocus, threadPath, onCopyLink, onTogglePin, onRename, onShare, onArchive, onDelete,
 }: ThreadRowMenuProps) {
   const { t } = useTranslation();
+  const openInNewTab = useOpenInNewTab();
+  const onOpenInNewTab = openInNewTab ? () => openInNewTab(threadPath) : undefined;
   return (
     <ContextMenuContent className="min-w-44" onCloseAutoFocus={onCloseAutoFocus}>
       {onOpenInNewTab && (
@@ -595,7 +607,7 @@ function ThreadTreeRowImpl({
         <ThreadRowMenu
           isPinned={isPinned}
           onCloseAutoFocus={handleMenuCloseAutoFocus}
-          onOpenInNewTab={isDesktopShell() ? undefined : () => window.open(threadHref(tid), '_blank', 'noopener')}
+          threadPath={threadPath(tid)}
           onCopyLink={copyLink}
           onTogglePin={onPinThread ? () => onPinThread(wsId, tid, !isPinned) : undefined}
           onRename={onRenameThread ? () => { renameAfterMenuRef.current = true; } : undefined}
@@ -703,10 +715,13 @@ function WorkspaceTreeRowImpl({
   const isPinned = Boolean(ws.is_pinned);
   const machine = useRowMachine(ws);
   const threads = threadsData?.threads || [];
+  const pendingForks = usePendingForks(wsId);
   // Row-order signature for the thread rows' glide: rows re-measure only when
   // membership or order actually changes, not on every panel render.
-  const threadOrderSignature = threads.map((th) => th.thread_id).join('|');
+  const threadOrderSignature = [...pendingForks.map((f) => f.key), ...threads.map((th) => th.thread_id)].join('|');
   const threadsLoading = threadsData?.loading || false;
+  const pressShowMore = useLoadMoreFocus(threads.map((th) => th.thread_id), threadsLoading, (section, id) =>
+    section.querySelector(`[data-nav-key="${id ? `thread:${id}:title` : 'show-more'}"]`));
   const isRenaming = rename.active;
   // The options menu isn't offered on Home (shared, immutable), mirroring
   // the gallery hiding its card menu there. New-thread stays available
@@ -729,11 +744,17 @@ function WorkspaceTreeRowImpl({
   // A closed shared workspace says it holds something unread; open, its
   // threads say which.
   const unreadMark = !!shared?.hasUnread && !isExpanded;
+  // A new thread written here and not sent: a row of its own atop the open
+  // workspace, the pencil on the closed one.
+  const newDraftKey = draftKeys.newThread(wsId);
+  const newDraft = useWaitingDraft(onNewThread ? newDraftKey : null);
+  const draftMark = newDraft !== null && !isExpanded;
+  const trailingMark = unreadMark || draftMark;
   const onRenameRow = (menu: 'dropdown' | 'context') => (
     menu === 'context' ? requestRename : canRename ? () => rename.onStart(wsId, ws.name || '') : undefined
   );
   const menuItems = (menu: 'dropdown' | 'context') => (shared ? (
-    <SharedWorkspaceMenuItems menu={menu} onRename={onRenameRow(menu)} onOpenPeople={() => shared.onOpenPeople(wsId)} />
+    <SharedWorkspaceMenuItems workspaceId={wsId} menu={menu} onRename={onRenameRow(menu)} onOpenPeople={() => shared.onOpenPeople(wsId)} />
   ) : (
     <WorkspaceMenuItems
       workspace={ws}
@@ -795,15 +816,16 @@ function WorkspaceTreeRowImpl({
                   >
                     {label(ws) || t('nav.workspaceFallback')}
                   </span>
-                  {unreadMark && (
-                    <span className="ml-auto flex shrink-0 items-center">
-                      <UnseenMark label={t('nav.workspaceUnread')} />
+                  {trailingMark && (
+                    <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                      {draftMark && <DraftPencil draftKey={newDraftKey} />}
+                      {unreadMark && <UnseenMark label={t('nav.workspaceUnread')} />}
                     </span>
                   )}
                   {/* Chevron + row actions float over the name's tail on hover
                       (as thread rows do), so the name keeps the full row width
                       instead of truncating around controls that are not showing. */}
-                  <div className={isMobile ? `flex items-center gap-0.5 ${unreadMark ? '' : 'ml-auto '}shrink-0` : 'nav-panel-row-actions'}>
+                  <div className={isMobile ? `flex items-center gap-0.5 ${trailingMark ? '' : 'ml-auto '}shrink-0` : 'nav-panel-row-actions'}>
                     <span className="shrink-0 flex items-center">
                       <ChevronRight
                         className={`${CHEVRON_CLASS}${isExpanded ? ' rotate-90' : ''}`}
@@ -878,7 +900,8 @@ function WorkspaceTreeRowImpl({
             shrinks to header height (clean gap), and the DragOverlay chip
             carries the visual instead. */}
         <kit.Collapse show={isExpanded && !isDragging}>
-          {!threadsLoading && threads.length === 0 && (
+          {newDraft !== null && <NewThreadDraftRow preview={newDraft} onOpen={() => onNewThread?.(wsId)} />}
+          {!threadsLoading && threads.length === 0 && pendingForks.length === 0 && newDraft === null && (
             <div
               className="text-xs px-2 py-1"
               style={{ paddingLeft: 34, color: 'var(--color-icon-muted)' }}
@@ -887,6 +910,11 @@ function WorkspaceTreeRowImpl({
             </div>
           )}
           <kit.ThreadList>
+            {pendingForks.map((fork) => (
+              <kit.ThreadItem key={fork.key} order={threadOrderSignature}>
+                <PendingForkRow fork={fork} />
+              </kit.ThreadItem>
+            ))}
             {threads.map((thread) => (
               <kit.ThreadItem key={thread.thread_id} order={threadOrderSignature}>
                 <ThreadTreeRow
@@ -913,16 +941,22 @@ function WorkspaceTreeRowImpl({
           {/* Show more: the next page of threads for this workspace */}
           {onLoadMoreThreads && typeof threadsData?.total === 'number'
             && threads.length < threadsData.total && !threadsLoading && (
-            <div
+            <button
+              type="button"
+              data-nav-key="show-more"
               className="nav-panel-row"
               style={{ paddingLeft: 44 }}
-              onClick={(e) => { e.stopPropagation(); onLoadMoreThreads(wsId); }}
+              onClick={(e) => {
+                e.stopPropagation();
+                pressShowMore(e.currentTarget.closest('[data-ws-id]'));
+                onLoadMoreThreads(wsId);
+              }}
             >
               <ChevronsDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
               <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 {t('nav.showMore')}
               </span>
-            </div>
+            </button>
           )}
         </kit.Collapse>
       </>)}

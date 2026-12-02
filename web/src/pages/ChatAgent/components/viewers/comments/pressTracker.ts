@@ -7,7 +7,7 @@
 import type { PageToViewerWire } from '../html/pageProtocol';
 import { toFrame } from './pageAnchors';
 import { contextPress } from './partModifier';
-import type { Edges } from './spotStrategy';
+import type { Edges, PageSelection } from './spotStrategy';
 
 /** How far a press travels, in px, before it is a drag rather than a click. */
 const DRAG_START = 6;
@@ -24,6 +24,8 @@ interface Drag {
   moved: boolean;
   /** It began on glyphs: it selects words, as anywhere else. */
   text: boolean;
+  /** Its selection, where the page makes one itself (`PressHost.selection`). */
+  own: PageSelection | null;
   x: number;
   y: number;
   cx: number;
@@ -56,12 +58,16 @@ export interface PressHost {
   readKeys(e: MouseEvent): void;
   /** Whether a press at (x, y) selects words rather than drawing an area. */
   selectsWords(x: number, y: number, extend: boolean): boolean;
+  /** Whether a double-click with `e`'s keys, where it is, picks the word under it. */
+  picksWord(e: MouseEvent): boolean;
+  /** The selection the page makes itself for a press at (x, y); null where the browser's own serves. */
+  selection(x: number, y: number): PageSelection | null;
   /** A press began in comment mode. */
   began(): void;
   /** The press became a drag: the hover outline steps aside until the release. */
   dragging(phase: 'area' | 'words'): void;
   area(area: ReleasedArea): void;
-  words(press: number, release: PointerEvent): void;
+  words(press: number): void;
   send(wire: PageToViewerWire): void;
 }
 
@@ -76,6 +82,7 @@ export class PressTracker {
   /** The press whose click a drag ate: the browser still fires one at the release. */
   private swallowed = 0;
   private held: Held | null = null;
+  private wordPicked = false;
   private heldTimer: ReturnType<typeof setTimeout> | null = null;
   private tapping = false;
   private drag: Drag | null = null;
@@ -129,8 +136,28 @@ export class PressTracker {
   mouseDown(e: MouseEvent): void {
     if (e.button !== 0) return;
     this.releaseHeld(e.detail > 1);
-    // A multi-click's default selects a word or a line, which picks nothing in the mode.
-    if (e.detail > 1 && this.host.mode()) e.preventDefault();
+    // The page selects from where this press began: the browser's own drag would start somewhere else and fight it.
+    if (e.detail === 1 && this.drag?.own) {
+      e.preventDefault();
+      // The default would also have taken the focus from a field elsewhere, which would go on taking the keys.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body && !(e.target instanceof Node && active.contains(e.target))) active.blur();
+    }
+    // A multi-click's default selects a word or a line. A double-click's word is picked; a line picks nothing in the mode.
+    this.wordPicked = e.detail === 2 && this.host.mode() && this.host.picksWord(e);
+    if (e.detail > 1 && this.host.mode() && !this.wordPicked) e.preventDefault();
+  }
+
+  /**
+   * The press a double-click's word is paired with: its second, numbered and
+   * heard now, so the box the first opened gives way. Null where that press
+   * was not left to the browser to select a word: what is selected then is
+   * from before it.
+   */
+  wordPress(): number | null {
+    if (!this.wordPicked) return null;
+    this.press(false);
+    return this.presses;
   }
 
   private releaseHeld(continuation: boolean): void {
@@ -145,6 +172,7 @@ export class PressTracker {
     const text = this.host.selectsWords(h.cx, h.cy, h.extend);
     this.drag = {
       id: h.id, press: this.presses, phase: 'pending', moved: false, text, extend: h.extend,
+      own: text ? this.host.selection(h.cx, h.cy) : null,
       x: h.cx + this.scroller.scrollLeft, y: h.cy + this.scroller.scrollTop, cx: h.cx, cy: h.cy,
     };
     // Words pressed on begin a selection of their own, and the mark of words
@@ -163,7 +191,10 @@ export class PressTracker {
     }
     d.cx = e.clientX;
     d.cy = e.clientY;
-    if (d.phase === 'words') return;
+    if (d.phase === 'words') {
+      this.reach(d);
+      return;
+    }
     if (d.phase === 'pending') {
       const dx = e.clientX + this.scroller.scrollLeft - d.x;
       const dy = e.clientY + this.scroller.scrollTop - d.y;
@@ -173,6 +204,7 @@ export class PressTracker {
         // Selecting words, which the browser does as anywhere.
         d.phase = 'words';
         this.host.dragging('words');
+        this.reach(d);
         return;
       }
       d.phase = 'area';
@@ -202,7 +234,7 @@ export class PressTracker {
     } else if (d.phase === 'words' || d.phase === 'dropped') {
       this.swallowed = d.press;
       this.end();
-      if (d.phase === 'words') this.host.words(d.press, e);
+      if (d.phase === 'words') this.host.words(d.press);
       else window.getSelection()?.removeAllRanges();
     } else {
       // A press that moved a little is still a click: what the browser selected on the way is not the reader's.
@@ -248,9 +280,10 @@ export class PressTracker {
     return { press: this.presses || null, adds: this.addingPress === this.presses };
   }
 
-  /** The content scrolled under a drag, which grows the area. */
+  /** The content scrolled under a drag, which grows the area, or the words under a still pointer. */
   scrolled(): void {
     if (this.drag?.phase === 'area') this.reportDrag();
+    else if (this.drag?.phase === 'words') this.reach(this.drag);
   }
 
   /** Ends the press under way, cleared from the viewer. */
@@ -267,6 +300,12 @@ export class PressTracker {
     this.heldTimer = null;
     this.held = null;
     delete this.content.dataset.commentHold;
+  }
+
+  /** Selects from where the press began to the pointer, where the page makes the selection itself. */
+  private reach(d: Drag): void {
+    const focus = d.own?.to(d.cx, d.cy);
+    if (d.own && focus) window.getSelection()?.setBaseAndExtent(d.own.start.node, d.own.start.offset, focus.node, focus.offset);
   }
 
   /** No words are selected while an area is drawn: the browser began a selection at the press. */

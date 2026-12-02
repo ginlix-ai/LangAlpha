@@ -1,4 +1,8 @@
 {
+  "edgeBlock": {
+    "content": "服务器前的防火墙拦下了这个请求，多半是因为其中的内容。",
+    "challenge": "服务器前的防火墙暂时拦下了这个请求，刷新页面后再试。"
+  },
   "common": {
     "submit": "提交",
     "staleBuild": {
@@ -141,15 +145,16 @@
     "newChat": "新对话",
     "workspaces": "工作区",
     "workspaceGallery": "工作区总览",
-    "collapse": "收起侧边栏",
+    "collapse": "隐藏侧边栏",
     "back": "后退",
     "forward": "前进",
-    "expand": "展开侧边栏",
+    "expand": "显示侧边栏",
     "resize": "调整侧边栏宽度",
     "plugins": "插件",
     "orders": "订单",
     "menu": "菜单",
-    "library": "资料库"
+    "library": "资料库",
+    "drive": "Drive"
   },
   "account": {
     "menuLabel": "账号菜单",
@@ -182,8 +187,13 @@
     "threadTurns": "轮次",
     "threadNeedsInput": "等待您的输入",
     "threadUnseen": "已完成，尚未查看",
+    "draft": "草稿",
+    "draftPrefix": "草稿：",
+    "draftWaiting": "有未发送的草稿",
     "workspaceUnread": "有尚未查看的会话",
     "untitledThread": "未命名",
+    "forkPreparing": "复制中…",
+    "forkPreparingHint": "正在把对话复制到新会话，较长的对话需要一点时间。",
     "onComputer": "位于 {{name}} · {{kind}}",
     "noConversations": "暂无会话",
     "workspaceFallback": "工作区",
@@ -839,7 +849,13 @@
     "failedLoadThreads": "加载对话失败，请刷新页面。",
     "invalidThread": "无效对话，请重试。",
     "failedDeleteThread": "删除对话失败，请重试。",
+    "forkCountNote_other": "这个对话有 {{count}} 个分叉。删除后它们仍可继续使用，但不再显示分叉之前的对话内容。",
     "failedRenameThread": "重命名对话失败，请重试。",
+    "renameThread": "重命名对话",
+    "deleteThread": "删除对话",
+    "titlePlaceholder": "输入对话标题",
+    "titleLength": "{{length}}/{{max}} 个字符",
+    "renaming": "正在重命名...",
     "viewAll": "查看全部",
     "shared": "已分享",
     "archive": "归档",
@@ -906,8 +922,10 @@
       "trigger": "上下文已用 {{percent}}",
       "triggerDue": "上下文已用 {{percent}}。发送下一条消息前，会先总结之前的对话。",
       "triggerDueUncounted": "上下文窗口。发送下一条消息前，会先总结之前的对话。",
+      "triggerCompacted": "上下文窗口已压缩，下次回复时重新计算用量。",
       "title": "上下文",
       "used": "已用 {{used}} / {{threshold}}（{{percent}}）",
+      "compacted": "已压缩 · 下次回复时重新计算",
       "compactAt": "压缩阈值",
       "thread": "本对话",
       "input": "输入",
@@ -934,7 +952,11 @@
         "labelQuote": "{{label}} · “{{quote}}”",
         "quote": "“{{quote}}”",
         "open": "在文件中查看",
-        "openLabel": "在文件中查看评论 {{number}}"
+        "openLabel": "在文件中查看评论 {{number}}",
+        "open_chart": "在图表上查看",
+        "openLabel_chart": "在图表上查看评论 {{number}}",
+        "open_drive": "在 Drive 中查看",
+        "openLabel_drive": "在 Drive 中查看评论 {{number}}"
       },
       "reply": {
         "replied_other": "已回复 {{title}} 上的评论 <nums/>",
@@ -943,7 +965,8 @@
         "unread": "未读",
         "showMore": "展开",
         "showLess": "收起",
-        "readRest": "在文件中阅读完整回复"
+        "readRest": "在文件中阅读完整回复",
+        "readRest_chart": "在图表上阅读完整回复"
       },
       "deck": {
         "queuedCount_other": "{{count}} 条待发送评论",
@@ -954,14 +977,20 @@
         "addToTurn": "加入本轮",
         "addToTurnTitle": "发送到正在进行的这一轮，你写的内容作为它们的备注",
         "showInFile": "在文件中查看",
+        "showInFile_chart": "在图表上查看",
         "keepOne": "保留为笔记：留在文件上，不发送",
         "keepOneLabel": "将评论 {{number}} 保留为笔记",
         "more": "还有 {{rest}} 条",
         "showLess": "收起",
         "placeholder_other": "为这 {{count}} 条评论添加备注，或直接发送",
         "placeholderRunning": "添加备注；按 Enter 加入本轮",
-        "keepFailed": "部分评论未能保留为笔记，仍在待发送中。"
-      }
+        "keepFailed": "部分评论未能保留为笔记，仍在待发送中。",
+        "showInFile_drive": "在 Drive 中查看"
+      },
+      "driveInTrash": "该文件在 Drive 的回收站中。恢复后即可打开这条评论。",
+      "driveGone": "该文件已不在 Drive 中。",
+      "driveOpenFailed": "无法打开该文件，请重试。",
+      "driveFile": "一个 Drive 文件"
     },
     "backToWorkflow": "返回工作流",
     "backToMain": "返回主对话",
@@ -969,7 +998,24 @@
     "forkedFrom": "分叉自 {{title}}",
     "forkedFromDeleted": "分叉自已删除的对话",
     "forkFailed": "没能从这里开启新对话，请重试。",
+    "requestFailed": "请求处理失败",
+    "steeringNotEditable": "引导消息无法编辑",
     "forkTitle": "{{title}}（分叉）",
+    "forkDivider": {
+      "shown": "分叉自 {{title}}",
+      "shownUntitled": "分叉自另一个对话",
+      "changed": "分叉自 {{title}}（原对话已改动）",
+      "changedUntitled": "分叉自另一个对话（原对话已改动）",
+      "deleted": "分叉自已删除的对话",
+      "unavailable": "分叉自你无法打开的对话",
+      "open": "打开",
+      "hint": {
+        "shown": "以上消息来自原对话，无法在这里编辑、重新生成、评价或分叉。",
+        "changed": "原对话在分叉后有改动，以上只显示改动之前的消息，且无法在这里编辑、重新生成、评价或分叉。",
+        "deleted": "原对话已删除，其中的消息不再显示。",
+        "unavailable": "你无法打开原对话，因此不显示其中的消息。"
+      }
+    },
     "reconnecting": "重新连接中…",
     "offlineHistoryLoad": "网络已断开，无法刷新此对话。恢复连接后会自动同步。",
     "jumpToLatest": {
@@ -1009,6 +1055,7 @@
         "failed": "上传失败",
         "sendFailed": "文件没能发出去，请检查网络连接。",
         "tooLarge": "文件太大，无法添加。",
+        "blocked": "文件被防火墙拦下，多半是因为文件内容。请压缩成 zip 后重试。",
         "uploadingLabel": "{{name}}，正在上传，{{percent}}%",
         "failedLabel": "{{name}} 上传失败：{{error}}",
         "holdUploading_one": "还有 {{count}} 个文件在上传…",
@@ -1037,6 +1084,7 @@
     "worker": "工作者",
     "agentNotFound": "未找到 Agent",
     "stoppedChip": "已停止",
+    "computerLostChip": "已停止：计算机已离线",
     "workingFor": "工作中 {{duration}}",
     "workedFor": "已工作 {{duration}}",
     "worked": "工作过程",
@@ -1068,6 +1116,8 @@
     "busyRunningSend": "此对话中另一条回复仍在进行，此消息未发送。请在其完成后重试。",
     "reconnectFailed": "无法重新连接到此回复。请刷新查看最新进度。",
     "reconnectSignedOut": "您已退出登录。请重新登录以继续查看此回复。",
+    "sendBlocked": "这条消息被防火墙拦下了，多半是因为其中的内容，比如粘贴的代码或 HTML。",
+    "sendChallenged": "防火墙暂时拦下了这条消息，刷新页面后再发送。",
     "historyLoadFailed": "无法加载此对话，请刷新后重试。",
     "editReplacesLater": "此消息之后的内容将被替换，且无法恢复。",
     "errorHintApiKey": "请确认 API 密钥正确且未被撤销。",
@@ -1107,6 +1157,8 @@
     "errorLinkViewUsage": "查看用量",
     "errorLinkReconnect": "重新连接",
     "errorLinkAddApiKey": "添加 API 密钥",
+    "errorLinkChooseModel": "选择模型",
+    "modelRequired": "请先选择一个用于对话的模型，你还没有设置默认模型。",
     "errorUpstreamHeadlineModel": "{{model}} 返回错误",
     "errorUpstreamHeadlineModelStatus": "{{model}} 返回错误 ({{status}})",
     "errorAttemptedModels": "还尝试了：",
@@ -1140,7 +1192,11 @@
       "regenerate": "重新生成回复",
       "retry": "重试",
       "forkFromHere": "从这里分叉",
-      "editInNewChat": "在新对话中编辑"
+      "forking": "正在创建分叉…",
+      "sendNow": "立即发送",
+      "sendingNow": "正在立即发送…",
+      "sentNow": "已立即发送",
+      "sendNowHint": "将 Agent 正在运行的命令转到后台，让它立即读到这条消息"
     },
     "turnFiles": {
       "open": "打开",
@@ -1254,6 +1310,9 @@
       "titleFallback": "子 Agent 任务"
     },
     "subagentRun": {
+      "stepWithMore": "{{step}}，另有 {{count}} 个正在运行",
+      "thinking": "思考中",
+      "writing": "正在撰写",
       "starting": "正在启动",
       "couldntStart": "未能启动",
       "subagentsOff": "此对话已关闭子 Agent",
@@ -1269,8 +1328,10 @@
         "resumed": "{{count}} 已恢复"
       },
       "finishedIn": "已完成，用时 {{duration}}",
-      "finished": "已完成",
-      "model": "模型：{{model}}"
+      "finished": "已完成"
+    },
+    "runModel": {
+      "withEffort": "{{model}}，推理强度：{{effort}}"
     },
     "subagentBar": {
       "completedWithTools_one": "已完成（{{count}} 次工具调用）",
@@ -1775,7 +1836,10 @@
       "subagent": "子 Agent",
       "analyst": "分析师",
       "analystIn": "{{workspace}} 的分析师",
-      "subagentOfType": "{{type}} 子 Agent"
+      "subagentOfType": "{{type}} 子 Agent",
+      "showMore_one": "再显示 {{count}} 项",
+      "showMore_other": "再显示 {{count}} 项",
+      "showLess": "收起"
     },
     "plan": {
       "label": "计划",
@@ -1787,7 +1851,12 @@
       "stepDone": "已完成",
       "stepRunning": "进行中",
       "stepPending": "未开始"
-    }
+    },
+    "dockMinimize": "收起输入框",
+    "dockRestore": "发消息",
+    "dockWorking": "运行中",
+    "dockPillHint": "点击展开，拖动可移动",
+    "dockWaiting": "等你回复"
   },
   "context": {
     "quote": {
@@ -3714,7 +3783,9 @@
       "automationCreate": "创建自动化“{{name}}”？",
       "automationEdit": "修改自动化“{{name}}”？",
       "automationTrigger": "运行自动化“{{name}}”？",
-      "automationResume": "继续自动化“{{name}}”？"
+      "automationResume": "继续自动化“{{name}}”？",
+      "unknown": "允许“{{name}}”？",
+      "unknownUnnamed": "允许这项操作？"
     },
     "ask": {
       "threadDelete": "删除这个对话",
@@ -3740,7 +3811,8 @@
       "automationTrigger": "立即运行这个自动化",
       "automationTriggerWhere": "立即{{where}}运行这个自动化",
       "automationResume": "继续这个自动化",
-      "automationResumeWhere": "继续这个自动化，它{{where}}运行"
+      "automationResumeWhere": "继续这个自动化，它{{where}}运行",
+      "unknown": "执行一项当前版本的应用无法显示的操作。刷新页面即可查看具体内容"
     },
     "where": {
       "workspace": "在“{{workspace}}”中",
@@ -3777,7 +3849,8 @@
     "resume": "继续",
     "decline": "拒绝",
     "alwaysApprove": "始终允许",
-    "alwaysApproveHint": "这次及以后创建工作区都不再询问，可在设置中关闭。"
+    "alwaysApproveHint": "这次及以后创建工作区都不再询问，可在设置中关闭。",
+    "allow": "允许"
   },
   "vendorTerms": {
     "title": "接受 {{name}} 的服务条款",
@@ -3791,7 +3864,18 @@
   },
   "linkMenu": {
     "openInBrowser": "在 Agent 浏览器中打开",
+    "openInDrive": "在 Drive 中打开",
     "openInNewTab": "在新标签页中打开",
     "copyLink": "复制链接"
+  },
+  "pageTabs": {
+    "label": "已打开的页面",
+    "newTab": "新标签页",
+    "close": "关闭{{title}}",
+    "untitled": "LangAlpha",
+    "full": "已打开 {{count}} 个标签页，请先关闭一个再打开新的。"
+  },
+  "accountPortal": {
+    "title": "账户"
   }
 }

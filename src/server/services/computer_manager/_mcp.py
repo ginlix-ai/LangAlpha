@@ -39,7 +39,11 @@ from src.server.services.computer_manager._types import (
     MachineTarget,
     WorkspaceToolView,
 )
-from src.server.services.user_skills.reconcile import reconcile_workspace_skills
+from src.server.services.user_skills.reconcile import (
+    SkillSaved,
+    reconcile_workspace_skills,
+    save_workspace_skill,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -731,30 +735,34 @@ class McpSecretsMixin:
         ran after the folder's restore, so the attach runs its own."""
         stats = None
         complete = False
-        if not user_id or sandbox is None:
-            complete = True
-        else:
-            try:
-                async with self._held_workspace_folder(workspace_id) as dir_name:
-                    stats = await reconcile_workspace_skills(
-                        sandbox,
-                        user_id=user_id,
-                        workspace_id=workspace_id,
-                        source=source,
-                        # With no folder the service refuses the pass; an empty
-                        # one would name the computer root, whose prune reaches
-                        # every sibling.
-                        project=ProjectContext(workspace_id, dir_name) if dir_name else None,
-                    )
-                complete = stats is not None and not stats.link_failed
-            except WorkspaceFolderMoving:
-                logger.info(f"[skill_sync] {source} pass for {workspace_id} waits for its folder to land")
-            except Exception as e:
-                logger.warning(f"[skill_sync] {source} pass for {workspace_id} skipped: {e}")
-        if attach_key is not None and not (
-            complete and stats is not None and not stats.restore_incomplete
-        ):
-            self._projects_attached.pop(attach_key, None)
+        try:
+            if not user_id or sandbox is None:
+                complete = True
+            else:
+                try:
+                    async with self._held_workspace_folder(workspace_id) as dir_name:
+                        stats = await reconcile_workspace_skills(
+                            sandbox,
+                            user_id=user_id,
+                            workspace_id=workspace_id,
+                            source=source,
+                            # With no folder the service refuses the pass; an empty
+                            # one would name the computer root, whose prune reaches
+                            # every sibling.
+                            project=ProjectContext(workspace_id, dir_name) if dir_name else None,
+                        )
+                    complete = stats is not None and not stats.link_failed
+                except WorkspaceFolderMoving:
+                    logger.info(f"[skill_sync] {source} pass for {workspace_id} waits for its folder to land")
+                except Exception as e:
+                    logger.warning(f"[skill_sync] {source} pass for {workspace_id} skipped: {e}")
+        finally:
+            # In a finally: a pass cancelled midway has not linked the folder
+            # either, and would otherwise leave the attachment recorded.
+            if attach_key is not None and not (
+                complete and stats is not None and not stats.restore_incomplete
+            ):
+                self._projects_attached.pop(attach_key, None)
         return complete
 
     # Strong refs prevent task GC; never consult this set as state.
@@ -810,6 +818,30 @@ class McpSecretsMixin:
         await self._reconcile_skills(
             workspace_id, owner_id, session.sandbox, source=source
         )
+
+    async def save_skill(
+        self, workspace_id: str, user_id: str, sandbox: Any, name: str
+    ) -> SkillSaved:
+        """Save one skill folder on request, under the folder hold every pass
+        writes through, so a rename cannot move the folder beneath it."""
+        try:
+            async with self._held_workspace_folder(workspace_id) as dir_name:
+                if not dir_name:
+                    return SkillSaved(
+                        False, reason="this workspace has no folder on the computer yet"
+                    )
+                return await save_workspace_skill(
+                    sandbox,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    name=name,
+                    project=ProjectContext(workspace_id, dir_name),
+                )
+        except WorkspaceFolderMoving:
+            return SkillSaved(
+                False,
+                reason="this workspace's folder is being moved; run it again in a moment",
+            )
 
     async def proactively_apply_mcp_config(
         self, workspace_id: str, user_id: str | None = None

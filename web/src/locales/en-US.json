@@ -1,4 +1,8 @@
 {
+  "edgeBlock": {
+    "content": "A firewall in front of the server blocked this request, most likely because of what it contains.",
+    "challenge": "A firewall in front of the server stopped this request until the page is reloaded. Reload it and try again."
+  },
   "common": {
     "submit": "Submit",
     "staleBuild": {
@@ -141,15 +145,16 @@
     "newChat": "New chat",
     "workspaces": "Workspaces",
     "workspaceGallery": "Workspace gallery",
-    "collapse": "Collapse sidebar",
+    "collapse": "Hide sidebar",
     "back": "Back",
     "forward": "Forward",
-    "expand": "Expand sidebar",
+    "expand": "Show sidebar",
     "resize": "Resize sidebar",
     "plugins": "Plugins",
     "orders": "Orders",
     "menu": "Menu",
-    "library": "Library"
+    "library": "Library",
+    "drive": "Drive"
   },
   "account": {
     "menuLabel": "Account menu",
@@ -182,8 +187,13 @@
     "threadTurns": "Turns",
     "threadNeedsInput": "Waiting for your input",
     "threadUnseen": "Finished, not yet viewed",
+    "draft": "Draft",
+    "draftPrefix": "Draft:",
+    "draftWaiting": "Has an unsent draft",
     "workspaceUnread": "Has threads you haven't viewed",
     "untitledThread": "Untitled",
+    "forkPreparing": "Copying…",
+    "forkPreparingHint": "Copying the chat into a new one. A long chat takes a little while.",
     "onComputer": "On {{name}} · {{kind}}",
     "noConversations": "No conversations yet",
     "workspaceFallback": "Workspace",
@@ -843,7 +853,14 @@
     "failedLoadThreads": "Failed to load threads. Please refresh the page.",
     "invalidThread": "Invalid thread. Please try again.",
     "failedDeleteThread": "Failed to delete thread. Please try again.",
+    "forkCountNote_one": "This chat has {{count}} fork. It'll keep working, but will no longer show the conversation before it was forked.",
+    "forkCountNote_other": "This chat has {{count}} forks. They'll keep working, but will no longer show the conversation before they were forked.",
     "failedRenameThread": "Failed to rename thread. Please try again.",
+    "renameThread": "Rename thread",
+    "deleteThread": "Delete thread",
+    "titlePlaceholder": "Enter thread title",
+    "titleLength": "{{length}}/{{max}} characters",
+    "renaming": "Renaming...",
     "viewAll": "View all",
     "shared": "Shared",
     "archive": "Archive",
@@ -910,8 +927,10 @@
       "trigger": "Context window, {{percent}} used",
       "triggerDue": "Context window, {{percent}} used. Earlier messages will be summarized before your next one.",
       "triggerDueUncounted": "Context window. Earlier messages will be summarized before your next one.",
+      "triggerCompacted": "Context window, compacted. Its size is counted again at the next reply.",
       "title": "Context",
       "used": "{{used}} / {{threshold}} used ({{percent}})",
+      "compacted": "Compacted · counted at the next reply",
       "compactAt": "Compact at",
       "thread": "This thread",
       "input": "Input",
@@ -939,7 +958,11 @@
         "labelQuote": "{{label}} · “{{quote}}”",
         "quote": "“{{quote}}”",
         "open": "Show it in the file",
-        "openLabel": "Show comment {{number}} in the file"
+        "openLabel": "Show comment {{number}} in the file",
+        "open_chart": "Show it on the chart",
+        "openLabel_chart": "Show comment {{number}} on the chart",
+        "open_drive": "Open it in the Drive",
+        "openLabel_drive": "Open comment {{number}} in the Drive"
       },
       "reply": {
         "replied_one": "Replied to comment <nums/> on {{title}}",
@@ -950,7 +973,8 @@
         "unread": "Unread",
         "showMore": "Show more",
         "showLess": "Show less",
-        "readRest": "Read the whole reply in the file"
+        "readRest": "Read the whole reply in the file",
+        "readRest_chart": "Read the whole reply on the chart"
       },
       "deck": {
         "queuedCount_one": "{{count}} queued comment",
@@ -962,6 +986,7 @@
         "addToTurn": "Add to this turn",
         "addToTurnTitle": "Send them into the turn that is running, with what you wrote as their note",
         "showInFile": "Show it in the file",
+        "showInFile_chart": "Show it on the chart",
         "keepOne": "Keep as a note: it stays on the file, unsent",
         "keepOneLabel": "Keep comment {{number}} as a note",
         "more": "{{rest}} more",
@@ -969,8 +994,13 @@
         "placeholder_one": "Add a note, or just send",
         "placeholder_other": "Add a note for all {{count}}, or just send",
         "placeholderRunning": "Add a note; Enter adds them to this turn",
-        "keepFailed": "Some could not be kept as notes, so they are still queued."
-      }
+        "keepFailed": "Some could not be kept as notes, so they are still queued.",
+        "showInFile_drive": "Open it in the Drive"
+      },
+      "driveInTrash": "That file is in the Drive's trash. Restore it to open the comment.",
+      "driveGone": "That file is no longer in the Drive.",
+      "driveOpenFailed": "Couldn't open that file. Try again.",
+      "driveFile": "a Drive file"
     },
     "backToWorkflow": "Back to workflow",
     "backToMain": "Back to main",
@@ -978,7 +1008,24 @@
     "forkedFrom": "Forked from {{title}}",
     "forkedFromDeleted": "Forked from a deleted chat",
     "forkFailed": "Couldn't open a new chat from here. Try again.",
+    "requestFailed": "Failed to process request",
+    "steeringNotEditable": "Steering messages can't be edited",
     "forkTitle": "{{title}} (fork)",
+    "forkDivider": {
+      "shown": "Forked from {{title}}",
+      "shownUntitled": "Forked from another chat",
+      "changed": "Forked from {{title}} (since changed)",
+      "changedUntitled": "Forked from another chat (since changed)",
+      "deleted": "Forked from a deleted chat",
+      "unavailable": "Forked from a chat you can't open",
+      "open": "Open",
+      "hint": {
+        "shown": "Messages above are from the original chat. They can't be edited, regenerated, rated or forked here.",
+        "changed": "The original changed after this fork, so only the messages before that change are shown. They can't be edited, regenerated, rated or forked here.",
+        "deleted": "The original chat was deleted, so its messages are no longer shown.",
+        "unavailable": "You can't open the original chat, so its messages aren't shown."
+      }
+    },
     "reconnecting": "Reconnecting…",
     "offlineHistoryLoad": "You are offline, so this conversation could not be refreshed. It will catch up when your connection returns.",
     "jumpToLatest": {
@@ -1018,6 +1065,7 @@
         "failed": "Upload failed",
         "sendFailed": "Couldn't send the file. Check your connection.",
         "tooLarge": "This file is too large to attach.",
+        "blocked": "Blocked by a firewall, most likely because of what the file contains. Zip it and try again.",
         "uploadingLabel": "{{name}}, uploading, {{percent}}%",
         "failedLabel": "{{name}}, upload failed: {{error}}",
         "holdUploading_one": "Uploading {{count}} file…",
@@ -1046,6 +1094,7 @@
     "worker": "Worker",
     "agentNotFound": "Agent not found",
     "stoppedChip": "Stopped",
+    "computerLostChip": "Stopped: the computer went offline",
     "workingFor": "Working for {{duration}}",
     "workedFor": "Worked for {{duration}}",
     "worked": "Worked",
@@ -1077,6 +1126,8 @@
     "busyRunningSend": "Another reply was still running in this chat, so this message wasn't sent. Retry once it finishes.",
     "reconnectFailed": "Couldn't reconnect to this reply. Refresh to see where it stands.",
     "reconnectSignedOut": "You've been signed out. Sign in again to keep following this reply.",
+    "sendBlocked": "A firewall blocked this message, most likely because of something in it, such as pasted code or HTML.",
+    "sendChallenged": "A firewall stopped this message until the page is reloaded. Reload it and send again.",
     "historyLoadFailed": "This chat couldn't be loaded. Refresh to try again.",
     "editReplacesLater": "Messages after this one will be replaced and can't be recovered.",
     "errorHintApiKey": "Check that your API key is correct and hasn't been revoked.",
@@ -1116,6 +1167,8 @@
     "errorLinkViewUsage": "View usage",
     "errorLinkReconnect": "Reconnect",
     "errorLinkAddApiKey": "Add an API key",
+    "errorLinkChooseModel": "Choose a model",
+    "modelRequired": "Choose a model to chat with. You have no default model yet.",
     "errorUpstreamHeadlineModel": "{{model}} returned an error",
     "errorUpstreamHeadlineModelStatus": "{{model}} returned an error ({{status}})",
     "errorAttemptedModels": "Also tried:",
@@ -1150,7 +1203,11 @@
       "regenerate": "Regenerate response",
       "retry": "Retry",
       "forkFromHere": "Fork from here",
-      "editInNewChat": "Edit in new chat"
+      "forking": "Making the fork…",
+      "sendNow": "Send now",
+      "sendingNow": "Sending now…",
+      "sentNow": "Sent now",
+      "sendNowHint": "Moves the agent's running command to the background so it reads this now"
     },
     "turnFiles": {
       "open": "Open",
@@ -1265,6 +1322,9 @@
       "titleFallback": "Subagent Task"
     },
     "subagentRun": {
+      "stepWithMore": "{{step}}, and {{count}} more running",
+      "thinking": "Thinking",
+      "writing": "Writing",
       "starting": "Starting up",
       "couldntStart": "Couldn't start",
       "subagentsOff": "Subagents are off for this chat",
@@ -1280,8 +1340,10 @@
         "resumed": "{{count}} resumed"
       },
       "finishedIn": "Finished in {{duration}}",
-      "finished": "Finished",
-      "model": "Model: {{model}}"
+      "finished": "Finished"
+    },
+    "runModel": {
+      "withEffort": "{{model}}, {{effort}} effort"
     },
     "subagentBar": {
       "completedWithTools_one": "Completed ({{count}} tool call)",
@@ -1792,7 +1854,10 @@
       "subagent": "Subagent",
       "analyst": "Analyst",
       "analystIn": "Analyst in {{workspace}}",
-      "subagentOfType": "{{type}} subagent"
+      "subagentOfType": "{{type}} subagent",
+      "showMore_one": "Show {{count}} more",
+      "showMore_other": "Show {{count}} more",
+      "showLess": "Show less"
     },
     "plan": {
       "label": "Plan",
@@ -1804,7 +1869,12 @@
       "stepDone": "done",
       "stepRunning": "in progress",
       "stepPending": "not started"
-    }
+    },
+    "dockMinimize": "Minimize composer",
+    "dockRestore": "Message",
+    "dockWorking": "Working",
+    "dockPillHint": "Click to open, drag to move",
+    "dockWaiting": "Waiting for you"
   },
   "context": {
     "quote": {
@@ -3735,7 +3805,9 @@
       "automationCreate": "Create automation “{{name}}”?",
       "automationEdit": "Change automation “{{name}}”?",
       "automationTrigger": "Run automation “{{name}}”?",
-      "automationResume": "Resume automation “{{name}}”?"
+      "automationResume": "Resume automation “{{name}}”?",
+      "unknown": "Allow “{{name}}”?",
+      "unknownUnnamed": "Allow this action?"
     },
     "ask": {
       "threadDelete": "delete this thread",
@@ -3761,7 +3833,8 @@
       "automationTrigger": "run this automation now",
       "automationTriggerWhere": "run this automation now, {{where}}",
       "automationResume": "resume this automation",
-      "automationResumeWhere": "resume this automation, which runs {{where}}"
+      "automationResumeWhere": "resume this automation, which runs {{where}}",
+      "unknown": "do something this version of the app cannot describe. Reload the page to see what it is"
     },
     "where": {
       "workspace": "in “{{workspace}}”",
@@ -3798,7 +3871,8 @@
     "resume": "Resume",
     "decline": "Decline",
     "alwaysApprove": "Always allow",
-    "alwaysApproveHint": "Create this and later workspaces without asking. Turn it off in Settings."
+    "alwaysApproveHint": "Create this and later workspaces without asking. Turn it off in Settings.",
+    "allow": "Allow"
   },
   "vendorTerms": {
     "title": "Accept {{name}}'s terms",
@@ -3812,7 +3886,18 @@
   },
   "linkMenu": {
     "openInBrowser": "Open in agent browser",
+    "openInDrive": "Open in Drive",
     "openInNewTab": "Open in new tab",
     "copyLink": "Copy link"
+  },
+  "pageTabs": {
+    "label": "Open pages",
+    "newTab": "New tab",
+    "close": "Close {{title}}",
+    "untitled": "LangAlpha",
+    "full": "{{count}} tabs are open. Close one to open another."
+  },
+  "accountPortal": {
+    "title": "Account"
   }
 }

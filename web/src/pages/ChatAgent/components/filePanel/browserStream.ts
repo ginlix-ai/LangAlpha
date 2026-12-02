@@ -1,6 +1,10 @@
+import type { NativeBrowserHost } from '@/lib/desktop';
 import { randomUUID } from '@/lib/randomUUID';
 import type {
+  BrowserCloseRefusal,
   BrowserControlAction,
+  BrowserFit,
+  BrowserFitAnswer,
   BrowserNavigateRefusal,
   BrowserNavigation,
   BrowserViewAnswer,
@@ -10,20 +14,15 @@ import { isClosed, isTransient, type BrowserPhase } from './browserPhase';
 import type { BrowserUse } from '../../session/stream/browserUse';
 import {
   describeBrowserCommand,
-  encodeInput,
   MAX_RELEASES,
-  readStreamMessage,
   releaseOf,
-  streamSocketUrl,
   type BrowserDoing,
   type BrowserInput,
   type BrowserRelease,
-  type FrameEvent,
-  type Modifiers,
-  type MouseButton,
 } from './browserProtocol';
-
-const NO_MODIFIERS: Modifiers = { alt: false, ctrl: false, meta: false, shift: false };
+import { NativeSurface, type NativeView } from './browserNativeSurface';
+import { StreamSurface } from './browserStreamSurface';
+import type { PageSurface } from './browserSurface';
 
 /**
  * One workspace's view of its computer's browser, with no React in it: what to do
@@ -44,6 +43,10 @@ const NO_MODIFIERS: Modifiers = { alt: false, ctrl: false, meta: false, shift: f
  * The one exception is bounded: just after the agent was seen using the browser,
  * an answer of closed is asked again a few times, since the command that opens
  * the browser may not have got that far yet.
+ *
+ * The page itself is shown by a surface (`browserSurface.ts`): the stream, or
+ * the desktop app drawing it natively where the server says the browser is the
+ * app's. Everything here holds for both.
  */
 
 /** Whether the person holds the page. The agent is refused while they do. */
@@ -87,10 +90,6 @@ const INSTALL_RECHECK_MS = 5_000;
  *  readable, and the most it stays on a call whose end a dropped stream never told. */
 const CAPTION_LINGER_MS = 1500;
 const CAPTION_MAX_MS = 60000;
-/** How long a stream that opened has to say what page it is on. One that stays
- *  silent is a daemon whose Chrome is gone, so it is dropped and dialed again, and
- *  the server, asked once those run out, says the browser is closed. */
-const FIRST_MESSAGE_MS = 15000;
 /** How long a visit waits for someone to watch: a panel opening for it watches
  *  within a moment, and one remounting watches again as fast. */
 const WATCH_WAIT_MS = 10000;
@@ -98,13 +97,19 @@ const WATCH_WAIT_MS = 10000;
 /** What the panel shows of the browser. It outlives a watch, as what was on screen does. */
 export interface BrowserViewState {
   phase: BrowserPhase;
-  /** The page the browser is on, as the stream last said. */
+  /** The page the browser is on, as the stream or the app last said. */
   pageUrl: string | null;
   control: BrowserControl;
   /** The frame on the canvas; input is mapped through it. */
   frame: FrameGeometry | null;
   /** What the agent is doing on the page, while a call of its runs. */
   agent: BrowserDoing | null;
+  /** What the person typed or clicked for the visit on its way there, which may
+   *  start the computer and open the browser first. */
+  visiting: string | null;
+  /** Set while the desktop app draws the page natively over the view, so there
+   *  is no stream, no frame and no input of this view's own. */
+  native: NativeView | null;
 }
 
 /** The server's side of one watch, bound to its workspace. Each may reject; the
@@ -115,12 +120,29 @@ export interface BrowserServer {
   ask: (want: BrowserViewWant) => Promise<BrowserViewAnswer>;
   /** Act on `holder`'s hold on the page; resolves to whether it holds it now. */
   control: (holder: string, action: BrowserControlAction, releases?: BrowserRelease[]) => Promise<boolean>;
+  /** Size the page to `viewer`'s view; resolves to what the page did with it. */
+  fit: (viewer: string, size: BrowserFit) => Promise<BrowserFitAnswer>;
+  /** Close the browser for `viewer`; resolves to why it is still open, or null. */
+  close: (viewer: string) => Promise<BrowserCloseRefusal | null>;
   /** Take the page somewhere for `holder`; resolves to why nothing was done, or null. */
   navigate: (holder: string, navigation: BrowserNavigation) => Promise<BrowserNavigateRefusal | null>;
   /** The view runs on the computer itself, as the desktop app on this Mac does,
    *  so it opens the stream on the computer's loopback rather than through the
    *  server, and through the server only if that never comes up. */
   local: boolean;
+  /** The computer the workspace is on, which the server's calls reach; null
+   *  where the view does not know it yet. */
+  computer: string | null;
+  /** The desktop app on this Mac, where it can host the browser natively; the
+   *  view goes native only where the server says this browser is the app's. */
+  native?: NativeBrowserHost | null;
+}
+
+/** Whether two watches are of one browser. Every watch of a view is of its
+ *  workspace's browser, on the same computer unless the workspace moved; one
+ *  whose computer is not known yet is taken to be the same. */
+function sameBrowser(a: BrowserServer, b: BrowserServer): boolean {
+  return a === b || a.computer === null || b.computer === null || a.computer === b.computer;
 }
 
 /** Why a visit opened nothing: the browser could not be opened, or someone else
@@ -145,27 +167,24 @@ export class BrowserViewSession {
   /** Whose hold this view's is, for its whole life: a renewal or a release from
    *  it never touches a hold another viewer took. */
   readonly holder = randomUUID();
-  private state: BrowserViewState = { phase: 'checking', pageUrl: null, control: 'none', frame: null, agent: null };
+  private state: BrowserViewState = {
+    phase: 'checking', pageUrl: null, control: 'none', frame: null, agent: null, visiting: null, native: null,
+  };
   private readonly listeners = new Set<() => void>();
   /** What a visit waits on, rechecked on every change. */
   private readonly waiters = new Set<() => void>();
-  private canvas: HTMLCanvasElement | null = null;
   /** Set only while someone watches. Each watch has its own, so a reply that
    *  lands after its watch ended can tell. */
   private server: BrowserServer | null = null;
-  private socket: WebSocket | null = null;
   private asksWithoutStream = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private askSeq = 0;
   private redial: Redial | null = null;
-  /** The loopback never came up this watch, so its streams go through the server. */
-  private localRefused = false;
-  /** Where the socket being dialed goes if it closes before its stream comes
-   *  up: the server's address behind a loopback one. Null once the stream is
-   *  up, and for a redial, which closes as any other. */
-  private fallback: string | null = null;
   private controlTimer: ReturnType<typeof setTimeout> | null = null;
   private idleRenewals = 0;
+  /** The close under way, the watch it was sent on, and its answer, which a
+   *  second close of the same browser shares. The stream it ends is not lost. */
+  private closing: { server: BrowserServer; answer: Promise<BrowserCloseRefusal | null> } | null = null;
   /** When the agent was last seen using the browser. */
   private pokedAt = -Infinity;
   /** The person asked to open the browser, or to get Chrome for it, and it was
@@ -185,25 +204,58 @@ export class BrowserViewSession {
    *  the machine on separate requests, and a release landing after the take
    *  would end the hold the take just granted. */
   private releasing: Promise<void> | null = null;
-  /** What the person has down on the page: keys by code, and mouse buttons
-   *  where they are. Let go of when the hold ends, since the release itself would
-   *  arrive after it and never reach the page: by the machine on a hand-back,
-   *  and on the stream when the hold lapsed. */
-  private readonly keysDown = new Map<string, Extract<BrowserInput, { kind: 'key' }>>();
-  private readonly buttonsDown = new Map<MouseButton, Extract<BrowserInput, { kind: 'mouse' }>>();
-  /** Releases let go of while the stream was down: a hand-back takes them to the
-   *  machine, and otherwise the next connection sends them once it speaks. */
-  private unsentUps: BrowserInput[] = [];
-  /** The socket whose frame is on screen. A pointer lands where the person sees
-   *  it, so until the current socket paints, the frame shown may be another
-   *  page's and a click on it would land on this one. */
-  private painted: WebSocket | null = null;
   /** Counts the person handing the page back, which has the last word over a
    *  visit they asked for before it. */
   private handBacks = 0;
-  /** Ends a stream that opened and never spoke. */
-  private silence: ReturnType<typeof setTimeout> | null = null;
   private captionTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** The page as streamed frames: the canvas, the view's size and the person's input. */
+  readonly stream = new StreamSurface({
+    holder: this.holder,
+    watching: () => this.server,
+    getSnapshot: () => this.state,
+    update: (patch) => this.update(patch),
+    dialing: () => {
+      // A reconnect keeps saying so, and behind a closed answer the phase stays
+      // until the stream says otherwise.
+      if (this.redial === null && this.state.phase !== 'reconnecting') this.update({ phase: 'connecting' });
+    },
+    up: (patch) => {
+      this.asksWithoutStream = 0;
+      this.redial = null;
+      this.update({ ...patch, phase: 'live' });
+    },
+    closed: (code, url) => this.closed(code, url),
+  });
+
+  /** The page as the desktop app draws it natively, where it hosts the browser. */
+  readonly native = new NativeSurface({
+    holder: this.holder,
+    watching: () => this.server,
+    getSnapshot: () => this.state,
+    update: (patch) => this.update(patch),
+    takeControl: () => this.takeControl(),
+    releaseControl: () => this.releaseControl(),
+    active: () => { this.idleRenewals = 0; },
+    lost: () => this.check(),
+    elsewhere: () => {
+      this.nativeElsewhere = this.server;
+      this.check();
+    },
+    holdFor: async () => {
+      const server = this.server;
+      if (!server) return false;
+      if (this.state.control === 'held') return true;
+      if (this.state.control !== 'none') return false;
+      return (await this.take(server)) === 'held';
+    },
+  });
+
+  /** The watch on which the app said another run of it hosts the browser. */
+  private nativeElsewhere: BrowserServer | null = null;
+
+  /** The surface showing the page now. */
+  private surface: PageSurface = this.stream;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -212,18 +264,13 @@ export class BrowserViewSession {
 
   getSnapshot = (): BrowserViewState => this.state;
 
-  /** Where frames are painted, as a ref callback. */
-  attachCanvas = (canvas: HTMLCanvasElement | null): void => {
-    this.canvas = canvas;
-  };
-
   /** The one way the state changes: one new state and one notice, however many
    *  fields moved, so nobody reads a half-applied change. */
   private update(patch: Partial<BrowserViewState>): void {
     const next = { ...this.state, ...patch };
     const keys = Object.keys(patch) as (keyof BrowserViewState)[];
     if (keys.every((key) => next[key] === this.state[key])) return;
-    if (this.state.control === 'held' && next.control !== 'held') this.letGo();
+    if (this.state.control !== 'none' && next.control === 'none') this.surface.letGo();
     this.state = next;
     if (next.control !== 'held') this.stopRenewing();
     for (const listener of this.listeners) listener();
@@ -262,7 +309,7 @@ export class BrowserViewSession {
   watch(server: BrowserServer): () => void {
     this.server = server;
     this.asksWithoutStream = 0;
-    this.localRefused = false;
+    this.stream.watched();
     this.update({ frame: null, phase: 'checking' });
     this.check();
     // A visit waits on the watch itself, which the state may not show.
@@ -270,6 +317,8 @@ export class BrowserViewSession {
     return () => {
       if (this.server !== server) return;
       this.letControlGo();
+      this.update(this.showOn(this.stream));
+      this.stream.unwatched();
       this.server = null;
       this.askSeq += 1;
       this.redial = null;
@@ -342,70 +391,53 @@ export class BrowserViewSession {
   /** What the person does on the page. It goes nowhere unless they hold it. */
   input(input: BrowserInput): void {
     if (this.state.control !== 'held') return;
-    const socket = this.socket;
-    if (socket?.readyState !== WebSocket.OPEN) {
-      // A release still counts: the press it ends reached the page, which keeps
-      // it down until told, by the next connection or the hand-back.
-      if (input.kind !== 'text' && input.event === 'up' && this.track(input)) this.unsentUps.push(input);
-      return;
+    if (this.stream.input(input)) this.idleRenewals = 0;
+  }
+
+  /** Close the browser for the person, held or not; resolves to why it is still
+   *  open, or null. The stream the close ends is not dialed again: once closed,
+   *  the view shows the browser closed, with their hold gone with it, and a
+   *  close that left it open looks again if its stream ended meanwhile. */
+  closeBrowser(): Promise<BrowserCloseRefusal | null> {
+    const server = this.server;
+    if (!server) return Promise.resolve('failed');
+    // A visit still under way would open the browser again behind the close.
+    this.visits += 1;
+    this.update({ visiting: null });
+    // One at a time, whichever watch asked: a second, sent while the first waits
+    // out the agent's command, could land after a visit opened the browser
+    // again and close it.
+    const pending = this.closingFor(server);
+    if (pending) return pending;
+    const closing = { server, answer: this.closeOn(server) };
+    this.closing = closing;
+    void closing.answer.then(() => { if (this.closing === closing) this.closing = null; });
+    return closing.answer;
+  }
+
+  /** The answer of a close under way on *server*'s browser. */
+  private closingFor(server: BrowserServer | null): Promise<BrowserCloseRefusal | null> | null {
+    const closing = this.closing;
+    return closing && server && sameBrowser(closing.server, server) ? closing.answer : null;
+  }
+
+  private async closeOn(server: BrowserServer): Promise<BrowserCloseRefusal | null> {
+    const refusal = await server.close(this.holder).catch(() => 'failed' as const);
+    // Shown on the watch there now, which a rebind leaves on the same browser.
+    if (!this.server || !sameBrowser(this.server, server)) return refusal;
+    if (refusal === null) {
+      this.askSeq += 1;
+      this.redial = null;
+      this.dropSocket();
+      this.letControlGo();
+      // As any answer with no browser running (``land``): the next one may
+      // start in this run of the app, whichever run hosted the last.
+      this.nativeElsewhere = null;
+      this.update({ phase: 'idle', frame: null, pageUrl: null, ...this.showOn(this.stream) });
+    } else if (!this.stream.dialed && this.timer === null) {
+      this.check();
     }
-    // A release still goes: the press it ends already reached the page.
-    if (input.kind === 'mouse' && input.event !== 'up' && this.painted !== socket) return;
-    this.idleRenewals = 0;
-    for (const wire of encodeInput(input)) socket.send(wire);
-    this.track(input);
-  }
-
-  /** Notes what *input* leaves down; whether it let go of a press the page has. */
-  private track(input: BrowserInput): boolean {
-    if (input.kind === 'key') {
-      if (input.event === 'up') return this.keysDown.delete(input.code || input.key);
-      this.keysDown.set(input.code || input.key, input);
-    } else if (input.kind === 'mouse') {
-      const button = input.button ?? 'left';
-      if (input.event === 'up') return this.buttonsDown.delete(button);
-      if (input.event === 'down') this.buttonsDown.set(button, input);
-      else if (input.event === 'move') {
-        for (const [held, down] of this.buttonsDown) this.buttonsDown.set(held, { ...down, x: input.x, y: input.y });
-      }
-    }
-    return false;
-  }
-
-  /** Release the keys the person still has down, as the page would see their
-   *  hand come off: their key-ups go wherever focus went, never to the page. */
-  releaseKeys(): void {
-    this.sendAll(this.keyUps());
-  }
-
-  /** The ups of the keys the person has down, which no longer count as down. */
-  private keyUps(): BrowserInput[] {
-    const ups: BrowserInput[] = [...this.keysDown.values()].map((down) => ({ ...down, event: 'up', modifiers: NO_MODIFIERS }));
-    this.keysDown.clear();
-    return ups;
-  }
-
-  /** The ups of everything the person has down, which no longer counts as down. */
-  private allUps(): BrowserInput[] {
-    const buttons: BrowserInput[] = [...this.buttonsDown.values()].map((down) => ({ ...down, event: 'up', clickCount: 1, modifiers: NO_MODIFIERS }));
-    this.buttonsDown.clear();
-    return [...this.keyUps(), ...buttons];
-  }
-
-  /** Release what the person still has down, so nothing stays pressed for the agent. */
-  private letGo(): void {
-    this.sendAll(this.allUps());
-  }
-
-  /** Releases wait for the next connection when this one is down: the presses
-   *  they end already reached the page, which keeps them down until told. */
-  private sendAll(inputs: BrowserInput[]): void {
-    const socket = this.socket;
-    if (socket?.readyState !== WebSocket.OPEN) {
-      this.unsentUps.push(...inputs);
-      return;
-    }
-    for (const input of inputs) for (const wire of encodeInput(input)) socket.send(wire);
+    return refusal;
   }
 
   /** Take the page to an address, or back or forward, while the person holds it.
@@ -432,18 +464,24 @@ export class BrowserViewSession {
    * if it is closed, take the page, then go there. Each step is tried once on a
    * watch; one that ends under them starts them over on the next, waited for a
    * little while. Resolves to why nothing opened, or null when a later visit, or
-   * nobody watching, dropped this one.
+   * nobody watching, dropped this one. *typed* is what the person typed or
+   * clicked, which the computer reads as an address bar does.
    */
-  async visit(url: string): Promise<BrowserVisitRefusal | null> {
+  async visit(typed: string): Promise<BrowserVisitRefusal | null> {
     const ticket = ++this.visits;
     const handBacks = this.handBacks;
+    this.update({ visiting: typed });
     this.wake();
     const current = () => ticket === this.visits && handBacks === this.handBacks;
-    for (;;) {
-      const server = await this.until(() => (!current() ? null : this.server ?? undefined), WATCH_WAIT_MS);
-      if (!server) return null;
-      const outcome = await this.visitOn(server, url, current, () => current() && this.server === server);
-      if (outcome !== 'unwatched') return outcome;
+    try {
+      for (;;) {
+        const server = await this.until(() => (!current() ? null : this.server ?? undefined), WATCH_WAIT_MS);
+        if (!server) return null;
+        const outcome = await this.visitOn(server, typed, current, () => current() && this.server === server);
+        if (outcome !== 'unwatched') return outcome;
+      }
+    } finally {
+      if (ticket === this.visits) this.update({ visiting: null });
     }
   }
 
@@ -459,6 +497,16 @@ export class BrowserViewSession {
       const { phase, control } = this.state;
       return isTransient(phase) || control === 'taking' ? undefined : phase;
     });
+    // A close still on its way shows the page live and held, and the machine runs
+    // it and this visit's navigation in either order, so one of them would undo
+    // the other. Asked after the close, this visit goes once it lands, opening
+    // the browser again if it closed, which the close shows on this watch even
+    // when an earlier watch sent it.
+    const closing = this.closingFor(server);
+    if (closing) {
+      await closing;
+      if (!carried()) return 'unwatched';
+    }
     // Each step goes on only while the watch it waited on is the one there now:
     // a step taken after it ended would start, or take, with nobody looking.
     let phase = await settled();
@@ -518,22 +566,27 @@ export class BrowserViewSession {
       // take in flight and the release landed first, would keep the agent out
       // for its minute with nobody holding it. A newer take of this view's own,
       // in flight or held, keeps it.
-      if (outcome === 'held' && this.state.control === 'none') this.release(server);
+      if (outcome === 'held' && this.state.control === 'none') this.release(server, this.surface.takeUps());
       return 'gone';
     }
     this.update({ control: outcome === 'held' ? 'held' : 'none' });
     if (outcome === 'held') {
       this.idleRenewals = 0;
       this.renewLater(server, ++this.holds);
+      this.surface.held();
     }
     return outcome;
   }
 
   /** The person hands the page back. */
   releaseControl(): void {
-    if (this.state.control === 'none') return;
+    // A visit still opening the browser takes the page once it is up, so
+    // handing back before that take drops the visit too.
+    const visiting = this.state.visiting !== null;
+    if (this.state.control === 'none' && !visiting) return;
     this.handBacks += 1;
     this.letControlGo();
+    if (visiting) this.update({ visiting: null });
   }
 
   /** The hold goes back without the person asking: the view closed, gave up,
@@ -543,18 +596,17 @@ export class BrowserViewSession {
     // What the person still has down goes with the hand-back, which the machine
     // lets go of before the hold ends. Sent on the stream, it could land after
     // the hand-back, which goes on a request of its own, or not at all.
-    const ups = this.allUps();
+    const ups = this.surface.takeUps();
     this.update({ control: 'none' });
     if (this.server) this.release(this.server, ups);
-    else this.unsentUps.push(...ups);
+    else this.surface.keep(ups);
   }
 
-  private release(server: BrowserServer, ups: BrowserInput[] = []): void {
+  private release(server: BrowserServer, ups: BrowserInput[]): void {
     // A take waits out every hand-back still going, not just the last: an older
     // one landing after the take would end the hold it granted, the holder
     // being the same.
-    const releasing = Promise.all([this.releasing, this.handBack(server, [...this.unsentUps.splice(0), ...ups])])
-      .then(() => {});
+    const releasing = Promise.all([this.releasing, this.handBack(server, ups)]).then(() => {});
     this.releasing = releasing;
     void releasing.then(() => { if (this.releasing === releasing) this.releasing = null; });
   }
@@ -574,7 +626,7 @@ export class BrowserViewSession {
         // Unanswered: it may not have reached the machine.
       }
     }
-    this.unsentUps.push(...ups);
+    this.surface.keep(ups);
   }
 
   private stopRenewing(): void {
@@ -589,7 +641,10 @@ export class BrowserViewSession {
     const ours = () => this.server === server && this.state.control === 'held' && this.holds === hold;
     this.controlTimer = setTimeout(() => {
       this.controlTimer = null;
-      this.idleRenewals += 1;
+      // A page that takes the person's input with no word to this view is
+      // handed back only by looking away (the watch ending).
+      // A Google sign-in open in the person's Chrome is them using the page.
+      if (this.surface.seesInput && this.state.native?.signin !== 'open') this.idleRenewals += 1;
       if (this.idleRenewals >= CONTROL_IDLE_RENEWALS) {
         this.letControlGo();
         return;
@@ -605,23 +660,22 @@ export class BrowserViewSession {
     }, CONTROL_RENEW_MS);
   }
 
-  private endSilence(): void {
-    if (this.silence !== null) clearTimeout(this.silence);
-    this.silence = null;
-  }
-
+  /** A look replaces the stream, whose new address the answer may hold; the
+   *  app's page stays until an answer says otherwise. */
   private dropSocket(): void {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
-    this.endSilence();
-    const socket = this.socket;
-    this.socket = null;
-    this.fallback = null;
-    if (socket) {
-      socket.onmessage = null;
-      socket.onclose = null;
-      socket.close();
+    this.stream.stop();
+  }
+
+  /** Makes `next` the surface showing the page; the patch that says whether it
+   *  is native, for the caller's own update. */
+  private showOn(next: PageSurface): Partial<Pick<BrowserViewState, 'native'>> {
+    if (next !== this.surface) {
+      this.surface.leave();
+      this.surface = next;
     }
+    return next === this.stream ? { native: null } : {};
   }
 
   private land(answer: BrowserViewAnswer, why: Ask): void {
@@ -635,13 +689,17 @@ export class BrowserViewSession {
     }
     if (answer.state === 'running') {
       this.redial = null;
-      const local = this.server?.local && !this.localRefused ? answer.local_url : null;
-      this.fallback = local ? answer.url : null;
-      this.connect(local ?? answer.url);
+      const server = this.server;
+      if (!server) return;
+      const surface = server.native && answer.native && this.nativeElsewhere !== server ? this.native : this.stream;
+      this.update(this.showOn(surface));
+      surface.show(server, answer);
       return;
     }
-    // No browser to hold, and the hold went with it.
-    this.update({ phase: answer.state, frame: null, pageUrl: null, control: 'none' });
+    // No browser to hold, and the hold went with it. The next one may start in
+    // this run of the app, whichever run hosted the last.
+    this.nativeElsewhere = null;
+    this.update({ phase: answer.state, frame: null, pageUrl: null, control: 'none', ...this.showOn(this.stream) });
     // A download takes minutes, and nothing else says when it ends.
     if (answer.state === 'installing') {
       this.redial = null;
@@ -662,92 +720,8 @@ export class BrowserViewSession {
     this.redial = null;
   }
 
-  private connect(url: string): void {
-    // A reconnect keeps saying so, and behind a closed answer the phase stays
-    // until the stream says otherwise.
-    if (this.redial === null && this.state.phase !== 'reconnecting') this.update({ phase: 'connecting' });
-    const socket = new WebSocket(streamSocketUrl(url));
-    this.socket = socket;
-    this.endSilence();
-    this.silence = setTimeout(() => {
-      this.silence = null;
-      if (socket === this.socket) socket.close();
-    }, FIRST_MESSAGE_MS);
-    socket.onmessage = (event) => { if (socket === this.socket) this.receive(event.data); };
-    socket.onclose = (event) => {
-      if (socket !== this.socket) return;
-      const fallback = this.fallback;
-      this.fallback = null;
-      // The loopback refused, or took too long to say anything: the same stream
-      // through the server, at once and for the rest of this watch.
-      if (fallback !== null) {
-        this.socket = null;
-        this.localRefused = true;
-        this.connect(fallback);
-        return;
-      }
-      this.closed(event.code, url);
-    };
-  }
-
-  private receive(raw: unknown): void {
-    if (this.unsentUps.length > 0) {
-      const ups = this.unsentUps;
-      this.unsentUps = [];
-      this.sendAll(ups);
-    }
-    const event = readStreamMessage(raw);
-    // Live on the page's address, not on a frame: a blank page paints none, and
-    // every computer's browser starts on one.
-    if (event?.kind === 'page') this.streamUp({ pageUrl: event.url });
-    if (event?.kind === 'frame' && this.socket) this.show(event, this.socket);
-  }
-
-  /** The stream is up once it names its page or a frame decodes: a frame that
-   *  does not decode leaves the first-message deadline running. */
-  private streamUp(patch: Partial<BrowserViewState> = {}): void {
-    this.endSilence();
-    this.asksWithoutStream = 0;
-    this.redial = null;
-    this.fallback = null;
-    this.update({ ...patch, phase: 'live' });
-  }
-
-  /** A frame decodes after its socket may have closed, so it paints, and is
-   * acknowledged, only on the connection it came on. */
-  private show(frame: FrameEvent, socket: WebSocket): void {
-    const ack = () => {
-      if (frame.ack !== null && socket.readyState === WebSocket.OPEN) socket.send(frame.ack);
-    };
-    const image = new Image();
-    image.onload = () => {
-      if (this.socket !== socket) return;
-      this.painted = socket;
-      this.streamUp({ frame: this.paint(image, frame.pageWidth ?? image.naturalWidth) });
-      ack();
-    };
-    image.onerror = ack;
-    image.src = `data:image/jpeg;base64,${frame.jpegBase64}`;
-  }
-
-  /** Draws the frame and returns its geometry, the same object while it is unchanged. */
-  private paint(image: HTMLImageElement, pageWidth: number): FrameGeometry {
-    const { naturalWidth: width, naturalHeight: height } = image;
-    const shown = this.state.frame;
-    const geometry = shown?.width === width && shown.height === height && shown.pageWidth === pageWidth
-      ? shown
-      : { width, height, pageWidth };
-    const canvas = this.canvas;
-    if (canvas) {
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
-      canvas.getContext('2d')?.drawImage(image, 0, 0);
-    }
-    return geometry;
-  }
-
   private closed(code: number, url: string): void {
-    this.socket = null;
+    if (this.closingFor(this.server)) return;
     const lingering = this.redial !== null && this.state.phase !== 'reconnecting';
     if (code === CLOSE_REVOKED) {
       this.redial = null;
@@ -775,7 +749,7 @@ export class BrowserViewSession {
       return;
     }
     this.redial = { url: redial.url, delays: rest };
-    this.timer = setTimeout(() => { this.timer = null; this.connect(redial.url); }, delay);
+    this.timer = setTimeout(() => { this.timer = null; this.stream.connect(redial.url); }, delay);
   }
 
   /** The view gave up. A hold would only keep the agent out of a page the

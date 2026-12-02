@@ -68,6 +68,16 @@ class DevTools:
             result = message.get("result")
             return result if isinstance(result, dict) else {}
 
+    def event(self) -> dict[str, object]:
+        """Chrome's next event, waiting for as long as the connection lasts. With
+        no time limit: one that ran out partway through a message would leave
+        the rest of it to be read as the next."""
+        self._sock.settimeout(None)
+        while True:
+            message = json.loads(self._message())
+            if isinstance(message, dict) and "method" in message and "id" not in message:
+                return message
+
     def _handshake(self, host: str, port: int, path: str) -> None:
         key = base64.b64encode(os.urandom(16))
         # No Origin: Chrome refuses a DevTools connection that names one it was
@@ -151,3 +161,13 @@ def _masked(payload: bytes, mask: bytes) -> bytes:
         return payload
     repeated = (mask * (len(payload) // 4 + 1))[: len(payload)]
     return (int.from_bytes(payload, "big") ^ int.from_bytes(repeated, "big")).to_bytes(len(payload), "big")
+
+
+def page_id(info: object) -> str | None:
+    """The id of the tab a DevTools target *info* describes, or None for a
+    target that is no tab (a worker, a frame, a page Chrome renders ahead of
+    a link no one has followed yet)."""
+    if not isinstance(info, dict) or info.get("type") != "page" or info.get("subtype") == "prerender":
+        return None
+    target = info.get("targetId")
+    return target if isinstance(target, str) else None

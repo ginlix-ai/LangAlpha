@@ -19,19 +19,19 @@ import {
   MAX_AREA_COUNT, MAX_TITLE, parsePageMessage,
   type PageSelection, type PageToViewer, type PageToViewerWire, type ViewerToPage,
 } from '../html/pageProtocol';
+import type { PartEntry } from '@/types/artifacts';
 import { AddingKey } from './addingKey';
 import { DraftParts } from './draftParts';
 import { partEntries } from '../../artifactComments/anchorKinds';
 import { PageAnchors, round, toFrame } from './pageAnchors';
 import { PressTracker, type ReleasedArea } from './pressTracker';
-import { clip, squash, trimmed } from './spotKit';
+import { clip, ownChange, squash, trimmed } from './spotKit';
 import type { SpotAnchor, SpotPicker, SpotStrategy } from './spotStrategy';
 import { selectedWords } from './selectedWords';
 import { ADD_KEY } from './partModifier';
 import { canMark } from './textMarks';
 import { glyphAt } from './glyphs';
 import { PageHover } from './pageHover';
-import { ownChange } from './region/regionSpots';
 import './viewerPage.css';
 
 export interface ViewerPageOptions {
@@ -55,6 +55,8 @@ type WordsWire = Extract<PageToViewerWire, { type: 'page:selection'; anchor: unk
 /** Events a press in comment mode is kept from: it is the reader's pick, not the viewer's. */
 const GUARDED = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'dblclick', 'auxclick', 'contextmenu'] as const;
 const SCROLL_IDLE_MS = 120;
+/** How long the page waits to settle on a part in view still being drawn (a PDF page's words). */
+const SETTLE_WAIT_MS = 3000;
 /** How long a scroll to a parked comment goes on to its spot once that is drawn; later, the reader has moved on. */
 const FOLLOW_MS = 3000;
 
@@ -71,6 +73,9 @@ export class ViewerPage {
   private readonly key: AddingKey;
   private readonly tracker: PressTracker;
   private settlePending = true;
+  /** When the page settles at the latest, though a part in view is still being drawn. */
+  private settleBy = Date.now() + SETTLE_WAIT_MS;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private scrollTimer: ReturnType<typeof setTimeout> | null = null;
   /** Lets the selection go after the release that made it. */
   private unselectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -104,13 +109,15 @@ export class ViewerPage {
       readKeys: (e) => this.readModifier(e),
       // A press adding parts takes spots, so on glyphs too it draws an area.
       selectsWords: (x, y, extend) => !this.picker || (!extend && this.wordsAt(x, y)),
+      selection: (x, y) => this.strategy.selection?.(x, y) ?? null,
+      picksWord: (e) => !this.key.adds(e) && !!this.strategy.words && glyphAt(e.clientX, e.clientY, this.content),
       began: () => this.anchors.markPending(null),
       dragging: (phase) => {
         this.hover.set(null);
         if (phase === 'words') this.showCursor('text');
       },
       area: (area) => this.reportArea(area),
-      words: (press, release) => this.composeText(press, release),
+      words: (press) => this.composeText(press),
       send: (wire) => this.send(wire),
     });
   }
@@ -125,6 +132,7 @@ export class ViewerPage {
     c.addEventListener('mousedown', (e) => this.tracker.mouseDown(e), capture);
     for (const type of GUARDED) c.addEventListener(type, (e) => this.guard(e), capture);
     c.addEventListener('click', (e) => this.onClick(e), capture);
+    c.addEventListener('dblclick', (e) => this.onDoubleClick(e), capture);
     c.addEventListener('dragstart', (e) => { if (this.mode && this.tracker.underway) e.preventDefault(); }, capture);
     c.addEventListener('pointerover', (e) => this.onPointerOver(e), capture);
     c.addEventListener('pointermove', (e) => this.onHoverMove(e), { passive: true, signal });
@@ -144,6 +152,20 @@ export class ViewerPage {
       sizes.observe(c);
       signal.addEventListener('abort', () => sizes.disconnect());
     }
+    // Content that moves on its own, as a chart does under a pan, says so.
+    const unwatch = this.strategy.watch?.(() => {
+      this.anchors.changed();
+      this.request();
+    });
+    if (unwatch) signal.addEventListener('abort', unwatch);
+    // A font that loads late lays the text out again without a mutation, and
+    // often without a resize: kept pins are placed afresh.
+    if (document.fonts?.addEventListener) {
+      document.fonts.addEventListener('loadingdone', () => {
+        this.anchors.relaid();
+        this.request();
+      }, { signal });
+    }
     if (typeof MutationObserver !== 'undefined') {
       // The file read again (the agent's edit) renders new blocks, and a
       // viewer showing another part of it in the same cells (a sheet) says so
@@ -162,6 +184,7 @@ export class ViewerPage {
     this.request();
     return () => {
       listening.abort();
+      if (this.settleTimer) clearTimeout(this.settleTimer);
       this.tracker.dispose();
       this.cancelFrame?.();
       this.cancelFrame = null;
@@ -170,6 +193,7 @@ export class ViewerPage {
       this.unselectTimer = null;
       this.hover.dispose();
       this.anchors.dispose();
+      this.strategy.dispose?.();
       delete c.dataset.commentCursor;
     };
   }
@@ -189,6 +213,7 @@ export class ViewerPage {
         // Settled again after the answer: a layer that asks after the first
         // report has to hear it to know a spot it does not see is gone.
         this.settlePending = true;
+        this.settleBy = Date.now() + SETTLE_WAIT_MS;
         this.request();
         return;
       case 'page:scroll-to':
@@ -201,9 +226,11 @@ export class ViewerPage {
         window.getSelection()?.removeAllRanges();
         this.anchors.markPending(null);
         return;
-      case 'page:drop-part':
-        this.sendParts(this.parts.without(message.part));
+      case 'page:drop-part': {
+        const { spots, away } = this.parts.without(message.part);
+        this.sendParts(spots, away);
         return;
+      }
       case 'page:outlined':
         this.anchors.outline(message.id);
         this.request();
@@ -245,9 +272,17 @@ export class ViewerPage {
     const f = this.following;
     if (f && Date.now() > f.until) this.following = null;
     else if (f && this.anchors.parkedIn(f.id)?.parked !== f.at) this.scrollToId(f.id, f.until);
-    if (this.settlePending) {
+    // Not while a part in view is still being drawn: a spot parked there is
+    // found in a moment, and the layer takes a spot still missing once the
+    // page settles as one this page does not show.
+    if (this.settlePending && (Date.now() >= this.settleBy || !this.anchors.drawingInView())) {
       this.settlePending = false;
       this.send({ type: 'page:settled' });
+    } else if (this.settlePending && !this.settleTimer) {
+      this.settleTimer = setTimeout(() => {
+        this.settleTimer = null;
+        this.request();
+      }, Math.max(0, this.settleBy - Date.now()));
     }
     if (this.hover.showing()) this.hover.report();
   }
@@ -306,7 +341,7 @@ export class ViewerPage {
     e.stopPropagation();
     const click = this.tracker.click(e);
     if (!click || e.detail > 1 || e.button !== 0 || !(e.target instanceof Element)) return;
-    const spot = this.picker?.spotAt(e.target) ?? this.picker?.pointAt?.(e.clientX, e.clientY) ?? null;
+    const spot = this.picker?.spotAt(e.target, e.clientX, e.clientY) ?? this.picker?.pointAt?.(e.clientX, e.clientY) ?? null;
     if (click.adds) {
       this.key.set(this.key.held, false);
       if (spot) this.sendParts(this.parts.toggled(spot));
@@ -315,6 +350,13 @@ export class ViewerPage {
     // A click the pointer made ends the latest press; a key's ends none.
     const message = spot ? this.spotMessage([spot], { press: click.press }) : null;
     if (message) this.sendSpot(message);
+  }
+
+  /** A double-click on a word picks the word, which the browser selected at its second press. */
+  private onDoubleClick(e: MouseEvent): void {
+    if (!this.mode || e.button !== 0 || !this.selectedRange()) return;
+    const press = this.tracker.wordPress();
+    if (press) this.composeText(press);
   }
 
   /**
@@ -334,7 +376,7 @@ export class ViewerPage {
     const spots = this.parts.join([], found, MAX_AREA_COUNT);
     if (!spots.length) {
       const under = document.elementFromPoint(area.x, area.y);
-      const spot = under && this.within(under) ? (this.picker?.spotAt(under) ?? null) : null;
+      const spot = under && this.within(under) ? (this.picker?.spotAt(under, area.x, area.y) ?? null) : null;
       if (spot) spots.push(spot);
     }
     const message = spots.length ? this.spotMessage(spots, { press: area.press }) : null;
@@ -342,8 +384,7 @@ export class ViewerPage {
     this.sendSpot(message);
     // One too large to list is no list of parts, and one the viewer declined
     // is not the draft's: a modifier click starts from the draft's own.
-    const listed = partEntries(message.anchor);
-    if (listed && area.press !== this.declined) this.parts.keep(spots, listed);
+    if (partEntries(message.anchor) && area.press !== this.declined) this.parts.keep(spots, message.anchor);
   }
 
   /** The pick for spots in document order: one spot's anchor, or what several save. */
@@ -369,13 +410,31 @@ export class ViewerPage {
 
   // --- The draft's parts ---
 
-  /** The draft's parts are now `spots`: sent with `extend`, so the viewer keeps the box and its words on them. */
-  private sendParts(spots: Element[] | null): void {
-    const message = spots?.length ? this.spotMessage(spots, { extend: true }) : null;
+  /**
+   * The draft's parts are now `spots`, and `away`, those kept off the page:
+   * sent with `extend`, so the viewer keeps the box and its words on them.
+   */
+  private sendParts(spots: Element[] | null, away: PartEntry[] = this.parts.away()): void {
+    const keeps = away.length ? this.picker?.withAway : undefined;
+    const message = spots?.length ? this.spotMessage(spots, { extend: true }) : keeps ? this.awayMessage(keeps(null, away)) : null;
     if (!spots || !message) return;
-    this.parts.keep(spots, partEntries(message.anchor));
-    this.sendSpot(message);
+    // With parts off the page the draft is read back from its anchor, as the
+    // page shows it then: a mark back in view is one of its parts again.
+    if (away.length) this.parts.keep(null, null);
+    else this.parts.keep(spots, message.anchor);
+    this.sendSpot(spots.length && keeps ? { ...message, anchor: keeps(message.anchor, away) } : message);
     this.hoverAgain();
+  }
+
+  /**
+   * The draft as only parts off the page (a chart's marks out of view): the
+   * box stays where the draft is now, or over the content where nothing of
+   * it shows.
+   */
+  private awayMessage(anchor: SpotAnchor): SpotWire {
+    const draft = this.anchors.draft();
+    const edges = (draft && this.anchors.edgesFor(draft.id)) ?? this.content.getBoundingClientRect();
+    return { type: 'page:pick', anchor, rect: toFrame(this.scroller, edges), extend: true };
   }
 
   // --- Hover ---
@@ -395,13 +454,17 @@ export class ViewerPage {
     }
     if (!this.mode || e.pointerType === 'touch' || this.tracker.pressing()) return;
     this.readModifier(e);
-    this.hover.pointer = { x: e.clientX, y: e.clientY };
+    // On every move, not only as an element is crossed: a spot read off the page changes with none crossed.
+    this.hover.at(e.target, e.clientX, e.clientY);
     this.showCursor(this.key.on ? 'copy' : !this.picker || this.wordsAt(e.clientX, e.clientY) ? 'text' : 'crosshair');
   }
 
-  /** Whether a press here selects words: on glyphs, in a viewer that saves words at all (a sheet saves cells). */
+  /**
+   * Whether a press here selects words: on glyphs, or where the viewer says
+   * a block of words is, in a viewer that saves words at all (a sheet saves cells).
+   */
   private wordsAt(x: number, y: number): boolean {
-    return !!this.strategy.words && glyphAt(x, y, this.content);
+    return !!this.strategy.words && (glyphAt(x, y, this.content) || !!this.strategy.selects?.(x, y));
   }
 
   /** What a click under a still pointer takes changed: the spot, or the part around it. */
@@ -424,8 +487,8 @@ export class ViewerPage {
    * than left selected where the browser can mark them, since a selection
    * greys out once the box takes the focus.
    */
-  private composeText(press: number, release: PointerEvent): void {
-    const found = selectedWords(this.selectedRange(), release, this.strategy, this.scroller);
+  private composeText(press: number): void {
+    const found = selectedWords(this.selectedRange(), this.strategy, this.scroller);
     if (!found) return;
     this.parts.keep(null, null);
     // Marked first: a layer that lets the words go answers at once, and its clear must stand.
@@ -454,7 +517,7 @@ export class ViewerPage {
 
   wordsPick(live: Range): PageSelection | null {
     if (!this.within(live.commonAncestorContainer)) return null;
-    const found = selectedWords(live, null, this.strategy, this.scroller);
+    const found = selectedWords(live, this.strategy, this.scroller);
     if (!found) return null;
     const message = parsePageMessage(this.withTitle<WordsWire>({ type: 'page:selection', anchor: found.anchor, rect: found.rect }));
     if (message?.type !== 'page:selection' || !message.selection) return null;

@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from ptc_agent.core.paths import SandboxLayout
 from ptc_agent.core.sandbox.browser_runtime import protocol
 from ptc_agent.core.sandbox.browser_runtime.protocol import (
     HoldAction,
@@ -27,7 +26,7 @@ from ptc_agent.core.sandbox.browser_runtime.protocol import (
     NavigateRefusal,
 )
 from ptc_agent.core.sandbox.runtime import RuntimeState
-from src.server.services import data_token_sweep
+from src.server.services import data_token_sweep, toolset
 from src.server.services.preview_base import preview_base
 from src.server.services.preview_capabilities import proxied, publish
 
@@ -54,6 +53,10 @@ _START_WAIT_S = 30
 _STATUS_TIMEOUT_S = 15
 # The machine's own wait for a page to load, plus the call there and back.
 _NAVIGATE_TIMEOUT_S = 45
+# The machine's own waits for a person's navigation still running, then the
+# agent's command, then the engine to close its browser, plus ending what is
+# left: inside the browser's wait for the request.
+_CLOSE_TIMEOUT_S = 70
 # A first install downloads the engine, about 18 MB.
 _INSTALL_TIMEOUT_S = 180
 # The one install refusal the person can act on: by installing a Chrome-family
@@ -94,26 +97,33 @@ class BrowserView:
 
     ``local_url`` is where an app running on the machine itself opens the same
     stream without the round trip through the server: on a machine of the
-    person's own, whose bridge listens on its loopback, for its owner only."""
+    person's own, whose bridge listens on its loopback, for its owner only.
+    ``native`` is a browser the desktop app on that machine hosts, which the
+    app shows its owner in place of the stream, also for its owner only."""
 
     state: ViewState
     url: str | None = None
     expires_in: int | None = None
     local_url: str | None = None
+    native: bool = False
 
 
 async def browser_view(
     sandbox: Any,
     workspace_id: str,
+    computer_id: str | None,
     *,
     start: bool = False,
     get_chrome: bool = False,
     viewer_id: str | None = None,
 ) -> BrowserView:
     """The view of the browser on *sandbox*, opening it first with *start*.
-    *viewer_id* is the shared workspace's member the stream is minted for. Where
-    the preview proxy runs, their stream ends once they may no longer use the
-    workspace; without it, a stream they already opened lasts until it drops.
+    *computer_id* is the computer it runs, whose row a tool update it starts
+    stamps; None, from a row read before the workspace was bound, starts none.
+    *viewer_id* is the shared workspace's member the stream is minted for.
+    Where the preview proxy runs, their stream ends once they may no longer
+    use the workspace; without it, a stream they already opened lasts until it
+    drops.
 
     A machine of the person's own with no browser yet is set up here while they
     wait, and with *get_chrome* starts downloading Chrome for Testing, which
@@ -145,7 +155,11 @@ async def browser_view(
     if status.installing:
         return BrowserView("installing")
     if not status.installed:
-        return BrowserView("unavailable" if sandbox.installs_browser else "outdated")
+        if sandbox.installs_browser:
+            return BrowserView("unavailable")
+        return BrowserView(
+            "installing" if await _updating(sandbox, computer_id, status.toolset) else "outdated"
+        )
     if status.low_memory:
         return BrowserView("low_memory")
     if not status.running or status.token is None:
@@ -162,12 +176,36 @@ async def browser_view(
         if not await _stopped(sandbox):
             raise
         return BrowserView("stopped")
-    local = (
-        _local_url(port, status.token)
-        if sandbox.installs_browser and viewer_id is None
-        else None
+    owner_on_own_machine = sandbox.installs_browser and viewer_id is None
+    local = _local_url(port, status.token) if owner_on_own_machine else None
+    return BrowserView(
+        "running", url, VIEW_LIFETIME_S, local, native=owner_on_own_machine and status.host == "desktop"
     )
-    return BrowserView("running", url, VIEW_LIFETIME_S, local)
+
+
+async def _updating(
+    sandbox: Any, computer_id: str | None, seen: protocol.Toolset | None
+) -> bool:
+    """Whether a cloud computer with no browser is getting it from a tool
+    update: one under way, or one this starts because its tools are behind the
+    server's. Current and still without one, its image predates the browser.
+    A read starts only the update the computer's next acquire would start.
+
+    *seen* is what the browser's own status read of the toolset; a runtime
+    synced before it reported that says nothing, and root is asked instead.
+    """
+    if seen is None:
+        try:
+            answer = await toolset.ask_status(sandbox.runtime, sandbox.layout.internal_src)
+        except Exception as e:
+            logger.debug("Tool status did not answer: %s", type(e).__name__)
+            return False
+        if answer is None:
+            return False
+        seen = protocol.Toolset(answer.version, answer.converging)
+    if seen.converging:
+        return True
+    return computer_id is not None and toolset.converge_soon(sandbox, computer_id, seen.version)
 
 
 def _local_url(port: int, token: str) -> str:
@@ -234,7 +272,11 @@ async def _stopped(sandbox: Any) -> bool:
 
 
 async def browser_control(
-    sandbox: Any, *, holder: str, action: HoldAction, releases: list[dict[str, Any]] | None = None
+    sandbox: Any,
+    *,
+    holder: str,
+    action: HoldAction,
+    releases: list[dict[str, Any]] | None = None,
 ) -> bool | None:
     """Take, renew or hand back *holder*'s hold on the page; whether it holds it
     now, or None when the machine did not answer. A hand-back lets go of
@@ -250,13 +292,52 @@ async def browser_control(
     return isinstance(answer, dict) and answer.get("held") is True
 
 
+async def browser_close(sandbox: Any, *, viewer: str) -> protocol.CloseRefusal | None:
+    """Close the browser for *viewer*; why it is still open, or None once it is
+    closed. The machine refuses while someone else holds the page
+    (``browser_runtime.machine.close``); one that does not answer may have
+    closed it or not, which the next look tells."""
+    try:
+        answer = await _ask(sandbox, "close", viewer, timeout=_CLOSE_TIMEOUT_S)
+    except Exception as e:
+        logger.debug("Browser close did not answer: %s", type(e).__name__)
+        return "failed"
+    if isinstance(answer, dict) and answer.get("done") is True:
+        return None
+    reason = answer.get("reason") if isinstance(answer, dict) else None
+    return reason if reason in protocol.CLOSE_REFUSALS else "failed"
+
+
+async def browser_fit(
+    sandbox: Any, *, viewer: str, width: int, height: int
+) -> tuple[int, int] | Literal["kept"] | None:
+    """Size the page to *viewer*'s view of *width* by *height* page pixels; the
+    size it took, ``"kept"`` for a page that keeps its own until its browser
+    closes, or None for one left as it is for now. The machine decides how large
+    and whether at all (``browser_runtime.fit``); a machine whose runtime
+    predates the command, or that does not answer, leaves the page as it is."""
+    try:
+        answer = await _ask(sandbox, "fit", viewer, str(width), str(height), timeout=_STATUS_TIMEOUT_S)
+    except Exception as e:
+        logger.debug("Browser fit did not answer: %s", type(e).__name__)
+        return None
+    if not isinstance(answer, dict):
+        return None
+    if answer.get("kept") is True:
+        return "kept"
+    taken = answer.get("size")
+    if isinstance(taken, list) and len(taken) == 2 and all(type(n) is int for n in taken):
+        return taken[0], taken[1]
+    return None
+
+
 async def browser_navigate(
     sandbox: Any, *, holder: str, action: NavigateAction, address: str | None
 ) -> NavigateRefusal | None:
     """Take the page where *holder*, who holds it, asked; why nothing was done,
     or None once it was."""
     if action == "open":
-        address = protocol.page_address(address or "")
+        address = protocol.typed_address(address or "")
         if address is None:
             return "bad_address"
     command = ("navigate", holder, action, *([address] if action == "open" else []))
@@ -299,14 +380,10 @@ async def ask_running(computer: Mapping[str, Any], *command: str, timeout: float
     """
     if not computer.get("provider_ref") or computer.get("status") != "running":
         return NOT_RUNNING
-    async with data_token_sweep.running_sandbox(dict(computer)) as runtime:
-        if runtime is None:
+    async with data_token_sweep.running_machine(dict(computer)) as machine:
+        if machine is None:
             return NOT_RUNNING
-        # E2B resumes a sandbox it attaches to, so one paused meanwhile is
-        # not woken for this.
-        if await runtime.refresh_state() != RuntimeState.RUNNING:
-            return NOT_RUNNING
-        internal_src = SandboxLayout(await runtime.fetch_working_dir()).internal_src
+        runtime, internal_src = machine
         return await ask_runtime(runtime, internal_src, *command, timeout=timeout)
 
 

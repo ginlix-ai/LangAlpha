@@ -100,6 +100,7 @@ function Panel({ watch = null, threadId = null, messages = NO_MESSAGES, awaiting
     isActive: true,
     cards: {},
     taskHistory: {},
+    getTaskRuns: () => [],
     messages,
     isLoading: false,
     hasActiveSubagents: false,
@@ -182,8 +183,13 @@ describe('StatusPanel', () => {
 
   it('lists every state a wakeup can be in, a legacy price target included', async () => {
     renderWakeups(WAKEUPS);
+    const wakeupRows = () => screen.getAllByRole('listitem').filter((row) => row.hasAttribute('data-wakeup-state'));
+    // Past five, the list folds the rest behind a toggle.
+    await screen.findAllByRole('listitem');
+    expect(wakeupRows()).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Show 7 more' }));
     // The last item is Cancel all, which is no wakeup.
-    const rows = (await screen.findAllByRole('listitem')).filter((row) => row.hasAttribute('data-wakeup-state'));
+    const rows = wakeupRows();
     expect(mockFetch).toHaveBeenCalledWith(THREAD);
     expect(rows.map((row) => row.getAttribute('data-wakeup-state'))).toEqual([
       'armed', 'armed', 'armed', 'armed', 'held', 'held_usage', 'finished', 'fired', 'lapsed', 'expired', 'cancelled', 'armed',
@@ -272,6 +278,31 @@ describe('StatusPanel', () => {
     renderWakeups([WAKEUPS[0], WAKEUPS[1]]);
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel all' }));
     await waitFor(() => expect(mockCancel).toHaveBeenCalledWith(THREAD, 'all'));
+  });
+
+  it('unfolds the wakeups when Cancel all fails for one the fold hides', async () => {
+    const hidden = WAKEUPS[11];
+    mockCancel.mockResolvedValue({ results: [{ wakeup_id: hidden.wakeup_id, outcome: 'too_late' }], wakeups: WAKEUPS });
+    renderWakeups(WAKEUPS);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel all' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Already with the agent');
+    const rows = screen.getAllByRole('listitem').filter((row) => row.hasAttribute('data-wakeup-state'));
+    expect(rows).toHaveLength(12);
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+  });
+
+  it('unfolds by what is hidden when the cancel settles, not when it started', async () => {
+    const hidden = WAKEUPS[11];
+    let settle!: (value: unknown) => void;
+    mockCancel.mockReturnValue(new Promise((resolve) => { settle = resolve; }));
+    renderWakeups(WAKEUPS);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show 7 more' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel all' }));
+    // Folded again while the cancel is on its way.
+    fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
+    settle({ results: [{ wakeup_id: hidden.wakeup_id, outcome: 'too_late' }], wakeups: WAKEUPS });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Already with the agent');
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
   });
 
   it('lists no wakeups for a thread it has not read', () => {

@@ -104,13 +104,15 @@ describe('staysOnRoster', () => {
 });
 
 describe('taskRoster', () => {
+  // A task's runs only name its model, which these rules never read.
+  const roster = (input: Omit<Parameters<typeof taskRoster>[0], 'runsOf'>) => taskRoster({ ...input, runsOf: () => [] });
   const entry = (description: string, lastActivityMs: number, status = 'completed') => ({
     description, status, messages: [], lastActivityMs,
   });
 
   it('ages each task on its own clock', () => {
     const messages = turns(6);
-    const rows = taskRoster({
+    const rows = roster({
       cards: {},
       history: { 'task:old': entry('Old', 50), 'task:recent': entry('Recent', 450) },
       messages,
@@ -122,7 +124,7 @@ describe('taskRoster', () => {
 
   it('takes the latest activity a live card saw, and its status over the page load', () => {
     const messages = turns(6);
-    const rows = taskRoster({
+    const rows = roster({
       cards: { 'subagent-task:a': { subagentData: { status: 'error', lastActivityMs: 550, messages: [] } } },
       history: { 'task:a': entry('Pull filings', 50, 'running') },
       messages,
@@ -134,7 +136,7 @@ describe('taskRoster', () => {
 
   it('labels a task its close created from its report', () => {
     const messages = [...turns(2), taskReport(250, 'a'), assistant(251)];
-    const rows = taskRoster({
+    const rows = roster({
       cards: { 'subagent-task:a': { subagentData: { status: 'completed', lastActivityMs: 240, messages: [] } } },
       history: {},
       messages,
@@ -146,7 +148,7 @@ describe('taskRoster', () => {
 
   it('keeps a task its report-back names, and adds one the page never loaded', () => {
     const messages = [...turns(6), taskReport(650, 'old'), assistant(651), taskReport(660, 'gone', true), assistant(661)];
-    const rows = taskRoster({
+    const rows = roster({
       cards: {},
       history: { 'task:old': entry('Old', 50) },
       messages,
@@ -165,19 +167,19 @@ describe('taskRoster', () => {
       messages,
       turnStarts: countedTurnStarts(messages),
     };
-    expect(taskRoster({ ...args, workRunning: false }).map((r) => [r.id, r.status, r.running])).toEqual([['task:a', 'error', false]]);
+    expect(roster({ ...args, workRunning: false }).map((r) => [r.id, r.status, r.running])).toEqual([['task:a', 'error', false]]);
     // While work can run, the card may be right: a newer run the reports predate.
-    expect(taskRoster({ ...args, workRunning: true }).map((r) => [r.status, r.running])).toEqual([['active', true]]);
+    expect(roster({ ...args, workRunning: true }).map((r) => [r.status, r.running])).toEqual([['active', true]]);
   });
 
   it('keeps the outcome of the latest report for a task known only from reports', () => {
     const messages = [taskReport(300, 'a'), assistant(301), taskReport(400, 'a', true), assistant(401)];
-    const rows = taskRoster({ cards: {}, history: {}, messages, turnStarts: countedTurnStarts(messages), workRunning: false });
+    const rows = roster({ cards: {}, history: {}, messages, turnStarts: countedTurnStarts(messages), workRunning: false });
     expect(rows.map((r) => [r.id, r.status])).toEqual([['task:a', 'error']]);
   });
 
   it("leaves a workflow's own steps and the main agent off", () => {
-    const rows = taskRoster({
+    const rows = roster({
       cards: {
         'subagent-main': { subagentData: { status: 'active', lastActivityMs: 10 } },
         'subagent-task:step': { subagentData: { status: 'completed', ownerTaskId: 'wf', lastActivityMs: 10 } },
@@ -199,13 +201,13 @@ describe('taskRoster', () => {
       messages: [],
       turnStarts: [],
     };
-    expect(taskRoster({ ...args, workRunning: true }).map((r) => [r.id, r.running])).toEqual([
+    expect(roster({ ...args, workRunning: true }).map((r) => [r.id, r.running])).toEqual([
       ['task:live', true],
       ['task:done', false],
     ]);
     // Its status reads live but nothing runs: it ended unseen, and with no
     // known activity it has no clock to stay by.
-    expect(taskRoster({ ...args, workRunning: false }).map((r) => r.id)).toEqual(['task:done']);
+    expect(roster({ ...args, workRunning: false }).map((r) => r.id)).toEqual(['task:done']);
   });
 });
 

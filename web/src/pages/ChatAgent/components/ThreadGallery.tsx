@@ -1,4 +1,6 @@
 import { useSharedEntry, useWorkspaceCapabilities } from '@/hooks/useSharedWorkspaces';
+import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useThreadPrivacy } from './chatView/useThreadPrivacy';
 import { useUser } from '@/hooks/useUser';
 import { threadStanding } from '@/lib/sharedThreads';
@@ -19,6 +21,7 @@ import { useNavigate, useParams, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../../../lib/queryKeys';
+import { apiErrorReason } from '@/api/errors';
 import { patchThreadTitle } from '@/lib/threadListCache';
 import { threadGalleryQuery } from '../utils/threadGalleryQuery';
 import { useWorkspace } from '../../../hooks/useWorkspace';
@@ -39,9 +42,11 @@ import SandboxSettingsPanel from './SandboxSettingsPanel';
 import { updateThreadTitle } from '../utils/api';
 import { isValidUuid } from '../utils/uuid';
 import { WorkspaceProvider } from '../contexts/WorkspaceContext';
+import { LinkActionsContext, NO_LINK_ACTIONS } from '../contexts/LinkActionsContext';
+import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { useComputerFolders } from '../hooks/useComputerFolders';
 import { usePanelFiles } from './chatView/usePanelFiles';
-import { usePanelAsks, usePanelLinkOpen } from './chatView/usePanelLinks';
+import { usePanelAsks, usePanelLinkOpen, usePanelOpen } from './chatView/usePanelLinks';
 import { useFileDeepLink } from './chatView/useFileDeepLink';
 import { saveChatSession } from '../hooks/utils/chatSessionRestore';
 import iconComputerLight from '../../../assets/img/icon-computer.svg';
@@ -52,6 +57,7 @@ import { motion, AnimatePresence } from '@/lib/framer';
 import { DURATION, EASE_OUT, TWEEN } from '@/lib/motion';
 import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
 import { useBrowserViews } from './filePanel/useBrowserView';
+import { draftKeys } from '@/lib/composerDrafts';
 
 /** Placeholder rows while the list is read: the first screen's worth. */
 const THREAD_SKELETON_ROWS = 5;
@@ -112,6 +118,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const locationState = location.state as Record<string, unknown> | null;
   const label = useWorkspaceLabel();
   const workspaceName = (label(wsData) || locationState?.workspaceName || '') as string;
+  usePageTabTitle(workspaceName);
   // Home runs the full agent with a folder of its own, so its files show. It
   // still has no machine controls of its own.
   const isHome = isHomeWorkspace(wsData);
@@ -273,14 +280,17 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     handleFilesLeaveGuardChange,
     leaveFiles,
   } = usePanelAsks();
-  const handleOpenFile = usePanelLinkOpen({
+  const openInPanel = usePanelOpen({
     workspaceId,
-    folders,
     override: panelOverride,
     setOverride: setPanelOverride,
     land: askPanel,
     leave: leaveFiles,
   });
+  const handleOpenFile = usePanelLinkOpen(openInPanel, folders);
+  // The panel's documents read Drive links as the chat's replies do: text where the person has no Drive.
+  const driveOn = useFeatureEnabled('drive');
+  const panelLinks = useMemo(() => ({ ...NO_LINK_ACTIONS, drive: driveOn }), [driveOn]);
   // The gallery stays mounted from one workspace to the next, and a sibling
   // the last one's panel showed need not be a sibling of this one.
   useEffect(() => {
@@ -407,7 +417,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
   const handleDeleteClick = useCallback((thread: Record<string, unknown>) => {
     const { thread_id: threadId, title } = thread as ThreadRecord;
     if (!threadId) return;
-    requestDelete(title || t('nav.untitledThread'), async () => {
+    requestDelete(threadId, title || t('nav.untitledThread'), async () => {
       await deleteThreadRow(queryClient, workspaceId, threadId);
       // If the deleted thread is currently active, navigate back to thread gallery
       if (currentThreadId === threadId) {
@@ -487,10 +497,9 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
 
       // Close modal
       setRenameModal({ isOpen: false, thread: null });
-    } catch (err: any) { // TODO: type properly
+    } catch (err: unknown) {
       console.error('Error renaming thread:', err);
-      const errorMessage = err.response?.data?.detail || err.message || t('thread.failedRenameThread');
-      setRenameError(errorMessage);
+      setRenameError(apiErrorReason(err) ?? t('thread.failedRenameThread'));
       // Keep modal open so user can see the error
     } finally {
       setIsRenaming(false);
@@ -571,14 +580,16 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
    */
   const handleToggleFilePanel = useCallback(() => {
     if (showFilePanel) {
-      setShowFilePanel(false);
+      // Closing unmounts the panel and the drafts it holds, so it asks as the
+      // panel's own close does.
+      leaveFiles(() => setShowFilePanel(false));
     } else {
       // The card is the workspace's own files; a sibling shown before the
       // panel closed was reached through a link.
       setPanelOverride(null);
       openFilePanel();
     }
-  }, [showFilePanel, openFilePanel, setPanelOverride]);
+  }, [showFilePanel, openFilePanel, setPanelOverride, leaveFiles]);
 
   /**
    * Handle drag panel width
@@ -623,6 +634,20 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     return (
       <div className="h-full flex flex-col">
         <div className="chrome-drag-strip" aria-hidden="true" />
+        {/* The page's first row, so the way back and the hidden sidebar's
+            toggle stay in reach while the list cannot load. */}
+        <div className="shrink-0 px-6 py-4 flex items-center gap-2" style={{ paddingTop: 'calc(var(--page-top) - 4px)' }}>
+          <SidebarReveal />
+          <button
+            onClick={onBack}
+            className="p-2 rounded-md transition-colors hover:bg-(--color-border-muted)"
+            style={{ color: 'var(--color-text-primary)' }}
+            title={t('thread.backToWorkspaces')}
+            aria-label={t('thread.backToWorkspaces')}
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+        </div>
         <div className="flex-1 min-h-0 flex items-center justify-center">
           <div className="flex flex-col items-center gap-4 max-w-md text-center px-4">
             <p className="text-sm" style={{ color: 'var(--color-loss)' }}>
@@ -661,16 +686,19 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
             has, so it costs no layout, and the back button wins its own clicks
             back through the `no-drag` list in chrome.css. */}
         <div className="shrink-0 px-6 py-4 flex items-center justify-between" data-chrome="drag" style={{ paddingTop: 'calc(var(--page-top) - 4px)' }}>
-          <button
-            onClick={onBack}
-            className="p-2 rounded-md transition-colors"
-            style={{ color: 'var(--color-text-primary)' }}
-            title={t('thread.backToWorkspaces')}
-            onMouseEnter={!isMobile ? (e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; } : undefined}
-            onMouseLeave={!isMobile ? (e) => { e.currentTarget.style.backgroundColor = ''; } : undefined}
-          >
-            <ArrowLeft className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <SidebarReveal />
+            <button
+              onClick={onBack}
+              className="p-2 rounded-md transition-colors"
+              style={{ color: 'var(--color-text-primary)' }}
+              title={t('thread.backToWorkspaces')}
+              onMouseEnter={!isMobile ? (e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; } : undefined}
+              onMouseLeave={!isMobile ? (e) => { e.currentTarget.style.backgroundColor = ''; } : undefined}
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+          </div>
           {isMobile && <PaletteSearchButton />}
         </div>
 
@@ -719,7 +747,10 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
             {/* Chat Input */}
             <div className="w-full relative z-20">
               <ChatInput
+                // Each workspace keeps its own new thread's draft.
+                key={workspaceId}
                 ref={chatInputRef}
+                draftKey={draftKeys.newThread(workspaceId)}
                 onSend={({ message, files, commands, modelOptions }: ComposerSend) => handleSendMessage(message, files, commands, modelOptions)}
                 disabled={isSendingMessage || !workspaceId}
                 files={ownFiles}
@@ -918,6 +949,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
               style={panelExpanded ? undefined : { width: isMobile ? '100%' : filePanelWidth }}
             >
               <WorkspaceProvider workspaceId={shownWorkspaceId} downloadFile={null} folders={panelFolders}>
+              <LinkActionsContext value={panelLinks}>
               <FilePanel
                 workspaceId={shownWorkspaceId ?? workspaceId}
                 onClose={() => setShowFilePanel(false)}
@@ -949,6 +981,7 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                 returnLabel={panelAccess.returnLabel}
                 browserView={browserViewFor(shownWorkspaceId ?? workspaceId)}
               />
+              </LinkActionsContext>
               </WorkspaceProvider>
             </div>
           </motion.div>

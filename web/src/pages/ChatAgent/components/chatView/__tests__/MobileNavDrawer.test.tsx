@@ -3,9 +3,10 @@
  * a pick that stays in this view (the thread already open, or a subagent's row).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createTestQueryClient } from '@/test/utils';
+import { holdArea, isOverlaid } from '@/lib/overlayLayer';
 import { MobileNavDrawer } from '../MobileNavDrawer';
 import type { NavTreeAgents } from '../../../hooks/useNavTreeProps';
 
@@ -59,6 +60,19 @@ function renderDrawer() {
 beforeEach(() => navigate.mockClear());
 
 describe('MobileNavDrawer', () => {
+  it('counts as a modal over a native view while it is open', async () => {
+    const area = document.createElement('div');
+    area.getBoundingClientRect = () => new DOMRect(0, 0, 400, 800);
+    const release = holdArea(area);
+    try {
+      renderDrawer();
+      await act(async () => { await Promise.resolve(); });
+      expect(isOverlaid()).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
   it('opens a picked thread and closes', () => {
     const { onMinimize } = renderDrawer();
     fireEvent.click(screen.getByText('other thread'));

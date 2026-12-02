@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
-import { computeAgentArtifactRouting, type AgentArtifactRouting, type ComputerFolders } from '../../utils/agentPaths';
+import { computeAgentArtifactRouting, type ArtifactDestination, type PanelDestination } from '../../utils/agentArtifactRouting';
+import type { ComputerFolders } from '../../utils/agentPaths';
 import { isValidUuid } from '../../utils/uuid';
 import { isOneShotKind, stampTarget, type PanelTarget, type UnsequencedTarget } from '../filePanel/types';
-import type { OpenFileHandler } from '../../utils/fileLocation';
+import type { FileLocation, OpenFileHandler } from '../../utils/fileLocation';
 import type { RouteLeaveGuard } from '../../contexts/RouteLeaveGuardContext';
 
 /**
@@ -11,12 +12,8 @@ import type { RouteLeaveGuard } from '../../contexts/RouteLeaveGuardContext';
  * link that names that workspace, so an open that names no other workspace
  * returns to its own.
  */
-export function nextPanelOverride(
-  routing: Pick<AgentArtifactRouting, 'clearWorkspaceId' | 'setWorkspaceId'>,
-  ownWorkspaceId: string,
-): string | null {
-  if (routing.clearWorkspaceId) return null;
-  return routing.setWorkspaceId && routing.setWorkspaceId !== ownWorkspaceId ? routing.setWorkspaceId : null;
+export function nextPanelOverride(named: string | null, ownWorkspaceId: string): string | null {
+  return named && named !== ownWorkspaceId ? named : null;
 }
 
 /**
@@ -78,18 +75,33 @@ export function usePanelAsks() {
   };
 }
 
+/** What a click adds to the target it opens: where in a file, kept in a tab of its own, a comment to bring forward. */
+interface PanelClick {
+  location?: FileLocation | null;
+  pin?: boolean;
+  comment?: string;
+}
+
+export type PanelOpen = (dest: ArtifactDestination, click?: PanelClick) => void;
+
+function clicked(target: PanelDestination, { location, pin, comment }: PanelClick): UnsequencedTarget {
+  if (target.kind === 'drive') return { ...target, pin: !!pin };
+  if (target.kind === 'file' && 'path' in target) {
+    return { ...target, location: location ?? null, pin: !!pin, ...(comment && { comment }) };
+  }
+  return target;
+}
+
 /**
- * Routes a click on an agent artifact to the panel tab that owns its domain,
- * in the workspace the link names: a sibling's file opens in the panel in
- * place of the view's own (`nextPanelOverride`). The pure decision is
- * computed by computeAgentArtifactRouting; the result becomes the one panel
- * target, which replaces whatever ask was pending.
+ * Opens a destination in the panel, in the workspace it names: a sibling's
+ * file opens in the panel in place of the view's own (`nextPanelOverride`),
+ * and anything that names no workspace returns the panel to the view's own.
+ * The result becomes the one panel target, which replaces whatever ask was
+ * pending.
  */
-export function usePanelLinkOpen({ workspaceId, folders, override, setOverride, land, leave }: {
+export function usePanelOpen({ workspaceId, override, setOverride, land, leave }: {
   /** The view's own workspace. */
   workspaceId: string;
-  /** The view's folders, which a path naming a sibling by its folder is read against. */
-  folders: ComputerFolders | null;
   /** The sibling the panel shows in place of the view's own (usePanelFiles). */
   override: string | null;
   setOverride: (workspaceId: string | null) => void;
@@ -97,40 +109,35 @@ export function usePanelLinkOpen({ workspaceId, folders, override, setOverride, 
   land: (target: UnsequencedTarget) => void;
   /** The panel's leave guard (usePanelAsks). */
   leave: RouteLeaveGuard;
-}): OpenFileHandler {
-  return useCallback<OpenFileHandler>((rawPath, targetWorkspaceId, location, opts) => {
-    const r = computeAgentArtifactRouting(rawPath, targetWorkspaceId, folders);
-    if (r.setWorkspaceId && !isValidUuid(r.setWorkspaceId)) {
-      console.warn('[FilePanel] ignoring artifact ref with invalid workspace id', r.setWorkspaceId);
+}): PanelOpen {
+  return useCallback((dest, click = {}) => {
+    if (dest.workspaceId && !isValidUuid(dest.workspaceId)) {
+      console.warn('[FilePanel] ignoring artifact ref with invalid workspace id', dest.workspaceId);
       return;
     }
-
-    // The routing result carries exactly one non-null target field; map it to
-    // the matching panel kind. `targetMemoKey` may legitimately be '' (memo
-    // index → LIST view), so test for null rather than truthiness.
-    let target: UnsequencedTarget;
-    if (r.targetMemoryKey != null && r.targetMemoryTier != null) {
-      target = { kind: 'memory', key: r.targetMemoryKey, tier: r.targetMemoryTier };
-    } else if (r.targetMemoKey != null) {
-      target = { kind: 'memo', key: r.targetMemoKey };
-    } else if (r.targetDirectory != null) {
-      // `''` is the workspace root, which the router returns for `/home/workspace/`
-      // and `./`. Folding it to null said "no directory was asked for", and with a
-      // file open neither panel effect ran, so the link read as dead.
-      target = { kind: 'file', dir: r.targetDirectory };
-    } else {
-      target = { kind: 'file', path: r.targetFile, location: location ?? null, pin: !!opts?.pin, ...(opts?.comment && { comment: opts.comment }) };
-    }
+    const target = clicked(dest.target, click);
     // Another workspace's strip replaces this one's, drafts included. Only a
     // change in the workspace the panel shows does that; clearing an unset
     // override keeps the strip.
     const shown = (id: string | null) => id || workspaceId;
-    const nextOverride = nextPanelOverride(r, workspaceId);
+    const nextOverride = nextPanelOverride(dest.workspaceId, workspaceId);
     const switching = shown(nextOverride) !== shown(override);
     const go = () => {
       if (nextOverride !== override) setOverride(nextOverride);
       land(target);
     };
     if (switching) leave(go); else go();
-  }, [land, setOverride, folders, leave, workspaceId, override]);
+  }, [land, setOverride, leave, workspaceId, override]);
+}
+
+/**
+ * Routes a click on an agent artifact to the panel tab that owns its domain,
+ * in the workspace the link names, through `open` (usePanelOpen). The pure
+ * decision is computed by computeAgentArtifactRouting; `folders` are the
+ * view's, which a path naming a sibling by its folder is read against.
+ */
+export function usePanelLinkOpen(open: PanelOpen, folders: ComputerFolders | null): OpenFileHandler {
+  return useCallback<OpenFileHandler>((rawPath, targetWorkspaceId, location, opts) => {
+    open(computeAgentArtifactRouting(rawPath, targetWorkspaceId, folders), { location, pin: opts?.pin, comment: opts?.comment });
+  }, [open, folders]);
 }

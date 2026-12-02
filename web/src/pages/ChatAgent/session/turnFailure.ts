@@ -5,6 +5,7 @@
  * fetch", "HTTP error! status: 500") is no message to show, and a failed
  * reply already says the request failed and offers Retry.
  */
+import { edgeBlockOf } from '@/api/errors';
 import type { AccountStanding } from '@/lib/accountRules';
 import { claudeCodeRefusal } from '@/lib/claudeCode';
 import { holdsDraft, othersTurnWords, readTurnRefusal } from '@/lib/turnRefusal';
@@ -26,6 +27,14 @@ export interface TurnFailure {
    *  model preferences the server cleaned, or the Claude Code tokens. */
   reread: 'rules' | 'preferences' | 'claude_code' | null;
 }
+
+/** Link refusals the server words in English that this app words in the
+ *  reader's language: the link's label, and the message where it is fixed. */
+const WORDED_LINK_REFUSALS: Partial<Record<string, { labelKey: string; messageKey?: string }>> = {
+  oauth_reauth_required: { labelKey: 'chat.errorLinkReconnect' },
+  oauth_plan_no_api_access: { labelKey: 'chat.errorLinkAddApiKey' },
+  model_required: { labelKey: 'chat.errorLinkChooseModel', messageKey: 'chat.modelRequired' },
+};
 
 export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   t: Translate;
@@ -68,15 +77,11 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
   }
   if (errorInfo?.link) {
     const link = errorInfo.link as PageLinkSpec;
+    const ours = typeof errorInfo.type === 'string' ? WORDED_LINK_REFUSALS[errorInfo.type] : undefined;
     return answer(
       {
-        message: (errorInfo.message as string) || message || 'An error occurred.',
-        // The server words the link in English; these we can translate.
-        links: [
-          errorInfo.type === 'oauth_reauth_required' ? { ...link, labelKey: 'chat.errorLinkReconnect' }
-            : errorInfo.type === 'oauth_plan_no_api_access' ? { ...link, labelKey: 'chat.errorLinkAddApiKey' }
-              : link,
-        ],
+        message: ours?.messageKey ? t(ours.messageKey) : (errorInfo.message as string) || message || 'An error occurred.',
+        links: [ours ? { ...link, labelKey: ours.labelKey } : link],
       },
       true,
       // The server scrubbed stale model names from the saved preferences:
@@ -84,6 +89,9 @@ export function readTurnFailure(err: unknown, { t, standing, workspaceId }: {
       errorInfo.type === 'model_removed' ? 'preferences' : null,
     );
   }
+  // Refused before the server saw it, so none of the server's 403s below apply.
+  const edge = edgeBlockOf(err);
+  if (edge) return answer(t(edge === 'content' ? 'chat.sendBlocked' : 'chat.sendChallenged'), false);
   if (errObj.status === 403) {
     return answer({ message: message || 'Access denied.', links: [{ url: '/setup/method', label: 'Configure providers' }] }, true);
   }

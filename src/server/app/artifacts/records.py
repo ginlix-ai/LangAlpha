@@ -1,5 +1,9 @@
 """The owner's routes on a file's record: find or make it, where its comments
-go, publishing and versions.
+go, publishing and versions. A chart's or a Drive file's record takes the
+first two and nothing else: every other route takes its record through
+``reached_file``, which answers their ids as not found. A Drive file's record
+is its owner's alone, in their Home, which is never shared, and answers as
+not found while the ``drive`` feature is off for them.
 
 A shared workspace's members use them as its owner does: the record is the
 holder's, read and written as the holder's rows (``Access.owner_id``), while
@@ -10,9 +14,10 @@ workspace's managers allow (``shared_workspaces.share_out``)."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -25,12 +30,16 @@ from src.server.app.artifacts.models import (
     AudienceRequest,
     ArtifactVersionResponse,
     BindRequest,
+    CHART_ID_CHARS,
+    ChartRecordsResponse,
     DefaultDestination,
     DestinationsResponse,
+    DestinationThreadsResponse,
     DriftResponse,
     KeepUpdatedRequest,
     KeptRequest,
     LeftOutRequest,
+    PickableThreadResponse,
     PublishRequest,
     PublishResponse,
     ShareCapResponse,
@@ -40,9 +49,13 @@ from src.server.app.artifacts.models import (
 )
 from src.server.services.workspace_files import owner_work_dir
 from src.server.database import artifacts as artifacts_db
-from src.server.database.artifacts import Artifact
+from src.server.database.artifacts import Artifact, RecordKind
 from src.server.database.conversation import thread_reach
+from src.server.database.drive.reads import live_file
+from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.share_codes import share_path
+from src.server.models.chart_layer import normalize_chart_id, normalize_chart_symbol
+from src.server.services import drive
 from src.server.services.artifacts import snapshot
 from src.server.services.artifacts.events import publish_artifact_change
 from src.server.services.artifacts.grants import (
@@ -145,16 +158,27 @@ def _snapshot_errors() -> Iterator[None]:
 
 
 async def owned(artifact_id: str, user_id: str) -> Artifact:
-    return (await reached(artifact_id, user_id))[0]
+    return (await reached_file(artifact_id, user_id))[0]
+
+
+async def reached_file(artifact_id: str, caller: str) -> tuple[Artifact, Access]:
+    """``reached`` for a route only a file takes (sharing, publishing,
+    keeping, versions): a chart's id is not found there."""
+    artifact, access = await reached(artifact_id, caller)
+    if artifact.kind != "file":
+        raise not_found()
+    return artifact, access
 
 
 async def reached(artifact_id: str, caller: str) -> tuple[Artifact, Access]:
-    """The record and the caller's access to its workspace: its owner's, or
-    a shared workspace member's. Anyone else's, or a deleted workspace's, is
-    not found, as every owner route answers."""
+    """The record, a file's or a chart's, and the caller's access to its
+    workspace: its owner's, or a shared workspace member's. Anyone else's, or
+    a deleted workspace's, is not found, as every owner route answers."""
     artifact_id = path_id(artifact_id)
     artifact = await artifacts_db.get_artifact(artifact_id, user_id=caller)
     if artifact is not None:
+        if artifact.kind == "drive" and not await drive.enabled(caller):
+            raise not_found()
         return artifact, Access(caller)
     from src.server.services.membership import teams_door_open
 
@@ -172,7 +196,9 @@ async def reached(artifact_id: str, caller: str) -> tuple[Artifact, Access]:
     except (NoAccess, AccountSuspended):
         raise not_found() from None
     artifact = await artifacts_db.get_artifact(artifact_id, user_id=access.owner_id)
-    if artifact is None:
+    # A Drive file's record is in its owner's Home, which no one else
+    # reaches; refused here as well, should a Home ever be.
+    if artifact is None or artifact.kind == "drive":
         raise not_found()
     return artifact, access
 
@@ -187,6 +213,7 @@ async def _response(artifact: Artifact, user_id: str, viewer: str) -> ArtifactRe
         bound = None
     return ArtifactResponse(
         artifact_id=artifact.artifact_id,
+        kind=artifact.kind,
         code=artifact.code,
         url=share_path(artifact.code),
         workspace_id=artifact.workspace_id,
@@ -224,21 +251,91 @@ def artifact_path(workspace: dict[str, Any], path: str) -> tuple[str, str]:
     return str(workspace["workspace_id"]), relative
 
 
-async def _workspace_path(
-    workspace_id: str, path: str, user_id: str
-) -> tuple[str, str, str]:
-    """``artifact_path`` in a workspace the caller reaches, and whose rows
-    its records are. Another user's workspace, or a deleted one, is not
-    found, as every owner route answers."""
+async def _reached_workspace(
+    workspace_id: str, user_id: str, *, on_computer: bool
+) -> dict[str, Any]:
+    """The workspace row, its owner's or a shared workspace's member's.
+    Another user's workspace, or a deleted one, is not found, as every owner
+    route answers. Only a file's routes need it on a computer: a chart is no
+    file."""
+    from src.server.database.workspace import get_workspace
+
     try:
-        workspace, _ = await reached_workspace_on_computer(workspace_id, user_id)
+        if on_computer:
+            workspace, _ = await reached_workspace_on_computer(workspace_id, user_id)
+        else:
+            workspace = await get_workspace(workspace_id)
+            await workspace_access(workspace, user_id)
     except HTTPException as e:
         if e.status_code == 403:
             raise not_found("Workspace") from None
         raise
     if workspace.get("status") == "deleted":
         raise not_found("Workspace")
-    return (*artifact_path(workspace, path), str(workspace["user_id"]))
+    return workspace
+
+
+async def _drive_record_key(
+    workspace_id: str, entry_ref: str, user_id: str
+) -> tuple[str, RecordKind, str, str]:
+    """A Drive file's record key: only on the caller's own Home, for a live
+    file of their personal space, with the Drive on for them (``drive.open``);
+    anything else is not found."""
+    home_id = get_home_workspace_id(user_id)
+    if normalize_uuid(workspace_id) != home_id:
+        raise not_found()
+    try:
+        space = await drive.open(user_id, "personal")
+        entry = await live_file(space.space_id, entry_ref)
+    except drive.DriveError as e:
+        if e.code in ("not_found", "is_folder"):
+            raise not_found() from None
+        raise
+    return home_id, "drive", entry.entry_id, user_id
+
+
+async def _ensure_home(user_id: str) -> None:
+    """Home's row, which a Drive file's record hangs off, made if the user
+    has none yet; one that cannot be made leaves the record not found."""
+    from src.server.database.workspace import (
+        HomeWorkspaceTaken,
+        get_or_create_home_workspace,
+    )
+
+    try:
+        await get_or_create_home_workspace(user_id)
+    except HomeWorkspaceTaken:
+        raise not_found() from None
+
+
+async def _record_key(
+    workspace_id: str,
+    place: ArtifactPathRequest,
+    user_id: str,
+) -> tuple[str, RecordKind, str, str]:
+    """The workspace's id, the record's kind and key (a file's canonical path,
+    a chart's one spelling, or a Drive file's entry id), and whose rows its
+    records are, in a workspace the caller reaches. Another user's workspace,
+    or a deleted one, is not found, as every owner route answers. A chart is
+    no file, so its workspace need not be on a computer, nor need Home for a
+    Drive file."""
+    if place.drive is not None:
+        return await _drive_record_key(workspace_id, place.drive, user_id)
+    chart_id = None
+    if place.chart is not None:
+        chart_id = normalize_chart_id(place.chart)
+        if chart_id is None:
+            raise HTTPException(
+                status_code=400, detail="A chart is named SYMBOL:timeframe"
+            )
+    workspace = await _reached_workspace(
+        workspace_id, user_id, on_computer=chart_id is None
+    )
+    owner_id = str(workspace["user_id"])
+    if chart_id is not None:
+        return str(workspace["workspace_id"]), "chart", chart_id, owner_id
+    ws_id, relative = artifact_path(workspace, place.path)
+    return ws_id, "file", relative, owner_id
 
 
 # --- records -----------------------------------------------------------------
@@ -249,14 +346,42 @@ async def _workspace_path(
 )
 async def find_artifact(
     workspace_id: str,
+    place: Annotated[ArtifactPathRequest, Query()],
     x_user_id: CurrentUserId,
-    path: str = Query(..., min_length=1, max_length=4096),
 ) -> ArtifactLookupResponse:
-    """The file's record, or null for a file never recorded. Never makes one."""
-    ws_id, relative, owner_id = await _workspace_path(workspace_id, path, x_user_id)
-    artifact = await artifacts_db.find_artifact(ws_id, relative)
+    """The file's, chart's or Drive file's record, or null for one never
+    recorded. Never makes one."""
+    ws_id, kind, key, owner_id = await _record_key(workspace_id, place, x_user_id)
+    artifact = await artifacts_db.find_record(ws_id, kind, key)
     return ArtifactLookupResponse(
         artifact=await _response(artifact, owner_id, x_user_id) if artifact else None
+    )
+
+
+@workspace_router.get(
+    "/{workspace_id}/artifacts/charts", response_model=ChartRecordsResponse
+)
+async def find_chart_records(
+    workspace_id: str,
+    x_user_id: CurrentUserId,
+    symbol: str = Query(
+        ..., min_length=1, max_length=CHART_ID_CHARS, description="A chart's symbol."
+    ),
+) -> ChartRecordsResponse:
+    """Every chart record the workspace holds for the symbol, one per
+    timeframe it has one for, by chart id. Never makes one."""
+    normalized = normalize_chart_symbol(symbol)
+    if normalized is None:
+        raise HTTPException(status_code=400, detail="Not a chart's symbol")
+    workspace = await _reached_workspace(workspace_id, x_user_id, on_computer=False)
+    owner_id = str(workspace["user_id"])
+    records = await artifacts_db.list_chart_records(
+        str(workspace["workspace_id"]), normalized
+    )
+    return ChartRecordsResponse(
+        charts=await asyncio.gather(
+            *(_response(record, owner_id, x_user_id) for record in records)
+        )
     )
 
 
@@ -264,9 +389,12 @@ async def find_artifact(
 async def ensure_artifact(
     workspace_id: str, body: ArtifactPathRequest, x_user_id: CurrentUserId
 ) -> ArtifactResponse:
-    """The file's record, made private if new."""
-    ws_id, relative, owner_id = await _workspace_path(workspace_id, body.path, x_user_id)
-    artifact = await artifacts_db.ensure_artifact(ws_id, relative)
+    """The file's, chart's or Drive file's record, made private if new."""
+    ws_id, kind, key, owner_id = await _record_key(workspace_id, body, x_user_id)
+    if kind == "drive":
+        await _ensure_home(owner_id)
+    with db_errors():
+        artifact = await artifacts_db.ensure_record(ws_id, kind, key)
     return await _response(artifact, owner_id, x_user_id)
 
 
@@ -280,7 +408,7 @@ async def get_artifact(artifact_id: str, x_user_id: CurrentUserId) -> ArtifactRe
 async def update_artifact(
     artifact_id: str, body: KeepUpdatedRequest, x_user_id: CurrentUserId
 ) -> ArtifactResponse:
-    current, access = await reached(artifact_id, x_user_id)
+    current, access = await reached_file(artifact_id, x_user_id)
     if current.shared:
         # Each later version a kept-updated link cuts reaches its visitors.
         await refuse_link_change(access)
@@ -306,7 +434,7 @@ async def set_artifact_kept(
     version (``shared_seq``). Stopping keeps the versions cut so far. A keep
     refused leaves the record as it was.
     """
-    artifact, access = await reached(artifact_id, x_user_id)
+    artifact, access = await reached_file(artifact_id, x_user_id)
     with db_errors(), _snapshot_errors():
         if body.kept:
             artifact = await snapshot.keep(
@@ -330,7 +458,7 @@ async def set_file_left_out(
     """Take a file the page does not need to draw off what a publish carries, or
     put it back. A file the page loads goes along regardless, so naming one here
     changes nothing."""
-    artifact, access = await reached(artifact_id, x_user_id)
+    artifact, access = await reached_file(artifact_id, x_user_id)
     with db_errors():
         artifact = await artifacts_db.set_left_out(
             user_id=access.owner_id,
@@ -351,8 +479,8 @@ async def set_file_left_out(
 async def bind_artifact(
     artifact_id: str, body: BindRequest, x_user_id: CurrentUserId
 ) -> ArtifactResponse:
-    """Send the file's comments to a thread until unbound: one in the file's
-    workspace, or a Chief of Staff thread."""
+    """Send the record's comments to a thread until unbound: one in its
+    workspace, or for a file a Chief of Staff thread."""
     _, access = await reached(artifact_id, x_user_id)
     with db_errors():
         artifact = await artifacts_db.bind(
@@ -406,6 +534,47 @@ async def get_destinations(
         bound=_thread(found.bound),
         beside=_thread(found.beside),
         creator=_thread(found.creator),
+        worked=_thread(found.worked),
+        home_workspace_id=(
+            get_home_workspace_id(access.owner_id)
+            if found.artifact.kind in artifacts_db.HOME_KINDS and not access.is_shared
+            else None
+        ),
+    )
+
+
+@router.get(
+    "/{artifact_id}/destination-threads", response_model=DestinationThreadsResponse
+)
+async def get_destination_threads(
+    artifact_id: str,
+    x_user_id: CurrentUserId,
+    q: str | None = Query(None, max_length=200, description="Part of a title."),
+    thread: str | None = Query(
+        None, max_length=64, description="Only this thread, if it may take them."
+    ),
+    limit: int = Query(20, ge=1, le=50),
+) -> DestinationThreadsResponse:
+    """The threads a comment on the record may be sent to that the caller
+    may see, most recently active first: what "Another chat" searches. With
+    ``thread``, that one alone or none: whether a chat picked earlier (a kept
+    draft's) still takes them."""
+    artifact, access = await reached(artifact_id, x_user_id)
+    only = None
+    if thread is not None:
+        only = normalize_uuid(thread)
+        if only is None:
+            return DestinationThreadsResponse(threads=[])
+    found = await artifacts_db.destination_threads(
+        user_id=access.owner_id,
+        artifact_id=artifact.artifact_id,
+        caller=x_user_id,
+        query=(q or "").strip() or None,
+        limit=limit,
+        thread_id=only,
+    )
+    return DestinationThreadsResponse(
+        threads=[PickableThreadResponse.model_validate(t) for t in found]
     )
 
 
@@ -440,7 +609,7 @@ async def get_status_unreported(
 async def _status(
     artifact_id: str, user_id: str, loaded: tuple[str, ...], earlier: tuple[str, ...]
 ) -> StatusResponse:
-    artifact, access = await reached(artifact_id, user_id)
+    artifact, access = await reached_file(artifact_id, user_id)
     with _snapshot_errors():
         found = await snapshot.status(
             artifact,
@@ -480,7 +649,7 @@ async def publish_artifact(
     computer's page that loads from a library folder is a 409
     ``needs_computer``, as for status.
     """
-    artifact, access = await reached(artifact_id, x_user_id)
+    artifact, access = await reached_file(artifact_id, x_user_id)
     owner_id = access.owner_id
     await refuse_link_change(access)
     if link_audience(artifact.audience) == ORGANIZATION:
@@ -528,7 +697,7 @@ async def set_audience(
     shared link is turning on a public link (``public_links``). Holds on every
     visitor's next request; a member's grant opens nothing once the link opens
     to anyone, and an anonymous one nothing once it opens to members."""
-    artifact, access = await reached(artifact_id, x_user_id)
+    artifact, access = await reached_file(artifact_id, x_user_id)
     owner_id = access.owner_id
     await refuse_link_change(access)
     before = link_audience(artifact.audience)
@@ -564,7 +733,7 @@ async def unshare_artifact(
 ) -> ArtifactResponse:
     """Stop sharing; the versions stay, and publishing again resumes at the
     same link."""
-    _, access = await reached(artifact_id, x_user_id)
+    _, access = await reached_file(artifact_id, x_user_id)
     await refuse_link_change(access)
     with db_errors():
         artifact = await artifacts_db.unshare(
@@ -590,7 +759,7 @@ async def mint_grant(
     """Where the owner's viewer frames a published version from, read only;
     see ``services/artifacts/grants``. A shared workspace's member gets a
     grant bound to them, which ends when they stop reaching the workspace."""
-    artifact, access = await reached(artifact_id, x_user_id)
+    artifact, access = await reached_file(artifact_id, x_user_id)
     if access.is_shared:
         grant = await mint_artifact_member_grant(artifact.artifact_id, x_user_id)
     else:

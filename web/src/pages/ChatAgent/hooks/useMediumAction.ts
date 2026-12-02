@@ -11,7 +11,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { openConsolePage } from '@/lib/desktop';
+import { useOpenConsolePage } from '@/components/AccountPortal/PortalHost';
 import { planPageUrl } from '@/lib/planTrip';
 import { CLAUDE_CODE_CHOICE_URL, CLAUDE_CODE_MIN_TIER } from '@/lib/claudeCode';
 import type { ComputerSpecChange, ResourceTier } from '@/types/api';
@@ -149,6 +149,7 @@ export function useResizeParam() {
  */
 export function useMediumAction(computerId: string | null | undefined): MediumAction | null {
   const navigate = useNavigate();
+  const openConsole = useOpenConsolePage();
   const { pathname } = useLocation();
   const { data } = useComputers({ enabled: !!computerId });
   const computer = computerId ? data?.computers.find((c) => c.computer_id === computerId) : undefined;
@@ -169,7 +170,7 @@ export function useMediumAction(computerId: string | null | undefined): MediumAc
   const largest = provider ? offeredTiers(provider).tiers.at(-1) : undefined;
   const planUrl = planUrlFor(computerId, back, largest);
   if (planUrl && needsBiggerPlan(quotaForSpecChange(quota, normalizeTier(computer.resource_tier)), CLAUDE_CODE_MIN_TIER)) {
-    return { kind: 'plan', go: () => openConsolePage(planUrl, { inPlace: plansOpenInPlace() }) };
+    return { kind: 'plan', go: () => openConsole(planUrl, { inPlace: plansOpenInPlace() }) };
   }
   return { kind: 'resize', go: openSpec(claudeCodeSpecRequest(computerId, back, largest)) };
 }

@@ -21,7 +21,8 @@ import { SwapCell } from '@/components/ui/crossfade';
 import { cn } from '@/lib/utils';
 import type { QueuedArtifactComment } from '@/types/api';
 import { commentsByFile, latestOwnerWords } from './artifactCommentSend';
-import type { ArtifactCommentRef } from './artifactCommentReply';
+import { commentRef, type ArtifactCommentOpeners } from './artifactCommentReply';
+import { useCommentOpener } from './driveCommentOpener';
 import { anchorLabel, areaTitle, outlineOf, spotPhrase } from './anchorKinds';
 import { PinBadge } from './PinBadge';
 import type { QueuedCommentDeck as Deck } from './useQueuedCommentDeck';
@@ -76,18 +77,22 @@ function DeckFold({ shown, children }: { shown: boolean; children: React.ReactNo
   );
 }
 
-function Row({ comment, onOpen, onKeep }: {
+function Row({ comment, openers, onKeep }: {
   comment: QueuedArtifactComment;
-  onOpen?: (comment: ArtifactCommentRef) => void;
+  openers: ArtifactCommentOpeners | undefined;
   /** `from` is the row's keep button, which goes with the row. */
   onKeep: (from: HTMLElement) => void;
 }): React.ReactElement {
   const { t } = useTranslation();
+  const onOpen = useCommentOpener(openers, comment.kind);
   // An area's parts would starve in this slot; its size says what it is.
-  // Boxes have no place: their heading ("On a box on page 3") is the label.
+  // Boxes and marks on a chart have no place: their heading ("On a box on
+  // page 3", "Sep 2 to Oct 14") is the label.
   const { anchor } = comment;
   const place = anchorLabel(anchor)?.trim();
-  const label = anchor.kind === 'area' ? areaTitle(t, anchor) : anchor.kind === 'region' ? spotPhrase(t, anchor) : place;
+  const label = anchor.kind === 'area' ? areaTitle(t, anchor)
+    : anchor.kind === 'region' || anchor.kind === 'chart' ? spotPhrase(t, anchor)
+    : place;
   const body = (
     <>
       <PinBadge number={comment.number} state="queued" className="justify-self-center" />
@@ -117,13 +122,8 @@ function Row({ comment, onOpen, onKeep }: {
         <button
           type="button"
           className={cn(main, 'cursor-pointer outline-hidden focus-visible:ring-2 focus-visible:ring-ring')}
-          title={t('chat.artifactComments.deck.showInFile')}
-          onClick={() => onOpen({
-            artifactId: comment.artifact_id,
-            workspaceId: comment.workspace_id,
-            path: comment.path,
-            commentId: comment.comment_id,
-          })}
+          title={t('chat.artifactComments.deck.showInFile', { context: comment.kind })}
+          onClick={() => onOpen(commentRef(comment))}
         >
           {body}
         </button>
@@ -250,7 +250,7 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
               ) : (
                 <Row
                   comment={line.comment}
-                  onOpen={onOpen}
+                  openers={onOpen}
                   onKeep={(from) => {
                     focusAfterKeep(from, rootRef.current, focusComposer);
                     keep([line.comment]);
@@ -292,7 +292,8 @@ interface DeckProps {
   running: boolean;
   /** Folds to one row, for a phone's dock under the file. */
   compact?: boolean;
-  onOpen?: (comment: ArtifactCommentRef) => void;
+  /** Opens a comment by its kind; one of a kind left out shows no way to open it. */
+  onOpen?: ArtifactCommentOpeners;
   /** Sends into the running turn, as Enter does. */
   onAddToTurn?: () => void;
   /** Puts focus in the composer's text box, where a keep that empties the queue leaves it. */

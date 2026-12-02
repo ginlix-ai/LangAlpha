@@ -2,6 +2,7 @@ import * as React from "react"
 import * as HoverCardPrimitive from "@radix-ui/react-hover-card"
 
 import { cn } from "@/lib/utils"
+import { useOverlayRef } from "@/lib/overlayLayer"
 
 const HoverCard = HoverCardPrimitive.Root
 
@@ -32,14 +33,17 @@ function HoverCardTrigger({
 }
 
 function HoverCardContent({
+  ref,
   className,
   align = "center",
   sideOffset = 4,
   ...props
 }: React.ComponentProps<typeof HoverCardPrimitive.Content>) {
+  const overlay = useOverlayRef(ref)
   return (
     <HoverCardPrimitive.Portal>
       <HoverCardPrimitive.Content
+        ref={overlay}
         data-slot="popover"
         align={align}
         sideOffset={sideOffset}

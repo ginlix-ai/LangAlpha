@@ -11,6 +11,7 @@ import structlog
 
 
 from ptc_agent.config.core import CoreConfig
+from ptc_agent.core.sandbox.asset_gate import AssetGate
 from ptc_agent.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
     SANDBOX_IMAGE_ENV,
@@ -23,6 +24,7 @@ from ptc_agent.core.sandbox.platform_secrets import (
 from ptc_agent.core.sandbox.providers import create_provider
 from ptc_agent.core.sandbox.providers._image_recipe import builtin_mcp_packages
 from ptc_agent.core.sandbox.jobs import (
+    Arrival,
     Ended,
     Failed,
     JobContext,
@@ -32,6 +34,7 @@ from ptc_agent.core.sandbox.jobs import (
     Running,
     StoppedJob,
 )
+from ptc_agent.core.sandbox.drive_mount import NO_DRIVE, DriveHandle
 from ptc_agent.core.sandbox.livefs_mount import (
     CallFiler,
     HistoryFiles,
@@ -104,6 +107,9 @@ class PTCSandbox:
         # Set by the host while the file mount serves this sandbox; None
         # means the store-backed paths are not on its filesystem.
         self.livefs: MountHandle | None = None
+        # Held by the host while it brings a workspace's synced files up to
+        # date off a turn's path; the agent's calls on the computer wait on it.
+        self.assets = AssetGate()
         # Set by the host: files who each command's call runs for, which a
         # save through the mount and a call the ``la`` CLI makes both read.
         self.call_filer: CallFiler | None = None
@@ -113,6 +119,10 @@ class PTCSandbox:
         # Set by the host on a machine the mount never serves, whose past
         # threads the file tools then read in process.
         self.history: HistoryFiles | None = None
+        # Set by the host at each acquire: its view of the Drive mount here,
+        # which the tools ask before a call names the Drive. Until then the
+        # Drive is none of this sandbox's business.
+        self.drive: DriveHandle = NO_DRIVE
         # A reconnect found the mount gone: it booted the sandbox, or nothing
         # answered at the mount's path. The host records that before it next
         # reads what was recorded of the mount, which still says it serves.
@@ -130,12 +140,9 @@ class PTCSandbox:
         self._tool_refresh_lock = asyncio.Lock()
         self._download_semaphore = asyncio.Semaphore(4)
 
-        # Per-port sessions for preview servers (port → (session_id, cmd_id))
-        self._preview_sessions: dict[int, tuple[str, str]] = {}
-        # The workspace that started each locally tracked preview. A computer
-        # serves several workspaces, so a sibling must not inherit or replace
-        # the process merely because it asked for the same port.
-        self._preview_owners: dict[int, str] = {}
+        # The preview session this process started on each port, for its logs
+        # and its stop. Whose a port is, the machine's session list says.
+        self._preview_sessions: dict[int, str] = {}
         # Per-port locks to serialize start_and_get_preview_url (avoids races)
         self._preview_locks: dict[int, asyncio.Lock] = {}
 
@@ -222,6 +229,12 @@ class PTCSandbox:
         """Whether this computer's machine sets the agent's browser up itself,
         as one its owner brought does, rather than having it from the image."""
         return type(self.provider).installs_browser
+
+    @property
+    def serves_toolset(self) -> bool:
+        """Whether the server converges this computer's machine onto the tool
+        table."""
+        return type(self.provider).serves_toolset
 
     @property
     def recreatable(self) -> bool:
@@ -1068,7 +1081,7 @@ class PTCSandbox:
         try:
             if self.runtime:
                 # Clean up preview sessions; deleting the sandbox ends the rest
-                for sid in dict.fromkeys(sid for sid, _ in self._preview_sessions.values()):
+                for sid in dict.fromkeys(self._preview_sessions.values()):
                     try:
                         await self._runtime_call(
                             self.runtime.delete_session, sid,
@@ -1077,7 +1090,6 @@ class PTCSandbox:
                     except Exception:
                         logger.debug("Failed to delete session", session_id=sid)
                 self._preview_sessions.clear()
-                self._preview_owners.clear()
 
                 if self._kept_for_salvage:
                     logger.info(
@@ -1179,6 +1191,7 @@ class PTCSandbox:
         reusing_sandbox: bool = False,
         force_refresh: bool = False,
         rebuild_overlay: bool = False,
+        known_layout_version: int | None = None,
         project: "ProjectContext | None" = None,
         root_owner_dir_name: str | None = None,
         workspace_dir_names: tuple[str, ...] = (),
@@ -1192,6 +1205,7 @@ class PTCSandbox:
             reusing_sandbox=reusing_sandbox,
             force_refresh=force_refresh,
             rebuild_overlay=rebuild_overlay,
+            known_layout_version=known_layout_version,
             project=project,
             root_owner_dir_name=root_owner_dir_name,
             workspace_dir_names=workspace_dir_names,
@@ -1245,10 +1259,14 @@ class PTCSandbox:
         return await _mcp_setup._upload_discovery_client(self, extra_servers)
 
     async def _install_tool_modules(
-        self, *, project: ProjectContext, tool_version: str | None = None
+        self,
+        *,
+        project: ProjectContext,
+        mcp_registry: MCPRegistry,
+        tool_version: str | None = None,
     ) -> None:
         return await _tool_overlay.install_tool_modules(
-            self, project=project, tool_version=tool_version
+            self, project=project, mcp_registry=mcp_registry, tool_version=tool_version
         )
 
     async def workspace_overlay_missing(
@@ -1299,6 +1317,7 @@ class PTCSandbox:
         working_dir: str | None = None,
         wait_s: float | None,
         context: JobContext = JobContext(),
+        until: Arrival | None = None,
     ) -> JobOutcome:
         return await _execution.start_bash_job(
             self,
@@ -1306,6 +1325,7 @@ class PTCSandbox:
             working_dir=working_dir,
             wait_s=wait_s,
             context=context,
+            until=until,
         )
 
     async def run_foreground(self, spec: JobSpec, timeout: int) -> Ended | Failed:
@@ -1317,16 +1337,23 @@ class PTCSandbox:
         *,
         wait_s: float | None,
         context: JobContext = JobContext(),
+        until: Arrival | None = None,
     ) -> JobOutcome:
         return await _execution.start_code_job(
             self,
             code,
             wait_s=wait_s,
             context=context,
+            until=until,
         )
 
-    async def continue_job(self, outcome: Running, wait_s: float | None) -> JobOutcome:
-        return await _execution.continue_job(self, outcome, wait_s)
+    async def continue_job(
+        self, outcome: Running, wait_s: float | None, *, until: Arrival | None = None
+    ) -> JobOutcome:
+        return await _execution.continue_job(self, outcome, wait_s, until=until)
+
+    async def watch_job(self, outcome: Running) -> None:
+        await _execution.watch_job(self, outcome)
 
     async def read_ended_job(self, outcome: Running) -> JobOutcome:
         return await _execution.read_ended_job(self, outcome)

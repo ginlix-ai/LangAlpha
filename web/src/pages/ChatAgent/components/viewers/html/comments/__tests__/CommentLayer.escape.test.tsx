@@ -18,7 +18,7 @@ const { owned, comments } = vi.hoisted(() => ({
 }));
 vi.mock('@/hooks/useArtifact', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  useOwnedArtifact: () => owned,
+  useCommentRecord: () => ({ artifact: owned.record, error: owned.error, loaded: true, hashable: false }),
   useArtifactComments: () => comments,
   useArtifactStatus: () => ({ data: undefined }),
 }));
@@ -43,7 +43,7 @@ function setup() {
     <CommentLayer
       tabId="t"
       workspaceId="ws"
-      path="r.html"
+      target={{ kind: 'file', path: 'r.html' }}
       bridge={bridge as never}
       view={{ key: 'k', versionView: { version: null, record: null, entry: null } } as never}
       active

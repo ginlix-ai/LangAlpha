@@ -16,12 +16,16 @@ import type { Computer } from '@/types/api';
 import type { LinkActions } from '../../contexts/LinkActionsContext';
 import type { ChartTabSpec, UnsequencedTarget } from '../filePanel/types';
 import type { PreviewData } from '../../hooks/utils/types';
+import { chartParts } from '@/lib/bars/chartId';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
+import { useDriveCommentOpener } from '../artifactComments/driveCommentOpener';
 import { NO_TRANSCRIPTS, useToolCallLookup, type TranscriptMessage } from './toolCallLookup';
 import { useTranscriptReader } from '../filePanel/transcriptStore';
 import { DEFAULT_PANEL_WIDTH, detailPanelWidth } from '../filePanel/detailWidth';
 import { panelWidthFor, panelWidthKind, readKeptWidths, saveKeptWidths, withKeptWidth, type PanelTabKind } from '../filePanel/panelWidths';
-import { usePanelAsks, usePanelLinkOpen } from './usePanelLinks';
+import { usePanelAsks, usePanelLinkOpen, usePanelOpen } from './usePanelLinks';
+import { driveRouteLocation } from '../../utils/agentArtifactRouting';
+import type { DriveLocation } from '@/lib/driveLinks';
 import { useFileDeepLink } from './useFileDeepLink';
 import { useChatBrowser } from './useChatBrowser';
 
@@ -300,16 +304,26 @@ export function useRightPanel({
   useEffect(() => {
     if (!isMobile) return;
     const onPopState = () => {
-      if (panelHistoryPushedRef.current) {
-        panelHistoryPushedRef.current = false;
+      if (!panelHistoryPushedRef.current) return;
+      // Closing unmounts the Files panel and its drafts, so the gesture asks as
+      // the other exits do. The gesture has already popped the sentinel, so
+      // while the ask is open the sentinel goes back: a declined ask keeps the
+      // panel with a back entry to close it, where otherwise the next back
+      // would leave the page. An accepted one pops it again on the way out.
+      panelHistoryPushedRef.current = false;
+      let left = false;
+      leaveFiles(() => {
+        left = true;
         setRightPanelType(null);
         setDetailToolCallId(null);
         setPreviewData(null);
-      }
+        popPanelHistory();
+      });
+      if (!left) pushPanelHistory();
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [isMobile]);
+  }, [isMobile, leaveFiles, pushPanelHistory, popPanelHistory]);
 
   // Clean up sentinel on unmount (e.g. navigating away with panel still open).
   // Use replaceState to silently neutralize the sentinel instead of history.back(),
@@ -357,14 +371,14 @@ export function useRightPanel({
     pushPanelHistory();
   }, [askPanel, pushPanelHistory, toolWidth]);
 
-  const handleOpenFileFromChat = usePanelLinkOpen({
+  const openInPanel = usePanelOpen({
     workspaceId,
-    folders,
     override: filePanelWorkspaceId,
     setOverride: setFilePanelWorkspaceId,
     land: landInFilePanel,
     leave: leaveFiles,
   });
+  const handleOpenFileFromChat = usePanelLinkOpen(openInPanel, folders);
 
   // A turn's sources open as a tab of the file view, one per turn; the tab
   // reads its live records through `transcript`.
@@ -567,9 +581,19 @@ export function useRightPanel({
   // behind; each runs this cleanup.
   useEffect(() => () => { shareLinkClickRef.current += 1; }, [isActive, workspaceId]);
 
-  const linkActions = useMemo<LinkActions>(
-    () => ({ openShareLink: handleOpenShareLink, openInBrowser }),
-    [handleOpenShareLink, openInBrowser],
+  // A Drive page link the agent wrote opens beside the chat as its path
+  // would, in a Drive tab at the place it names; any other page is left to
+  // the link.
+  const handleOpenAppRoute = useCallback((route: string): boolean => {
+    const loc = driveRouteLocation(route);
+    if (loc) openInPanel({ target: { kind: 'drive', loc }, workspaceId: null });
+    return loc !== null;
+  }, [openInPanel]);
+
+  // Whether the reader has a Drive is the view's to add (ChatView).
+  const linkActions = useMemo<Omit<LinkActions, 'drive'>>(
+    () => ({ openShareLink: handleOpenShareLink, openAppRoute: handleOpenAppRoute, openInBrowser }),
+    [handleOpenShareLink, handleOpenAppRoute, openInBrowser],
   );
 
   // The sheets are the only surfaces that show a `preview` or `detail` panel
@@ -601,14 +625,18 @@ export function useRightPanel({
     handleOpenPreview(data);
   }, [isMobile, rightPanelType, previewData, detailToolCallId, landInFilePanel, handleOpenPreview]);
 
-  /** The full MarketView page on one symbol, with a way back to this chat. */
-  const handleOpenInMarketView = useCallback((spec: ChartTabSpec) => {
+  /** The full MarketView page on one symbol, with a way back to this chat,
+   *  and on one of the chart's comments when given. */
+  const handleOpenInMarketView = useCallback((spec: ChartTabSpec, commentId?: string) => {
+    // A thread lives in one workspace, so a sibling's chart opens on no thread.
+    const here = !spec.workspaceId || spec.workspaceId === workspaceId;
     navigate(buildMarketViewUrl({
       symbol: spec.symbol,
       timeframe: spec.timeframe,
       workspaceId: spec.workspaceId ?? workspaceId,
-      threadId: threadId && threadId !== '__default__' ? threadId : null,
+      threadId: here && threadId && threadId !== '__default__' ? threadId : null,
       returnTo: location.pathname + location.search,
+      commentId,
     }));
   }, [workspaceId, threadId, location.pathname, location.search, navigate]);
 
@@ -628,13 +656,36 @@ export function useRightPanel({
     landInFilePanel({ kind: 'chart', ...spec });
   }, [isMobile, handleOpenInMarketView, landInFilePanel]);
 
-  /** Opens a file beside the chat on one of its comments. The path is the
-   *  file's own in its workspace, so it is not read against an open file. */
-  const handleOpenArtifactComment = useCallback(({ workspaceId: fileWorkspaceId, path, commentId }: ArtifactCommentRef) => {
+  // A Drive file's comment opens where a Drive link does: in the panel's Drive tab, kept.
+  const placeDriveComment = useCallback(
+    (loc: DriveLocation) => openInPanel({ target: { kind: 'drive', loc }, workspaceId: null }, { pin: true }),
+    [openInPanel],
+  );
+  const openDriveComment = useDriveCommentOpener(placeDriveComment);
+  /** Opens a file beside the chat on one of its comments, a chart's tab on
+   *  one of its, or the panel's Drive tab on a Drive file's. A workspace file's path
+   *  is its own in its workspace, so it is not read against an open file. A
+   *  phone has no tab strip: a chart opens on the market page, at the symbol
+   *  and timeframe the comment is on. */
+  const handleOpenArtifactComment = useCallback((ref: ArtifactCommentRef) => {
+    if (ref.kind === 'drive') {
+      openDriveComment(ref);
+      return;
+    }
+    const { workspaceId: fileWorkspaceId, kind, path, commentId } = ref;
     if (!path) return;
     const sibling = fileWorkspaceId && fileWorkspaceId !== workspaceId ? fileWorkspaceId : undefined;
+    if (kind === 'chart') {
+      const chart = chartParts(path);
+      if (!chart) return;
+      // Its owner always: a tab with none draws the panel's workspace, which may be a sibling's.
+      const spec = { symbol: chart.symbol, timeframe: chart.timeframe, workspaceId: fileWorkspaceId };
+      if (isMobile) handleOpenInMarketView(spec, commentId);
+      else landInFilePanel({ kind: 'chart', ...spec, comment: commentId });
+      return;
+    }
     handleOpenFileFromChat(path, sibling, undefined, { rooted: true, pin: true, comment: commentId });
-  }, [workspaceId, handleOpenFileFromChat]);
+  }, [workspaceId, handleOpenFileFromChat, isMobile, handleOpenInMarketView, landInFilePanel, openDriveComment]);
 
   /**
    * Show a tool call's result. On desktop it lands as a tab in the file panel

@@ -10,6 +10,7 @@ for the person, runs with that record (``engine_env``).
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import pwd
 import stat
@@ -20,8 +21,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import signin
+from .engine import for_launch
 from .host import Host
-from .protocol import STREAM_QUALITIES, StreamQuality, StreamQualityName, read_record, state_file, write_record
+from .protocol import (
+    STREAM_QUALITIES,
+    BrowserHost,
+    StreamQuality,
+    StreamQualityName,
+    read_record,
+    state_file,
+    write_record,
+)
 
 _FILE = "launch"
 # What would log the browser in or launch it some other way, from the environment,
@@ -41,7 +51,11 @@ _UNSET = (
     "AGENT_BROWSER_IDLE_TIMEOUT_MS",
     "AGENT_BROWSER_PROXY_USERNAME", "AGENT_BROWSER_PROXY_PASSWORD", "AGENT_BROWSER_CA_CERT",
     "AGENT_BROWSER_CLEAR_CA_CERT", "AGENT_BROWSER_USE_SYSTEM_CA", "AGENT_BROWSER_NO_XVFB",
+    "AGENT_BROWSER_EXECUTABLE_PATH",
 )
+# A screen a browser on one of its own would otherwise draw on instead: a
+# person's desktop on a machine of their own.
+_DESKTOP_DISPLAY = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
 # The page's size: a laptop's 16:10, which every stream quality's frame scales
 # evenly. The engine's own window is 1280 by 720, and Chrome keeps part of a
 # window for its toolbar, drawn or not: 143 pixels in the image's Chrome for
@@ -50,6 +64,9 @@ _UNSET = (
 # shorter than the viewport, only taller. A window size given here replaces the
 # engine's.
 VIEWPORT = (1280, 800)
+#: How long an open Chrome is left unused before it closes, so the memory it
+#: holds goes back to the computer's other work.
+IDLE_CLOSE_S = 20 * 60
 _TOOLBAR_PX = 143
 _DISK_CACHE_BYTES = 64 * 1024 * 1024
 # The longest folder whose engine socket (``<folder>/default.sock``) a Mac allows.
@@ -72,14 +89,35 @@ _ENGINE_ENV = {
 @dataclass(frozen=True)
 class Launch:
     """The user agent, empty for the engine's own, the live view's quality,
-    whether the browser runs on the kept profile (``signin``), and whether it
-    shows as a window on the machine's screen (``window``).
+    whether the browser runs on the kept profile (``signin``), whether it
+    shows as a window on the machine's screen (``window``), and whether it
+    runs headed on a virtual screen of its own no one sees (``screen``).
 
     ``closing`` marks the launch of a browser a command means to close, after
     working on it or not: the command runs on the launch as it is, since a
     changed one would restart the browser under it, and the user agent goes
     only once the next command finds the browser gone. One that finds it up,
     since the close never ran or never finished, keeps it.
+
+    ``engine`` is the version of the engine the browser started on, where the
+    host's engine is a link a tool update moves (``engine.pinned``), and empty
+    where it is the file itself. A command on another version would restart
+    the browser under it, so a new one reaches the browser when it next starts.
+    A browser that started with none, whose engine an update replaced since, is
+    pinned to the file its daemon runs (``engine.held_by``).
+
+    ``page_width`` and ``page_height`` are the largest page a viewer's panel
+    fits it to (``fit``), zero for a browser from before fitting, which keeps
+    the agent's own size. They set how large its frames may be, which the
+    engine would restart the browser to change, so they are the ones it
+    started with. ``agent_sized`` is a page the agent sized itself
+    (``set viewport``, ``set device``), which no viewer's panel resizes.
+
+    ``attach`` is the gate of the desktop app run that hosts the browser on a
+    Mac of the person's own (``desktop_host``), which the engine attaches to
+    rather than starts, and empty for a Chrome: none of Chrome's launch applies
+    to it, only the stream's. It is the run the browser started in, whose
+    choices were delivered, so a command never reaches a run started since.
     """
 
     user_agent: str
@@ -87,10 +125,37 @@ class Launch:
     closing: bool = False
     kept: bool = False
     window: bool = False
+    screen: bool = False
+    engine: str = ""
+    page_width: int = 0
+    page_height: int = 0
+    agent_sized: bool = False
+    attach: str = ""
 
     @property
     def stream(self) -> StreamQuality:
         return STREAM_QUALITIES[self.quality]
+
+    @property
+    def page_max(self) -> tuple[int, int]:
+        return (self.page_width, self.page_height) if self.page_width and self.page_height else VIEWPORT
+
+    @property
+    def host(self) -> BrowserHost:
+        return "desktop" if self.attach else "engine"
+
+    @property
+    def on_kept_profile(self) -> bool:
+        """Whether Chrome starts on the computer's kept profile (``signin``):
+        the app's tabs keep sign-ins in a profile of the app's own."""
+        return self.kept and not self.attach
+
+    @property
+    def fits_viewer(self) -> bool:
+        """Whether a viewer's panel sizes the page (``fit``): not one the agent
+        sized, nor a window on the person's screen, which they size, nor a tab
+        the app hosts, which takes the size of the app's own view of it."""
+        return not (self.agent_sized or self.window or self.attach)
 
     def engine_env(self, base: Mapping[str, str], h: Host) -> dict[str, str]:
         """What the engine runs with on *h*: *base* without what would launch
@@ -100,6 +165,12 @@ class Launch:
         for name in _UNSET:
             env.pop(name, None)
         env.update(_ENGINE_ENV)
+        if self.attach:
+            return self._attached_env(env, h)
+        if self.screen:
+            # The engine starts its own screen only where none is set.
+            for name in _DESKTOP_DISPLAY:
+                env.pop(name, None)
         env.update(
             {
                 # Every request goes through the proxy, loopback too, which
@@ -116,6 +187,28 @@ class Launch:
             env["AGENT_BROWSER_USER_AGENT"] = user_agent
         return env
 
+    def _attached_env(self, env: dict[str, str], h: Host) -> dict[str, str]:
+        """The app's gate and the stream's settings. The app's tabs take no
+        proxy, executable, profile or arguments."""
+        env.pop("AGENT_BROWSER_PROXY_BYPASS", None)
+        env.update(
+            {
+                "AGENT_BROWSER_CDP": self.attach,
+                "AGENT_BROWSER_STREAM_PORT": str(h.stream_port),
+                "AGENT_BROWSER_SOCKET_DIR": daemon_dir(h),
+                # The engine's connection ends unused like a browser of its
+                # own, and the app's tabs close with it (``care.forget_browser``);
+                # a person using the page in the app's own view keeps it up
+                # through their hold (``machine.control``).
+                "AGENT_BROWSER_IDLE_TIMEOUT_MS": str(IDLE_CLOSE_S * 1000),
+            }
+        )
+        env.update(self._stream_env())
+        user_agent = self.user_agent.rstrip("\n")
+        if user_agent:
+            env["AGENT_BROWSER_USER_AGENT"] = user_agent
+        return env
+
     def run(self, h: Host, *args: str, timeout: float) -> str | None:
         """What the engine printed for *args*, run on this launch, or None
         when it failed."""
@@ -123,7 +216,7 @@ class Launch:
         # Read as text by the runtime's own callers, whatever the agent's shell set.
         env.pop("AGENT_BROWSER_JSON", None)
         result = subprocess.run(
-            [h.engine, *args],
+            [for_launch(self, h), *args],
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -160,21 +253,31 @@ class Launch:
         env = {
             # One argument a line: the window size holds a comma.
             "AGENT_BROWSER_ARGS": "\n".join(args),
-            "AGENT_BROWSER_STREAM_QUALITY": str(quality.jpeg),
-            "AGENT_BROWSER_STREAM_MAX_WIDTH": str(quality.width),
-            "AGENT_BROWSER_STREAM_MAX_HEIGHT": str(quality.height),
+            **self._stream_env(),
         }
         if self.kept:
             env["AGENT_BROWSER_PROFILE"] = signin.profile()
-        if self.window:
+        if self.window or self.screen:
             env["AGENT_BROWSER_HEADED"] = "1"
-        else:
+        if not self.window:
             # An open Chrome holds memory the computer's other work needs, so one
-            # left unused ends well before the engine's default hour. A window is
-            # left to the engine, which keeps a headed one open: it cannot see the
-            # person using it, and they close it themselves.
-            env["AGENT_BROWSER_IDLE_TIMEOUT_MS"] = "1200000"
+            # left unused ends well before the engine's default hour, and one on
+            # a screen of its own too, which the default never closes. A window
+            # is left to the engine, which keeps a headed one open by default:
+            # it cannot see the person using it, and they close it themselves.
+            env["AGENT_BROWSER_IDLE_TIMEOUT_MS"] = str(IDLE_CLOSE_S * 1000)
         return env
+
+    def _stream_env(self) -> dict[str, str]:
+        quality = self.stream
+        # A page fitted to the person's view (``fit``) can be larger than the
+        # agent's, and is drawn at the quality's own share of a page pixel.
+        largest = self.page_max
+        return {
+            "AGENT_BROWSER_STREAM_QUALITY": str(quality.jpeg),
+            "AGENT_BROWSER_STREAM_MAX_WIDTH": str(math.ceil(quality.width * largest[0] / VIEWPORT[0])),
+            "AGENT_BROWSER_STREAM_MAX_HEIGHT": str(math.ceil(quality.height * largest[1] / VIEWPORT[1])),
+        }
 
 
 def current() -> Launch | None:

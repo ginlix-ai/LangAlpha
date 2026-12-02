@@ -15,11 +15,15 @@ from langchain_core.tools import StructuredTool
 from ptc_agent.agent.limits import pending_read
 from ptc_agent.agent.middleware.background_subagent.outcomes import (
     is_credit_stop,
-    is_restart_stop,
     is_time_limit_stop,
 )
-from ptc_agent.agent.middleware.background_subagent.task import bare_task_id
-from src.server.contracts.status import REPORT_BACK_STATUSES
+from ptc_agent.agent.middleware.background_subagent.task import bare_task_id, resume_call
+from src.server.contracts.status import (
+    AGENT_STOP_ERROR_TYPE,
+    CREDIT_STOP_ERROR_TYPE,
+    REPORT_BACK_STATUSES,
+    RESTART_STOP_ERROR_TYPE,
+)
 from src.tools.turn_tool import input_schema
 
 if TYPE_CHECKING:
@@ -70,23 +74,30 @@ def _stop_notice(task: BackgroundTask) -> str:
     return (
         f"**{task.display_id}** ({task.subagent_type}) was stopped "
         f"by the user before it finished; no result was produced. "
-        f"Do not re-dispatch it unless the user asks — the stop "
-        f"was deliberate. Report the stop and await instruction."
+        f"Resume it with {resume_call(task.task_id)} only if the user asks."
     )
 
 
 def _credit_stop_notice(task: BackgroundTask) -> str:
-    """A stop the budget caused, not the user — so the advice inverts.
-
-    ``_stop_notice``'s "do not re-dispatch, the stop was deliberate" would
-    steer the model off the one path this stop is designed to leave open.
+    """A stop the budget caused, not the user — so the advice inverts:
+    ``_stop_notice``'s "only if the user asks" would steer the model off the
+    one path this stop is designed to leave open.
     """
     return (
         f"**{task.display_id}** ({task.subagent_type}) stopped when the turn "
         f"ran out of credits; no result was produced. Its prior work is "
-        f'preserved — resume it with Task(action="resume", task_id=...) if '
-        f"the work is still needed."
+        f"preserved. Resume it with {resume_call(task.task_id)} if the work is "
+        f"still needed."
     )
+
+
+_RESUMABLE_STOPS = {
+    CREDIT_STOP_ERROR_TYPE: "stopped when the turn ran out of credits",
+    AGENT_STOP_ERROR_TYPE: "was stopped by you before it finished",
+    RESTART_STOP_ERROR_TYPE: "was paused by a restart before it finished",
+}
+"""The stops that leave a task to be resumed on the agent's own judgment, by
+the run's failure ``error_type``, as the ledger reply names them."""
 
 
 def _never_started_notice(task: BackgroundTask) -> str:
@@ -220,19 +231,12 @@ async def _compose_missing_reply(registry, task_id: str, run: dict | None) -> st
         # the request happened to land on the worker still holding the task in
         # memory, which multi-worker makes a coin flip.
         failure = run.get("failure") if isinstance(run, dict) else None
-        if is_credit_stop(failure):
+        stopped = _RESUMABLE_STOPS.get((failure or {}).get("error_type"))
+        if stopped:
             return (
-                f"Task-{task_id} stopped when the turn ran out of credits; no "
-                f"result was produced. Its prior work is preserved — resume it "
-                f'with Task(action="resume", task_id="{task_id}") if the work '
+                f"Task-{task_id} {stopped}; no result was produced. Its prior work "
+                f"is preserved. Resume it with {resume_call(task_id)} if the work "
                 f"is still needed."
-            )
-        if is_restart_stop(failure):
-            return (
-                f"Task-{task_id} was paused by a routine deployment before it "
-                f"finished; no result was produced. Its prior work is preserved. "
-                f'Resume it with Task(action="resume", task_id="{task_id}") if '
-                f"the work is still needed."
             )
         # Otherwise deliberately silent on *why*: the ledger spells a timeout
         # kill 'cancelled' too, so claiming the stop was intentional here would
@@ -240,8 +244,7 @@ async def _compose_missing_reply(registry, task_id: str, run: dict | None) -> st
         # task carries its own terminal_status and says which it was.
         return (
             f"Task-{task_id} was stopped before finishing; no result was "
-            f"delivered. It is not running and cannot be resumed — check "
-            f"with the user before re-dispatching it."
+            f"delivered. Resume it with {resume_call(task_id)} only if the user asks."
         )
     if status == "interrupted":
         return (

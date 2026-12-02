@@ -2,11 +2,11 @@
  * Thread queries read from more than one surface, each defined once so every
  * reader of a key fetches it the same way and agrees on how fresh it is.
  */
-import { queryOptions } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
 import { isLastingRefusal } from '@/api/errors';
 import type { ThreadsResponse } from '@/types/api';
-import { getRecentThreads, getThread, getThreadShareStatus, getWorkspaceThreads } from './api';
+import { getRecentThreads, getThread, getThreadForkCount, getThreadShareStatus, getWorkspaceThreads } from './api';
 
 /**
  * One thread, read to learn its workspace on a direct link. No retry: the chat
@@ -17,6 +17,31 @@ export function threadDetailQuery(threadId: string) {
   return queryOptions({
     queryKey: queryKeys.threads.detail(threadId),
     queryFn: () => getThread(threadId),
+    retry: false,
+  });
+}
+
+/**
+ * The record of the thread a view shows. `__default__` stands for a thread not
+ * yet created, which has none to read, so it reads as no record.
+ */
+export function useLiveThread(threadId: string | null | undefined) {
+  const liveId = threadId && threadId !== '__default__' ? threadId : null;
+  const { data } = useQuery({ ...threadDetailQuery(liveId ?? ''), enabled: !!liveId });
+  return liveId ? data : undefined;
+}
+
+/**
+ * How many forks borrow the thread's history, which they stop showing once it
+ * is deleted. Read fresh each time its delete dialog opens, and a read that
+ * fails says nothing, so it is not retried.
+ */
+export function threadForkCountQuery(threadId: string) {
+  return queryOptions({
+    queryKey: queryKeys.threads.forkCount(threadId),
+    queryFn: () => getThreadForkCount(threadId),
+    staleTime: 0,
+    gcTime: 0,
     retry: false,
   });
 }

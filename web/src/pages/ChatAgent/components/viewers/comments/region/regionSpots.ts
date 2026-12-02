@@ -8,6 +8,7 @@
  */
 import type { ArtifactCommentAnchor, ArtifactCommentRegionBox, RegionAnchor } from '@/types/artifacts';
 import { MAX_REGION_BOXES } from '../../html/pageProtocol';
+import { laidMarks, markValue } from '../spotKit';
 import type { Edges, Found, SpotPicker, SpotStrategy } from '../spotStrategy';
 
 /** What a box is drawn on, and the PDF page it is, if any. */
@@ -23,43 +24,38 @@ export interface RegionSurfaces {
   of(page: number | undefined): Surface | { parked: Element } | null;
   /** Whether a click drops a point, besides a drag drawing a box. */
   points: boolean;
+  /**
+   * The block of a surface's own content at (x, y), in client coordinates,
+   * where the surface reads any (a PDF page's paragraphs, tables and
+   * charts): a click picks it whole, as a box with the words inside it,
+   * `quote`, empty where it holds none.
+   */
+  blockAt?(x: number, y: number): { surface: Surface; edges: Edges; quote: string } | null;
 }
 
-/** Marks what the page lays over the content itself, which a change to the content is not. */
-export const OWN_ATTR = 'data-comment-own';
-const LAYER_CLASS = 'comment-regions';
-const BOX_CLASS = 'comment-region';
 /** The least a box is across, in pixels: a shorter drag is a slip, not a box. */
 const MIN_BOX_PX = 6;
-/** How large a point is outlined and pinned, in pixels. */
-const POINT_PX = 14;
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 /** A box's side, never rounded to nothing: on a surface over 12,000px a 6px side would be, and a box of no width is no box. */
 const side = (n: number) => Math.max(0.001, round3(n));
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 
+/** How far a block's box may move between two reads of its page (a zoom redraws it, and its ink lands a pixel off) and still be the one already marked. */
+const SAME_BLOCK = 0.004;
+
+function sameBlock(a: ArtifactCommentRegionBox, b: ArtifactCommentRegionBox): boolean {
+  return (a.page ?? 0) === (b.page ?? 0) && b.w > 0
+    && (['x', 'y', 'w', 'h'] as const).every((k) => Math.abs(a[k] - b[k]) <= SAME_BLOCK);
+}
+
 function keyOf(b: ArtifactCommentRegionBox): string {
   return `${b.page ?? ''}|${b.x}|${b.y}|${b.w}|${b.h}`;
 }
 
-/** Whether a change the content observer saw is only the page's own boxes being laid or moved. */
-export function ownChange(record: MutationRecord): boolean {
-  const own = (n: Node) => n instanceof Element && !!n.closest(`[${OWN_ATTR}]`);
-  if (record.type !== 'childList') return own(record.target);
-  const nodes = [...record.addedNodes, ...record.removedNodes];
-  return nodes.length > 0 && nodes.every((n) => n instanceof Element && n.hasAttribute(OWN_ATTR));
-}
-
 /** A box's anchor entry, read off the element that marks it. */
 export function boxOf(spot: Element): ArtifactCommentRegionBox | null {
-  const raw = spot instanceof HTMLElement ? spot.dataset.box : undefined;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as ArtifactCommentRegionBox;
-  } catch {
-    return null;
-  }
+  return markValue<ArtifactCommentRegionBox>(spot, 'box');
 }
 
 /**
@@ -68,43 +64,16 @@ export function boxOf(spot: Element): ArtifactCommentRegionBox | null {
  * finds lets go of the ones it did not name.
  */
 export function regionSpots(surfaces: RegionSurfaces, base: SpotStrategy | null = null): SpotStrategy {
-  const laid = new Map<string, { el: HTMLElement; pass: number }>();
-  let pass = 0;
+  const marks = laidMarks<ArtifactCommentRegionBox>({ field: 'box', keyOf, isPoint: (box) => box.w === 0 });
 
-  const layerOf = (surface: Element): Element => {
-    const found = [...surface.children].find((c) => c.classList.contains(LAYER_CLASS));
-    if (found) return found;
-    const layer = document.createElement('div');
-    layer.className = LAYER_CLASS;
-    layer.setAttribute(OWN_ATTR, '');
-    surface.appendChild(layer);
-    return layer;
-  };
-
-  /** The element marking `box` on `surface`, laid there if it is not; kept through this pass and `keepFor` more. */
-  const lay = (surface: Surface, box: ArtifactCommentRegionBox, keepFor = 0): HTMLElement => {
-    const key = keyOf(box);
-    const had = laid.get(key);
-    let el = had?.el;
-    if (!el || !surface.el.contains(el)) {
-      el?.remove();
-      el = document.createElement('div');
-      el.className = BOX_CLASS;
-      el.setAttribute(OWN_ATTR, '');
-      el.dataset.box = JSON.stringify(box);
-      const point = box.w === 0;
-      el.dataset.point = point ? 'true' : 'false';
-      Object.assign(el.style, {
-        left: `${box.x * 100}%`,
-        top: `${box.y * 100}%`,
-        width: point ? '0' : `${box.w * 100}%`,
-        height: point ? '0' : `${box.h * 100}%`,
-      });
-      layerOf(surface.el).appendChild(el);
-    }
-    laid.set(key, { el, pass: Math.max(pass + keepFor, had?.pass ?? 0) });
-    return el;
-  };
+  /** The element marking `box` on `surface`; kept through this pass and `keepFor` more. */
+  const lay = (surface: Surface, box: ArtifactCommentRegionBox, keepFor = 0): HTMLElement =>
+    marks.lay(surface.el, box, {
+      left: `${box.x * 100}%`,
+      top: `${box.y * 100}%`,
+      width: `${box.w * 100}%`,
+      height: `${box.h * 100}%`,
+    }, keepFor);
 
   /** A box in client coordinates on `surface`, as fractions of it; null for one too small to be meant. */
   const fractions = (surface: Surface, box: Edges): ArtifactCommentRegionBox | null => {
@@ -123,25 +92,57 @@ export function regionSpots(surfaces: RegionSurfaces, base: SpotStrategy | null 
     return { ...(surface.page ? { page: surface.page } : {}), x, y, w, h };
   };
 
+  /** The surface's block at (x, y), as fractions of it. */
+  const blockHere = (x: number, y: number) => {
+    const block = surfaces.blockAt?.(x, y);
+    const read = block && fractions(block.surface, block.edges);
+    return block && read ? { block, read } : null;
+  };
+
+  /** `spot` marking `box`, holding the words the block it marks shows now, or none where it shows none. */
+  const quoted = (spot: HTMLElement, box: ArtifactCommentRegionBox, quote: string): HTMLElement => {
+    // Marked before the page's words were laid out, by a comment saved without them, or off a drawing of the
+    // page that has since changed: the words are the page's as it is.
+    const { quote: _had, ...rest } = box;
+    marks.hold(spot, quote ? { ...rest, quote } : rest);
+    return spot;
+  };
+
+  /**
+   * The mark of the surface's block at (x, y), laid as a drawn box is, and
+   * kept through the next pass as one is: the pointer outlines it before any
+   * pass names it.
+   */
+  const blockUnder = (x: number, y: number): HTMLElement | null => {
+    const here = blockHere(x, y);
+    if (!here) return null;
+    // The box it is already marked by, where it is: picked again, it is taken out, not added beside itself.
+    const box = marks.find(here.block.surface.el, (had) => sameBlock(here.read, had)) ?? here.read;
+    return quoted(lay(here.block.surface, box, 1), box, here.block.quote);
+  };
+
+  /** A mark under the pointer, which, where it marks the block there, holds that block's words. */
+  const markAt = (spot: Element, x: number, y: number): Element => {
+    const box = marks.valueOf(spot);
+    const here = box && blockHere(x, y);
+    if (here && sameBlock(here.read, box) && spot instanceof HTMLElement) quoted(spot, box, here.block.quote);
+    return spot;
+  };
+
   const picker: SpotPicker = {
-    spotAt: (target) => target.closest(`.${BOX_CLASS}`),
+    spotAt(target, x, y) {
+      const mark = marks.spotAt(target);
+      return mark ? markAt(mark, x, y) : blockUnder(x, y);
+    },
     spotsIn: () => [],
     labelOf: () => null,
     anchorOf(spots) {
-      const boxes = spots.flatMap((s) => boxOf(s) ?? []).slice(0, MAX_REGION_BOXES);
+      // A new comment's picture is made as it is saved: a mark shared with a saved comment holds that one's.
+      const boxes = spots.flatMap((s) => boxOf(s) ?? []).slice(0, MAX_REGION_BOXES).map(({ picture: _saved, ...box }) => box);
       // All on pages or none: a picture has no pages, and a PDF's every box is on one.
       return boxes.length ? { kind: 'region', boxes } : null;
     },
-    rectsOf(spot) {
-      if (!spot.isConnected) return [];
-      const r = spot.getBoundingClientRect();
-      if (spot instanceof HTMLElement && spot.dataset.point === 'true') {
-        // About its centre: while the add key is held a point takes clicks around it, and its box grows.
-        const half = POINT_PX / 2;
-        return [new DOMRect(r.left + r.width / 2 - half, r.top + r.height / 2 - half, POINT_PX, POINT_PX)];
-      }
-      return [r];
-    },
+    rectsOf: marks.rectsOf,
     draw(box, from) {
       const surface = surfaces.at(from.x, from.y);
       const drawn = surface && fractions(surface, box);
@@ -174,15 +175,15 @@ export function regionSpots(surfaces: RegionSurfaces, base: SpotStrategy | null 
     ...base,
     fresh() {
       base?.fresh?.();
-      pass += 1;
+      marks.fresh();
     },
     settled() {
       base?.settled?.();
-      for (const [key, { el, pass: kept }] of laid) {
-        if (kept >= pass) continue;
-        el.remove();
-        laid.delete(key);
-      }
+      marks.settled();
+    },
+    dispose() {
+      base?.dispose?.();
+      marks.dispose();
     },
     spots: picker,
     find(anchor: ArtifactCommentAnchor) {

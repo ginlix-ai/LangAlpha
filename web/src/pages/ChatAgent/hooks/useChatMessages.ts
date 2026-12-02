@@ -18,8 +18,9 @@ import { useUser } from '@/hooks/useUser';
 import { sendChatMessageStream, sendRetryStream, getWorkflowStatus, sendHitlResponse, fetchThreadTurns, cancelWorkflow } from '../utils/api';
 import { readWorkflowStatus } from '../utils/primedStatus';
 import { useLocalRunPublisher } from '@/lib/threadLifecycle/useLocalRunPublisher';
+import { subscribeThreadCompactions } from '@/lib/threadLifecycle/feedClient';
 import { ThreadMuxSlot } from '../session/stream/threadStreamMux';
-import type { NextSummary, WorkflowStatusResponse } from '../utils/api';
+import type { ChatDevice, NextSummary, WorkflowStatusResponse } from '../utils/api';
 import type { BrowserUse } from '../session/stream/browserUse';
 import type { CancelOutcome, HeldSteer } from '../utils/cancelOutcome';
 // Imported from the dependency-free signal module (not `../utils/api`) so this
@@ -50,13 +51,13 @@ import { namesStagedFiles, stagedFilesOf, type AttachmentMeta } from '../utils/f
 import { discardAttachment, freshenStaged } from '../utils/attachmentUpload';
 import type { HitlResponseBody } from '@/types/api';
 import type { AssistantMessage, UserMessage, ChatMessage } from '@/types/chat';
-import type { ArtifactCommentsShown } from '@/types/api';
+import type { ArtifactCommentsShown, ForkDividerEvent } from '@/types/api';
 import type { PreviewData } from './utils/types';
 import type { ComposerDraft } from '@/components/ui/chat-input.types';
 import { createRecentlySentTracker } from './utils/recentlySentTracker';
 import { createRequestKeyTracker, sendFingerprint, type SendOutcome } from './utils/requestKey';
 import { commentSendOf, openerMatchText, readArtifactCommentsShown } from '../components/artifactComments/artifactCommentSend';
-import { withServerTotals, withoutServerTotals } from '../session/tokenUsage';
+import { afterCompaction, withServerTotals, withoutServerTotals } from '../session/tokenUsage';
 import { readSender } from '../session/turnSender';
 import { BUSY_REFUSAL_KEYS, admissionRefusalWords, createForkRefusalRecovery, forkRefusalMessage, isOthersTurnRefusal, isRecoverableRetryRefusal, isStaleForkRefusal, type BusyCode, type ForkCut } from './utils/forkRefusal';
 import { createEditDraftStore, sameDraftMessage, type EditDraft } from './utils/editDrafts';
@@ -146,6 +147,12 @@ export interface ChatMessagesOptions {
    *  (`returnedDraft`) rather than staying in the transcript with its Retry:
    *  the host's answer at the moment it fails. */
   returnsUnsent?: (() => boolean) | null;
+}
+
+/** The layout the app is in as a message leaves, read then rather than at
+ *  render, so a send names the device the person is on now. */
+function sendingDevice(): ChatDevice {
+  return getIsMobileSnapshot() ? 'phone' : 'desktop';
 }
 
 export function useChatMessages(
@@ -332,6 +339,10 @@ export function useChatMessages(
 
   // Token usage tracking (for context window progress ring)
   const [tokenUsage, setTokenUsage] = useState<TokenUsage | null>(null);
+  // Where a fork's borrowed turns end, from the replay of the page that
+  // holds the line; null until that page is loaded, and in a thread that is
+  // no such fork.
+  const [forkDivider, setForkDivider] = useState<ForkDividerEvent | null>(null);
   // What the next send summarizes first, as the server last read it.
   const [nextSummary, setNextSummary] = useState<NextSummary | null>(null);
   // Whether the stream still owes the next reading (`StreamRuntime`).
@@ -777,6 +788,7 @@ export function useChatMessages(
     setFallbackSuggestion,
     setThreadModels,
     setTokenUsage,
+    setForkDivider,
     setNextSummary,
     setReloadTrigger,
     setHasActiveSubagents,
@@ -935,6 +947,7 @@ export function useChatMessages(
         setMessages([]);
         setThreadModels([]);
         setTokenUsage(null);
+        setForkDivider(null);
         setNextSummary(null);
         nextSummaryOwedRef.current = false;
         setFallbackSuggestion(null);
@@ -1239,7 +1252,7 @@ export function useChatMessages(
         if (!steer?.steeringDelivered) next = next.filter((m) => m.id !== steerId);
         if (lost) next = next.filter((m) => m !== lost.m);
       } else if (lost) {
-        const back: Steer = { ...lost.m, steering: true };
+        const back: Steer = { ...lost.m, steering: true, steerAccepted: true };
         delete back.queueError;
         delete back.queueRefused;
         next = prev.flatMap((m, i) => (i === lost.i ? [back] : m.id === steerId ? [] : [m]));
@@ -1248,7 +1261,13 @@ export function useChatMessages(
         dropped = lost.m.queueError;
         held = next.some((m) => asSteer(m)?.queueError === dropped);
       }
-      return next;
+      // The server holds the message under this key, so whichever bubble
+      // still waits for it can be sent now.
+      const unmarked = (m: ChatMessage) => {
+        const copy = asSteer(m);
+        return !!copy && copy.requestKey === requestKey && !!copy.steering && !copy.steerAccepted;
+      };
+      return next.some(unmarked) ? next.map((m) => (unmarked(m) ? { ...m, steerAccepted: true } : m)) : next;
     });
     if (dropped !== null && !held) {
       setMessageError((prev) => (prev === dropped ? null : prev));
@@ -1289,7 +1308,7 @@ export function useChatMessages(
       if (m.unadmitted && tries.has(prev[i + 1]?.id as string)) return [];
       if (m.id !== send.userId) return [m];
       text = String(m.content ?? '');
-      const steer: UserMessage = { ...m, steering: true, steeredRunId: runId, requestKey: send.requestKey };
+      const steer: UserMessage = { ...m, steering: true, steeredRunId: runId, requestKey: send.requestKey, steerAccepted: true };
       delete steer.unadmitted;
       return [steer];
     }));
@@ -1436,7 +1455,7 @@ export function useChatMessages(
         if (ok && pendingKeys.size > 0) {
           const listed = (m: ChatMessage) => m.role === 'user' && !m.isHistory && !!(m as { steering?: boolean }).steering
             && pendingKeys.has((m as { requestKey?: string }).requestKey ?? '');
-          setMessages((prev) => (prev.some(listed) ? prev.map((m) => (listed(m) ? { ...m, isHistory: true } : m)) : prev));
+          setMessages((prev) => (prev.some(listed) ? prev.map((m) => (listed(m) ? { ...m, isHistory: true, steerAccepted: true } : m)) : prev));
         }
         // The steers an errored turn left on the server wait under it for the
         // next turn, which reads them and delivers them by their keys, and so
@@ -1461,6 +1480,7 @@ export function useChatMessages(
                   isStreaming: false,
                   isHistory: true,
                   steering: true,
+                  steerAccepted: true,
                   ...(turn !== null && turn >= 0 ? { turnIndex: turn } : {}),
                   ...(p.request_key ? { requestKey: p.request_key } : {}),
                   ...(shown ? { artifactComments: shown } : {}),
@@ -2077,7 +2097,7 @@ export function useChatMessages(
     modelOptions: SendOptions = {},
     resend: Resend = {},
   ) => {
-    const { widgetSnapshots, chartSelections, artifactComments, chartViews } = modelOptions;
+    const { widgetSnapshots, artifactComments, chartViews } = modelOptions;
     const commentSend = commentSendOf(artifactComments);
     // The refused-steer queue the steer belongs to, for a refusal to rejoin
     // it only if no thread switch has ended it since.
@@ -2092,7 +2112,7 @@ export function useChatMessages(
     // key for its own re-send.
     const requestKey = requestKeys.take(sendFingerprint(threadId, message, commentSend), { alongside: true, key: resend.requestKey, comments: artifactComments });
     const userMessage: ChatMessage = {
-      ...createUserMessage(message, steeredTurn, { attachments: attachmentMeta, widgetSnapshots, chartSelections, artifactComments, id: resend.shown?.userId }),
+      ...createUserMessage(message, steeredTurn, { attachments: attachmentMeta, widgetSnapshots, artifactComments, id: resend.shown?.userId }),
       steering: true,
       requestKey,
       ...(currentRunIdRef.current ? { steeredRunId: currentRunIdRef.current } : {}),
@@ -2126,6 +2146,7 @@ export function useChatMessages(
               updateMessage(prev,userMessage.id as string, (msg) => ({
                 ...msg,
                 steering: true,
+                steerAccepted: true,
                 queuePosition: event.position,
                 ...(taken ? { artifactComments: taken } : {}),
               }))
@@ -2141,6 +2162,7 @@ export function useChatMessages(
         locale: userLocale,
         timezone: userTimezone,
         platform,
+        device: sendingDevice(),
         onRunIdResolved: () => requestKeys.spend(requestKey),
         requestKey,
         steerOnly: true,
@@ -2286,7 +2308,6 @@ export function useChatMessages(
       ...createUserMessage(message, newestTurn(liveMessages.get()) ?? undefined, {
         attachments: attachmentMeta,
         widgetSnapshots: modelOptions.widgetSnapshots,
-        chartSelections: modelOptions.chartSelections,
         artifactComments: modelOptions.artifactComments,
         id: shown?.userId,
       }),
@@ -2397,7 +2418,11 @@ export function useChatMessages(
     heldRetriesRef.current.set(bubbleId, { bubbleId, request: retryRequest(null, additionalContext), cut: null });
   };
 
-  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, fastMode, widgetSnapshots, chartSelections, subagentsAllowed, reasoningEffortOverride, fastModeOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, chartViews }: SendOptions = {}, resend: Resend = {}) => {
+  const handleSendMessage = async (message: string, additionalContext: Record<string, unknown>[] | null = null, attachmentMeta: AttachmentMeta[] | null = null, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, sharedWithWorkspace, hiddenOpener = false, threadTitle, artifactComments, draft, keepFullContext = false, chartViews, onTaken }: SendOptions = {}, resend: Resend = {}) => {
+    // A new chat's placeholder is no thread a send can be found in.
+    const tookIn = (tid: string | null | undefined) => {
+      if (tid && tid !== '__default__') onTaken?.(tid);
+    };
     // What the request carries, and a resend of it again.
     const commentSend = commentSendOf(artifactComments);
     const hasContent = message.trim() || (additionalContext && additionalContext.length > 0) || !!commentSend;
@@ -2430,7 +2455,6 @@ export function useChatMessages(
       const queuedMsg = createUserMessage(message, undefined, {
         attachments: attachmentMeta,
         widgetSnapshots,
-        chartSelections,
         artifactComments,
       });
       const queuedMessage: ChatMessage = { ...queuedMsg, queued: true };
@@ -2451,7 +2475,7 @@ export function useChatMessages(
         additionalContext,
         attachmentMeta,
         // The draft rides along, for a stop to give back as the composer held it.
-        modelOptions: { model, reasoningEffort, fastMode, widgetSnapshots, chartSelections, artifactComments, keepFullContext, chartViews, draft },
+        modelOptions: { model, reasoningEffort, fastMode, widgetSnapshots, artifactComments, keepFullContext, chartViews, draft },
         messageId: queuedMessage.id as string,
         requestKey,
       };
@@ -2460,12 +2484,14 @@ export function useChatMessages(
         return appendMessage(base, queuedMessage);
       });
       setQueuedSend(message.trim() || '…');
+      tookIn(threadId);
       return;
     }
 
     // The resend of a refused steer is the queue's own; anything else waits behind it.
     if (resend.requestKey === undefined && notRunningSendsRef.current.length > 0) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, chartSelections, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews, draft }, { shown: resend.shown });
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews, draft }, { shown: resend.shown });
+      tookIn(threadId);
       return;
     }
 
@@ -2474,13 +2500,17 @@ export function useChatMessages(
     // the next turn, as a refused steer does, behind any sent before it; a
     // stop gives its files back to the composer with its text.
     if (isLoading && namesStagedFiles(additionalContext)) {
-      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, chartSelections, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews, draft }, resend);
+      queueBehindRefused(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews, draft }, resend);
+      tookIn(threadId);
       return;
     }
 
     // If agent is already streaming, send as steering message
     if (isLoading) {
-      return handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, chartSelections, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews }, resend);
+      // The steer takes its request before its first wait.
+      const steered = handleSendSteering(message, additionalContext, attachmentMeta, { model, reasoningEffort, fastMode, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, fastModeOverride, artifactComments, keepFullContext, chartViews }, resend);
+      tookIn(threadId);
+      return steered;
     }
 
     // Store model options so HITL resume can forward them
@@ -2493,7 +2523,6 @@ export function useChatMessages(
     const userMessage = hiddenOpener ? null : createUserMessage(message, turnIndex, {
       attachments: attachmentMeta,
       widgetSnapshots,
-      chartSelections,
       artifactComments,
       id: resend.shown?.userId,
     });
@@ -2507,6 +2536,7 @@ export function useChatMessages(
     // now, and the comments are on their way from the click.
     const takeKey = (tid: string) => requestKeys.take(sendFingerprint(tid, message, commentSend), { key: resend.requestKey, comments: artifactComments });
     const keyNow = !threadId || threadId === '__default__' ? null : takeKey(threadId);
+    if (keyNow) tookIn(threadId);
 
     // Track model used in this send
     if (model) {
@@ -2599,6 +2629,8 @@ export function useChatMessages(
     }
     const effectiveThreadId = created.threadId;
     const requestKey = keyNow ?? takeKey(effectiveThreadId);
+    // A send with no words learns its new thread's id from the server's first frame.
+    if (!keyNow) tookIn(effectiveThreadId);
     // How the request ended for its comments, unless the server answered first.
     let ended: SendOutcome = 'dropped';
     let wasDisconnected = false;
@@ -2639,6 +2671,7 @@ export function useChatMessages(
         fastMode: fastMode ?? null,
         keepFullContext,
         platform,
+        device: sendingDevice(),
         // Latch run_id AND the server-assigned thread_id from Content-Location,
         // which come with the first frame. run_id closes the reconnect race
         // window; the thread_id latch lets an early stop on a brand-new thread
@@ -2650,6 +2683,7 @@ export function useChatMessages(
           currentRunIdRef.current = runId;
           if (resolvedThreadId && resolvedThreadId !== '__default__') {
             threadIdRef.current = resolvedThreadId;
+            if (!keyNow && effectiveThreadId === '__default__') tookIn(resolvedThreadId);
           }
         },
         signal: abortController.signal,
@@ -3096,6 +3130,22 @@ export function useChatMessages(
     [setMessages],
   );
 
+  /**
+   * A compaction that landed between turns, drawn as one: its divider, no
+   * summary left due but the one it leaves (an offload may), and the window
+   * counted again at the next call (`afterCompaction`). The server stored the
+   * divider with the compaction, so a reload replaces it rather than drawing
+   * its twin (`isHistory`).
+   */
+  const landCompaction = useCallback(
+    ({ notice, detail, nextSummary = null }: { notice: string; detail?: string; nextSummary?: NextSummary | null }) => {
+      setMessages((prev) => appendMessage(prev, { ...createNotificationMessage(notice, 'info', detail), isHistory: true }));
+      setNextSummary(nextSummary);
+      setTokenUsage(afterCompaction);
+    },
+    [setMessages],
+  );
+
   // What a request the view made of thread `tid` (/compact, /offload) writes
   // once it settles, which lands only while that thread is still on screen:
   // the view may have moved to another meanwhile.
@@ -3104,8 +3154,18 @@ export function useChatMessages(
     return {
       setNextSummary: (next: NextSummary | null) => { if (onScreen()) setNextSummary(next); },
       insertNotification: (...args: Parameters<typeof insertNotification>) => { if (onScreen()) insertNotification(...args); },
+      landCompaction: (...args: Parameters<typeof landCompaction>) => { if (onScreen()) landCompaction(...args); },
     };
-  }, [insertNotification]);
+  }, [insertNotification, landCompaction]);
+
+  // A summary written while the thread sat idle, which no stream carries,
+  // lands as a manual /compact's answer does. A view mid-turn or mid-load
+  // passes it over: the load reads it.
+  useEffect(() => subscribeThreadCompactions(({ threadId, originalMessageCount, summaryText }) => {
+    if (threadId !== threadIdRef.current) return;
+    if (isStreamingRef.current || historyLoadingRef.current || isLoadingRef.current) return;
+    landCompaction({ notice: t('chat.compactedNotification', { from: originalMessageCount }), detail: summaryText || undefined });
+  }), [landCompaction, t]);
 
   // =====================================================================
   // Edit / Regenerate / Retry handlers
@@ -3156,10 +3216,10 @@ export function useChatMessages(
 
   /** A fork whose checkpoint read failed puts back the transcript it cut,
    *  and an edit's text. */
-  const abandonForkPreflight = (cut: ForkCut, error: string) => {
+  const abandonForkPreflight = (cut: ForkCut) => {
     setIsLoading(false);
     setMessages([...cut.transcript]);
-    setMessageError(error);
+    setMessageError(t('chat.requestFailed'));
     if (cut.draft) returnEditDraft(cut.draft);
     historyWindow.release();
     releaseStreamOwnership();
@@ -3411,6 +3471,7 @@ export function useChatMessages(
             reasoningEffort: modelOptions.reasoningEffort || null,
             fastMode: modelOptions.fastMode ?? null,
             platform,
+            device: sendingDevice(),
             onRunIdResolved: latchRunId,
             signal: abortController.signal,
             requestKey,
@@ -3573,7 +3634,7 @@ export function useChatMessages(
     }
     // Only a resume has no edit checkpoint, and its answer has no message bubble.
     if (!turn.edit_checkpoint_id) {
-      abandonForkPreflight(cut, 'Failed to process request');
+      abandonForkPreflight(cut);
       return;
     }
     await streamFromCheckpoint(forkRequest(text, turn.edit_checkpoint_id, turnIndex, { keepFullContext }), msgIndex, cut.transcript, modelOptions, { cut, shown });
@@ -3596,7 +3657,7 @@ export function useChatMessages(
     // them; this guards every other caller.
     const editTarget = transcript[msgIndex];
     if (isSteeringUserMessage(editTarget)) {
-      setMessageError("Steering messages can't be edited");
+      setMessageError(t('chat.steeringNotEditable'));
       return;
     }
 
@@ -3646,13 +3707,13 @@ export function useChatMessages(
 
     const turnsData = await getTurnCheckpoints();
     if (!turnsData) {
-      abandonForkPreflight(cut, 'Failed to process request');
+      abandonForkPreflight(cut);
       return;
     }
     await streamEdit(newContent, turnIndex, msgIndex, cut, turnsData, modelOptions, keepFullContext, { userId: edited.id, assistantId });
   // The slot helpers reach only refs and threadId.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveMessages, threadId, getTurnCheckpoints, streamFromCheckpoint, setMessages]);
+  }, [liveMessages, threadId, getTurnCheckpoints, streamFromCheckpoint, setMessages, t]);
 
   /**
    * Regenerate an assistant response: truncate the assistant message,
@@ -3709,7 +3770,7 @@ export function useChatMessages(
 
     const turnsData = await getTurnCheckpoints();
     if (!turnsData) {
-      abandonForkPreflight(cut, 'Failed to process request');
+      abandonForkPreflight(cut);
       return;
     }
     const userIndex = projected.findLastIndex(
@@ -3723,7 +3784,7 @@ export function useChatMessages(
       return;
     }
     if (!userMessage) {
-      abandonForkPreflight(cut, 'Failed to process request');
+      abandonForkPreflight(cut);
       return;
     }
     // No checkpoint holds the turn's message to replay. The reply's own Retry
@@ -3737,7 +3798,7 @@ export function useChatMessages(
     // Otherwise only its text is known here, which is the whole of it only
     // when it carried no attachment, chart selection or widget.
     if (carriesContext(userMessage)) {
-      abandonForkPreflight(cut, 'Failed to process request');
+      abandonForkPreflight(cut);
       return;
     }
     // The message goes again in its own place, as an edit that keeps its text,
@@ -3745,7 +3806,7 @@ export function useChatMessages(
     await streamEdit(userMessage.content, turnIndex, userIndex, cut, turnsData, modelOptions, keepFullContext, { userId: userMessage.id, assistantId });
   // Same as handleEditMessage: the slot helpers reach only refs and threadId.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveMessages, threadId, getTurnCheckpoints, streamFromCheckpoint, setMessages]);
+  }, [liveMessages, threadId, getTurnCheckpoints, streamFromCheckpoint, setMessages, t]);
 
   /**
    * Retry the last failed turn as a new attempt on the same turn (v4 attempt
@@ -3830,6 +3891,7 @@ export function useChatMessages(
     liveMessages: liveView,
     threadId,
     threadModels,
+    forkDivider,
     isLoading,
     marketWatch,
     hasActiveSubagents,

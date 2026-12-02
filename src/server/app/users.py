@@ -137,7 +137,7 @@ class CliAuthResponse(BaseModel):
 async def get_cli_auth():
     """How the ``la`` CLI signs in to this server. Public: the CLI asks before
     it holds any credential."""
-    from src.config.env import AUTH_SERVICE_URL, OAUTH_CLI_CLIENT_ID, OAUTH_RESOURCE_ISSUER
+    from src.config.env import PLATFORM_SERVICE_URL, OAUTH_CLI_CLIENT_ID, OAUTH_RESOURCE_ISSUER
     from src.config.settings import HOST_MODE
     from src.server.auth.oauth_resource import oauth_resource_enabled
     from src.server.services.cli_tokens import SCOPES
@@ -147,8 +147,8 @@ async def get_cli_auth():
         auth_required=HOST_MODE != "oss",
         issuer=OAUTH_RESOURCE_ISSUER if signs_in else None,
         client_id=OAUTH_CLI_CLIENT_ID if signs_in else None,
-        scopes=[] if AUTH_SERVICE_URL else list(SCOPES),
-        personal_access_tokens=bool(AUTH_SERVICE_URL),
+        scopes=[] if PLATFORM_SERVICE_URL else list(SCOPES),
+        personal_access_tokens=bool(PLATFORM_SERVICE_URL),
     )
 
 
@@ -820,10 +820,12 @@ async def update_preferences(
 @router.delete("/users/me/preferences", status_code=200)
 @handle_api_exceptions("delete preferences", logger)
 async def delete_preferences(user_id: CurrentUserId):
-    """Delete all user preferences and reset onboarding_completed to false.
-    A feature the server granted (``granted_override_keys``) stays granted: the
-    user never set it, and a grant lost here could not be given back. The
-    account setup stamp stays for the same reason (``delete_user_preferences``)."""
+    """Clear the user's investing answers and agent settings, and reset
+    onboarding_completed to false. Model settings stay: the reset belongs to
+    the investing profile, not to the models turns run on. A feature the server
+    granted (``granted_override_keys``) stays granted: the user never set it,
+    and a grant lost here could not be given back. The account setup stamp
+    stays for the same reason (``delete_user_preferences``)."""
     user = await db_get_user(user_id)
     if not user:
         raise_not_found("User")

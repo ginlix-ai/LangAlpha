@@ -14,7 +14,7 @@ import { motion, useIsPresent } from '@/lib/framer';
 import { cn } from '@/lib/utils';
 import ImageLightbox from '@/pages/ChatAgent/components/ImageLightbox';
 import { isImageFile } from '@/pages/ChatAgent/utils/fileUpload';
-import type { UploadFailure } from '@/pages/ChatAgent/utils/partUpload';
+import type { UploadFailure } from '@/lib/partUpload';
 import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
 import { WidgetContextDeck } from '@/pages/Dashboard/widgets/framework/WidgetContextDeck';
 import { CHIP_PRESENCE, MENU_PRESENCE, getSlashCommandIcon } from './chat-input.helpers';
@@ -53,6 +53,8 @@ function ProgressRing({ percent }: { percent: number }) {
 const FAILURE_KEYS = {
   send: 'chat.composer.attachment.sendFailed',
   tooLarge: 'chat.composer.attachment.tooLarge',
+  blocked: 'chat.composer.attachment.blocked',
+  challenged: 'edgeBlock.challenge',
   refused: 'chat.composer.attachment.failed',
   unknown: 'chat.composer.attachment.failed',
 } as const satisfies Record<UploadFailure['kind'], string>;

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Callable, cast
 
@@ -46,11 +47,14 @@ from deepagents.backends.protocol import (
 )
 
 from ptc_agent.agent.backends.results import EditTextResult
-from ptc_agent.core.paths import langalpha_config_dir, on_file_mount, resolve_agent_path
+from ptc_agent.agent.transcript.store import BorrowedFiles
+from ptc_agent.core.paths import langalpha_config_dir
+from ptc_agent.core.path_fold import on_file_mount, resolve_agent_path
 from ptc_agent.core.sandbox import PTCSandbox
 from ptc_agent.core.sandbox.execution import app_command
 from ptc_agent.core.sandbox.grep_render import GrepLine
 from ptc_agent.core.sandbox.jobs import (
+    Arrival,
     Ended,
     Failed,
     JobContext,
@@ -85,6 +89,7 @@ class SandboxBackend(SandboxBackendProtocol):
         operation_callback: OperationCallback | None = None,
         preview_owner: str | None = None,
         history: HistoryFiles | None = None,
+        transcript_borrowed: tuple[BorrowedFiles, ...] = (),
     ) -> None:
         """Create a new SandboxBackend.
 
@@ -103,6 +108,9 @@ class SandboxBackend(SandboxBackendProtocol):
                      agent in process where what serves the computer's past
                      threads leaves it out; it is then where this agent's
                      transcripts reach its tools.
+            transcript_borrowed: The thread's turns a snapshot fork shows from
+                     the chats it was forked from, whose files its transcript
+                     pointers name there (``TranscriptReach.borrowed``).
         """
         self.sandbox = sandbox
         self._pinned_root = root_dir.rstrip("/") if root_dir else None
@@ -111,6 +119,7 @@ class SandboxBackend(SandboxBackendProtocol):
         self.operation_callback = operation_callback
         self.preview_owner = preview_owner
         self._history = history
+        self._transcript_borrowed = transcript_borrowed
         logger.debug("Initialized SandboxBackend", root_dir=self.root_dir, virtual_mode=self.virtual_mode)
 
     @property
@@ -128,8 +137,12 @@ class SandboxBackend(SandboxBackendProtocol):
         """Where this agent's transcripts reach its tools, or None while
         nothing serves them."""
         if self._history is not None:
-            return TranscriptReach(self._history, shell=False)
-        return self.sandbox.transcripts
+            reach = TranscriptReach(self._history, shell=False)
+        else:
+            reach = self.sandbox.transcripts
+        if reach is None or not self._transcript_borrowed:
+            return reach
+        return replace(reach, borrowed=self._transcript_borrowed)
 
     async def settled_livefs(
         self, workspace_id: str | None = None
@@ -515,6 +528,11 @@ class SandboxBackend(SandboxBackendProtocol):
 
         return await asyncio.gather(*[_upload_one(p, c) for p, c in files])
 
+    async def adownload_file_bytes_capped(
+        self, filepath: str, cap: Callable[[bytes], int]
+    ) -> bytes | None:
+        return await self.sandbox.adownload_file_bytes_capped(self.normalize_path(filepath), cap)
+
     async def aexecute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
         """Execute a shell command in the sandbox.
 
@@ -690,13 +708,16 @@ class SandboxBackend(SandboxBackendProtocol):
         working_dir: str | None = None,
         wait_s: float | None,
         context: JobContext = JobContext(),
+        until: Arrival | None = None,
     ) -> JobOutcome:
-        """Start a bash command as a job; wait up to ``wait_s`` (None: until it ends)."""
+        """Start a bash command as a job; wait up to ``wait_s`` (None: until it
+        ends), or until ``until`` says something arrived."""
         return await self.sandbox.start_bash_job(
             command,
             working_dir=working_dir,
             wait_s=wait_s,
             context=context,
+            until=until,
         )
 
     async def run_foreground(self, spec: JobSpec, timeout: int) -> Ended | Failed:
@@ -709,17 +730,26 @@ class SandboxBackend(SandboxBackendProtocol):
         *,
         wait_s: float | None,
         context: JobContext = JobContext(),
+        until: Arrival | None = None,
     ) -> JobOutcome:
-        """Start Python code as a job; wait up to ``wait_s`` (None: until it ends)."""
+        """Start Python code as a job; wait up to ``wait_s`` (None: until it
+        ends), or until ``until`` says something arrived."""
         return await self.sandbox.start_code_job(
             code,
             wait_s=wait_s,
             context=context,
+            until=until,
         )
 
-    async def continue_job(self, outcome: Running, wait_s: float | None) -> JobOutcome:
+    async def continue_job(
+        self, outcome: Running, wait_s: float | None, *, until: Arrival | None = None
+    ) -> JobOutcome:
         """Keep waiting on a job a start returned still running."""
-        return await self.sandbox.continue_job(outcome, wait_s)
+        return await self.sandbox.continue_job(outcome, wait_s, until=until)
+
+    async def watch_job(self, outcome: Running) -> None:
+        """Return once a job is no longer running, leaving its end unread."""
+        await self.sandbox.watch_job(outcome)
 
     async def read_ended_job(self, outcome: Running) -> JobOutcome:
         """Read a job a stop found already ended; a failed read raises."""

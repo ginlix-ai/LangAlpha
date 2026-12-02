@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RegionAnchor } from '@/types/artifacts';
-import { OWN_ATTR, boxOf, ownChange, regionSpots, type RegionSurfaces } from '../regionSpots';
+import { OWN_ATTR, ownChange } from '../../spotKit';
+import { boxOf, regionSpots, type RegionSurfaces } from '../regionSpots';
 
 /** A surface 400 by 200 at (100, 50), as the browser would lay it out. */
 function surface(): HTMLElement {
@@ -101,5 +102,86 @@ describe('regionSpots', () => {
     watch.disconnect();
     // The layer laid on the surface, then the box in it; then a paragraph of the file.
     expect(seen.map(ownChange)).toEqual([true, true, false]);
+  });
+
+  it('picks the block of the surface at a point as a box with its words, the same element each time', () => {
+    const el = surface();
+    const read = { ...surfaces(el, 2), blockAt: (x: number, y: number) => (x < 300
+      ? { surface: { el, page: 2 }, edges: { left: 140, top: 70, right: 300, bottom: 110 }, quote: 'Revenue rose 12%.' }
+      : y < 150 ? { surface: { el, page: 2 }, edges: { left: 320, top: 70, right: 480, bottom: 150 }, quote: '' } : null) };
+    const { spots } = regionSpots(read);
+    const block = spots!.spotAt(el, 200, 90)!;
+    expect(boxOf(block)).toEqual({ page: 2, x: 0.1, y: 0.1, w: 0.4, h: 0.2, quote: 'Revenue rose 12%.' });
+    expect(spots!.spotAt(el, 260, 100)).toBe(block);
+    const chart = spots!.spotAt(el, 400, 100)!;
+    expect(boxOf(chart)).toEqual({ page: 2, x: 0.55, y: 0.1, w: 0.4, h: 0.4 });
+    expect(spots!.spotAt(el, 400, 200)).toBeNull();
+    expect(spots!.anchorOf([block, chart])).toEqual({
+      kind: 'region',
+      boxes: [{ page: 2, x: 0.1, y: 0.1, w: 0.4, h: 0.2, quote: 'Revenue rose 12%.' }, { page: 2, x: 0.55, y: 0.1, w: 0.4, h: 0.4 }],
+    });
+    // A surface that reads no blocks picks none: a click there is a point, or nothing.
+    const bare = surface();
+    expect(regionSpots(surfaces(bare, 1)).spots!.spotAt(bare, 200, 90)).toBeNull();
+  });
+
+  it('takes a block read a pixel off after a redraw for the one it already marked', () => {
+    const el = surface();
+    let edges = { left: 140, top: 70, right: 300, bottom: 110 };
+    const { spots } = regionSpots({ ...surfaces(el, 2), blockAt: () => ({ surface: { el, page: 2 }, edges, quote: 'Revenue rose 12%.' }) });
+    const block = spots!.spotAt(el, 200, 90)!;
+    edges = { left: 140.6, top: 70, right: 300.4, bottom: 110.3 };
+    expect(spots!.spotAt(el, 200, 90)).toBe(block);
+    // Somewhere else on the page, it is another block.
+    edges = { left: 150, top: 70, right: 310, bottom: 110 };
+    expect(spots!.spotAt(el, 200, 90)).not.toBe(block);
+  });
+
+  it('gives a block its words once the page has them, and a new comment no picture of an older one', () => {
+    const el = surface();
+    let quote = '';
+    const strategy = regionSpots({ ...surfaces(el, 2), blockAt: () => ({ surface: { el, page: 2 }, edges: { left: 140, top: 70, right: 300, bottom: 110 }, quote }) });
+    // Hovered while the page's words were still being laid out.
+    const early = strategy.spots!.spotAt(el, 200, 90)!;
+    expect(boxOf(early)).toEqual({ page: 2, x: 0.1, y: 0.1, w: 0.4, h: 0.2 });
+    quote = 'Revenue rose 12%.';
+    expect(strategy.spots!.spotAt(el, 200, 90)).toBe(early);
+    expect(boxOf(early)?.quote).toBe('Revenue rose 12%.');
+
+    // A saved comment on the same block shares the mark, and its box names its picture.
+    document.body.innerHTML = '';
+    const again = surface();
+    const saved = regionSpots({ ...surfaces(again, 2), blockAt: () => ({ surface: { el: again, page: 2 }, edges: { left: 140, top: 70, right: 300, bottom: 110 }, quote }) });
+    saved.find({ kind: 'region', boxes: [{ page: 2, x: 0.1, y: 0.1, w: 0.4, h: 0.2, quote, picture: 'box-1.png' }] });
+    const shared = saved.spots!.spotAt(again, 200, 90)!;
+    expect(boxOf(shared)?.picture).toBe('box-1.png');
+    expect(saved.spots!.anchorOf([shared])).toEqual({ kind: 'region', boxes: [{ page: 2, x: 0.1, y: 0.1, w: 0.4, h: 0.2, quote }] });
+  });
+
+  it('gives a block its words when a pick lands on its mark, and none to a drawn box', () => {
+    const el = surface();
+    const strategy = regionSpots({ ...surfaces(el, 2), blockAt: () => ({ surface: { el, page: 2 }, edges: { left: 140, top: 70, right: 300, bottom: 110 }, quote: 'Revenue rose 12%.' }) });
+    // A comment saved on the block without its words, and a box drawn inside it.
+    strategy.find({ kind: 'region', boxes: [{ page: 2, x: 0.1, y: 0.1, w: 0.4, h: 0.2 }] });
+    strategy.find({ kind: 'region', boxes: [{ page: 2, x: 0.2, y: 0.15, w: 0.1, h: 0.05 }] });
+    const [saved, drawn] = [...el.querySelectorAll('.comment-region')];
+    // With the add key held the marks take the pointer, so the target is the mark itself.
+    expect(strategy.spots!.spotAt(saved!, 200, 90)).toBe(saved);
+    expect(boxOf(saved!)?.quote).toBe('Revenue rose 12%.');
+    expect(strategy.spots!.spotAt(drawn!, 200, 90)).toBe(drawn);
+    expect(boxOf(drawn!)?.quote).toBeUndefined();
+  });
+
+  it('lets a mark go of words the block there no longer shows', () => {
+    const el = surface();
+    let quote = 'Revenue rose 12%.';
+    const strategy = regionSpots({ ...surfaces(el, 2), blockAt: () => ({ surface: { el, page: 2 }, edges: { left: 140, top: 70, right: 300, bottom: 110 }, quote }) });
+    const block = strategy.spots!.spotAt(el, 200, 90)!;
+    expect(boxOf(block)?.quote).toBe('Revenue rose 12%.');
+    // The page drawn again from another document, a figure where the words were.
+    quote = '';
+    expect(strategy.spots!.spotAt(el, 200, 90)).toBe(block);
+    expect(boxOf(block)?.quote).toBeUndefined();
+    expect(strategy.spots!.anchorOf([block])).toEqual({ kind: 'region', boxes: [{ page: 2, x: 0.1, y: 0.1, w: 0.4, h: 0.2 }] });
   });
 });

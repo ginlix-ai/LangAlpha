@@ -143,6 +143,10 @@ export interface NotificationSegment {
   detail?: string;
   /** Picks the expander toggle label, 'summary' by default. */
   detailKind?: NotificationDetailKind;
+  /** A compaction or offload of the context. One ahead of any work in its
+   *  turn happened before the turn's message was read, so the transcript
+   *  draws it above that message (`contextHead`). */
+  context?: boolean;
 }
 
 export interface UserQuestionSegment {
@@ -343,6 +347,45 @@ export interface PendingToolCallChunk {
   firstSeenAt: number;
 }
 
+/**
+ * Where the scanner in `session/stream/widgetArgs.ts` stands in a ShowWidget
+ * call's arguments, and the `html` and `title` it has decoded so far.
+ */
+export interface WidgetArgsStream {
+  /** Nesting depth: 1 inside the arguments object. */
+  depth: number;
+  /** Inside a string, and which: a top-level key, a value kept, or one skipped. */
+  string: 'key' | 'html' | 'title' | 'skip' | null;
+  /** An escape begun and not finished: `''` right after the backslash, else
+   *  the characters after it (`u12`). Null outside one. */
+  escape: string | null;
+  /** A decoded high surrogate waiting for its low half. */
+  highSurrogate: string;
+  /** The top-level key being read, then the last one read. */
+  key: string;
+  /** A top-level `:` was read and its value has not started. */
+  expectValue: boolean;
+  /** Null until the `html` string opens. */
+  html: string | null;
+  title: string | null;
+}
+
+/**
+ * A main-agent ShowWidget call's widget before its artifact lands, drawn
+ * from the call's arguments: while they stream (`scan` set) and, once the
+ * call has landed, from all of them until the artifact replaces it or the
+ * call ends without one.
+ */
+export interface WidgetDraft {
+  /** The markup so far; null before the `html` argument opens. */
+  html: string | null;
+  title: string | null;
+  /** The arguments' length so far, for the line shown before anything draws. */
+  argsLength: number;
+  /** The scanner, while the arguments are still being written. */
+  scan?: WidgetArgsStream;
+}
+
 // --- HITL Interrupt State Records ---
 
 /** Where one approval card sits among the action requests its interrupt raised.
@@ -413,6 +456,15 @@ export interface QuestionProposalState {
   interruptId?: string;
 }
 
+/** The model a run went out on, as the server reports it: the manifest key,
+ *  the provider that served it (the keys of `llmProviderArt`), and the effort
+ *  level it ran at, absent for a model with no levels. */
+export interface RunModel {
+  id: string;
+  provider: string;
+  effort?: string;
+}
+
 /** A `delegate_to_analyst` hand-off, as the approval request carried it or,
  *  made without asking, as its result did (`utils/preapprovedCards.ts`). */
 export interface PTCAgentProposalState {
@@ -444,6 +496,10 @@ export interface PTCAgentProposalState {
    *  run that took it in, since `run_id` can end before reading it. Absent on
    *  older proposals and on a hand-off that started its own run. */
   steer_id?: string;
+  /** The model and effort the hand-off's own run went out on, from the
+   *  result's artifact. Absent on a steered hand-off, a lost reply and older
+   *  proposals. */
+  runs_on?: RunModel;
 }
 
 export interface SecretaryActionProposalState {
@@ -522,6 +578,34 @@ export type MessageProvenance =
       chartLayers?: PublishedLayer[];
     };
 
+/** One OHLCV bar a chart pick gave the agent. Times are ISO8601. */
+export interface PreviewBar {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+/**
+ * A region or price level a message picked on a chart carried, as its turn
+ * keeps it: the card's fields, the time bounds and the bars the agent was
+ * given, for the preview of what it read.
+ */
+export interface SelectionPreviewShape {
+  selectionType: 'region' | 'price_level';
+  symbol: string;
+  timeframe: string;
+  priceLow: number;
+  priceHigh: number;
+  comment?: string;
+  timeStart?: string;
+  timeEnd?: string;
+  bars?: PreviewBar[];
+  barsTruncated?: boolean;
+}
+
 /** The member who sent a turn in a shared workspace. */
 export interface MessageSender {
   userId: string;
@@ -548,13 +632,11 @@ export type UserMessage = {
    */
   widgetSnapshots?: import('@/pages/Dashboard/widgets/framework/contextSnapshot').WidgetContextSnapshot[];
   /**
-   * Chart selections (region / price level) the user attached to this message.
-   * Rendered as read-only pills below the user bubble (like widget snapshots)
-   * and forwarded to the backend via `additional_context`. A compact camelCase
-   * summary is persisted to the turn's query metadata, so history replay
-   * re-renders these cards (see serialize_chart_selections_for_metadata).
+   * Regions and price levels a message picked on a chart carried, read back
+   * from its turn's query metadata and drawn as read-only cards below the
+   * user bubble.
    */
-  chartSelections?: import('@/pages/MarketView/stores/chartSelectionStore').ChartSelectionSnapshot[];
+  chartSelections?: SelectionPreviewShape[];
   /** The file comments this message sent, drawn under its note. `content`
    *  is that note wherever the row came from: the server keeps the block the
    *  agent read as the query, and every way a row comes in (a replay, a
@@ -582,6 +664,10 @@ export type UserMessage = {
    *  its own count, which may be behind; replay names a settled run's turn, so
    *  a reload places the steer by this. */
   steeredRunId?: string;
+  /** On a steer, the server queued it under `requestKey` (its acceptance, or
+   *  a status or duplicate answer naming it), so Send now can name it. A steer
+   *  still on its way, or waiting behind a refused one, has none. */
+  steerAccepted?: boolean;
   /**
    * On a failed steer, whether the server answered its POST with a refusal (a
    * 4xx). The server sends one before it queues a steer, so no delivery can be
@@ -629,6 +715,9 @@ export type AssistantMessage = {
   planSnapshots?: PlanSnapshot[];
   subagentTasks?: Record<string, SubagentTaskRecord>;
   pendingToolCallChunks?: Record<string, PendingToolCallChunk>;
+  /** ShowWidget calls whose widget is still drawn from their arguments, by
+   *  tool call id (`widgetDraftKey`, until a call streamed with no id has one). */
+  widgetDrafts?: Record<string, WidgetDraft>;
   // HITL interrupt state
   userQuestions?: Record<string, UserQuestionState>;
   workspaceProposals?: Record<string, WorkspaceProposalState>;
@@ -652,8 +741,9 @@ export type AssistantMessage = {
   unloaded?: boolean;
   /** Set when the turn was stopped (live finalize or history replay of a
    *  stopped turn): `true` when its user stopped it, which the "⏹ Stopped"
-   *  chip says, or `suspension` when the account's suspension ended it,
-   *  which its own chip says. */
+   *  chip says, `suspension` when the account's suspension ended it, or
+   *  `computer_lost` when its computer stopped answering and the turn was
+   *  not carried on, each of which its own chip says. */
   stopped?: TurnStop;
   /** The reply to a send the server refused before admitting it (see
    *  UserMessage.unadmitted). */
@@ -671,7 +761,7 @@ export type AssistantMessage = {
   completionObservedAt?: number;
 };
 
-export type TurnStop = true | 'suspension';
+export type TurnStop = true | 'suspension' | 'computer_lost';
 
 export type NotificationVariant = 'info' | 'success' | 'warning';
 

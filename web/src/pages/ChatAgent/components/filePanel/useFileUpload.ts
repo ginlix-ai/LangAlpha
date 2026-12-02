@@ -2,7 +2,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { holdReload } from '@/lib/reloadHolds';
-import { classifyUploadError } from '../../utils/partUpload';
+import { classifyUploadError } from '@/lib/partUpload';
 import { uploadToWorkspace } from '../../utils/workspaceUpload';
 import type { ComputerAway } from './useComputerAway';
 
@@ -15,6 +15,10 @@ function uploadErrorMessage(err: unknown, file: globalThis.File, t: TFunction): 
     // something in front of it, whose limit this page cannot know.
     case 'tooLarge':
       return `File is too large to upload (${(file.size / (1024 * 1024)).toFixed(1)} MB).`;
+    case 'blocked':
+      return t('filePanel:uploadBlocked');
+    case 'challenged':
+      return t('edgeBlock.challenge');
     case 'refused':
       if (failure.message) return failure.message;
       break;

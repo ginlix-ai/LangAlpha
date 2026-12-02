@@ -1,6 +1,7 @@
 """What the server asks of the machine's browser: ``status`` and ``start`` print
 a ``Status``, ``control`` takes, renews or hands back a viewer's hold,
-``navigate`` takes the page somewhere for the viewer holding it, ``choices``
+``navigate`` takes the page somewhere for the viewer holding it, ``fit`` sizes
+the page to a viewer's view, ``close`` closes the browser for a viewer, ``choices``
 keeps the computer's choices for the browsers it starts (the live view's
 quality, whether one shows as a window on a Mac's screen, whether sign-ins are
 kept), ``install`` sets the browser up on a person's own machine, ``everyday``
@@ -18,30 +19,49 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import care, choices, daemon, everyday, hold, host, install, launch, proxy, relay, signin
+from . import care, choices, daemon, desktop_host, everyday, fit, gate, hold, host, install, launch, proxy, relay, signin
 from .protocol import (
+    FOR_PERSON_ENV,
     HOLD_ACTIONS,
     NAVIGATE_ACTIONS,
     TOKEN_FILE,
     Choices,
+    CloseRefusal,
     NavigateRefusal,
     Status,
     installing,
     page_address,
     release_commands,
     state_file,
+    toolset_seen,
+    write_state,
 )
 
 # A read: it starts the browser on its blank page and takes it nowhere, so one
 # that lands after the agent's own first command leaves the agent's page alone.
 _ENGINE_START_ARGS = ("tab", "list")
-# The engine's own wait for a page to load, with room to answer.
+# The engine's own wait for a page to load, with room to answer: one for all of
+# a navigation's commands, since a close waits for them (``hold.navigating``)
+# inside the server's wait.
 _NAVIGATE_WAIT_S = 30
+# What the engine is given to close its browser before what is left is ended.
+_CLOSE_WAIT_S = 20.0
+# How long a close waits for the agent's command still running to end, so it
+# lands between the agent's commands, and how often it looks; past that it
+# closes the browser under the command. Inside the server's wait with the above.
+_CLOSE_COMMAND_WAIT_S = 10.0
+_CLOSE_COMMAND_POLL_S = 0.25
 # Letting go of what a person had down, all of it inside the server's wait for
 # the hand-back.
 _RELEASES_WAIT_S = 8.0
 # What the bridge takes to come up after ``ensure`` starts it.
 _BRIDGE_UP_S = 2.0
+# A person's use of a page the desktop app shows natively never reaches the
+# engine, whose idle clock a read resets instead: at most this often, well
+# inside its idle close, and given this long to answer.
+_KEEP_ENGINE_EVERY_S = 60.0
+_KEEP_ENGINE_S = 5.0
+_ENGINE_KEPT = "engine-kept"
 _POLL_S = 0.05
 
 
@@ -64,13 +84,19 @@ def status(wait_s: float = 0.0) -> Status:
             token = None
     launched = launch.current() if token else None
     h = host.current()
+    ready = h.ready()
     return Status(
-        h.ready(),
+        ready,
         token is not None,
         token,
         kept=bool(launched and launched.kept),
+        host=launched.host if launched else "engine",
         port=h.bridge_port,
-        installing=not h.ready() and installing(),
+        installing=not ready and installing(),
+        # Only where the server would ask next: a cloud computer with no
+        # browser may be getting one from a toolset update. A person's own
+        # machine sets its browser up itself and has no toolset to report.
+        toolset=toolset_seen() if not (ready or h.own) else None,
     )
 
 
@@ -81,6 +107,9 @@ def start(wait_s: float) -> Status:
     rather than started twice. With memory short the wrapper would refuse the
     open, so it is not tried and the answer says why.
     """
+    # Before anything is read: a close the person asks for from here on finds
+    # no browser yet, and is what keeps this one from opening (``gate.check``).
+    closes = gate.person_closes()
     seen = care.look()
     if seen.host.ready() and not seen.browser_up() and not seen.busy():
         if care.memory_full():
@@ -90,7 +119,7 @@ def start(wait_s: float) -> Status:
         hold.forget()
         hold.mark_seen()
         # A start that loses to the agent's own is harmless: both reach one daemon.
-        daemon.detach("agent-browser", *_ENGINE_START_ARGS)
+        daemon.detach("agent-browser", *_ENGINE_START_ARGS, env={FOR_PERSON_ENV: str(closes)})
     return status(wait_s)
 
 
@@ -129,15 +158,19 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
             if not hold.holds(holder):
                 return _refused("not_held")
             # Nor past the browser's own end, after which this would open another.
-            if not care.look().live():
+            seen = care.look()
+            if not seen.live():
                 return _refused("not_running")
             # Read under the lock, so a save that ended the browser meanwhile
-            # (``choose``) leaves this no launch of the closed one's to run.
-            launched = launch.current()
+            # (``choose``) leaves this no launch of the closed one's to run. On
+            # its daemon's engine when it pins none, or the host's new one
+            # would restart it under the person.
+            launched = seen.pin_engine(launch.current())
             if launched is None:
                 # A browser no command of the wrapper's opened, whose launch is
                 # unknown, so any command could restart it.
                 return _refused("failed")
+            deadline = time.monotonic() + _NAVIGATE_WAIT_S
             try:
                 moved = launched.run(seen.host, *args, timeout=_NAVIGATE_WAIT_S) is not None
             finally:
@@ -145,19 +178,59 @@ def navigate(holder: str, action: str, address: str = "") -> dict[str, object]:
                 # person handed it back, which the take that began their hold has
                 # not told the agent.
                 hold.moved()
+                care.note_use()
             if action != "open":
                 # The engine goes back, forward or reloads by running script in the
                 # page, which fails when the page leaves under it, so its exit says
                 # nothing. Reading the address is what does, and the tab list the
                 # engine sends after a command carries the page's new address only
                 # once the next one has run, so the panel's address follows it too.
-                moved = launched.run(seen.host, "get", "url", timeout=_NAVIGATE_WAIT_S) is not None
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    # Slow to finish loading, as below.
+                    return {"done": True}
+                moved = launched.run(seen.host, "get", "url", timeout=left) is not None
     except subprocess.TimeoutExpired:
         # A page slow to finish loading is still the page the browser is on.
         return {"done": True}
     except OSError:
         return _refused("failed")
     return {"done": True} if moved else _refused("failed")
+
+
+def close(viewer: str) -> dict[str, object]:
+    """Close the browser for *viewer*, as the agent's ``close`` would, unless
+    someone else holds its page; a browser already closed is closed.
+
+    Under the gate's admission, so no command of the agent's starts meanwhile,
+    after the one already running ends, a while at most, and under the hold's
+    locks in the gate's order, so no take or navigation lands on the browser as
+    it goes. The engine's close first, so Chrome writes a kept profile's
+    sign-ins back, then whatever is left, as a tool update closes one
+    (``gate._move_engine``); what lasted as long as the browser goes with it,
+    the viewer's own hold among it.
+    """
+    with care.admitted() as seen, hold.moving(), hold.navigating():
+        if hold.held_by_other(viewer):
+            return _close_refused("held")
+        gate.note_close_asked()
+        deadline = time.monotonic() + _CLOSE_COMMAND_WAIT_S
+        while seen.busy() and time.monotonic() < deadline:
+            time.sleep(_CLOSE_COMMAND_POLL_S)
+            seen = seen.reread()
+        was_up = seen.browser_up()
+        seen = seen.shut(seen.pin_engine(launch.current()), timeout=_CLOSE_WAIT_S)
+        # Any Chrome left, run by its daemon or outliving it (``Look.shut``).
+        if seen.browsers():
+            return _close_refused("failed")
+        # The agent hears of a browser the person closed, not of one already gone.
+        if was_up:
+            gate.note_person_closed()
+    return {"done": True}
+
+
+def _close_refused(reason: CloseRefusal) -> dict[str, object]:
+    return {"done": False, "reason": reason}
 
 
 def control(holder: str, action: str, releases: list[list[str]] | None = None) -> bool:
@@ -170,11 +243,66 @@ def control(holder: str, action: str, releases: list[list[str]] | None = None) -
     could not is kept, so the agent waits while the viewer asks again rather
     than acting on a page with the key still down.
     """
-    if action != "release" and not care.look().browser_up():
+    if action == "take":
+        # Waits out a tool update closing the browser, then finds it closed.
+        with hold.moving():
+            return _control(holder, action, releases)
+    return _control(holder, action, releases)
+
+
+def _control(holder: str, action: str, releases: list[list[str]] | None) -> bool:
+    seen = care.look()
+    if action != "release" and not seen.browser_up():
         action = "release"
+    # The person's use of the page, held or handed back, keeps a tool update
+    # from moving the browser under them or just after.
+    care.note_use()
     if action == "release" and releases and not _let_go(holder, releases):
         return hold.holds(holder)
-    return hold.control(holder, action)
+    holds = hold.control(holder, action)
+    if holds:
+        _keep_engine_up(seen)
+    return holds
+
+
+def _keep_engine_up(seen: care.Look) -> None:
+    """Keep the engine of a browser the desktop app hosts from closing it as
+    unused while a person holds its page. They use it in the app's own view,
+    which the engine never sees, as it sees a stream viewer's input; their
+    hold's renewals stand in for that input, as a read the engine counts."""
+    launched = launch.current()
+    if launched is None or not launched.attach or _kept_lately():
+        return
+    try:
+        write_state(_ENGINE_KEPT, "")
+    except OSError:
+        return
+    kept = False
+    # As a hand-back's releases run (``_let_go``): only on a browser still up,
+    # which a read would otherwise start again for the engine, and on its
+    # launch read under the lock, which a browser started since has replaced.
+    with hold.navigating():
+        now = seen.reread()
+        launched = now.pin_engine(launch.current())
+        if launched is not None and launched.attach and now.live():
+            try:
+                kept = launched.run(now.host, "get", "url", timeout=_KEEP_ENGINE_S) is not None
+            except (subprocess.SubprocessError, OSError):
+                pass
+        if not kept:
+            # Marked before the read, so renewals meanwhile wait for it; one
+            # that failed or found no browser leaves the next renewal to try.
+            state_file(_ENGINE_KEPT).unlink(missing_ok=True)
+
+
+def _kept_lately() -> bool:
+    try:
+        age = time.time() - state_file(_ENGINE_KEPT).stat().st_mtime
+    except OSError:
+        return False
+    # A mark ahead of the clock, set back since, is no keepalive lately: it
+    # would hold the next off for as long as the clock went back.
+    return 0 <= age < _KEEP_ENGINE_EVERY_S
 
 
 def _let_go(holder: str, releases: list[list[str]]) -> bool:
@@ -188,7 +316,7 @@ def _let_go(holder: str, releases: list[list[str]]) -> bool:
         # Only into this holder's page: one whose hold lapsed is the agent's
         # again, and a browser that ended would start another for the engine.
         seen = care.look()
-        launched = launch.current()
+        launched = seen.pin_engine(launch.current())
         if launched is None or not (hold.holds(holder) and seen.live()):
             return True
         for args in releases:
@@ -210,7 +338,9 @@ def choose(chosen: Choices) -> bool:
     sign-ins revision is newer than the one held erases that profile, ending a
     browser open on it at once, whoever is using it: the person asked for their
     sign-ins gone, and a browser left open would write them back as it closed.
-    An erase that fails keeps nothing of the save, so the server hands it again.
+    An erase that fails keeps nothing of the save, so the server hands it again,
+    as it does while a browser the desktop app hosts is open on choices the app
+    has not taken.
     """
     with care.admitted() as seen:
         held = choices.held()
@@ -231,6 +361,29 @@ def choose(chosen: Choices) -> bool:
                 except OSError:
                     return False
         choices.keep(chosen)
+        # The desktop app keeps a browser it hosts on a profile of its own,
+        # erased through its gate. One not running, or that fails to take it,
+        # is handed the save when a browser next starts or runs there; one
+        # open there meanwhile keeps the sign-ins this save turned off. Under the
+        # navigation lock from the delivery on, as the erase above: a person's
+        # navigation would otherwise open a tab on the launch of the browser the
+        # app is closing, which would then not end here.
+        with hold.navigating():
+            launched = launch.current()
+            # To the gate the open browser attached to, which the record may no
+            # longer name: another run of the app can write its own meanwhile,
+            # and would take the save while these tabs keep what it turned off.
+            attached = launched.attach if launched is not None else ""
+            delivered = desktop_host.deliver(attached) if attached else desktop_host.redeliver()
+            if attached:
+                if not delivered:
+                    return False
+                # A switch or an erase the app took closed its tabs, and an app
+                # left with no tab holds no browser: it ends here with its launch,
+                # as one on Chrome's kept profile ends above, so the next command
+                # records this save's choice rather than run on the profile the
+                # app has left.
+                seen.reread().end_browserless()
     return True
 
 
@@ -277,6 +430,25 @@ def _navigate_command(args: list[str]) -> object | None:
     return navigate(args[0], args[1], args[2] if len(args) == 3 else "")
 
 
+def _close_command(args: list[str]) -> object | None:
+    if len(args) != 1 or not hold.valid_holder(args[0]):
+        return None
+    return close(args[0])
+
+
+def _fit_command(args: list[str]) -> object | None:
+    if len(args) != 3 or not hold.valid_holder(args[0]):
+        return None
+    try:
+        width, height = int(args[1]), int(args[2])
+    except ValueError:
+        return None
+    taken = fit.fit(args[0], width, height)
+    if taken == fit.KEPT:
+        return {"kept": True}
+    return {"size": list(taken) if taken else None}
+
+
 def _choices_command(args: list[str]) -> object | None:
     if len(args) != 1:
         return None
@@ -313,6 +485,8 @@ _COMMANDS: dict[str, Callable[[list[str]], object | None]] = {
     "start": _start_command,
     "control": _control_command,
     "navigate": _navigate_command,
+    "fit": _fit_command,
+    "close": _close_command,
     "choices": _choices_command,
     "install": _install_command,
     "everyday": _everyday_command,
@@ -345,7 +519,7 @@ def _usage() -> int:
     print(
         f"usage: python3 -I {Path(__file__).resolve().parent.name} agent-browser [argument ...]"
         " | status [wait seconds] | start [wait seconds] | control <holder> take|renew|release [releases]"
-        " | navigate <holder> open <address>|back|forward|reload"
+        " | navigate <holder> open <address>|back|forward|reload | fit <viewer> <width> <height> | close <viewer>"
         ' | choices \'{"quality": light|standard|sharp|retina|null, "window": bool,'
         ' "signins": bool, "signins_revision": <revision>, "revision": <revision>}\''
         " | install [chrome [--wait]] | everyday list | everyday bring <browser> <profile>"

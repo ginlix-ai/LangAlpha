@@ -40,6 +40,7 @@ CONTROL_LEASE_S = 60.0
 _FILE = "hold"
 _LOCK = "hold.lock"
 _NAVIGATING = "navigating.lock"
+_MOVING = "moving.lock"
 _HOLDER = re.compile(HOLDER_PATTERN)
 
 T = TypeVar("T")
@@ -97,9 +98,19 @@ def _change(apply: Callable[[Hold], T]) -> T:
 
 
 @contextmanager
-def navigating() -> Iterator[None]:
-    """Held while the person's navigation runs, which can outlast their hold."""
-    with locked(_NAVIGATING):
+def navigating(*, wait: bool = True) -> Iterator[bool]:
+    """Held while the person's navigation runs, which can outlast their hold;
+    whether it was taken. Without *wait*, one running is not waited for."""
+    with locked(_NAVIGATING, wait=wait) as taken:
+        yield taken
+
+
+@contextmanager
+def moving() -> Iterator[None]:
+    """Held from a tool update's last look at the hold until the browser it
+    closes is gone, and by a take: one landing in between would be told it
+    holds the page the update then closes, and lose its lease with it."""
+    with locked(_MOVING):
         yield
 
 
@@ -107,8 +118,20 @@ def held() -> bool:
     return bool(_read().leases)
 
 
+def unseen() -> bool:
+    """Whether the person took the page somewhere the agent has not read since."""
+    hold = _read()
+    return hold.epoch != hold.seen
+
+
 def holds(holder: str) -> bool:
     return holder in _read().leases
+
+
+def held_by_other(holder: str) -> bool:
+    """Whether someone but *holder* holds the page, whether or not *holder* does
+    too: every viewer takes a lease of its own."""
+    return any(other != holder for other in _read().leases)
 
 
 def forget() -> None:

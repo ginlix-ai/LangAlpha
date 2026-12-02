@@ -14,10 +14,14 @@ import { isHomeWorkspace } from '@/lib/homeWorkspace';
 import { readRecentTickers } from '@/lib/recentTickers';
 import { useStorageUser } from '@/lib/userStorage';
 import type { SkillInfo } from '@/pages/ChatAgent/utils/api/skills';
+import { workspacePath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { useSaveFailureToast } from '@/pages/Settings/panels/usePreferenceWrite';
-import { SECTIONS, searchableSettings, settingSearchText } from '@/pages/Settings/sections';
+import { SECTIONS, searchableSettings, sectionOffered, settingSearchText } from '@/pages/Settings/sections';
+import { usePortalHost } from '@/components/AccountPortal/PortalHost';
+import { portalNavIcon, portalSearchPages } from '@/components/AccountPortal/portalNav';
+import { portalSettingsPath } from '@/components/AccountPortal/portalPaths';
 import type { Workspace } from '@/types/api';
-import { runs, type Verbs } from './rows';
+import { inNewTab, runs, type Verbs } from './rows';
 import type { PaletteItem } from './types';
 
 /**
@@ -57,8 +61,9 @@ export function useLocalSources(v: Verbs) {
       place: { kind: 'workspace', workspaceId: ws.workspace_id, name },
       actions: [
         runs('open', t('palette.do.open'), FolderOpen, () =>
-          navigate(`/chat/${ws.workspace_id}`, { state: { workspaceName: name, workspaceStatus: ws.status ?? null } }),
+          navigate(workspacePath(ws.workspace_id), { state: { workspaceName: name, workspaceStatus: ws.status ?? null } }),
         ),
+        ...inNewTab(workspacePath(ws.workspace_id), v),
         runs('new-thread', t('palette.do.newThreadIn', { workspace: name }), SquarePen, () => v.newThread(ws.workspace_id)),
       ],
     };
@@ -104,10 +109,16 @@ export function useLocalSources(v: Verbs) {
     title,
     keywords: t('palette.kind.page'),
     meta: t('palette.kind.page'),
-    actions: [runs('open', t('palette.do.open'), icon, () => navigate(path))],
+    actions: [runs('open', t('palette.do.open'), icon, () => navigate(path)), ...inNewTab(path, v)],
   }));
 
-  const settings = searchableSettings(isDesktopShell(), (key) => isFeatureEnabled(features, key)).map((entry): PaletteItem => {
+  // As in Settings' own search: a section the portal's pages replace opens
+  // nothing the rail shows, and those pages are found in its place.
+  const portalNav = usePortalHost()?.nav ?? null;
+  const portalListed = portalNav !== null;
+  const settings = searchableSettings(isDesktopShell(), (key) => isFeatureEnabled(features, key))
+    .filter((entry) => sectionOffered(entry.section, portalListed))
+    .map((entry): PaletteItem => {
     const section = SECTIONS[entry.section];
     return {
       id: `setting:${entry.anchor}`,
@@ -120,6 +131,20 @@ export function useLocalSources(v: Verbs) {
           navigate(`/settings?tab=${entry.section}#${entry.anchor}`, { state: { focusSetting: true } }),
         ),
       ],
+    };
+  });
+
+  const portalPages = portalSearchPages(portalNav).map(({ item, group }): PaletteItem => {
+    const icon = portalNavIcon(item.icon);
+    const where = group ?? t('settings:group.account');
+    const path = portalSettingsPath(item.path);
+    return {
+      id: `portal:${item.path}`,
+      icon,
+      title: item.label,
+      keywords: `${item.label} ${where}`,
+      meta: `${t('sidebar.settings')} › ${where}`,
+      actions: [runs('open', t('palette.do.open'), icon, () => navigate(path))],
     };
   });
 
@@ -157,7 +182,7 @@ export function useLocalSources(v: Verbs) {
     workspaces: (workspacesData?.workspaces ?? []).map(workspaceRow),
     skills: skills.map(skillRow),
     pages,
-    settings,
+    settings: [...settings, ...portalPages],
     actions,
     recentTickers: recent.tickers,
   };

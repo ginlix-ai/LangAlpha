@@ -24,6 +24,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { markThreadArchived } from '@/lib/deletedThreads';
 import { isCacheOnlyMeta, queryKeys } from '@/lib/queryKeys';
 import { PING_STREAM_BEAT_MS } from '@/lib/streamSilence';
+import { kindOf } from '@/lib/artifactKind';
 import { ALL, refreshArtifactComments, refreshArtifactRecord, refreshArtifactThreads, refreshEveryArtifact } from '@/lib/artifactCache';
 import { threadFieldMutationKey } from '@/lib/threadFieldMutations';
 import { createEmitter } from '@/lib/emitter';
@@ -212,6 +213,22 @@ function tellNotification(raw: Record<string, unknown>): void {
   }
 }
 
+/** A summary written while its thread sat idle (`thread_compacted`). */
+export interface ThreadCompacted {
+  threadId: string;
+  originalMessageCount: number;
+  summaryText: string;
+}
+
+const compactions = createEmitter<ThreadCompacted>();
+
+/**
+ * Hear the summaries written while a thread sat idle, which no stream
+ * carries: a view showing the thread draws one as its own /compact's answer
+ * is drawn. An event, not state: one missed is read on the next load.
+ */
+export const subscribeThreadCompactions = compactions.subscribe;
+
 function onFeedEvent(raw: Record<string, unknown>): void {
   const eventName = raw.event as string | undefined;
   if (eventName === 'snapshot') {
@@ -264,6 +281,20 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     updated_at?: string | null;
   };
   switch (evt.type) {
+    case 'thread_compacted': {
+      if (evt.thread_id) {
+        try {
+          compactions.emit({
+            threadId: evt.thread_id,
+            originalMessageCount: typeof raw.original_message_count === 'number' ? raw.original_message_count : 0,
+            summaryText: typeof raw.summary_text === 'string' ? raw.summary_text : '',
+          });
+        } catch {
+          // A view failing must not drop the feed.
+        }
+      }
+      return;
+    }
     case 'run_started':
     case 'run_settled': {
       applyFeedEvent(raw as Parameters<typeof applyFeedEvent>[0]);
@@ -436,7 +467,7 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       const qc = getLifecycleQueryClient();
       const event = readArtifactEvent(raw);
       if (!qc || !event) return;
-      const ref = { artifactId: event.artifact_id, workspaceId: event.workspace_id || null };
+      const ref = { artifactId: event.artifact_id, workspaceId: event.workspace_id || null, kind: event.kind };
       // A file's comments changed: a send took them, an answer arrived, or
       // another tab edited or read one. Its comment layer, its counts and the
       // destination thread's deck read them again, or every deck when the
@@ -459,7 +490,13 @@ function readArtifactEvent(raw: Record<string, unknown>): ArtifactCommentEvent |
   const { type, artifact_id: artifactId } = raw;
   if (typeof artifactId !== 'string' || !artifactId) return null;
   const str = (value: unknown) => (typeof value === 'string' ? value : '');
-  const common = { v: 1 as const, artifact_id: artifactId, workspace_id: str(raw.workspace_id), path: str(raw.path) };
+  const common = {
+    v: 1 as const,
+    artifact_id: artifactId,
+    workspace_id: str(raw.workspace_id),
+    kind: kindOf(raw),
+    path: str(raw.path),
+  };
   if (type === 'artifact_comment') {
     return {
       ...common,

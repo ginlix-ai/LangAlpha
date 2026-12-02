@@ -2478,6 +2478,7 @@ dependencies = [
     { name = "trafilatura" },
     { name = "tzdata" },
     { name = "uvicorn" },
+    { name = "uvloop", marker = "sys_platform != 'win32'" },
     { name = "websockets" },
     { name = "yfinance" },
     { name = "youtube-transcript-api" },
@@ -2542,7 +2543,7 @@ requires-dist = [
     { name = "e2b", specifier = ">=2.53.1,<2.54" },
     { name = "edgartools", specifier = ">=5.62.1" },
     { name = "exchange-calendars", specifier = ">=4.13.2" },
-    { name = "fastapi", specifier = ">=0.113.0" },
+    { name = "fastapi", specifier = ">=0.115.0" },
     { name = "google-re2", specifier = ">=1.1.20251105" },
     { name = "html-to-markdown", specifier = ">=3.5.0" },
     { name = "httpx", extras = ["http2"], specifier = ">=0.28.1" },
@@ -2615,6 +2616,7 @@ requires-dist = [
     { name = "trafilatura", specifier = ">=2.0.0" },
     { name = "tzdata", specifier = ">=2025.2" },
     { name = "uvicorn", specifier = ">=0.27.1" },
+    { name = "uvloop", marker = "sys_platform != 'win32'", specifier = ">=0.22.1" },
     { name = "websockets", specifier = ">=15.0" },
     { name = "yfinance", specifier = ">=1.8.0" },
     { name = "youtube-transcript-api", specifier = ">=1.0.0" },
@@ -2638,6 +2640,7 @@ dependencies = [
     { name = "edgartools" },
     { name = "lxml" },
     { name = "pandas" },
+    { name = "pyarrow" },
 ]
 
 [package.metadata]
@@ -2645,6 +2648,7 @@ requires-dist = [
     { name = "edgartools", specifier = ">=5.62.1,<7" },
     { name = "lxml", specifier = ">=5.3" },
     { name = "pandas", specifier = ">=2.2" },
+    { name = "pyarrow", specifier = ">=23.0.1" },
 ]
 
 [package.metadata.requires-dev]

@@ -22,6 +22,24 @@ export interface ArtifactVersion {
   published_at: string;
 }
 
+/**
+ * What a record holds comments on: a workspace file; a market chart, which
+ * has no file, is never shared and is keyed by its chart id; or a file in the
+ * owner's Drive, keyed by its entry id under the owner's Home, so a rename or
+ * a move keeps its comments.
+ */
+export type ArtifactKind = 'file' | 'chart' | 'drive';
+
+/**
+ * A record's target as a lookup names it: a file by its workspace path, a
+ * chart by its id, `SYMBOL:timeframe`, the key its chart layers use, or a
+ * Drive file by its entry id.
+ */
+export interface ArtifactTarget {
+  kind: ArtifactKind;
+  path: string;
+}
+
 /** A file's record, as its owner reads it: 404 when it is not theirs. */
 export interface Artifact {
   artifact_id: string;
@@ -29,7 +47,9 @@ export interface Artifact {
   /** App-relative, `/a/<code>`. */
   url: string;
   workspace_id: string;
-  /** Workspace-relative, canonical. */
+  /** Read as a file where an older server sends none (`kindOf`). */
+  kind: ArtifactKind;
+  /** Workspace-relative, canonical; a chart's id for a chart. */
   path: string;
   name: string;
   /** Whether visitors can open the link; they see the latest version. */
@@ -81,8 +101,11 @@ export interface ArtifactThread {
   home: boolean;
 }
 
-/** Which rule picked the default: bound thread, the thread beside the panel, the creator, or a new thread. */
-export type ArtifactDestinationRule = 'bound' | 'beside' | 'creator' | 'new';
+/**
+ * Which rule picked the default: bound thread, the thread beside the panel,
+ * the creator, the chat that last worked on a Drive file, or a new thread.
+ */
+export type ArtifactDestinationRule = 'bound' | 'beside' | 'creator' | 'worked' | 'new';
 
 /** Where a comment goes unless the owner picks another thread, and the candidates for the "To:" menu. */
 export interface ArtifactDestinations {
@@ -96,6 +119,17 @@ export interface ArtifactDestinations {
   bound: ArtifactThread | null;
   beside: ArtifactThread | null;
   creator: ArtifactThread | null;
+  /**
+   * A Drive file's: the chat that last worked on it, by a comment sent there
+   * or the agent's latest save. Null when unknown; absent on other kinds.
+   */
+  worked?: ArtifactThread | null;
+  /**
+   * The Home a new Chief of Staff chat may take the comment in: the owner's,
+   * for a file they own. Null for a chart and in a shared workspace; absent
+   * from an older server.
+   */
+  home_workspace_id?: string | null;
 }
 
 export interface ArtifactDrift {
@@ -198,11 +232,72 @@ export interface ArtifactCommentRegionBox {
   y: number;
   w: number;
   h: number;
+  /** The words the page holds inside it, where it is a block picked on a PDF page: a paragraph, a table, a chart's labels. */
+  quote?: string;
   picture?: string;
 }
 
-/** A part as its anchor lists it: an area's element, a range of cells, or a box. */
-export type PartEntry = ArtifactCommentAreaElement | ArtifactCommentCellRange | ArtifactCommentRegionBox;
+/** A box's picture sent with a new comment on a Drive file, which has no workspace folder to keep one in: `box` counts the anchor's boxes from 0. */
+export interface CommentPicture {
+  box: number;
+  /** The PNG or JPEG, base64. */
+  data: string;
+}
+
+/**
+ * A time on a chart as its layers write it: `YYYY-MM-DD`, or
+ * `YYYY-MM-DDTHH:MM[:SS]` on an intraday chart, the exchange's wall clock
+ * with no zone.
+ */
+export type ChartTime = string;
+
+/** A span of a chart's bars and prices, and the picture of it written for the agent as the comment was sent. */
+export interface ChartRegionMark {
+  type: 'region';
+  start: ChartTime;
+  end: ChartTime;
+  low: number;
+  high: number;
+  picture?: string;
+}
+
+/** A click on an empty part of the chart: the bar's time and the price under the pointer. */
+export interface ChartPointMark {
+  type: 'point';
+  time: ChartTime;
+  price: number;
+}
+
+/**
+ * What a layer is made of, as its element keys name each kind. Declared here,
+ * not in the chart scene, so the page bridge can type against this file alone.
+ */
+export type ChartElementKind = 'series' | 'level' | 'alert' | 'marker' | 'regime' | 'drawing';
+
+/**
+ * A shape a layer the agent drew holds, found again by the layer's id, then
+ * its own id, then its name, then its place in its kind's list. `time` and
+ * `price` are where the user clicked it.
+ */
+export interface ChartElementMark {
+  type: 'element';
+  layer: string;
+  layer_title: string;
+  element_kind: ChartElementKind;
+  /** A drawing's type (`segment`, `box`, ...). */
+  element_type?: string;
+  element_id?: string;
+  /** Its label or title, as the chart shows it. */
+  element_name?: string;
+  index: number;
+  time: ChartTime;
+  price: number;
+}
+
+export type ChartMark = ChartRegionMark | ChartPointMark | ChartElementMark;
+
+/** A part as its anchor lists it: an area's element, a range of cells, a box, or a mark on a chart. */
+export type PartEntry = ArtifactCommentAreaElement | ArtifactCommentCellRange | ArtifactCommentRegionBox | ChartMark;
 
 /** Where on an anchored element, or area, the pin sits, as fractions of its box. */
 export interface AnchorPoint {
@@ -229,6 +324,11 @@ interface TextAnchorFields extends SpotAnchorFields {
   lines?: string;
   /** The page they are on, in a PDF. */
   page?: number;
+  /**
+   * Where they sat on that page, as fractions of it: words that read the same
+   * as others there, and have the same words around, are found again by it.
+   */
+  rect?: { x: number; y: number; w: number; h: number };
 }
 
 interface BlockAnchorFields {
@@ -256,6 +356,13 @@ interface RegionAnchorFields {
   point?: AnchorPoint;
 }
 
+/** Each mark says where it sits on the chart, so a chart's comment has no pin point. */
+interface ChartAnchorFields {
+  kind: 'chart';
+  /** In the order they were picked: up to 64. */
+  marks: ChartMark[];
+}
+
 interface AreaAnchorFields {
   kind: 'area';
   /** Its elements in document order: a drag's first 8, or every part picked one by one (up to 64). */
@@ -270,7 +377,8 @@ interface AreaAnchorFields {
 }
 
 type AnchorKey = Exclude<
-  keyof TextAnchorFields | keyof BlockAnchorFields | keyof CellsAnchorFields | keyof AreaAnchorFields | keyof RegionAnchorFields,
+  | keyof TextAnchorFields | keyof BlockAnchorFields | keyof CellsAnchorFields | keyof AreaAnchorFields | keyof RegionAnchorFields
+  | keyof ChartAnchorFields,
   'kind'
 >;
 
@@ -292,6 +400,9 @@ export type CellsAnchor = Only<CellsAnchorFields>;
 /** Boxes, or points, on an image or a PDF's pages. */
 export type RegionAnchor = Only<RegionAnchorFields>;
 
+/** Regions, points and the agent's shapes on a chart. */
+export type ChartAnchor = Only<ChartAnchorFields>;
+
 /** A spot the file names itself. */
 export type NamedAnchor = Only<SpotAnchorFields & { kind: 'named' }>;
 
@@ -300,9 +411,11 @@ export type AreaAnchor = Only<AreaAnchorFields>;
 
 /**
  * What the owner pinned a comment to on the live file, read off it so it can
- * be found again after the file changes. The comment's `path` names the file.
+ * be found again after the file changes. The comment's `path` names the file,
+ * or the chart a `chart` anchor is on.
  */
-export type ArtifactCommentAnchor = ElementAnchor | TextAnchor | NamedAnchor | AreaAnchor | BlockAnchor | CellsAnchor | RegionAnchor;
+export type ArtifactCommentAnchor =
+  | ElementAnchor | TextAnchor | NamedAnchor | AreaAnchor | BlockAnchor | CellsAnchor | RegionAnchor | ChartAnchor;
 
 export interface ArtifactCommentMessage {
   message_id: string;
@@ -333,11 +446,13 @@ export interface ArtifactComment {
   artifact_id: string;
   /** The pin's number on the file, never reused. */
   number: number;
-  /** The file's path when the comment was made. */
+  /** Read as a file where an older server sends none (`kindOf`). */
+  kind: ArtifactKind;
+  /** The file's path when the comment was made; a chart's id for a chart. */
   path: string;
-  /** The live file's hash when made; compare with `ArtifactStatus.live_sha256`. */
+  /** The live file's hash when made; compare with `ArtifactStatus.live_sha256`. Null on a chart. */
   file_sha256: string | null;
-  /** The document's title when made. */
+  /** The document's title when made; null on a chart. */
   title: string | null;
   anchor: ArtifactCommentAnchor;
   status: 'open' | 'resolved';
@@ -362,6 +477,19 @@ export interface ArtifactComment {
 /** A comment waiting for a thread's next send, on any artifact. */
 export interface QueuedArtifactComment extends ArtifactComment {
   workspace_id: string;
+  /** A Drive file's entry id, whose `path` is then its Drive path now. */
+  entry_id?: string | null;
+}
+
+/** `GET /artifacts/{id}/destination-threads`: one chat a comment could go to, as the picker lists it. */
+export interface DestinationThread {
+  thread_id: string;
+  title: string | null;
+  workspace_id: string;
+  workspace_name: string | null;
+  /** A Chief of Staff chat, in the owner's Home. */
+  home: boolean;
+  updated_at: string | null;
 }
 
 export interface CreateArtifactCommentRequest {
@@ -374,6 +502,8 @@ export interface CreateArtifactCommentRequest {
   file_sha256?: string;
   /** The document's title as the bridge read it. */
   title?: string;
+  /** Pictures of the anchor's boxes, on a Drive file only. */
+  pictures?: CommentPicture[];
 }
 
 export interface AddArtifactCommentMessageRequest {
@@ -417,7 +547,12 @@ export interface ShownArtifactComment {
   comment_id: string;
   artifact_id: string;
   workspace_id: string;
+  /** Read as a file where an older server sends none (`kindOf`). */
+  kind: ArtifactKind;
+  /** A file's workspace path; a chart's id; a Drive file's path in its Drive now. */
   path: string;
+  /** A Drive file's entry id, which still finds it after a rename. */
+  entry_id?: string | null;
   title: string | null;
   number: number;
   /** The words this send carried, clipped to 500. */
@@ -441,6 +576,7 @@ export interface ArtifactCommentEvent {
   type: 'artifact_comment';
   artifact_id: string;
   workspace_id: string;
+  kind: ArtifactKind;
   path: string;
   /** The destination of the changed comments, whose queue to read again. */
   thread_id: string | null;
@@ -453,6 +589,7 @@ export interface ArtifactRecordEvent {
   type: 'artifact';
   artifact_id: string;
   workspace_id: string;
+  kind: ArtifactKind;
   path: string;
   shared: boolean;
   latest_seq: number;

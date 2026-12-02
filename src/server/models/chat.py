@@ -6,7 +6,7 @@ that use the ptc-agent library for code execution in Daytona sandboxes.
 """
 
 import copy
-from typing import Annotated, Any, Callable, Dict, List, Literal, Mapping, Optional, Union
+from typing import Annotated, Any, Callable, Dict, List, Literal, Mapping, Optional, Union, get_args
 
 from pydantic import (
     AfterValidator,
@@ -32,6 +32,10 @@ ArtifactCommentId = Annotated[str, AfterValidator(uuid_text)]
 # Comments one chat send may carry.
 MAX_ARTIFACT_COMMENTS_PER_SEND = 50
 
+#: The layout the web app was in when the user sent a turn: ``phone`` below a
+#: 768 px viewport width, ``desktop`` at or above.
+Device = Literal["phone", "desktop"]
+
 
 class ShownComment(BaseModel):
     """One comment as a reader is shown it in place of the message."""
@@ -39,7 +43,13 @@ class ShownComment(BaseModel):
     comment_id: str
     artifact_id: str
     workspace_id: str
+    #: A file's path, a chart's id, or a Drive file's path in its space.
     path: str
+    #: Rows written before charts had comments hold files.
+    kind: Literal["file", "chart", "drive"] = "file"
+    #: A Drive file's entry, which names it wherever it moves. Left out for
+    #: any other, so a file's or a chart's chip reads as it always has.
+    entry_id: Optional[str] = Field(default=None, exclude_if=lambda v: v is None)
     title: Optional[str] = None
     number: int
     #: The owner's words this send carried, clipped.
@@ -52,6 +62,11 @@ class ShownComment(BaseModel):
     quote: Optional[str] = None
 
 
+#: What the agent's guidance for a send of comments says beyond how to answer
+#: any, which ``ptc_agent/agent/middleware/comment_guidance.py`` words.
+GuidancePart = Literal["computer", "pictures", "chart"]
+
+
 class ShownSend(BaseModel):
     """What a reader is shown for a message carrying file comments: the note
     the owner typed and a chip per comment. It rides the query row, a steer's
@@ -60,6 +75,9 @@ class ShownSend(BaseModel):
     note: str
     reading: Literal["chat", "file"]
     comments: List[ShownComment]
+    #: Not shown: the parts of the agent's guidance this send needs, which a
+    #: runtime-context row states once while in view.
+    guidance: List[GuidancePart] = Field(default_factory=list)
 
 # Roles the chat path can VALIDLY persist into the ``messages`` channel. The
 # chat path writes ``{"role", "content"}`` dicts straight in; under DeltaChannel
@@ -760,6 +778,14 @@ class ChatRequest(BaseModel):
         "'market_view:AAPL', 'market_view:002851.SZ', 'telegram', 'slack', "
         "'discord', 'feishu'. Absent for system-initiated threads (see origin).",
     )
+    # Accepted from any client without gating: it only shapes the wording of
+    # the turn's surface paragraph.
+    device: Optional[Device] = Field(
+        default=None,
+        description="The layout the web app was in when the user sent the "
+        "turn: 'phone' below a 768 px viewport width, 'desktop' at or above. "
+        "The reply is shaped for that device first.",
+    )
     # The client that draws a surface owns what that surface accepts, so the
     # rules for it are text on the request rather than a branch in langalpha.
     # langalpha ships built-in rules only for the surfaces it renders itself
@@ -815,6 +841,14 @@ class ChatRequest(BaseModel):
                 "regenerate"
             )
         return self
+
+    @field_validator("device", mode="before")
+    @classmethod
+    def _known_device_or_none(cls, v: Any) -> Any:
+        """A layout this server does not know (an older or newer client's) is
+        no device rather than a 422: it only shapes wording, and refusing it
+        would refuse the whole send."""
+        return v if v in get_args(Device) else None
 
     @field_validator("surface_rules")
     @classmethod

@@ -66,6 +66,9 @@ class ThreadAgent:
     recorded_as: str | None = None
     #: A shared workspace's thread (``TurnIdentity.shared``).
     shared: bool = False
+    #: The step its writes land as, for a graph that cannot infer it from
+    #: the turn's steps (``claude_code.runtime.session_graph``); None infers it.
+    writes_as: str | None = None
 
     async def ask(self, ask, values: dict | None = None):
         """``ask`` answered by the agent's own model chain
@@ -118,7 +121,7 @@ class ThreadAgent:
         else:
             compiled = self.graph.graph if self.claude_code else self.graph.agent
             graph = compiled.copy(update={"checkpointer": saver})
-        return await _update_graph_state(graph, self.state, values, self.thread_id, verb)
+        return await _update_graph_state(graph, self.state, values, self.thread_id, verb, as_node=self.writes_as)
 
 
 async def _thread_agent(
@@ -230,6 +233,8 @@ async def _thread_agent(
         raise HTTPException(
             status_code=500, detail="Agent configuration not initialized"
         )
+    from src.server.database.conversation.threads_read import get_thread_metadata
+    from src.server.services.forks.model import ForkLineage
     from src.server.services.thread_agent import AgentInputs
 
     identity = await TurnIdentity.of(user_id, route.owner_id if route else user_id)
@@ -241,9 +246,15 @@ async def _thread_agent(
         role=route.role if route else "analyst",
         user_profile=await identity.profile(),
         acting_for=workspace_id,
+        fork=ForkLineage.of(await get_thread_metadata(thread_id)),
     )
     # A summary written here points at the transcript where the turns' agent finds it.
-    backend = layout and SandboxBackend(session.sandbox, layout.workspace, history=inputs.thread_history)
+    backend = layout and SandboxBackend(
+        session.sandbox,
+        layout.workspace,
+        history=inputs.thread_history,
+        transcript_borrowed=inputs.transcript_borrowed,
+    )
     graph = await build_ptc_graph_with_session(
         session=session,
         config=effective_config,
@@ -290,7 +301,7 @@ async def _thread_agent(
 
 
 async def _update_graph_state(
-    graph, state, values: dict, thread_id: str, verb: str
+    graph, state, values: dict, thread_id: str, verb: str, *, as_node: str | None = None
 ) -> bool:
     """Write ``values`` onto the checkpoint ``state`` was read at, and move
     the thread's commit pointer onto the write when it still points there
@@ -303,7 +314,7 @@ async def _update_graph_state(
     built_on = ((state.config or {}).get("configurable") or {}).get("checkpoint_id")
     try:
         advanced = await update_at_commit(
-            graph, thread_id, built_on, values, timeout=10.0
+            graph, thread_id, built_on, values, timeout=10.0, as_node=as_node
         )
     except asyncio.TimeoutError:
         logger.error(f"aupdate_state timed out for thread {thread_id} during {verb}")

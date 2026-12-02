@@ -149,7 +149,7 @@ export type MenubarItem = { kind: 'portfolio' } | QuoteRef;
 
 export type PanelSectionId = 'market' | 'portfolio' | 'watchlist' | 'agent';
 
-/** A formatted line for the menu bar, e.g. `NVDA ▼5.60%`. The shell lays them out; the page formats them. */
+/** A formatted line for the menu bar, e.g. `NVDA −5.60%`. The shell lays them out; the page formats them. */
 export interface TrayItemText {
   text: string;
 }
@@ -173,6 +173,8 @@ export interface DesktopSettings {
     show: 'change' | 'price' | 'both';
     /** Show the pre-market or after-hours move, tagged PM/AH, when there is one. */
     extendedHours: boolean;
+    /** Off: the items stand alone, and the logo shows only while there are none. */
+    logo: boolean;
   };
   panel: {
     /** All four, in display order. */
@@ -184,11 +186,15 @@ export interface DesktopSettings {
     /** 1 to 10. */
     watchlistRows: number;
   };
+  /** The app icon's badge for threads waiting on the user: the number, a dot, or none. In a view, the one this platform draws. */
+  badge: 'count' | 'dot' | 'off';
   openAtLogin: boolean;
   /** An Electron accelerator, or '' for none. */
   shortcut: string;
   /** Windows only: closing the last window leaves the app in the tray. */
   keepRunningInTray: boolean;
+  /** Updates download by themselves and install on quit. Off, each one waits to be asked for. Absent on an older shell. */
+  automaticUpdates?: boolean;
 }
 
 /** One level deep: each group may be given in part. */
@@ -203,10 +209,16 @@ export interface DesktopSettingsView extends DesktopSettings {
   support: {
     menubarPanel: boolean;
     trayTitle: boolean;
+    /** The logo can be hidden behind the items. Absent from a shell older than the switch. */
+    trayLogo?: boolean;
+    /** The badges this platform can draw. Absent where it draws none, and from a shell older than the choice. */
+    badge?: Array<DesktopSettings['badge']>;
     openAtLogin: boolean;
     shortcut: boolean;
     keepRunningInTray: boolean;
     notificationActions: boolean;
+    /** This build downloads its own updates, so they can be turned off. Absent on an older shell. */
+    automaticUpdates?: boolean;
   };
   /** Set when the shortcut could not be registered, usually because another app holds it. */
   shortcutError?: string;
@@ -301,6 +313,14 @@ export interface DesktopBridge {
   setTheme?(theme: 'light' | 'dark', preference?: 'light' | 'dark' | 'auto'): void;
   openExternal?(url: string): Promise<void>;
   /**
+   * Whether this page now shows the account console in a frame of its own.
+   * While it does, a console return the browser hands back comes here
+   * (`onConsoleReturn`) rather than to a console window. Editions with a console.
+   */
+  setConsoleFramed?(framed: boolean): void;
+  /** A console return for the page's frame of the console: the console URL a browser handed back. */
+  onConsoleReturn?(callback: (url: string) => void): () => void;
+  /**
    * Render this page to a PDF and let the user choose where it lands, with no
    * print dialog in between. Added in shell 0.1.2; feature-detect it.
    */
@@ -344,6 +364,83 @@ export interface DesktopBridge {
   enableRemoteControl?(scriptUrl: string): Promise<RemoteControlResult | null>;
   /** Turn the helper off and delete its folder, keys and tunnel with it. Idempotent. */
   disableRemoteControl?(): Promise<RemoteControlStatus | null>;
+  /** The app's own update. Asking also tells the shell this page shows it, so it holds back its own prompt. */
+  getUpdateState?(): Promise<DesktopUpdateState | null>;
+  /** Restart into the ready update, download an available one, or in notify mode open the download page. */
+  installUpdate?(): Promise<void>;
+  onUpdateState?(callback: (state: DesktopUpdateState) => void): () => void;
+  /** The page no longer shows the update, so the shell offers it itself again. Absent on an older shell. */
+  hideUpdates?(): Promise<void>;
+  /**
+   * The agent's browser, when this app hosts it as native tabs: place the
+   * active tab over `bounds` in this window. False when there is no host or no tab.
+   */
+  showBrowser?(bounds: BrowserBounds): Promise<boolean>;
+  /** Take the native view back out of this window. */
+  hideBrowser?(): Promise<void>;
+  /**
+   * While on, the live view is out of the window so web overlays can draw where
+   * it was; turning it on answers a still of the page (a data URL) for the page
+   * to draw there, or null.
+   */
+  coverBrowser?(on: boolean): Promise<string | null>;
+  /** Pushed on every navigation, title and tab change. */
+  onBrowserPage?(callback: (page: BrowserPage) => void): () => void;
+  /** The browser as it is now; null with no browser in this app. */
+  getBrowserPage?(): Promise<BrowserPage | null>;
+  /**
+   * Whether the person holds the page now. Once the page has said, the shell
+   * keeps their input off a page they do not hold. Absent on an older shell.
+   */
+  setBrowserHeld?(on: boolean): void;
+  /** The person's first mouse or key input in the shown view, once per `showBrowser`. */
+  onBrowserTouched?(callback: () => void): () => void;
+  /** Heard every few seconds while the person uses the shown view. */
+  onBrowserActive?(callback: () => void): () => void;
+  /** Shift+Esc in the shown view: the person hands the page back. */
+  onBrowserHandBack?(callback: () => void): () => void;
+  /** Open the page in the real Chrome, where a Google sign-in is accepted. */
+  openChromeSignin?(): Promise<{ ok: boolean; reason?: string }>;
+}
+
+/** CSS pixels in the page's viewport; the shell scales them by the window's zoom. */
+export interface BrowserBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** What the natively hosted browser is showing, as far as the page reads it. */
+export interface BrowserPage {
+  url: string | null;
+  tabs: { id: string; url: string; active: boolean }[];
+  /** A Google sign-in page refuses embedded browsers; offer the real Chrome window. */
+  needsChrome: boolean;
+  /** `'open'` while the person signs in in Chrome; a shell before it says nothing. */
+  chromeSignin?: 'open' | null;
+}
+
+/**
+ * The app's own update, as the shell sees it. `available` is found but not
+ * downloaded: a download from the release page in `mode: 'notify'`, or one the
+ * shell makes when asked while `automatic` is off. `downloading` is that
+ * download; `ready` is downloaded and installed by a restart. `stopsServer`
+ * says a restart takes the server down with the app, which is so when the app
+ * runs its own.
+ */
+export interface DesktopUpdateState {
+  status: 'idle' | 'available' | 'downloading' | 'ready';
+  version: string | null;
+  currentVersion: string;
+  channel: 'stable' | 'nightly';
+  mode: 'auto' | 'notify';
+  /** Updates download and install by themselves. Absent on an older shell, where they always do. */
+  automatic?: boolean;
+  /** A ready update installs on quit too; false when automatic updates were turned off after it downloaded. */
+  installsOnQuit?: boolean;
+  notesUrl: string | null;
+  stopsServer: boolean;
 }
 
 declare global {
@@ -419,6 +516,32 @@ export function isDesktopShell(): boolean {
 }
 
 /**
+ * Whether the shell can have the account console framed in this page: it
+ * takes the console's ways out from the page, since its bridge reaches only
+ * the window's top page, and hands the page what the browser brings back.
+ */
+export function canFrameConsole(): boolean {
+  return has('openExternal') && has('setConsoleFramed') && has('onConsoleReturn');
+}
+
+/** Tell the shell whether this page shows the console framed now. */
+export function setConsoleFramed(framed: boolean): void {
+  fire('setConsoleFramed', framed);
+}
+
+/** Hear the console returns the browser hands back to this page's frame. */
+export function onConsoleReturn(callback: (url: string) => void): () => void {
+  return listen('onConsoleReturn', callback);
+}
+
+/** Open `url` in the system browser. False where there is no shell to ask. */
+export async function openExternal(url: string): Promise<boolean> {
+  if (!has('openExternal')) return false;
+  await call('openExternal', [url]);
+  return true;
+}
+
+/**
  * Whether this page runs in the desktop app on a Mac that can pair itself,
  * so adding a computer here means this Mac. Read where the first run decides
  * to ask, and where a way out offers to set this Mac up.
@@ -440,10 +563,14 @@ export function openConsolePage(url: string, { inPlace = false }: { inPlace?: bo
 }
 
 /** Follows an error's link from code rather than an anchor: a console page
- *  as `openConsolePage` opens one, a destination outside this SPA in a new
- *  tab, and anything else as a route. */
-export function followErrorLink(link: PageLinkSpec, navigate: (to: string) => void) {
-  if (link.console) openConsolePage(link.url);
+ *  with `openConsole` (where the app shows the console's pages itself), a
+ *  destination outside this SPA in a new tab, and anything else as a route. */
+export function followErrorLink(
+  link: PageLinkSpec,
+  navigate: (to: string) => void,
+  openConsole: (url: string) => void = openConsolePage,
+) {
+  if (link.console) openConsole(link.url);
   else if (link.external) window.open(link.url, '_blank', 'noopener,noreferrer');
   else navigate(link.url);
 }
@@ -615,6 +742,28 @@ export function onDesktopSettings(callback: (settings: DesktopSettingsView) => v
   return listen('onDesktopSettings', callback);
 }
 
+/** Whether the shell tells this page about its own update. */
+export function canShowUpdates(): boolean {
+  return has('getUpdateState') && has('onUpdateState') && has('installUpdate');
+}
+
+export function getUpdateState(): Promise<DesktopUpdateState | null> {
+  return ask('getUpdateState');
+}
+
+/** Undoes what asking for the state told the shell, for a page whose update button is gone. */
+export function hideUpdates(): void {
+  fire('hideUpdates');
+}
+
+export function onUpdateState(callback: (state: DesktopUpdateState) => void): () => void {
+  return listen('onUpdateState', callback);
+}
+
+export function installUpdate(): Promise<void | null> {
+  return ask('installUpdate');
+}
+
 export function canSetTrayItems(): boolean {
   return has('setTrayItems');
 }
@@ -641,4 +790,81 @@ export function openInMain(path: string): void {
 /** Menu bar page only: close the panel. */
 export function hideMenubar(): void {
   fire('hideMenubar');
+}
+
+/**
+ * The desktop app's side of the agent's browser where the app hosts it as
+ * native tabs, every call of it in one place. Each one answers quietly on a
+ * shell that lacks it or throws, as every helper here does.
+ */
+export interface NativeBrowserHost {
+  /** Resolves false when the shell placed nothing. */
+  show: (bounds: BrowserBounds) => Promise<boolean>;
+  hide: () => Promise<void>;
+  /** The still of the page the shell answers when covering, or null. */
+  cover: (on: boolean) => Promise<string | null>;
+  /** The page as it is now: pushes come only on a change. Null where this
+   *  shell does not host the computer's browser (another run of the app on
+   *  this Mac does) or cannot say, so the view streams it instead. */
+  pageNow: () => Promise<BrowserPage | null>;
+  onPage: (listener: (page: BrowserPage) => void) => () => void;
+  onTouched: (listener: () => void) => () => void;
+  /**
+   * The person is using the shown page, heard every few seconds while they do,
+   * so a hold they keep using does not count as idle. Null on a shell that does
+   * not say, where a hold is handed back only by looking away.
+   */
+  onActive: ((listener: () => void) => () => void) | null;
+  /** Shift+Esc in the native page, which takes the keys itself. */
+  onHandBack: (listener: () => void) => () => void;
+  /** Null on a shell that cannot open Chrome for a Google sign-in. */
+  openChromeSignin: (() => Promise<{ ok: boolean; reason?: string }>) | null;
+  /**
+   * Hear the person's next first touch. The shell reports one touch per
+   * placing, so the view is placed again where it is.
+   */
+  armTouch: () => void;
+  /**
+   * Whether the person holds the page. The shell lets their input reach the
+   * page only while they do, and their first click or key on one they do not
+   * hold is only the touch.
+   */
+  setHeld: (on: boolean) => void;
+}
+
+/**
+ * The app's native browser, or null on a shell that cannot draw it in its
+ * window or cannot keep the person's input off a page they do not hold, where
+ * the stream draws it instead.
+ */
+export function nativeBrowserHost(): NativeBrowserHost | null {
+  if (!has('showBrowser') || !has('setBrowserHeld')) return null;
+  let placed: BrowserBounds | null = null;
+  const show = async (bounds: BrowserBounds) => (await ask('showBrowser', bounds)) === true;
+  return {
+    show: (bounds) => {
+      placed = bounds;
+      return show(bounds);
+    },
+    hide: async () => {
+      placed = null;
+      await ask('hideBrowser');
+    },
+    cover: async (on) => {
+      const still = await ask('coverBrowser', on);
+      return typeof still === 'string' && still.startsWith('data:image/') ? still : null;
+    },
+    pageNow: async () => (await ask('getBrowserPage')) ?? null,
+    onPage: (listener) => listen('onBrowserPage', listener),
+    onTouched: (listener) => listen('onBrowserTouched', listener),
+    onActive: has('onBrowserActive') ? (listener) => listen('onBrowserActive', listener) : null,
+    onHandBack: (listener) => listen('onBrowserHandBack', listener),
+    openChromeSignin: has('openChromeSignin')
+      ? async () => (await ask('openChromeSignin')) ?? { ok: false }
+      : null,
+    armTouch: () => {
+      if (placed) void show(placed);
+    },
+    setHeld: (on) => { fire('setBrowserHeld', on); },
+  };
 }

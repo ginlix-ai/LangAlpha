@@ -40,6 +40,7 @@ function inputs(over: Partial<Inputs> = {}): Inputs {
     isActive: true,
     cards: {},
     taskHistory: {},
+    getTaskRuns: () => [],
     messages: [],
     isLoading: false,
     hasActiveSubagents: false,

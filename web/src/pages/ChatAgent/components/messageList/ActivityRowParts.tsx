@@ -1,12 +1,13 @@
 import React, { useContext } from 'react';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { X as XIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { Loader } from '@/components/ui/loader';
 import { DURATION, TWEEN } from '@/lib/motion';
 import { useMotionSafe } from '@/lib/reducedMotion';
 import { SwapCell } from '@/components/ui/crossfade';
-import { RunningGlyphContext } from './runningGlyph';
+import { MoreInFlightContext, RunningGlyphContext } from './runningGlyph';
 
 export function RunningTitle({ label }: { label: string }): React.ReactElement {
   return (
@@ -57,6 +58,21 @@ export function RowIcon({ running, pulse = true, children }: { running: boolean;
   );
 }
 
+/** The status line's count of the other steps in flight, after its label. It
+ *  has no motion of its own: the number changes in place, and the row it sits
+ *  in carries it through the line's swaps. */
+export function MoreInFlight(): React.ReactElement | null {
+  const count = useContext(MoreInFlightContext);
+  const { t } = useTranslation();
+  if (count < 1) return null;
+  return (
+    <span className="titem-more">
+      <span aria-hidden>{t('toolArtifact:moreRunningShort', { count })}</span>
+      <span className="sr-only">{t('toolArtifact:moreRunning', { count })}</span>
+    </span>
+  );
+}
+
 const BADGE_IN = TWEEN.quick;
 
 /** The ✕ on a failed call's icon. It scales in when a row on screen fails,
@@ -68,6 +84,7 @@ export function FailedIconBadge({ failed, label }: { failed: boolean; label: str
         <motion.span
           key="failed"
           className="nrow-badge"
+          role="img"
           aria-label={label}
           initial={{ scale: 0.6, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}

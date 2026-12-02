@@ -12,6 +12,7 @@
  * (`make test-bridge`) holds both ends to one shape.
  */
 import * as z from 'zod/mini';
+import type { Point } from '../comments/pinRoom';
 import { MAX_PAGE_LOADS } from '@/lib/pageLoads';
 import { parseRange } from '@/pages/ChatAgent/utils/a1';
 import type {
@@ -20,6 +21,8 @@ import type {
   ArtifactCommentAreaElement,
   BlockAnchor,
   CellsAnchor,
+  ChartAnchor,
+  ChartMark,
   RegionAnchor,
   ElementAnchor,
   PartEntry,
@@ -52,7 +55,7 @@ export interface PageAnchorItem {
  * parts, so it answers only the theme, the scroll and the address.
  */
 export type ViewerToPage =
-  /** The app's CSS variables, as `resolveThemeVars()` writes them. */
+  /** The app's CSS variables, as `paletteCss(readThemePalette())` writes them. */
   | { type: 'page:theme'; css: string }
   /** Where the reader was on the document this one replaced. */
   | { type: 'page:restore-scroll'; x: number; y: number }
@@ -98,6 +101,19 @@ export interface FrameRect {
   height: number;
 }
 
+// Where a pin goes is the page's to say, by the rule a framed page runs too.
+export { PIN_SIZE, type Point } from '../comments/pinRoom';
+
+/**
+ * A spot's box and where its pin's tail goes, which the page decides
+ * (`comments/pinRoom.ts`, `pinFor` in the bridge): it alone can see the words
+ * a pin would cover. Without `pin` the layer places the pin itself
+ * (`pinPoint`), as for a spot kept from before pages said.
+ */
+export interface SpotRect extends FrameRect {
+  pin?: Point;
+}
+
 export interface PageHover {
   rect: FrameRect;
   label: string | null;
@@ -133,6 +149,8 @@ export interface PageAreaDrag {
 }
 
 export interface PageSelection extends PagePressed {
+  /** Words say where their pin goes from the start, so it does not move once the page reports them. */
+  rect: SpotRect;
   /**
    * Made in comment mode, by a drag over words or a click on one: the box
    * opens on it at once, with no chip, paired with `press` as a pick is.
@@ -155,7 +173,7 @@ export type PageToViewer =
    * the page. An area that lists every part also says where each part shows,
    * for the draft and the spot `page:outlined` names.
    */
-  | { type: 'page:positions'; items: { id: string; rect: FrameRect | null; parts?: FrameRect[] }[] }
+  | { type: 'page:positions'; items: { id: string; rect: SpotRect | null; parts?: FrameRect[] }[] }
   /** In comment mode, what is under the pointer; null when nothing is. */
   | { type: 'page:hover'; hover: PageHover | null }
   /** A press on the page, in either mode, numbered from 1 for each document. */
@@ -218,6 +236,15 @@ export const MAX_AREA_COUNT = 500;
 export const MAX_CELL_RANGES = 64;
 /** The API's limit on the boxes one comment holds. */
 export const MAX_REGION_BOXES = 64;
+/** The API's limit on the marks one comment on a chart holds. */
+export const MAX_CHART_MARKS = 64;
+/** A time on a chart as its layers write it, the exchange's wall clock with no zone. */
+const CHART_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/;
+/** A layer's id, and a shape's own id in it, as the agent names them. */
+const LAYER_ID = /^[a-z0-9-]{1,48}$/;
+const ELEMENT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,47}$/;
+/** The API's limit on a layer's title and a shape's name, as layers take them. */
+const MAX_LAYER_TITLE = 120;
 /** The most a box may run past its edge, after rounding, as the API takes it. */
 const EDGE_SLACK = 0.001;
 /** 1-based source lines, one or a span, as the API takes them. */
@@ -266,9 +293,15 @@ const coord = z.number().check(z.gte(-MAX_COORD), z.lte(MAX_COORD));
 const extent = z.number().check(z.gte(0), z.lte(MAX_COORD));
 const unit = z.number().check(z.gte(0), z.lte(1));
 const frameRect = z.object({ x: coord, y: coord, width: extent, height: extent });
+const spotRect = z.pipe(
+  z.object({ x: coord, y: coord, width: extent, height: extent, pin: lenient(z.object({ x: coord, y: coord })) }),
+  z.transform((r): SpotRect => defined(r)),
+);
 const pressNumber = z.int().check(z.gt(0));
 /** Where on the anchored box the pin sits, as fractions of it. */
 const point = z.object({ x: unit, y: unit });
+/** Where a spot sat, as fractions of what it sat on. */
+const place = z.object({ x: unit, y: unit, w: unit, h: unit });
 
 const spotFields = {
   path: text(ANCHOR_LIMITS.path),
@@ -298,6 +331,8 @@ const textAnchor = z.pipe(
     ...spotFields,
     lines: lenient(sourceLines),
     page: lenient(z.int().check(z.gte(1), z.lte(100_000))),
+    /** Where the words sat on their PDF page. */
+    rect: lenient(place),
   }).check(z.refine((a) => !!a.quote)),
   z.transform((a): TextAnchor => defined(a)),
 );
@@ -332,11 +367,12 @@ const cellsAnchor = z.pipe(
 
 /**
  * A box on an image or a PDF page, as fractions of it from its top-left; a
- * point has no size. Its picture is the app's to write, never the page's.
+ * point has no size, and no words. Its picture is the app's to write, never
+ * the page's.
  */
 const regionBox = z.pipe(
-  z.object({ page: z.optional(z.int().check(z.gte(1), z.lte(100_000))), x: unit, y: unit, w: unit, h: unit })
-    .check(z.refine((b) => b.x + b.w <= 1 + EDGE_SLACK && b.y + b.h <= 1 + EDGE_SLACK && (b.w === 0) === (b.h === 0))),
+  z.object({ page: z.optional(z.int().check(z.gte(1), z.lte(100_000))), x: unit, y: unit, w: unit, h: unit, quote: text(ANCHOR_LIMITS.quote) })
+    .check(z.refine((b) => b.x + b.w <= 1 + EDGE_SLACK && b.y + b.h <= 1 + EDGE_SLACK && (b.w === 0) === (b.h === 0) && !(b.w === 0 && b.quote))),
   z.transform((b) => defined(b)),
 );
 
@@ -351,6 +387,49 @@ const regionAnchor = z.pipe(
     point: lenient(point),
   }),
   z.transform((a): RegionAnchor => defined(a)),
+);
+
+const chartTime = z.string().check(z.regex(CHART_TIME));
+const chartPrice = z.number().check(z.refine(Number.isFinite));
+
+/**
+ * A mark on a chart: a span of bars and prices, a point, or a shape a layer
+ * holds. Like a box's, a region's picture is the app's to write.
+ */
+const chartMark = z.union([
+  z.pipe(
+    z.object({ type: z.literal('region'), start: chartTime, end: chartTime, low: chartPrice, high: chartPrice })
+      .check(z.refine((m) => m.start <= m.end && m.low <= m.high)),
+    z.transform((m): ChartMark => m),
+  ),
+  z.pipe(
+    z.object({ type: z.literal('point'), time: chartTime, price: chartPrice }),
+    z.transform((m): ChartMark => m),
+  ),
+  z.pipe(
+    z.object({
+      type: z.literal('element'),
+      layer: z.string().check(z.regex(LAYER_ID)),
+      layer_title: text(MAX_LAYER_TITLE),
+      element_kind: z.enum(['series', 'level', 'marker', 'regime', 'drawing', 'alert']),
+      element_type: lenient(z.string().check(z.regex(/^[a-z_]{1,32}$/))),
+      element_id: lenient(z.string().check(z.regex(ELEMENT_ID))),
+      element_name: text(MAX_LAYER_TITLE),
+      index: z.int().check(z.gte(0)),
+      time: chartTime,
+      price: chartPrice,
+    }).check(z.refine((m) => !!m.layer_title)),
+    z.transform((m): ChartMark => defined({ ...m, layer_title: m.layer_title ?? '' })),
+  ),
+]);
+
+/** Marks on a chart, in the order they were picked: each says where it sits, so there is no pin point. */
+const chartAnchor = z.pipe(
+  z.object({
+    kind: z.literal('chart'),
+    marks: z.array(chartMark).check(z.minLength(1), z.maxLength(MAX_CHART_MARKS)),
+  }),
+  z.transform((a): ChartAnchor => defined(a)),
 );
 
 const areaElement = z.pipe(
@@ -377,15 +456,15 @@ const areaAnchor = z.pipe(
     label: text(ANCHOR_LIMITS.label),
     point: lenient(point),
     /** Where the area sat, as fractions of the document. */
-    rect: lenient(z.object({ x: unit, y: unit, w: unit, h: unit })),
+    rect: lenient(place),
   }).check(z.refine((a) => a.count >= a.elements.length)),
   z.transform((a): AreaAnchor => defined(a)),
 );
 
 const title = text(MAX_TITLE);
 const press = lenient(pressNumber);
-/** What one click picks: a page's element, a Markdown block, cells, or boxes. */
-const pickAnchor = z.union([elementAnchor, blockAnchor, cellsAnchor, regionAnchor]);
+/** What one click picks: a page's element, a Markdown block, cells, boxes, or marks on a chart. */
+const pickAnchor = z.union([elementAnchor, blockAnchor, cellsAnchor, regionAnchor, chartAnchor]);
 
 /** A click's or an area's comment spot: the anchor, its box, the press it pairs with, and whether it extends the draft. */
 function click<K extends 'page:pick' | 'page:area'>(type: K, anchor: typeof pickAnchor | typeof areaAnchor) {
@@ -430,7 +509,7 @@ const pageToViewer = z.discriminatedUnion('type', [
       items: m.items.slice(0, MAX_POSITIONS).flatMap((item) => {
         const read = z.object({
           id: z.string(),
-          rect: z.catch(z.nullable(frameRect), null),
+          rect: z.catch(z.nullable(spotRect), null),
           parts: lenient(z.array(frameRect).check(z.maxLength(MAX_AREA_ELEMENTS))),
         }).safeParse(item);
         if (!read.success) return [];
@@ -472,7 +551,7 @@ const pageToViewer = z.discriminatedUnion('type', [
         type: z.literal('page:selection'),
         clear: z.optional(z.literal(false)),
         anchor: textAnchor,
-        rect: frameRect,
+        rect: spotRect,
         title,
         press,
         compose: lenient(z.boolean()),
@@ -495,6 +574,19 @@ const pageToViewer = z.discriminatedUnion('type', [
  * bridge's version, which the viewer does not read.
  */
 export type PageToViewerWire = z.input<typeof pageToViewer>;
+
+/** Any spot a comment being written is on: a pick, an area or selected words, with its box. */
+const draftSpot = z.object({ anchor: z.union([pickAnchor, areaAnchor, textAnchor]), rect: spotRect });
+
+/**
+ * A spot kept with a comment being written between visits, held to the same
+ * rules as one the page reports, or null for one not to trust: anything on
+ * the origin can write browser storage.
+ */
+export function parseDraftSpot(data: unknown): { anchor: ArtifactCommentAnchor; rect: SpotRect } | null {
+  const read = draftSpot.safeParse(data);
+  return read.success ? read.data : null;
+}
 
 /** A message from the document, or null for one not to trust. */
 export function parsePageMessage(data: unknown): PageToViewer | null {

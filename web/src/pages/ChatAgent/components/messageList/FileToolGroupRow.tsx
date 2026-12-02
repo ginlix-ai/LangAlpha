@@ -4,14 +4,16 @@ import { motion } from '@/lib/framer';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { categorizeTool, getToolIcon, getCompletedRowTitle, getCompletedSummary, isFailedCall } from '../toolDisplayConfig';
+import { AGENT_PATH_TRAITS } from '../../utils/agentPathTraits';
 import { classifyAgentPath, ranElsewhere } from '../../utils/agentPaths';
 import { RunningLine } from './ToolCallRow';
-import { RowIcon, FailedIconBadge } from './ActivityRowParts';
+import { RowIcon, FailedIconBadge, MoreInFlight } from './ActivityRowParts';
 import { FoldPanel } from './FoldPanel';
 import { SwapCell } from '@/components/ui/crossfade';
 import { announceAnchoredToggle } from '../../utils/anchoredToggle';
 import { EditDiff } from './EditDiff';
 import { editStrings, filePathOf } from './groupFileToolRuns';
+import { useLinkActions } from '../../contexts/LinkActionsContext';
 import type { ActivityItem, ToolActivityItem } from './activityTypes';
 
 interface FileToolGroupRowProps {
@@ -58,17 +60,21 @@ export const FileToolGroupRow = memo(function FileToolGroupRow({ items, onOpenFi
     : [];
   const hasDiff = diffs.length > 0;
   const category = categorizeTool(toolName, item.toolCall, root);
-  const tab = category === 'memoryRead' || category === 'memoryWrite' ? 'memory'
-    : category === 'memo' || category === 'memoWrite' ? 'memo' : 'files';
-  const openLabel = t('toolArtifact:a11y.openInTab', { tab: t(`filePanel:tabs.${tab}`) });
   const singlePath = filePathOf(item);
+  const tab = category === 'memoryRead' || category === 'memoryWrite' ? 'memory'
+    : category === 'memo' || category === 'memoWrite' ? 'memo'
+    : singlePath && classifyAgentPath(singlePath, root).kind === 'drive' ? 'drive' : 'files';
+  const openLabel = t('toolArtifact:a11y.openInTab', { tab: t(`filePanel:tabs.${tab}`) });
   const singleLabel = getCompletedSummary(toolName, item.toolCall, t, { root })
-    || (singlePath && classifyAgentPath(singlePath, root).kind === 'file' ? singlePath.split('/').pop() : null);
+    || (singlePath && AGENT_PATH_TRAITS[classifyAgentPath(singlePath, root).kind].plainFile ? singlePath.split('/').pop() : null);
   // A run keeps to one computer. On another one the path is that machine's,
   // and the file panel would read it here, so the pill opens the call.
   const elsewhere = ranElsewhere(item.toolCall?.args);
+  // Without a Drive there is no tab for a Drive path to open, so its pill opens the call too.
+  const { drive } = useLinkActions();
+  const opensFile = (path: string) => !elsewhere && (drive || classifyAgentPath(path, root).kind !== 'drive');
   const openPath = (path: string) => {
-    if (onOpenFile && !elsewhere) onOpenFile(path);
+    if (onOpenFile && opensFile(path)) onOpenFile(path);
     else {
       const call = items.find((entry) => filePathOf(entry) === path);
       if (call) onToolCallClick?.(call);
@@ -91,12 +97,13 @@ export const FileToolGroupRow = memo(function FileToolGroupRow({ items, onOpenFi
           and closes with them instead of landing whole on the first frame. */}
       <div className="titem-body" style={{ gap: 0 }}>
         <SwapCell swapKey={runningSingle ? 'running' : 'settled'} layerClassName="titem-line flex-wrap gap-y-[4px]">
-          {runningSingle ? <RunningLine item={item} onOpenPill={openSingle} /> : <>
+          {runningSingle ? <><RunningLine item={item} onOpenPill={openSingle} /><MoreInFlight /></> : <>
             {pills.length > 0 ? <span className="titem-title">{title}</span>
                 : <button type="button" onClick={openSingle} className="titem-title titem-title-button" title={openLabel}>{title}</button>}
             {pills.map(({ path, label }) => <span key={path} className="titem-pill-wrap">
               <button type="button" onClick={() => openPath(path)} className="obj" title={openLabel}>{label}</button>
             </span>)}
+            <MoreInFlight />
             {repeat && <span style={{ opacity: 0.55, fontSize: '0.8125rem' }}>{repeat}</span>}
             {hasDiff && !isStreaming && (
               <button

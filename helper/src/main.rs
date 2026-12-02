@@ -8,6 +8,7 @@
 //! machine's own.
 
 mod account;
+mod desktop;
 mod folder;
 mod keys;
 mod log;

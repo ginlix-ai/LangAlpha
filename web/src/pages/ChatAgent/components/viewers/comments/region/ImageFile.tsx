@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ViewerComments, type ViewerCommentsTarget } from '../ViewerComments';
 import { scrollParent } from '../scrollParent';
-import { imageSource } from './regionPictures';
+import { attachedPictures, imageSource, regionPictures } from './regionPictures';
 import { regionSpots, type RegionSurfaces } from './regionSpots';
 
 /** The image as the one surface boxes and points are drawn on: its box is the image's, at any size it is shown. */
@@ -34,7 +34,9 @@ export function ImageFile({ src, alt, comments, onOpen }: {
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const scroller = useMemo(() => frame && scrollParent(frame), [frame]);
   const strategy = useMemo(() => (frame ? regionSpots(imageSurfaces(frame)) : null), [frame]);
-  const pictures = useMemo(() => (img ? imageSource(img, src) : null), [img, src]);
+  const source = useMemo(() => (img ? imageSource(img, src) : null), [img, src]);
+  const pictures = useMemo(() => source && regionPictures(source), [source]);
+  const attached = useMemo(() => source && attachedPictures(source), [source]);
 
   return (
     <>
@@ -48,7 +50,9 @@ export function ImageFile({ src, alt, comments, onOpen }: {
           strategy={strategy}
           target={comments}
           modeHint={t('pageViewer:comments.modeHintImage')}
+          touchHint={t('pageViewer:comments.modeHintImageTouch')}
           pictures={pictures}
+          attached={attached}
           // The box drawn stays in view.
           keepSpotClear
         />

@@ -1,5 +1,8 @@
 import type { QueryMeta } from '@tanstack/react-query';
 import type { SearchKind } from '@/api/search';
+import type { DriveMemoQuery } from '@/types/drive';
+import type { ArtifactKind } from '@/types/artifacts';
+import { targetKeyPart } from '@/lib/artifactKind';
 
 /**
  * Hierarchical query key factory for React Query, plus the query `meta`
@@ -16,6 +19,8 @@ export const queryKeys = {
     all:         ['user'],
     me:          () => [...queryKeys.user.all, 'me'],
     preferences: () => [...queryKeys.user.all, 'preferences'],
+    // What a restart of the server would pause, asked as the update panel opens.
+    runningWork: () => [...queryKeys.user.all, 'running-work'],
     apiKeys:     () => [...queryKeys.user.all, 'api-keys'],
     claudeCodeCustody: () => [...queryKeys.user.all, 'claude-code-custody'],
     // Its own entry, not part of preferences: the server keeps it apart so the
@@ -109,10 +114,17 @@ export const queryKeys = {
     // Every path read in a workspace: an event's path is canonical, while a
     // tab may have asked by another spelling of it.
     pathsIn:     (wsId: string) => [...queryKeys.artifacts.allByPath, wsId],
-    byPath:      (wsId: string, path: string) => [...queryKeys.artifacts.pathsIn(wsId), path],
-    // The owner's get-or-create of a file's record. Beside the reads by path,
-    // not under them, so an event that reads those again never makes one.
-    ensured:     (wsId: string, path: string) => [...queryKeys.artifacts.all, 'ensured', wsId, path],
+    // A target's record, among its workspace's reads so its events reach it:
+    // a file by its path, any other kind by an object (`targetKeyPart`).
+    byTarget:    (wsId: string, target: { kind: ArtifactKind; path: string }) =>
+      [...queryKeys.artifacts.pathsIn(wsId), targetKeyPart(target)],
+    // Every timeframe's record of one ticker, among the same reads, so a
+    // comment written or read on any of them reads the counts again.
+    chartsOf:    (wsId: string, symbol: string) => [...queryKeys.artifacts.pathsIn(wsId), { symbol }],
+    // The owner's get-or-create of a target's record. Beside the reads by
+    // path, not under them, so an event that reads those again never makes one.
+    ensuredTarget: (wsId: string, target: { kind: ArtifactKind; path: string }) =>
+      [...queryKeys.artifacts.all, 'ensured', wsId, targetKeyPart(target)],
     allDetails:  ['artifacts', 'detail'],
     detail:      (artifactId: string) => [...queryKeys.artifacts.allDetails, artifactId],
     versions:    (artifactId: string) => [...queryKeys.artifacts.all, 'versions', artifactId],
@@ -130,6 +142,12 @@ export const queryKeys = {
     destinationsOf: (artifactId: string) => [...queryKeys.artifacts.allDestinations, artifactId],
     destinations: (artifactId: string, besideThreadId: string | null) =>
       [...queryKeys.artifacts.destinationsOf(artifactId), besideThreadId ?? ''],
+    // The "Another chat…" search, beside the default's answer so a bind or an
+    // archive that changes what is usable reads it again too.
+    destinationThreads: (artifactId: string, q: string) =>
+      [...queryKeys.artifacts.destinationsOf(artifactId), 'threads', q],
+    destinationThread: (artifactId: string, threadId: string) =>
+      [...queryKeys.artifacts.destinationsOf(artifactId), 'thread', threadId],
     grant:       (artifactId: string) => [...queryKeys.artifacts.all, 'grant', artifactId],
     allComments: ['artifacts', 'comments'],
     comments:    (artifactId: string) => [...queryKeys.artifacts.allComments, artifactId],
@@ -217,6 +235,11 @@ export const queryKeys = {
     recentAll:   () => [...queryKeys.threads.all, 'recent'],
     recent:      (limit: number) => [...queryKeys.threads.recentAll(), limit],
     status:      (threadId: string) => [...queryKeys.threads.all, 'status', threadId],
+    // How many forks borrow the thread's history, read when its delete dialog opens.
+    forkCount:   (threadId: string) => [...queryKeys.threads.all, 'fork-count', threadId],
+    // The mutation that makes a fork, which the button, the sidebar's pending
+    // row and every other fork button read while it runs.
+    fork:        () => [...queryKeys.threads.all, 'fork'],
     // The search across every thread (the command palette). Under the prefix,
     // so a rename, archive or delete rereads the results already on screen.
     searchAll:   () => [...queryKeys.threads.all, 'search'],
@@ -320,6 +343,8 @@ export const queryKeys = {
   chartLayers: {
     all:      ['chartLayers'],
     bySymbol: (workspaceId: string, symbol: string) => [...queryKeys.chartLayers.all, workspaceId, symbol],
+    // Held by a chart whose workspace is not known yet; never fetched.
+    none:     () => [...queryKeys.chartLayers.all, ''],
   },
   // The brokerage connectors this build ships. Deliberately its own family
   // rather than a child of `mcp`: it is static and user-independent, so the
@@ -384,6 +409,46 @@ export const queryKeys = {
     lists:     () => [...queryKeys.orgLibrary.all, 'list'],
     list:      (kind: string) => [...queryKeys.orgLibrary.lists(), kind],
     published: (target: string) => [...queryKeys.orgLibrary.all, 'published', target],
+  },
+  // The Drive. A space's change feed invalidates everything under its
+  // `space` prefix at once; a body is keyed by the bytes it holds (sha256),
+  // so a change reads the new bytes without throwing the old ones away.
+  drive: {
+    all:      ['drive'],
+    spaces:   () => [...queryKeys.drive.all, 'spaces'],
+    space:    (space: string) => [...queryKeys.drive.all, 'space', space],
+    list:     (space: string, path: string) => [...queryKeys.drive.space(space), 'list', path],
+    folders:  (space: string) => [...queryKeys.drive.space(space), 'folders'],
+    entry:    (space: string, path: string) => [...queryKeys.drive.space(space), 'entry', path],
+    entryById: (space: string, id: string) => [...queryKeys.drive.space(space), 'entry-id', id],
+    versions: (space: string, entryId: string) => [...queryKeys.drive.space(space), 'versions', entryId],
+    trash:    (space: string) => [...queryKeys.drive.space(space), 'trash'],
+    trashPage: (space: string, limit: number) => [...queryKeys.drive.trash(space), limit],
+    body:     (space: string, entryId: string, sha: string, mode: string) => [...queryKeys.drive.all, 'body', space, entryId, sha, mode],
+    // A memo list per sort and filter, under the space so every change reads it again.
+    memos:    (space: string, params: DriveMemoQuery) => [...queryKeys.drive.space(space), 'memos', params],
+    record:   (space: string, entryId: string) => [...queryKeys.drive.space(space), 'record', entryId],
+    // A version's text and a head's attribution are fixed by the version they
+    // came from, so they sit outside the space and a save never reads them
+    // again. A clear takes versions away, so it drops the entry's (`…Of`).
+    // A text is keyed by the file's name too, which picks the reader for bytes
+    // saved with no type that says; the sha stays last, where its reader looks.
+    versionTextOf: (space: string, entryId: string) => [...queryKeys.drive.all, 'text', space, entryId],
+    versionText: (space: string, entryId: string, name: string, seq: number, sha: string) => [...queryKeys.drive.versionTextOf(space, entryId), name, seq, sha],
+    attributions: (space: string) => [...queryKeys.drive.all, 'attribution', space],
+    attributionOf: (space: string, entryId: string) => [...queryKeys.drive.attributions(space), entryId],
+    attribution: (space: string, entryId: string, seq: number, sha: string) => [...queryKeys.drive.attributionOf(space, entryId), seq, sha],
+    /** Apart from the space's own keys, so reading the space again does not ask the feed again. */
+    changes:  (space: string) => [...queryKeys.drive.all, 'changes', space],
+    // Open comments and unread answers per file, for the list markers. Apart
+    // from the space too: a comment event names the owner's Home, not a space,
+    // so it reads every space's again by `commentCountsAll`.
+    commentCountsAll: ['drive', 'comment-counts'],
+    commentCounts: (space: string) => [...queryKeys.drive.commentCountsAll, space],
+    // An HTML file's text with a page bridge in its head, fixed by its bytes'
+    // hash and the bridge asked for (`comments` or `view`).
+    page:     (space: string, entryId: string, sha: string, inject: string, seq: number | null) =>
+      [...queryKeys.drive.all, 'page', space, entryId, sha, inject, seq ?? 0],
   },
   sharedWorkspaces: {
     all:     ['sharedWorkspaces'],

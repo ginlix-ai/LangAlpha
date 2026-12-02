@@ -3,6 +3,7 @@ import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
 
 import { cn } from "@/lib/utils"
 import { closeAutoFocus } from "@/lib/inputModality"
+import { useOverlayRef } from "@/lib/overlayLayer"
 
 const DropdownMenu = DropdownMenuPrimitive.Root
 
@@ -11,6 +12,7 @@ const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
 
 function DropdownMenuContent({
+  ref,
   className,
   sideOffset = 4,
   collisionPadding = 8,
@@ -20,9 +22,11 @@ function DropdownMenuContent({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
   container?: HTMLElement | null
 }) {
+  const overlay = useOverlayRef(ref)
   return (
     <DropdownMenuPrimitive.Portal container={container ?? undefined}>
       <DropdownMenuPrimitive.Content
+        ref={overlay}
         data-slot="menu"
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
@@ -159,14 +163,17 @@ function DropdownMenuSubTrigger({
 // the submenu 5px on top of the panel. Clear that, then add the same 4px gap
 // DropdownMenuContent leaves against its own trigger.
 function DropdownMenuSubContent({
+  ref,
   className,
   sideOffset = 9,
   collisionPadding = 8,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+  const overlay = useOverlayRef(ref)
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.SubContent
+        ref={overlay}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(

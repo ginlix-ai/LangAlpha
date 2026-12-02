@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
-import type { CommentFocus } from '../viewers/html/comments/useCommentUi';
+import { chartIdFor } from '@/lib/bars/chartId';
+import type { CommentAsk } from '../viewers/html/comments/useCommentUi';
 import type { PanelTarget } from './types';
 import type { FileTabsApi } from './useFileTabs';
 import type { PreviewsApi } from './usePreviews';
@@ -18,8 +19,11 @@ interface PanelTargetArgs {
   /** Called with the ask's `seq` for a kind consumed on arrival (`ONE_SHOT_KINDS`);
    *  a memory or memo target is cleared by its tab's body instead, once it has the entry. */
   onTargetHandled?: (seq?: number) => void;
-  /** A file ask that names a comment: the file's comment layer shows it once its pin is placed. */
-  onCommentFocus?: (focus: CommentFocus) => void;
+  /** A file or chart ask that names a comment: its comment layer shows it once its pin is placed. */
+  onCommentFocus?: (ask: CommentAsk) => void;
+  /** The person has a Drive; without one a Drive ask opens nothing. Null
+   *  while that is still being read, which holds a Drive ask until it is known. */
+  drive: boolean | null;
 }
 
 /**
@@ -32,7 +36,7 @@ interface PanelTargetArgs {
  */
 export function usePanelTarget({
   target, tabs, previews, openFileRef, cancelPending, clearSearch, setTreeOpen, setScopeDir, onTargetHandled,
-  onCommentFocus,
+  onCommentFocus, drive,
 }: PanelTargetArgs): void {
   const lastDirAsk = useRef<string | null>(null);
   // Before paint, so a panel opened on an ask first paints on the tab it
@@ -56,8 +60,7 @@ export function usePanelTarget({
         }
         if (target.path) {
           void openFileRef(target.path, { location: target.location ?? null, pin: !!target.pin });
-          // Keyed by the ask, so a second click on the same comment shows it again.
-          if (target.comment) onCommentFocus?.({ path: target.path, commentId: target.comment, key: target.seq ?? 0 });
+          if (target.comment) onCommentFocus?.({ kind: 'file', path: target.path, commentId: target.comment });
         }
         onTargetHandled?.(target.seq);
         return;
@@ -69,9 +72,20 @@ export function usePanelTarget({
         previews.open(target);
         onTargetHandled?.(target.seq);
         return;
-      case 'chart':
+      case 'chart': {
         cancelPending();
         tabs.openChart(target);
+        const chart = target.comment ? chartIdFor(target.symbol, target.timeframe) : null;
+        if (chart && target.comment) onCommentFocus?.({ kind: 'chart', path: chart, commentId: target.comment });
+        onTargetHandled?.(target.seq);
+        return;
+      }
+      case 'drive':
+        if (drive === null) return;
+        if (drive) {
+          cancelPending();
+          tabs.openDrive(target);
+        }
         onTargetHandled?.(target.seq);
         return;
       case 'tool':
@@ -107,5 +121,7 @@ export function usePanelTarget({
       default:
         return target satisfies never;
     }
-  }, [target]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Keyed on the ask, and for a Drive ask on the flag too: one that arrived
+    // while the flag was still being read (null) runs again once it is known.
+  }, [target, target?.kind === 'drive' ? drive : null]); // eslint-disable-line react-hooks/exhaustive-deps
 }

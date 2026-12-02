@@ -128,7 +128,7 @@ SKILL_REGISTRY: dict[str, SkillDefinition] = {
             "Drawing on the user's chart from Python with chartkit, as one "
             "chart layer per analysis (levels, lines, zones, indicators, "
             "channels, fibs, projections, trade setups). Also answering a "
-            "chart selection the user sends."
+            "comment the user leaves on a chart."
         ),
         switched_tools=("manage_chart_layers",),
         skill_md_path="skills/chart-annotation/SKILL.md",
@@ -387,7 +387,7 @@ SKILL_REGISTRY: dict[str, SkillDefinition] = {
     ),
     "inline-widget": SkillDefinition(
         name="inline-widget",
-        description="Inline HTML widgets: charts, dashboards, data tables rendered directly in the chat via ShowWidget",
+        description="Inline HTML widgets: charts, dashboards, tables, calculators, galleries and questions the user answers by clicking, rendered in the chat via ShowWidget",
         skill_md_path="skills/inline-widget/SKILL.md",
     ),
     "interactive-dashboard": SkillDefinition(

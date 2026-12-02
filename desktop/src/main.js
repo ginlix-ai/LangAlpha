@@ -19,7 +19,7 @@ const { probe } = require('./probe')
 const { navigate } = require('./navigate')
 const { forDisplay } = require('./redact')
 const { buildMenu, syncNavMenu, syncCommandMenu, syncMenubarItem } = require('./menu')
-const { createRemoteControl, registerIpc: registerRemoteControlIpc } = require('./remoteControl')
+const { createRemoteControl, registerIpc: registerRemoteControlIpc, helperDir } = require('./remoteControl')
 const { traits: platformTraits } = require('./platformTraits')
 const { createLoginItem, HIDDEN_FLAG } = require('./loginItem')
 const { createSettingsService } = require('./desktopSettingsService')
@@ -30,6 +30,7 @@ const { createCommands, commandFromArgv } = require('./commands')
 const { alive, appSenderWindow } = require('./sender')
 const { recordWindowFacts, windowFactsOf, watchLoads } = require('./pageFacts')
 const { createSetupWindow } = require('./setupWindow')
+const { createBrowserHost } = require('./browserHost')
 
 // Before anything can ask where userData lives.
 //
@@ -67,6 +68,10 @@ let deferredLink = null
 let lastSentOutWindow = null
 
 const remoteControl = createRemoteControl({ onMenuChange: installMenu })
+
+// The agent's browser on this Mac, when it is one of the person's computers.
+// Which platforms host it, and whether this launch is the runtime's, are its own.
+const browserHost = createBrowserHost({ helperDir, getMainWindow: () => mainWindow })
 
 /**
  * The user's windows that are open: the app, the server picker, the account
@@ -362,6 +367,7 @@ function createMainWindow(url) {
   recordWindowFacts(mainWindow, { chromeHidden, role: 'main' })
 
   attachPolicy(mainWindow, { isMainWindow: true })
+  mainWindow.webContents.on('did-navigate', (event) => framesConsole.delete(event.sender))
   watchLoads(mainWindow, { onFinish: (url, status) => glance.onMainLoadedApp(url, status) })
   lifecycle.watchQuitCancel(mainWindow)
   mainWindow.on('closed', () => {
@@ -370,7 +376,7 @@ function createMainWindow(url) {
   })
   commands.attachMainWindow(mainWindow)
   navigate(mainWindow, url)
-  glance.applyOverlay()
+  glance.drawBadge()
   return mainWindow
 }
 
@@ -523,7 +529,13 @@ const shortcut = createShortcut({ supported: traits.globalShortcut, onPress: () 
 
 const loginItem = createLoginItem(traits)
 
-const settings = createSettingsService({ store, traits, loginItem, shortcutError: shortcut.error })
+const settings = createSettingsService({
+  store,
+  traits,
+  loginItem,
+  shortcutError: shortcut.error,
+  updates: () => updater.canTurnOffAutomatic(),
+})
 
 const glance = createGlance({
   traits,
@@ -545,6 +557,7 @@ const glance = createGlance({
 settings.onChange((next, prev) => {
   if (prev.shortcut !== next.shortcut) shortcut.apply(next.shortcut)
   if (prev.menubar.enabled !== next.menubar.enabled) syncMenubarItem(next.menubar.enabled)
+  if (prev.automaticUpdates !== next.automaticUpdates) updater.setAutomatic()
 })
 
 // ---------------------------------------------------------------------------
@@ -611,7 +624,20 @@ function openDeepLink(win, raw, base) {
  * Restored as well as raised: the window may have been minimized while the
  * browser had the user, and show() does not bring a minimized window back.
  */
+// The main window's page while it shows the console in a frame of its own
+// Settings (`shell:console-framed`). Forgotten at every load of the page.
+const framesConsole = new WeakSet()
+
 function openConsoleReturn(url) {
+  // Sent out from the app's own frame of the console: back to that frame,
+  // where the page that sent it is, rather than to a console window.
+  if (lastSentOutWindow === mainWindow && alive(mainWindow) && framesConsole.has(mainWindow.webContents)) {
+    mainWindow.webContents.send('shell:console-return', url)
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+    return mainWindow
+  }
   const showsConsole = (w) => alive(w)
     && (w === platformWindow || (w === mainWindow && origins.isPlatform(w.webContents.getURL())))
   let win = [lastSentOutWindow, mainWindow, platformWindow].find(showsConsole)
@@ -700,6 +726,13 @@ function enterApp(origin) {
 
 function registerIpc() {
   ipcMain.handle('shell:open-external', openExternallyFrom)
+  // The main window's own page only: the one a console return can go back to.
+  ipcMain.on('shell:console-framed', (event, framed) => {
+    const win = appSenderWindow(event, { accepts: (w) => w === mainWindow })
+    if (!win) return
+    if (framed === true) framesConsole.add(win.webContents)
+    else framesConsole.delete(win.webContents)
+  })
   // Synchronous because the preload needs the answer before the page's first
   // script runs: index.html stamps the frame from it ahead of the bundle. A
   // window the shell did not record gets null, which the preload reads as
@@ -720,9 +753,12 @@ function registerIpc() {
   registerRemoteControlIpc(remoteControl)
 
   settings.registerIpc((event) => appSenderWindow(event))
+  updater.registerIpc((event) => appSenderWindow(event))
   // The main window's page only: it is the one the commands are sent to.
   commands.registerIpc((event) => appSenderWindow(event, { accepts: (w) => w === mainWindow }))
   glance.registerIpc()
+  // The main window's page only: it is the one the tab is drawn into.
+  browserHost.registerIpc((event) => appSenderWindow(event, { accepts: (w) => w === mainWindow }))
 }
 
 // ---------------------------------------------------------------------------
@@ -744,6 +780,9 @@ function installMenu() {
       else openPlatformWindow(platform)
     },
     onCheckForUpdates: (win) => updater.checkManually(win || focusedOrMain()),
+    updateChannel: updater.canPickChannel()
+      ? { current: updater.currentChannel(), onPick: (name, win) => updater.pickChannel(name, win || focusedOrMain()) }
+      : null,
     onReload: reloadWindow,
     onBack: (win) => {
       const history = win.webContents.navigationHistory
@@ -783,6 +822,8 @@ if (!app.requestSingleInstanceLock()) {
   // again do nothing at all, because this process has already given up the
   // single-instance lock and the live window stayed buried.
   app.on('second-instance', (_event, argv) => {
+    // The runtime asking for the browser: it never shows or focuses a window.
+    if (browserHost.takeLaunch(argv)) return
     // A jump list task: the command, carried out in the main window.
     const command = commandFromArgv(argv)
     if (command) {
@@ -825,6 +866,16 @@ if (!app.requestSingleInstanceLock()) {
       app.exit(passed ? 0 : 1)
       return
     }
+    // Launched by the computer's runtime for its browser alone: no window, and no
+    // Dock icon until the person opens one of the app's windows.
+    if (browserHost.hostOnly) {
+      app.dock?.hide()
+      // Back in the Dock as soon as the person opens a window of their own. Asked
+      // a turn later, once the opener has recorded which window it made.
+      app.on('browser-window-created', (_e, win) => setImmediate(() => {
+        if (userWindows().includes(win)) app.dock?.show()
+      }))
+    }
     await oauth.startCallbackServer()
     registerIpc()
 
@@ -842,7 +893,10 @@ if (!app.requestSingleInstanceLock()) {
     // needs a presence to come up as: an app reached at least once, and the
     // Dock or else the icon, since without either the window is the only way in.
     const presence = traits.dock || settings.get().menubar.enabled
-    if (loginItem.launchedAtLogin() && policy.hasApp() && presence) {
+    if (browserHost.hostOnly) {
+      // Nothing opens; a link the launch carried still lands in its window.
+      deeplink.attach(onDeepLink)
+    } else if (loginItem.launchedAtLogin() && policy.hasApp() && presence) {
       deeplink.attach(onDeepLink)
       // The stack starts with no window, which a failure still opens.
       if (backend.runsBundled()) setup.runBundled({ windowed: false })
@@ -853,9 +907,14 @@ if (!app.requestSingleInstanceLock()) {
     // its own argv, which no `second-instance` reports.
     const command = commandFromArgv(process.argv)
     if (command) commands.deliver({ command })
+    browserHost.ensure()
     // Nothing until there is an app to load, which for the stack is once it is up.
     glance.ensure()
-    updater.init(() => mainWindow, { beforeInstall: () => backend.stop() })
+    updater.init(() => mainWindow, {
+      beforeInstall: () => backend.stop(),
+      // A restart stops the server only when it is this app's own stack.
+      stopsServer: () => backend.runsBundled(),
+    })
 
     // The user's windows, never all of them: the hidden menu bar window is
     // always there, and counting it left a Dock click with nothing to open.
@@ -876,6 +935,7 @@ lifecycle.onWillQuit(() => {
   oauth.stopCallbackServer()
   updater.stop()
   remoteControl.unwatch()
+  browserHost.stop()
 })
 // The exit waits for the bundled stack: the server first, which writes its
 // running turns' resume records on the way down, then Postgres's clean shutdown.
@@ -884,7 +944,12 @@ lifecycle.onDrain(() => backend.stop())
 
 // A remote-URL shell loads code it did not build; a stray permission prompt from
 // a compromised page is not something to leave to the default.
+//
+// The agent's browser tabs are not the app's pages: they browse anywhere, keep
+// their own session's policy (browserHost/profile.js), and must never be handed
+// anything this hook gives the app's sessions.
 app.on('web-contents-created', (_event, contents) => {
+  if (browserHost.ownsSession(contents.session)) return
   const permitted = (permission) => (
     permission === 'clipboard-sanitized-write' || permission === 'fullscreen'
   )
@@ -906,8 +971,9 @@ app.on('web-contents-created', (_event, contents) => {
 // Exported for the tests: the verdict path that policy cannot own (it opens the
 // system browser), and the launch and the bridge's openExternal, since which
 // window a link lands in depends on what a launch opened, in which order, and
-// which page sent the user out.
-module.exports = { decide, openLaunchWindows, openExternallyFrom }
+// which page sent the user out. The browser host too, whose gate a suite has to
+// be able to close.
+module.exports = { decide, openLaunchWindows, openExternallyFrom, browserHost }
 
 // Surfacing this as a dialog rather than a silent log: an unhandled rejection in
 // the main process leaves the window alive but the shell half-dead, which is

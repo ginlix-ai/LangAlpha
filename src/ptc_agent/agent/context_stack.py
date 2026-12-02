@@ -91,6 +91,7 @@ def build_context_middleware(
             preferred_market=preferred_market,
             last_turn_at=turn.last_turn_at,
             platform=turn.platform,
+            device=turn.device,
             origin=turn.origin,
             origin_agent=turn.origin_agent,
             surface_rules=turn.surface_rules,
@@ -153,7 +154,7 @@ class SubagentContext:
 
     timezone: str | None = None
     preferred_market: str | None = None
-    #: Memory tiers only: a subagent gets no memo pointer.
+    #: Memory tiers.
     sources: BaselineSources | None = None
     skills: BlockReader | None = None
     #: The thread's scratchpad folder; each task writes a folder inside it.

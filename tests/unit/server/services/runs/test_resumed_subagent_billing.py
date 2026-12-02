@@ -1,7 +1,7 @@
 """Billing for a subagent a later turn resumes before its first round is billed.
 
 A turn's collector bills once, after its slowest subagent, and gives up on a
-subagent that idles, so a finished task can still hold an earlier turn's
+subagent still running past every writer clock, so a finished task can still hold an earlier turn's
 usage when the next turn resumes it. The resume bills that round at once,
 under the turn that spent it and only if that turn's ending bills its
 subagents, so the resuming turn's own ending never decides it. Drives the
@@ -33,7 +33,8 @@ from src.server.services.runs.subagent_usage import bill_resumed_round
 
 THREAD = "thread-resume"
 COLLECTION = "src.server.services.runs.subagent_collection"
-REGISTRY = "ptc_agent.agent.middleware.background_subagent.registry"
+WRITER_CLOCK = "ptc_agent.agent.middleware.background_subagent.tail_drain.longest_writer_clock"
+STOP_UNWIND = "ptc_agent.agent.middleware.background_subagent.tail_drain.STOP_UNWIND_S"
 RUN_ENDING = "src.server.database.runs.lifecycle.get_run_ending"
 
 COMPLETED = {"status": "completed", "metadata": {"is_byok": False}}
@@ -177,9 +178,8 @@ class _Thread:
         )
         stack.enter_context(patch(f"{COLLECTION}.publish_settled_wake", AsyncMock()))
         stack.enter_context(patch(f"{COLLECTION}.get_sse_drain_timeout", return_value=0.01))
-        stack.enter_context(
-            patch(f"{COLLECTION}.get_subagent_orphan_collector_timeout", return_value=0.3)
-        )
+        stack.enter_context(patch(WRITER_CLOCK, return_value=0.3))
+        stack.enter_context(patch(STOP_UNWIND, 0.0))
         stack.enter_context(patch(RUN_ENDING, side_effect=self.run_ending))
         return stack
 
@@ -235,7 +235,8 @@ async def test_each_round_is_billed_under_the_turn_that_spent_it():
 @pytest.mark.asyncio
 async def test_a_round_an_orphan_collector_owned_is_billed_when_it_collects_nothing():
     """An orphan collector bills only the tasks it ends up collecting. Once
-    the resume steals one and the other idles out it collects none, so the
+    the resume steals one and the other outlives every writer clock it
+    collects none, so the
     resume is the only thing left to bill the stolen task's first round."""
     thread = _Thread([])
     registry = thread.registry
@@ -277,7 +278,8 @@ async def test_a_round_an_orphan_collector_owned_is_billed_when_it_collects_noth
 
 @pytest.mark.asyncio
 async def test_a_round_a_collector_gave_up_on_is_billed_when_resumed():
-    """A collector that gives up on an idle subagent releases its claim, so
+    """A collector that gives up on a subagent still running past every writer
+    clock releases its claim, so
     what that subagent later spends is owned by nobody. Resumed, it is billed
     under the turn that spawned it."""
     thread = _Thread([])
@@ -310,21 +312,18 @@ async def test_a_round_a_collector_gave_up_on_is_billed_when_resumed():
 
 
 @pytest.mark.asyncio
-async def test_a_subagent_whose_model_call_still_beats_is_waited_out():
-    """A model call can stream nothing for as long as its chunk timeout, and
-    only its heartbeat says it is still running. The collector waits it out
-    and bills it, where with no beat it gives up at its idle timeout."""
+async def test_a_subagent_silent_inside_its_clock_is_waited_out():
+    """A subagent waiting on a long command, or on a model call between
+    chunks, emits nothing and is still working. The collector waits for it
+    inside its clock and bills it when it settles."""
     thread = _Thread([])
     registry = thread.registry
-    with thread.patches(), patch(f"{REGISTRY}._ALIVE_STAMP_INTERVAL_S", 0.0):
+    with thread.patches(), patch(WRITER_CLOCK, return_value=5.0):
         task = await registry.register("tc-t", "d", "p", "general-purpose", run_id="run-1")
         task.task_run_id = "tr-t-1"
 
         async def silent_call():
-            # Twice the idle timeout without an event, beating all along.
-            for _ in range(6):
-                await asyncio.sleep(0.1)
-                await registry.note_alive(task)
+            await asyncio.sleep(0.6)
             _merge_subagent_usage(task, *_trackers([{"round": 1}]))
             return {"success": True}
 
@@ -340,19 +339,73 @@ async def test_a_subagent_whose_model_call_still_beats_is_waited_out():
 
 
 @pytest.mark.asyncio
-async def test_a_childs_beat_keeps_its_owner_alive():
-    """The collector watches a workflow owner alone, so a child's beat is
-    stamped on the owner as well."""
-    registry = BackgroundTaskRegistry(thread_id=THREAD)
-    owner = await registry.register("tc-o", "d", "p", "workflow", run_id="run-1")
-    child = await registry.register("tc-c", "d", "p", "general-purpose", run_id="run-1")
-    child.owner_task_id = owner.task_id
-    owner.alive_at = child.alive_at = 0.0
+async def test_a_writer_unwinding_after_its_clock_is_still_collected():
+    """A writer the tail drain stopped at its clock is waited out while it unwinds."""
+    thread = _Thread([])
+    registry = thread.registry
+    with (
+        thread.patches(),
+        patch(WRITER_CLOCK, return_value=0.2),
+        patch(STOP_UNWIND, 0.6),
+    ):
+        task = await registry.register("tc-t", "d", "p", "general-purpose", run_id="run-1")
+        task.task_run_id = "tr-t-1"
 
-    with patch(f"{REGISTRY}._ALIVE_STAMP_INTERVAL_S", 0.0):
-        await registry.note_alive(child)
+        async def unwinding_writer():
+            await asyncio.sleep(0.4)
+            _merge_subagent_usage(task, *_trackers([{"round": 1}]))
+            return {"success": True}
 
-    assert owner.alive_at == child.alive_at > 0.0
+        task.asyncio_task = asyncio.create_task(unwinding_writer())
+        claimed = await registry.claim_run_subagents("run-1", "run-1")
+        await subagent_collection.collect_orphaned_subagent_results(
+            THREAD, "run-1", [], claimed, "ws-1", "user-1"
+        )
+
+    assert [(task_id, *rest) for task_id, *rest in thread.billed] == [
+        (task.task_id, [{"round": 1}], "run-1", "tr-t-1")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_settled_orphan_is_billed_before_its_slower_sibling_settles():
+    """Usage that is final is billed as its task settles, not held until the
+    slowest task in the batch does."""
+    thread = _Thread([])
+    registry = thread.registry
+    with thread.patches(), patch(WRITER_CLOCK, return_value=5.0):
+        quick = await registry.register("tc-q", "d", "p", "general-purpose", run_id="run-1")
+        quick.task_run_id = "tr-q-1"
+        slow = await registry.register("tc-s", "d", "p", "general-purpose", run_id="run-1")
+        slow.task_run_id = "tr-s-1"
+        release = asyncio.Event()
+
+        async def finish(task, records, gate=None):
+            if gate is not None:
+                await gate.wait()
+            _merge_subagent_usage(task, *_trackers(records))
+            return {"success": True}
+
+        quick.asyncio_task = asyncio.create_task(finish(quick, [{"quick": 1}]))
+        slow.asyncio_task = asyncio.create_task(finish(slow, [{"slow": 1}], release))
+        claimed = await registry.claim_run_subagents("run-1", "run-1")
+        orphan = asyncio.create_task(
+            subagent_collection.collect_orphaned_subagent_results(
+                THREAD, "run-1", [], claimed, "ws-1", "user-1"
+            )
+        )
+        await asyncio.sleep(0.1)
+        billed_while_slow_runs = list(thread.billed)
+        release.set()
+        await orphan
+
+    assert [(t, *rest) for t, *rest in billed_while_slow_runs] == [
+        (quick.task_id, [{"quick": 1}], "run-1", "tr-q-1")
+    ]
+    assert [(t, *rest) for t, *rest in thread.billed] == [
+        (quick.task_id, [{"quick": 1}], "run-1", "tr-q-1"),
+        (slow.task_id, [{"slow": 1}], "run-1", "tr-s-1"),
+    ]
 
 
 @pytest.mark.asyncio

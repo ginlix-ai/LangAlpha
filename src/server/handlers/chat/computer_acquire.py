@@ -13,9 +13,8 @@ from fastapi import HTTPException
 
 from src.server.contracts.status import (
     RESTART_INTERRUPTED_META,
-    SUSPENSION_STOPPER,
     is_restart_interrupted,
-    is_suspension_stop,
+    run_end_stopper,
 )
 from src.server.services.runs import restart_drain
 from src.server.services.runs.coordinator import protected_finalize
@@ -101,6 +100,10 @@ async def acquire_session(
                         user_id=user_id,
                         skills_signature=skills_signature,
                         run_id=run_id,
+                        # The turn's first model call needs neither the asset
+                        # sync nor the skill links; its calls on the computer
+                        # wait for them at the gate (AssetGateMiddleware).
+                        assets_later=True,
                     )
                 )
                 try:
@@ -134,6 +137,7 @@ async def acquire_session(
                         on_state_observed=_on_state,
                         skills_signature=skills_signature,
                         run_id=run_id,
+                        assets_later=True,
                     )
                 )
 
@@ -244,7 +248,7 @@ async def close_stopped_while_acquiring(
             # outcome.
             await manager.append_run_end_event(
                 thread_id, run_id, status,
-                stopped_by=SUSPENSION_STOPPER if is_suspension_stop(settled) else None,
+                stopped_by=run_end_stopper(settled),
             )
         return status
 

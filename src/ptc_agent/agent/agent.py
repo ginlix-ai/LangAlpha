@@ -25,6 +25,7 @@ from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 
 from ptc_agent.agent.middleware import (
+    AssetGateMiddleware,
     AskUserMiddleware,
     BackgroundSubagentMiddleware,
     BackgroundSubagentOrchestrator,
@@ -61,6 +62,7 @@ from ptc_agent.agent.middleware.background_subagent.subagent import (
     run_on_by_type,
 )
 from ptc_agent.agent.transcript.classify import MARKET_ALERT_SENDER, WAKEUP_SENDER
+from ptc_agent.agent.transcript.store import BorrowedFiles
 from ptc_agent.agent.middleware.compaction.notes import (
     NotesDueMiddleware,
     NotesOffMiddleware,
@@ -74,7 +76,9 @@ from ptc_agent.agent.middleware.direct_mcp import (
     direct_tool_middleware,
     direct_tool_summary,
 )
+from ptc_agent.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
 from ptc_agent.agent.middleware.order_governance import OrderLedger, places_order
+from ptc_agent.agent.middleware.comment_guidance import CommentGuidanceMiddleware
 from ptc_agent.agent.middleware.subagent_switch import (
     SubagentSwitchMiddleware,
     SubagentSwitchReader,
@@ -181,6 +185,7 @@ from ptc_agent.core.mcp_registry import MCPRegistry
 from ptc_agent.core.sandbox import PTCSandbox
 from ptc_agent.core.sandbox.livefs_mount import CallContext, HistoryFiles
 from ptc_agent.agent.tools.command_handoff import HandOff
+from ptc_agent.agent.tools.command_wake import TaskWake, ThreadWake
 
 from ptc_agent.agent.turn import build_model_resilience_middleware, turn_model
 
@@ -220,6 +225,7 @@ class PTCAgent:
         memo_enabled: bool = True,
         user_memory_enabled: bool = True,
         user_data_enabled: bool = True,
+        drive_enabled: bool = False,
         plan_enabled: bool = False,
         crawl_enabled: bool = False,
         scratchpad_enabled: bool = False,
@@ -233,6 +239,7 @@ class PTCAgent:
         role: AgentRole = "analyst",
         channels_enabled: bool = False,
         claude_code: bool = False,
+        langalpha_doc_enabled: bool = False,
     ) -> str:
         """Build the static system prompt (excludes time/profile for cacheability).
 
@@ -249,6 +256,9 @@ class PTCAgent:
         the user at a time. ``user_memory_enabled`` and ``user_data_enabled``
         are ``IdentityGates.prompt_vars``: a shared workspace's prompt points
         at no memory tier or data of one member's, since none is there.
+        ``langalpha_doc_enabled`` follows the user's switch for that skill,
+        as ``order_skill`` does: its section names files only a workspace
+        with the skill holds.
         """
         loader = get_loader()
         return loader.get_system_prompt(
@@ -267,6 +277,7 @@ class PTCAgent:
             memo_enabled=memo_enabled,
             user_memory_enabled=user_memory_enabled,
             user_data_enabled=user_data_enabled,
+            drive_enabled=drive_enabled,
             market_watch_enabled=self.config.feature_enabled("market_watch"),
             plan_enabled=plan_enabled,
             crawl_enabled=crawl_enabled,
@@ -279,6 +290,7 @@ class PTCAgent:
             role=role,
             channels_enabled=channels_enabled,
             claude_code=claude_code,
+            langalpha_doc_enabled=langalpha_doc_enabled,
         )
 
     def _get_tool_summary(self, mcp_registry: MCPRegistry) -> str:
@@ -323,6 +335,7 @@ class PTCAgent:
         computers: ComputerReach | None = None,
         claude_code_launcher: "Callable[..., Launcher] | None" = None,
         thread_history: HistoryFiles | None = None,
+        transcript_borrowed: tuple[BorrowedFiles, ...] = (),
         member_context: MemberContext | None = None,
     ) -> Any:
         """Create a deepagent with PTC pattern capabilities.
@@ -388,6 +401,10 @@ class PTCAgent:
                 leaves this thread out (a thread kept private in a shared
                 workspace); the agent's transcripts are saved and pointed at
                 there. Its subagents share it, as they share the computer's.
+            transcript_borrowed: A snapshot fork's turns before its own, whose
+                files are in the transcripts of the chats it was forked from:
+                the server reads them with the thread, and every pointer the
+                main agent's compaction writes names them there.
             member_context: In a shared workspace whose member's organization
                 lets their own context reach it, the member this turn is for:
                 the main agent alone is given their answer preferences and
@@ -422,6 +439,7 @@ class PTCAgent:
             operation_callback=operation_callback,
             preview_owner=preview_owner,
             history=thread_history,
+            transcript_borrowed=transcript_borrowed,
         )
         # The one workspace root this build uses, read off the live computer
         # root plus the turn's folder rather than the config default.
@@ -448,6 +466,7 @@ class PTCAgent:
             workspace_id=workspace_id_for_memory,
             disable_subagents=disable_subagents,
             channels=messaging_enabled(),
+            drive=self.config.feature_enabled("drive"),
         )
         if store is not None and not gates.memory:
             logger.warning(
@@ -462,6 +481,11 @@ class PTCAgent:
             workspace_id=workspace_id_for_memory,
             thread_id=thread_id,
             timezone=turn_context.tool_timezone if turn_context else None,
+            no_bash=tuple(
+                name
+                for name, defn in turn_roster(self.config.subagents).definitions.items()
+                if "bash" not in defn.tools
+            ),
         )
         # Past threads the file tools read in process, on a machine no file
         # mount ever serves; where one may, its links show them instead.
@@ -547,6 +571,26 @@ class PTCAgent:
             else None
         )
 
+        _bg_registry = background_registry or BackgroundTaskRegistry()
+
+        # What the main agent's next model call takes in. Without subagents
+        # there is no TaskOutput to read a task report's result with, nor a
+        # task to resume, so only steers are taken in. A Claude Code turn
+        # takes the other reports in either way (a command's end, a wakeup,
+        # an alert), which its tool hook hands Claude mid-turn, and resumes
+        # only as it opens.
+        steer_kinds = (
+            ("report", "steer") if claude_code and disable_subagents
+            else ("steer",) if disable_subagents
+            else ("report", "steer", "resume")
+        )
+        # What cuts a command's wait short for each: what its next model call
+        # would take in.
+        main_wake = (
+            ThreadWake(_bg_registry, thread_id, steer_kinds) if thread_id else None
+        )
+        task_wake = TaskWake(_bg_registry)
+
         # Create the execute_code tool for MCP invocation. The builders are
         # kept for the subagents, which get their own: theirs wait until a run
         # ends, and one limited to some servers gets a copy of its own.
@@ -559,7 +603,7 @@ class PTCAgent:
             call_context=call_context,
             file_tools_only=file_tools_only,
         )
-        execute_code_tool = code_tool(hand_off=hand_off)
+        execute_code_tool = code_tool(hand_off=hand_off, wake=main_wake)
 
         # Create the Bash tool for shell command execution
         shell_tool = partial(
@@ -570,12 +614,12 @@ class PTCAgent:
             call_context=call_context,
             file_tools_only=file_tools_only,
         )
-        bash_tool = shell_tool(hand_off=hand_off)
+        bash_tool = shell_tool(hand_off=hand_off, wake=main_wake)
         # A subagent already runs in the background, so its calls wait for
         # their commands instead of handing them off: nothing reports back to
         # a subagent that may have finished.
-        sub_code_tool = code_tool()
-        sub_bash_tool = shell_tool()
+        sub_code_tool = code_tool(wake=task_wake)
+        sub_bash_tool = shell_tool(wake=task_wake)
 
         # Create the preview URL tool for sandbox service previews
         workspace_id = project.workspace_id if project else ""
@@ -662,6 +706,26 @@ class PTCAgent:
         # --- Build shared middleware (for both main agent and subagents) ---
         shared_middleware: list[Any] = []
 
+        # Holds a call that may run on the computer until the host has
+        # brought its synced files up to date, which a turn's first model
+        # call does not wait for. The tools named here reach only the
+        # server; the rest are named where they are built.
+        asset_gate = AssetGateMiddleware(sandbox.assets, workspace_id=workspace_id or None)
+        asset_gate.free_of_computer(
+            tool.name
+            for tool in (
+                web_search_tool,
+                web_fetch_tool,
+                get_quote,
+                get_daily_prices,
+                get_company_overview,
+                get_market_overview,
+                get_options_chain,
+                screen_stocks,
+                watch_market,
+            )
+        )
+
         leak_detection = LeakDetectionMiddleware(
             mcp_servers=self.config.mcp.servers,
             vault_secrets=vault_secrets,
@@ -696,6 +760,10 @@ class PTCAgent:
                 ToolErrorHandlingMiddleware(),
                 leak_detection,
                 ToolResultNormalizationMiddleware(),
+                # Inside every wrapper above that can refuse a call, so a
+                # refusal answers at once, and outside the ones below that
+                # reach the computer for a call they let through.
+                asset_gate,
             ]
         )
 
@@ -766,6 +834,9 @@ class PTCAgent:
         # still does: a user who turned it off, or the plugin that ships it,
         # gets neither the tools nor the prompt line naming them.
         chart_annotation = "chart-annotation" in skill_registry
+        # Its prompt section names the skill's pages, which a build without
+        # skills, or a user who switched the skill off, has no copy of.
+        langalpha_doc = self.config.skills.enabled and "langalpha-doc" in skill_registry
         # Subagents never bind the annotation tools (see where they are
         # appended), so neither their manifest nor a preload may offer the
         # guide to them.
@@ -798,25 +869,18 @@ class PTCAgent:
         # --- Build main-only middleware (NOT passed to subagents) ---
         main_only_middleware: list[Any] = []
 
-        _bg_registry = background_registry or BackgroundTaskRegistry()
-
         # Must be first: steering context must be visible before any other
         # middleware, and its tool hook must wrap the Task interceptor so a
-        # resume it calls settles on that call's result. Without subagents
-        # there is no TaskOutput to read a task report's result with, nor a
-        # task to resume, so only steers are taken in. A Claude Code turn
-        # takes the other reports in either way (a command's end, a wakeup,
-        # an alert), which its tool hook hands Claude mid-turn, and resumes
-        # only as it opens.
+        # resume it calls settles on that call's result.
         steering = SteeringMiddleware(
-            report_inbox=_bg_registry.report_inbox,
-            kinds=(
-                ("report", "steer") if claude_code and disable_subagents
-                else ("steer",) if disable_subagents
-                else ("report", "steer", "resume")
-            ),
+            report_inbox=_bg_registry.report_inbox, kinds=steer_kinds
         )
         main_only_middleware.append(steering)
+
+        # How to answer the comments a send carries, after the steering, whose
+        # message a send mid-turn arrives in.
+        comment_guidance = CommentGuidanceMiddleware(drawing=chart_annotation)
+        main_only_middleware.append(comment_guidance)
 
         # The user's cancels of wakeups the agent set, after the steers that
         # reached this call. Whether or not wakeups are on, so the row saying
@@ -850,9 +914,9 @@ class PTCAgent:
                 web=[web_search_tool, web_fetch_tool],
                 finance=finance_tools,
                 search_tool=search_tool,
-                sandbox_tools=lambda allowed: [
-                    code_tool(allowed_servers=allowed),
-                    shell_tool(allowed_servers=allowed),
+                sandbox_tools=lambda allowed, *, sets_aside: [
+                    code_tool(allowed_servers=allowed, wake=task_wake if sets_aside else None),
+                    shell_tool(allowed_servers=allowed, wake=task_wake),
                 ],
                 turn_context=turn_context,
                 user_profile=user_profile,
@@ -868,6 +932,7 @@ class PTCAgent:
                 model=turn.label,
                 prompt_vars=gates.prompt_vars(),
                 shared=not own_data,
+                drive=gates.drive,
             )
             subagents = create_subagents(turn_roster(self.config.subagents), compiler, role)
             subagents.extend(additional_subagents or [])
@@ -920,6 +985,11 @@ class PTCAgent:
             else None
         )
         shared_tools.extend(ask_user_middleware.tools)
+        # A subagent's own calls wait at the gate it shares; starting one,
+        # reading its result and asking the user reach only the server.
+        asset_gate.free_of_computer(
+            tool.name for tool in (*background_middleware.tools, *ask_user_middleware.tools)
+        )
 
         tools: list[Any] = [execute_code_tool, bash_tool, *shared_tools]
         if member_mount is not None:
@@ -943,6 +1013,7 @@ class PTCAgent:
                     if hand_off is not None
                     else None
                 ),
+                "wake": main_wake,
             }
             built = [
                 create_execute_code_tool(there, mcp_registry, **machine),
@@ -998,6 +1069,7 @@ class PTCAgent:
             memory_enabled=gates.memory,
             memo_enabled=gates.memo,
             **gates.prompt_vars(),
+            drive_enabled=gates.drive,
             plan_enabled=plan_on,
             crawl_enabled=bool(crawl_tools),
             scratchpad_enabled=scratchpad is not None,
@@ -1009,6 +1081,7 @@ class PTCAgent:
             role=role,
             channels_enabled=gates.channels,
             claude_code=claude_code,
+            langalpha_doc_enabled=langalpha_doc,
         )
         # Read once: the baseline freezes this value per epoch, and the
         # prompt is sent with the frozen one (FrozenPromptMiddleware).
@@ -1093,7 +1166,9 @@ class PTCAgent:
 
         model_resilience = [build_model_resilience_middleware(self.config, turn)]
 
-        multimodal_read = MultimodalMiddleware(sandbox=sandbox, computers=reach)
+        # Through the file tools' backend, so a file a route holds (the
+        # Drive's) is read from where the Read tool read it.
+        multimodal_read = MultimodalMiddleware(sandbox=filesystem_backend, computers=reach)
 
         # Placed before (outer to) model_resilience so sandbox images are
         # captured once, on the final response only — not per retry attempt.
@@ -1163,8 +1238,8 @@ class PTCAgent:
         ]
 
         # The turn row, the per-thread baseline and the row carrier, wired
-        # for the main agent: the baseline is agent.md, the memory indices, the
-        # memo pointer and the user's identity + steering. A subagent's
+        # for the main agent: the baseline is agent.md, the memory indices and
+        # the user's identity + steering. A subagent's
         # baseline is its definition's (SubagentContext): the profile, its
         # roster, skills and scratchpad, and memory when its switch is on.
         # Where each of the three has to sit is on ContextMiddleware.
@@ -1324,6 +1399,7 @@ class PTCAgent:
         # answers the main agent, not the user.
         if chart_annotation:
             tools.extend(CHART_LAYER_TOOLS)
+            asset_gate.free_of_computer(tool.name for tool in CHART_LAYER_TOOLS)
 
         # Messaging the user (send_message, list_message_targets), present only
         # when a channel gateway is configured. Main agent only, added after the
@@ -1332,37 +1408,49 @@ class PTCAgent:
         # their own chats, and in a shared workspace other members write what
         # steers this agent.
         if own_data:
-            tools.extend(build_messaging_tools(role, computers=reach))
+            messaging_tools = build_messaging_tools(role, computers=reach)
+            tools.extend(messaging_tools)
+            # Listing where a message can go asks only the gateway; sending
+            # one attaches files from the computer.
+            asset_gate.free_of_computer(
+                tool.name for tool in messaging_tools if tool.name == "list_message_targets"
+            )
 
         # The agent's own follow-ups on this thread, main agent only and
         # added after the subagent snapshot: a wakeup comes back to the
         # thread, and a subagent has no thread of its own to come back to.
         if wakeups_on:
-            tools.append(build_schedule_wakeup_tool(watch_elsewhere=own_data))
+            wakeup_tool = build_schedule_wakeup_tool(watch_elsewhere=own_data)
+            tools.append(wakeup_tool)
+            asset_gate.free_of_computer([wakeup_tool.name])
 
         # The plan the user follows while the agent works, main agent only:
         # it is drawn in the thread's chat, which a subagent has no part of.
         if plan_on:
-            tools.append(build_update_plan_tool())
+            plan_tool = build_update_plan_tool()
+            tools.append(plan_tool)
+            asset_gate.free_of_computer([plan_tool.name])
 
         # Answering the user's comments on files, main agent only and added
         # after the subagent snapshot: comments are sent to a thread, and a
         # subagent has no thread of its own. On every turn, not only those
         # carrying comments, so the tool list holds still for the prompt cache.
         if thread_id:
-            tools.append(create_reply_to_comment_tool())
+            reply_to_comment_tool = create_reply_to_comment_tool()
+            tools.append(reply_to_comment_tool)
+            asset_gate.free_of_computer([reply_to_comment_tool.name])
 
         # What will report back to the thread, main agent only for the same
         # reason: a subagent's own commands wait, and its result covers them.
         if thread_id:
-            tools.append(
-                build_thread_status_tool(
-                    thread_id=thread_id,
-                    user_id=str(user_id) if user_id else None,
-                    analysts=role == "chief_of_staff",
-                    registry=_bg_registry,
-                )
+            thread_status_tool = build_thread_status_tool(
+                thread_id=thread_id,
+                user_id=str(user_id) if user_id else None,
+                analysts=role == "chief_of_staff",
+                registry=_bg_registry,
             )
+            tools.append(thread_status_tool)
+            asset_gate.free_of_computer([thread_status_tool.name])
 
         # Main agent middleware (includes SubAgentMiddleware + main_only)
         # Ordering matters for prompt caching:
@@ -1440,6 +1528,11 @@ class PTCAgent:
                 PatchToolCallsMiddleware(),
                 context.turn,
                 context.baseline,
+                # After the baseline, whose epoch holds what the prompt says
+                # of the mount.
+                FileMountNoticeMiddleware(
+                    sandbox, files_mounted=files_mounted, waits_for_start=claude_code
+                ),
                 notes_rows,
                 # Market watch (main agent only): writes the <market-watch>
                 # price stamp into history as a row while a watched venue is
@@ -1476,8 +1569,11 @@ class PTCAgent:
             from src.tools.secretary.chief_of_staff import CHIEF_OF_STAFF_TOOLS
 
             tools = [*tools, *CHIEF_OF_STAFF_TOOLS]
+            asset_gate.free_of_computer(tool.name for tool in CHIEF_OF_STAFF_TOOLS)
         if direct_tools:
             tools = [*tools, *direct_tools]
+            # Dialed from the server through the relay, never from the computer.
+            asset_gate.free_of_computer(tool.name for tool in direct_tools)
 
         agent: Any = create_agent(
             turn.client,
@@ -1514,6 +1610,7 @@ class PTCAgent:
                 entry=(skill_loader_middleware, context.turn, context.baseline, plan_state),
                 plan=AgentPlan(plan_close_out) if plan_on else None,
                 shared=not own_data,
+                comment_guidance=comment_guidance,
                 middleware=deepagent_middleware,
                 baseline=context.baseline.frozen_block,
                 steering=steering,

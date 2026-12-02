@@ -16,6 +16,7 @@ from ptc_agent.agent.context_stack import SubagentContext
 from ptc_agent.agent.middleware import SubAgentMiddleware
 from ptc_agent.agent.middleware.background_subagent.subagent import ClaudeCodeSubagent
 from ptc_agent.agent.subagents import SubagentCompiler
+from ptc_agent.agent.subagents.compiler import SandboxTools
 from ptc_agent.agent.tools import think_tool
 
 if TYPE_CHECKING:
@@ -40,7 +41,7 @@ def subagent_compiler(
     web: list[Any],
     finance: list[Any],
     search_tool: Callable[..., Any],
-    sandbox_tools: Callable[[frozenset[str]], list[Any]],
+    sandbox_tools: SandboxTools,
     turn_context: TurnContext | None,
     user_profile: dict[str, Any] | None,
     user_data_counts: dict[str, Any] | None,
@@ -54,6 +55,7 @@ def subagent_compiler(
     model: str = "",
     prompt_vars: Mapping[str, bool] | None = None,
     shared: bool = False,
+    drive: bool = False,
 ) -> SubagentCompiler:
     """What compiles the turn's subagents into the specs ``SubAgentMiddleware``
     takes (``create_subagents``), and one of them again on a model a Task
@@ -69,6 +71,7 @@ def subagent_compiler(
     a subagent's prompt points at no more of the person's own than the main
     agent's does. ``shared`` is a shared workspace's build, whose baselines
     name nobody (``SubagentContext``).
+    ``drive`` is whether the build has the Drive route.
     """
     tool_sets: dict[str, list[Any]] = {
         "execute_code": [execute_code],
@@ -95,6 +98,7 @@ def subagent_compiler(
         search_tool=search_tool,
         sandbox_tools=sandbox_tools,
         prompt_vars=prompt_vars,
+        drive=drive,
         context=SubagentContext.build(
             turn_context=turn_context,
             user_profile=user_profile,

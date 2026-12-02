@@ -10,19 +10,27 @@ points at that checkpoint, so it lands on exactly the state it summarized.
 Nothing is fired on a thread with a step waiting on the user, whose answer a
 write would leave nothing to resume, or with anything set to report back to
 it, whose wake turn should find the context as the agent left it. The
-computer is used only while it runs and is never kept up by the firing.
+computer is used only while it runs and is never kept up by the firing,
+except one the idle sweep stops, which stops long before any firing: with
+``idle_compact.start_computer`` on, the firing acquires it as a turn does,
+starting it where it is stopped, and the sweep stops it after
+(``_hold_computer``).
 
 A Claude Code thread's firing (``CC``) has the CLI compact the session, as a
 manual /compact does, on the turn's own credential and the computer its CLI
-runs on, which is not started for it either.
+runs on, which is not started for it either. Where that is not the
+workspace's computer (another of the user's own, or this server's worker),
+the firing uses none of the workspace's: it compacts on the session's own
+prompt and tools, which are all a compaction sends, with the agent detached
+from that computer (``_detached_agent``).
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -39,10 +47,14 @@ from ptc_agent.core.sandbox.attach_only import SandboxNotRunning
 from src.llms.claude_code import SLOTS_FULL, ClaudeCodeTarget, ClaudeTurnFailed
 from src.server.services.computer_manager import attach_only
 from src.server.services.features import user_feature_enabled
-from src.server.services.idle_compaction import Kind, log_idle
+from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.idle_compaction import Kind, can_use_computer, log_idle, starts_computer
 
 if TYPE_CHECKING:
-    from src.server.handlers.thread_maintenance import SummaryWrite
+    from ptc_agent.agent.claude_code.launcher import Launcher
+    from ptc_agent.agent.transcript.pointer import ReachOnly
+    from ptc_agent.config.agent import CompactionConfig
+    from src.server.handlers.thread_maintenance import SummaryWrite, ThreadAgent
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +67,11 @@ POLL_S = 1.0
 class _Thread:
     meta: dict[str, Any]
     route: Any
+    #: The workspace's computer, as read before the firing, None where none
+    #: is bound, and the workspace it is reached through (Home's stand-in
+    #: for a Chief of Staff thread while it runs there).
+    computer: dict[str, Any] | None
+    runs_in: str
 
 
 class _Skip(Exception):
@@ -71,9 +88,9 @@ async def fire(row: dict[str, Any]) -> None:
     try:
         _unless_before_deadline(row)
         thread = await _precheck(row)
-        with attach_only():
-            async with AsyncExitStack() as held:
-                kind = await _summarize_and_install(row, thread, held)
+        config = await _turn_config(row, thread)
+        async with _summary_agent(row, thread, config) as agent:
+            kind = await _summarize_and_install(row, thread, agent, config.llm_client)
     except _Skip as skip:
         log_idle(skip.event, thread_id, skip.reason, kind)
     except asyncio.CancelledError:
@@ -106,13 +123,11 @@ async def _precheck(row: dict[str, Any]) -> _Thread:
     feature off since the arm, the thread moved off the turn's checkpoint, a
     run started since the one that armed it, the thread archived, a step
     waits on the user, a rebuild that no deploy or urgent prompt made due
-    (``forced_under_threshold``, on the turn's own ``floor_tokens``),
-    something set to report back before the entry expires, or a computer
-    that is not running."""
+    (``forced_under_threshold``, on the turn's own ``floor_tokens``), or
+    something set to report back before the entry expires."""
     from src.server.database.computer import get_computer_for_workspace
     from src.server.database.conversation import get_thread_by_id, threads_read
     from src.server.services.home_placement import runs_in
-    from src.server.services.ssh_computers import computer_unreachable
     from src.server.services.thread_agent import thread_route
     from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer, interrupt_records
     from src.tools.thread_status.tool import pending_work
@@ -145,19 +160,14 @@ async def _precheck(row: dict[str, Any]) -> _Thread:
         raise _Skip("skip", f"pending_{pending}")
     # The computer the summary would use: for Home while its machine can't
     # be reached, the stand-in already placed (none is placed for this).
-    computer = await get_computer_for_workspace(
-        await runs_in(row["user_id"], str(meta["workspace_id"]), make=False)
-    )
-    if computer is None or computer.get("status") != "running":
-        raise _Skip("skip", "computer_stopped")
-    if await computer_unreachable(computer):
-        raise _Skip("skip", "computer_unreachable")
-    return _Thread(meta, route)
+    workspace_id = await runs_in(row["user_id"], str(meta["workspace_id"]), make=False)
+    return _Thread(meta, route, await get_computer_for_workspace(workspace_id), workspace_id)
 
 
-async def _summarize_and_install(row: dict[str, Any], thread: _Thread, held: AsyncExitStack) -> Kind:
-    """Summarize the thread and install the summary; the kind installed."""
-    from src.server.handlers.thread_maintenance import _recorded, _resolver, _thread_agent
+async def _turn_config(row: dict[str, Any], thread: _Thread) -> Any:
+    """The thread's next turn's config, which the summary runs on, or a skip
+    where its model moved to or off Claude Code since the arm."""
+    from src.server.handlers.thread_maintenance import _resolver
     from src.server.services.llm import thread_model
 
     thread_id, user_id = row["thread_id"], row["user_id"]
@@ -174,70 +184,236 @@ async def _summarize_and_install(row: dict[str, Any], thread: _Thread, held: Asy
     # Only Claude Code compacts its session, and only its session: a thread
     # whose model moved to or off it since the arm would summarize another
     # model's context.
-    target = getattr(config, "llm_client", None)
-    if isinstance(target, ClaudeCodeTarget) != (row["kind"] == "CC"):
+    if isinstance(getattr(config, "llm_client", None), ClaudeCodeTarget) != (row["kind"] == "CC"):
         raise _Skip("skip", "model_changed")
-    agent = await _thread_agent(
-        thread_id,
-        "idle_compact",
-        config=config,
-        user_id=user_id,
-        held=held,
-        route=thread.route,
-        checkpoint_id=row["base_checkpoint_id"],
-    )
-    # Ends with ``held``, after the install.
-    tracker = await held.enter_async_context(_recorded(agent, "idle_compact"))
-    if isinstance(target, ClaudeCodeTarget):
-        write, kind = await _session_summary(agent, row, target)
-    else:
-        write, kind = await _agent_summary(agent, row)
-    _warn_cold_read(row, kind, tracker.get_per_call_records())
-    # Shielded: a stop landing between the write and its pointer advance
-    # would leave the summary beside the pointer, where the next turn reads it.
-    await asyncio.shield(_install(agent, write.values, row, thread))
+    return config
+
+
+@asynccontextmanager
+async def _summary_agent(row: dict[str, Any], thread: _Thread, config: Any) -> AsyncIterator[ThreadAgent]:
+    """The thread's agent for its summary, built as its next turn's would be,
+    on the workspace's computer (``_hold_computer``), or detached from it
+    where a Claude Code thread's CLI runs elsewhere (``_detached_agent``).
+    Either is used only while it runs (``attach_only``) until the block ends."""
+    from src.server.handlers.thread_maintenance import _thread_agent
+
+    if row["kind"] == "CC":
+        await _session_due(row, config)
+        # Only a Claude Code thread loads the SDK.
+        from src.server.services.claude_code.launchers import off_computer_launcher
+
+        admitted = getattr(config, "claude_code_admitted", None)
+        launcher = (
+            off_computer_launcher(admitted, user_id=row["user_id"], workspace_id=thread.runs_in)
+            if admitted is not None
+            else None
+        )
+        if launcher is not None:
+            log_idle("detached", row["thread_id"], "cli_off_computer", row["kind"])
+            with attach_only():
+                yield await _detached_agent(row, thread, config, launcher)
+            return
+    await _hold_computer(row, thread, config.compaction)
+    async with AsyncExitStack() as held:
+        with attach_only():
+            yield await _thread_agent(
+                row["thread_id"],
+                "idle_compact",
+                config=config,
+                user_id=row["user_id"],
+                held=held,
+                route=thread.route,
+                checkpoint_id=row["base_checkpoint_id"],
+            )
+
+
+async def _hold_computer(row: dict[str, Any], thread: _Thread, settings: CompactionConfig) -> None:
+    """Drop the claim where the workspace's computer is not there, is stopped
+    and not one the firing starts (``can_use_computer``), or is out of reach.
+    One the idle sweep stops is acquired as a turn acquires it, started where
+    it is stopped: that counts as its use, so the sweep keeps it for a whole
+    idle timeout, past any summary's budget, and stops it after by its own
+    rules, which see every other use of it. Any other is used only while it
+    runs."""
+    from src.server.services.ssh_computers import computer_unreachable
+    from src.server.services.workspace_manager import WorkspaceManager
+
+    computer = thread.computer
+    if not can_use_computer(computer, settings):
+        raise _Skip("skip", "computer_stopped")
+    if await computer_unreachable(computer):
+        raise _Skip("skip", "computer_unreachable")
+    if not starts_computer(computer, settings):
+        return
+    try:
+        with computer_cause("compact", client=None, detail="idle"):
+            await WorkspaceManager.get_instance().get_session_for_workspace(thread.runs_in, user_id=row["user_id"])
+    except Exception as e:
+        logger.warning("[Compaction] idle start failed thread_id=%s: %s", row["thread_id"], e)
+        raise _Skip("skip", "start_failed") from e
+    if computer.get("status") != "running":
+        log_idle("start", row["thread_id"], "computer_stopped", row["kind"], computer_id=str(computer["computer_id"]))
+
+
+async def _summarize_and_install(row: dict[str, Any], thread: _Thread, agent: ThreadAgent, target: Any) -> Kind:
+    """Summarize the thread and install the summary; the kind installed."""
+    from src.server.handlers.thread_maintenance import _recorded
+
+    async with _recorded(agent, "idle_compact") as tracker:
+        if isinstance(target, ClaudeCodeTarget):
+            write, kind = await _session_summary(agent, row)
+        else:
+            write, kind = await _agent_summary(agent, row)
+        _warn_cold_read(row, kind, tracker.get_per_call_records())
+        # Shielded: a stop landing between the write and its pointer advance
+        # would leave the summary beside the pointer, where the next turn reads it.
+        await asyncio.shield(_install(agent, write.values, row, thread))
+        await _announce(row, thread, write)
     return kind
+
+
+async def _detached_agent(row: dict[str, Any], thread: _Thread, config: Any, launcher: Launcher) -> ThreadAgent:
+    """The thread's Claude Code agent as far as a compaction whose CLI runs
+    off the workspace's computer needs it, made without that computer. Its
+    state is read and written through ``session_graph``, the turn graph's
+    channels with none of its steps. It compacts on the session's own pin
+    (``RuntimeSpec.detached``), by the rules the turn's build reads, and its
+    summaries point at the transcript the workspace's computer serves, so the
+    request sends the prefix the turn cached."""
+    from ptc_agent.agent.claude_code.agent import ClaudeCodeGraph
+    from ptc_agent.agent.claude_code.cli import RuntimeSpec
+    from ptc_agent.agent.claude_code.compaction import CompactionRules
+    from ptc_agent.agent.claude_code.runtime import BETWEEN_TURNS_NODE, ClaudeTurn, session_graph
+    from src.server.handlers.thread_maintenance import ThreadAgent, _previous_run
+    from src.server.services.shared_workspaces.turn import TurnIdentity
+    from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer
+
+    thread_id, user_id = row["thread_id"], row["user_id"]
+    graph = session_graph(get_checkpointer())
+    state, transcripts, previous, identity = await asyncio.gather(
+        asyncio.wait_for(graph.aget_state(build_checkpoint_config(thread_id, row["base_checkpoint_id"])), timeout=10.0),
+        _transcripts(thread_id, thread.computer),
+        _previous_run(thread_id),
+        TurnIdentity.of(user_id, thread.route.owner_id),
+    )
+    messages = (state.values or {}).get("messages") or []
+    if not messages:
+        raise _Skip("skip", "moved")
+    rules = CompactionRules.of(config.compaction, previous, backend=transcripts, workspace_id=thread.runs_in)
+    spec = RuntimeSpec.detached(config.llm_client)
+
+    def turn(**run: str) -> ClaudeTurn:
+        return ClaudeTurn(spec, launcher, identity=identity.sender, compaction=rules, **run)
+
+    return ThreadAgent(
+        thread_id=thread_id,
+        graph=ClaudeCodeGraph(graph, turn, compaction=rules),
+        state=state,
+        messages=messages,
+        workspace_id=str(thread.meta["workspace_id"]),
+        backend=None,
+        project=None,
+        claude_code=True,
+        recorded_as=identity.recorded_as,
+        writes_as=BETWEEN_TURNS_NODE,
+    )
+
+
+async def _transcripts(thread_id: str, computer: dict[str, Any] | None) -> ReachOnly:
+    """Where the thread's transcripts reach the tools of the workspace's
+    computer (``computer``), as its turn's backend reaches them, a fork's
+    naming the chats it borrows from; nowhere without a computer."""
+    from ptc_agent.agent.transcript.pointer import ReachOnly
+    from ptc_agent.core.sandbox.livefs_mount import TranscriptReach
+    from src.server.database.conversation.threads_read import get_thread_metadata
+    from src.server.services.forks.model import ForkLineage
+    from src.server.services.forks.start import ThreadStart
+    from src.server.services.livefs.history_files import computer_history
+
+    if computer is None:
+        return ReachOnly(None)
+    lineage, history = await asyncio.gather(
+        get_thread_metadata(thread_id), computer_history(str(computer["computer_id"]))
+    )
+    return ReachOnly(TranscriptReach(history, shell=False, borrowed=ThreadStart.of(ForkLineage.of(lineage)).borrowed))
+
+
+async def _announce(row: dict[str, Any], thread: _Thread, write: SummaryWrite) -> None:
+    """Tell the user's open tabs the summary landed, as a manual /compact's
+    answer tells the tab that asked."""
+    from src.server.services.shared_workspaces.access import shared_org_of
+    from src.server.services.thread_lifecycle_feed import publish_thread_compacted
+
+    workspace_id = str(thread.meta["workspace_id"]) if thread.meta.get("workspace_id") else None
+    try:
+        # A shared thread's other members may have it open too.
+        shared_org = await shared_org_of(workspace_id)
+    except Exception:
+        shared_org = None
+    await publish_thread_compacted(
+        user_id=row["user_id"],
+        thread_id=row["thread_id"],
+        workspace_id=workspace_id,
+        original_message_count=write.props["original_message_count"],
+        summary_text=write.summary_text,
+        shared_org=shared_org,
+    )
 
 
 async def _agent_summary(agent: Any, row: dict[str, Any]) -> tuple[SummaryWrite, Kind]:
     """The agent's own summary, and its kind: a deploy since the arm may have
-    made a summary keeping the tail a rebuild, which keeps no turns."""
+    made a summary keeping the tail a rebuild, which keeps no turns. The
+    deadline is read again here, since starting the computer can take a part
+    of the cache window."""
     from src.server.handlers.thread_maintenance import compaction_write
 
+    _unless_before_deadline(row)
     compaction = await _unless_returned(lambda: agent.ask(IdleCompact()), row["thread_id"], row["armed_by_run_id"])
     return await compaction_write(agent, compaction), "I2" if compaction.preserved else "I1"
 
 
-async def _session_summary(agent: Any, row: dict[str, Any], target: ClaudeCodeTarget) -> tuple[SummaryWrite, Kind]:
-    """The CLI's compaction of the thread's Claude Code session, when its
-    records, read with the agent built, still show it due by the user's
-    settings now (``CompactionRules.idle_plan``): a deploy since the arm can
-    take the move it was due away, and a setting turned off since, the
-    compaction. Whether the turn's send kept the full context is that send's,
-    which no setting changes.
+async def _session_due(row: dict[str, Any], config: Any) -> None:
+    """Drop a Claude Code firing its checkpoint already shows not due, before
+    any computer is touched: the session's records must still show it due by
+    the user's settings now (``CompactionRules.idle_plan``), since a deploy
+    since the arm can take the move it was due away, and a setting turned off
+    since, the compaction. Whether the turn's send kept the full context is
+    that send's, which no setting changes.
 
     Only on the model and effort the turn ran on (``ClaudeTurn.reading``),
-    which ``target`` must still name: the cache is keyed by both, and a
-    choice changed since writes no checkpoint. Not with a call Claude Code
-    deferred waiting on the user, which the compaction's CLI would hold for
-    its whole budget, nor past the deadline, which the build and the CLI's
-    start may have taken it past since the claim.
-    """
-    from claude_agent_sdk import CLIConnectionError
-
+    which the next turn's target must still name: the cache is keyed by
+    both, and a choice changed since writes no checkpoint. Not with a call
+    Claude Code deferred waiting on the user, which the compaction's CLI
+    would hold for its whole budget."""
+    from ptc_agent.agent.claude_code.compaction import CompactionRules
+    from ptc_agent.agent.claude_code.runtime import session_graph
     from ptc_agent.agent.claude_code.session import RULES_KEY, awaiting_user
-    from src.server.handlers.thread_maintenance import session_compaction_write
+    from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer
 
-    values = agent.state.values
+    state = await asyncio.wait_for(
+        session_graph(get_checkpointer()).aget_state(build_checkpoint_config(row["thread_id"], row["base_checkpoint_id"])),
+        timeout=10.0,
+    )
+    values, target = state.values or {}, config.llm_client
     rules = values.get(RULES_KEY) or {}
     if (rules.get("model"), rules.get("effort")) != (target.model, target.effort):
         raise _Skip("skip", "request_changed")
-    if awaiting_user(values.get("claude_session"), agent.messages):
+    if awaiting_user(values.get("claude_session"), values.get("messages") or []):
         raise _Skip("skip", "waiting_on_user")
-    judged = replace(agent.graph.compaction, keep_full_context=bool(rules.get("keep_full_context")))
+    judged = replace(CompactionRules.of(config.compaction, None), keep_full_context=bool(rules.get("keep_full_context")))
     due, reason = judged.idle_plan(values.get("claude_session") or {})
     if not due:
         raise _Skip("skip", reason)
+
+
+async def _session_summary(agent: Any, row: dict[str, Any]) -> tuple[SummaryWrite, Kind]:
+    """The CLI's compaction of the thread's Claude Code session, which
+    ``_session_due`` found due, unless past the deadline, which the build and
+    the CLI's start may have taken it past since the claim."""
+    from claude_agent_sdk import CLIConnectionError
+
+    from src.server.handlers.thread_maintenance import session_compaction_write
+
     _unless_before_deadline(row)
     try:
         session = await _unless_returned(agent.compact_claude_code, row["thread_id"], row["armed_by_run_id"])

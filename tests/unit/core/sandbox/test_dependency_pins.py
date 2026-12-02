@@ -105,6 +105,17 @@ def test_sandbox_yfinance_is_the_version_the_server_locks():
     assert f"yfinance=={locked}" in DEFAULT_DEPENDENCIES
 
 
+def test_sandbox_edgartools_is_the_version_the_server_locks():
+    """edgar_engine ships into the sandbox as source and runs over the sandbox's
+    edgartools, so the two builds read EDGAR with one parser version."""
+    locked = next(
+        package["version"]
+        for package in tomllib.loads(_UV_LOCK.read_text())["package"]
+        if package["name"] == "edgartools"
+    )
+    assert f"edgartools=={locked}" in DEFAULT_DEPENDENCIES
+
+
 @pytest.mark.parametrize("path", [_DOCKERFILE, _MCP_SETUP, _IMAGE_RECIPE, _SSH_BOOTSTRAP])
 def test_no_install_path_overrides_curl_cffi(path: Path):
     """yfinance requires curl_cffi>=0.17 and scrapling needs less, so nothing
@@ -131,12 +142,12 @@ async def test_every_install_command_quotes_the_list():
     from unittest.mock import AsyncMock, MagicMock
 
     from ptc_agent.core.sandbox import mcp_setup
-    from ptc_agent.core.sandbox.providers._image_recipe import Run, image_steps
+    from ptc_agent.core.sandbox.providers._image_recipe import Run, image_recipe
 
     assert any(">" in d for d in DEFAULT_DEPENDENCIES)
     recipe = next(
         command
-        for step in image_steps(working_dir="/home/workspace", mcp_packages=None, cpu=2)
+        for step in image_recipe(working_dir="/home/workspace", mcp_packages=None, cpu=2).steps
         if isinstance(step, Run)
         for command in step.commands
         if "uv pip install --system" in command

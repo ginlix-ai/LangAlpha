@@ -17,10 +17,10 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from ptc_agent.agent.middleware.background_subagent.registry import TaskRunRejected
-from ptc_agent.config.agent import SubagentModel
+from ptc_agent.config.agent import RunModel
 
 from src.server.contracts.run_times import epoch_ms
-from src.server.contracts.status import REPORT_BACK_STATUSES
+from src.server.contracts.status import REPORT_BACK_STATUSES, TaskStopOutcome
 from src.server.database import replay_facts as facts_db
 from src.server.database.runs import subagent_runs as sr_db
 
@@ -96,7 +96,7 @@ class SubagentRunCoordinator:
         subagent_type: str = "general-purpose",
         parent_run_id: Optional[str] = None,
         launch_tool_call_id: Optional[str] = None,
-        model: Optional[SubagentModel] = None,
+        model: Optional[RunModel] = None,
         claude_code: bool = False,
         stored_token: bool = False,
         claude_code_model: Optional[str] = None,
@@ -106,9 +106,9 @@ class SubagentRunCoordinator:
         effort_override: Optional[str] = None,
     ) -> str:
         """Bear the run row (in_progress) and open its v2 stream; returns the
-        new task_run_id. ``model`` is the model the run will use, given only
-        when it is not its launcher's; the row and ``lane_open`` both carry
-        it, so a live card and a replayed one agree. ``model_override`` is
+        new task_run_id. ``model`` is the model and level the run will use,
+        its launcher's included; the row and ``lane_open`` both carry it, so
+        a live card and a replayed one agree. ``model_override`` is
         the catalog name its Task named in place of its subagent's own, which
         the row keeps for a resume that names none, the subagent's own
         model included, so the resume stays on it once that moves;
@@ -418,6 +418,29 @@ class SubagentRunCoordinator:
         through this injected port, never via server DB imports."""
         return await sr_db.mark_result_delivered(task_run_id)
 
+    async def carry_task_lane(self, task_id: str, fence: Any = None) -> None:
+        """Boundary adapter: before a resume, write the lane of a task this
+        thread carries from the chat it was forked from into the thread
+        (``forks.tasks``), through ``fence``, the run's namespace owner
+        holding the task's fence. Raises ``TaskRunRejected`` when that lane
+        is gone, so the task cannot go on here."""
+        from src.server.services.forks.tasks import LANE_GONE, LaneGone, carry_task_lane
+
+        try:
+            await carry_task_lane(self.thread_id, task_id, fence)
+        except LaneGone:
+            raise TaskRunRejected(LANE_GONE, final=True) from None
+
+    async def carried_task(self, task_id: str) -> Optional[Dict[str, Any]]:
+        """The ledger row of a task this thread carries without its lane, for
+        a resume after a restart to rebuild the task from: the lane's
+        checkpoints it would read that from are not in this thread."""
+        from src.server.services.forks.tasks import carried_lane
+
+        if await carried_lane(self.thread_id, task_id) is None:
+            return None
+        return await sr_db.get_task(self.thread_id, task_id)
+
     async def get_latest_run(self, task_id: str) -> Optional[Dict[str, Any]]:
         """Latest-chain run row for a task, or None (pre-ledger/unknown).
 
@@ -447,6 +470,14 @@ class SubagentRunCoordinator:
         return await sr_db.request_task_run_cancel(
             task_run_id, thread_id=self.thread_id
         )
+
+    async def stop_task_for_agent(self, task_id: str, *, wait: bool) -> TaskStopOutcome:
+        """The main agent's stop of one of this thread's tasks (boundary
+        adapter for ``Task(action="stop")``; ``stop_subagent_task_for_agent``
+        owns it)."""
+        from src.server.services.cancel_dispatch import stop_subagent_task_for_agent
+
+        return await stop_subagent_task_for_agent(self.thread_id, task_id, wait=wait)
 
     # ------------------------------------------------------------- internals
 

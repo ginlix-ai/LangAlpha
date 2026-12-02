@@ -15,6 +15,7 @@ import { authSessionCheck } from '../lib/authResets';
 import { authGeneration, bearerTokenOf, getAccessToken, refreshAccessToken } from '../lib/authToken';
 import { trackRequest } from '../lib/reloadHolds';
 import { noteIfSuspended } from '../lib/accountSuspension';
+import { edgeBlockKind, edgeBlockMessage, noteEdgeBlock, type EdgeBlockKind } from '../lib/edgeBlock';
 
 const baseURL: string = import.meta.env.VITE_API_BASE_URL ?? '';
 
@@ -80,7 +81,10 @@ export class ApiError extends Error {
   declare status?: number;
   declare response?: ApiResponse<unknown>;
   declare rateLimitInfo?: Record<string, unknown>;
+  /** Seconds to wait before asking again, from `Retry-After` on a 429 or a 503. */
   declare retryAfter?: number | null;
+  /** Refused in front of the server (`lib/edgeBlock`), which never saw the request. */
+  declare edgeBlocked?: EdgeBlockKind;
 
   constructor(message: string, code: ErrorCode, response?: ApiResponse<unknown>) {
     const detail = (response?.data as { detail?: unknown } | null | undefined)?.detail;
@@ -95,8 +99,9 @@ export class ApiError extends Error {
     if (response) {
       this.response = response;
       this.status = response.status;
-      if (response.status === 429) {
-        this.rateLimitInfo = body;
+      if (response.status === 429) this.rateLimitInfo = body;
+      // A rate limit and a busy server both say when to ask again.
+      if (response.status === 429 || response.status === 503) {
         this.retryAfter = parseInt(response.headers['retry-after'], 10) || null;
       }
     }
@@ -216,7 +221,7 @@ function viaXhr(
 
 async function send(
   method: string, url: string, headers: Record<string, string>, body: XMLHttpRequestBodyInit | undefined,
-  config: RequestConfig,
+  config: RequestConfig, ours = true,
 ): Promise<ApiResponse> {
   const { signal, timeout, idleTimeout } = config;
   // One controller carries both the caller's abort and the deadlines, so the
@@ -260,6 +265,14 @@ async function send(
   const response: ApiResponse = { ...rest, headers: Object.fromEntries(rawHeaders) };
   const { status } = response;
   if (status >= 200 && status < 300) return response;
+  // Not for a signed URL: another origin's refusals are its own, and its path
+  // names the file.
+  const edge = ours ? edgeBlockKind(status, (name) => response.headers[name]) : null;
+  if (edge) {
+    const blocked = new ApiError(edgeBlockMessage(edge), 'ERR_BAD_REQUEST', response);
+    blocked.edgeBlocked = edge;
+    throw blocked;
+  }
   // Every route refuses a suspended account the same way: the shell turns
   // the whole app into that one state rather than each caller failing alone.
   if (status === 403) noteIfSuspended((response.data as { detail?: unknown } | null)?.detail);
@@ -346,9 +359,35 @@ async function request<T>(method: string, url: string, data: unknown, config: Re
   const settle = trackRequest(authGeneration());
   try {
     return await attempt();
+  } catch (e) {
+    // Reported only for the account that sent it: after a sign-out or a
+    // switch, Sentry already names the next one.
+    if (e instanceof ApiError && e.edgeBlocked && sameSession()) {
+      noteEdgeBlock(e.edgeBlocked, method, target, e.response?.headers['cf-ray']);
+    }
+    throw e;
   } finally {
     settle();
   }
+}
+
+/**
+ * Waits `ms` between two requests, ending as an aborted request does when
+ * `signal` fires, so a retry loop stops the way its requests would.
+ */
+export function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new ApiError('canceled', 'ERR_CANCELED'));
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new ApiError('canceled', 'ERR_CANCELED'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export const api = {
@@ -362,8 +401,9 @@ export const api = {
   getUri: ({ url, params }: { url: string; params?: QueryParams }) => buildUrl(url, params),
   /**
    * A PUT to a URL the backend signed, such as one part of an upload to object
-   * storage. None of the app's headers go with it: the signature says what the
-   * request may carry, and a bearer token has no business on another origin.
+   * storage. None of the app's headers go with it, only those the signer named
+   * in `config.headers`: the signature says what the request may carry, and a
+   * bearer token has no business on another origin.
    */
-  putSigned: (url: string, body: Blob, config: RequestConfig = {}) => send('PUT', url, {}, body, config),
+  putSigned: (url: string, body: Blob, config: RequestConfig = {}) => send('PUT', url, config.headers ?? {}, body, config, false),
 };

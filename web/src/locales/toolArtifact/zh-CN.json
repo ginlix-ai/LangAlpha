@@ -166,6 +166,7 @@
   "done": "完成",
   "toolCall": "工具调用",
   "tool": {
+    "showWidget": "小组件",
     "stockPrices": "股票价格",
     "companyOverview": "公司概况",
     "liveQuotes": "实时报价",
@@ -368,7 +369,8 @@
     "preparingRequest": "准备请求...",
     "buildingSearchPattern": "构建搜索模式...",
     "composingMessage": "撰写消息{{size}}...",
-    "generating": "生成中{{size}}..."
+    "generating": "生成中{{size}}...",
+    "drawingWidget": "绘制小组件{{size}}..."
   },
   "nChars": "~{{count}} 字符",
   "nKB": "~{{size}} KB",
@@ -405,6 +407,9 @@
     "edit": "正在编辑",
     "write": "正在写入"
   },
+  "moreRunning": "另有 {{count}} 个正在运行",
+  "moreRunning_other": "另有 {{count}} 个正在运行",
+  "moreRunningShort": "+{{count}}",
   "a11y": {
     "toolCallFailed": "工具调用失败",
     "openInTab": "在 {{tab}} 中打开",

@@ -4,7 +4,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import aclosing, contextmanager
 from functools import partial
-from typing import Annotated, Any, NotRequired, TypedDict, cast
+from typing import Any, NotRequired, TypedDict, cast
 
 import structlog
 from langchain.agents import create_agent
@@ -39,7 +39,10 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
     TransportLostError,
 )
-from ptc_agent.agent.middleware.background_subagent.task import BackgroundTask
+from ptc_agent.agent.middleware.background_subagent.task import (
+    BackgroundTask,
+    TaskAction,
+)
 from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
     _SubagentTokenForwarder,
 )
@@ -49,7 +52,7 @@ from ptc_agent.agent.middleware.runtime_context.turn import (
     TURN_TIME_LIMIT_KEY,
 )
 from ptc_agent.agent.state import DeltaAgentState
-from ptc_agent.config.agent import Admitted, RunOn, SubagentModel, TaskModel
+from ptc_agent.config.agent import Admitted, RunOn, RunModel, TaskModel
 from src.llms.claude_code import ClaudeCodeTarget
 from src.llms.llm import narrow_prompt_cache_key
 from src.llms.reasoning import DelegatedEffort
@@ -182,17 +185,17 @@ DEFAULT_SUBAGENT_PROMPT = "In order to complete the objective that the user asks
 #    and no clear meaning for returning them from a subagent to the main agent.
 _EXCLUDED_STATE_KEYS = {"messages", "todos", "structured_response"}
 
-TASK_TOOL_DESCRIPTION = """Launch a subagent for complex, multi-step tasks.
+TASK_TOOL_DESCRIPTION = """Launch a subagent for complex, multi-step tasks, and message, resume or stop one you launched.
 
 Use for: Complex tasks, isolated research, context-heavy operations.
 NOT for: Simple 1-2 tool operations (do directly).
 
 Args:
-    description: Short 1-2 sentence title shown on the task card. Think commit subject line.
-    prompt: The subagent's complete instructions. It sees nothing of this conversation, so include all the context, data and expected output format it needs.
+    description: Short 1-2 sentence title shown on the task card. Think commit subject line. Required for "init".
+    prompt: The subagent's complete instructions. It sees nothing of this conversation, so include all the context, data and expected output format it needs. Required for "init", "update" and "resume".
     subagent_type: Which subagent to use (e.g. "general-purpose"). Required for "init".
-    action: "init" (new task, default), "update" (instruct a running task), "resume" (continue a completed or stopped task from its checkpoint, with its prior context intact)
-    task_id: The target task's short alphanumeric ID. Required for "update" and "resume".
+    action: "init" (new task, default), "update" (message a running task), "resume" (continue a finished or stopped task from its checkpoint, with its prior context intact), "stop" (end a running task; "resume" can continue it later)
+    task_id: The target task's short alphanumeric ID. Required for "update", "resume" and "stop".
     model: Run this task on another model instead of the subagent's own, named as in `la models list`. Pass it only when the user asks for a model or a skill's procedure names one. On resume, omitted keeps the model the task last ran on.
     effort: How much work the subagent puts in: low, medium, high, xhigh or max. More than thinking: lower levels make fewer tool calls, keep to what was asked and may skip a search or a check; higher ones explore further, verify their work and persist longer, at more time and cost. Omitted, it runs at its own. Low to high covers most work, and medium is a good default where the model offers it; xhigh only when a task needs more than high gives. Frontier models offer every level; some open models, DeepSeek among them, have no medium. A level the model lacks runs at the next one below, and the reply says which. On resume, omitted keeps the effort the task last ran at.
 
@@ -299,7 +302,7 @@ def run_on_by_type(
     specs: Iterable[SubAgent | CompiledSubAgent],
     *,
     default_model: Any,
-    models: Mapping[str, SubagentModel],
+    models: Mapping[str, RunModel],
     claude_code: Admitted | None,
 ) -> dict[str, RunOn]:
     """What each type's runs are admitted on: the model ``models`` gives it,
@@ -517,15 +520,12 @@ async def arun_subagent_streaming(
                             await registry.flush_held_delta(bg_task, due_only=True)
                         except Exception as exc:
                             logger.debug("Subagent delta flush failed", error=str(exc))
-                    # A beat wakes the flush above and tells the orphan
-                    # collector the model call it beats for is still running.
+                    # A beat only wakes the flush above.
                     if (
                         mode == "custom"
                         and isinstance(data, dict)
                         and data.get("type") == HEARTBEAT_EVENT_TYPE
                     ):
-                        if bg_task is not None:
-                            await registry.note_alive(bg_task)
                         continue
                     if mode == "values":
                         last_state = data
@@ -758,36 +758,16 @@ def _create_task_tool(
         return md
 
     def task(
-        description: Annotated[
-            str,
-            "Short 1-2 sentence summary of the task (displayed as title)",
-        ],
-        prompt: Annotated[
-            str,
-            "Detailed instructions for the subagent to execute",
-        ],
-        subagent_type: Annotated[
-            str | None,
-            "The type of subagent to use. Required for init action.",
-        ] = None,
-        action: Annotated[
-            str,
-            "'init' (default), 'update', or 'resume'",
-        ] = "init",
-        task_id: Annotated[
-            str | None,
-            "Task ID. Required for update and resume actions.",
-        ] = None,
-        model: Annotated[
-            str | None,
-            "A model name from `la models list`; only when the user asks for one or a skill's procedure names one.",
-        ] = None,
-        effort: Annotated[
-            DelegatedEffort | None,
-            "How much work the subagent puts in; omitted, its own effort on init and the last run's on resume.",
-        ] = None,
+        description: str | None = None,
+        prompt: str | None = None,
+        subagent_type: str | None = None,
+        action: TaskAction = "init",
+        task_id: str | None = None,
+        model: str | None = None,
+        effort: DelegatedEffort | None = None,
         runtime: ToolRuntime = None,  # type: ignore[assignment]
     ) -> str | ToolMessage | Command:
+        prompt = prompt or ""
         # Resolve subagent_type based on action
         effective_type = subagent_type
         if action == "update" or action == "resume":
@@ -865,36 +845,16 @@ def _create_task_tool(
         return return_command_with_state_update(result, runtime.tool_call_id)
 
     async def atask(
-        description: Annotated[
-            str,
-            "Short 1-2 sentence summary of the task (displayed as title)",
-        ],
-        prompt: Annotated[
-            str,
-            "Detailed instructions for the subagent to execute",
-        ],
-        subagent_type: Annotated[
-            str | None,
-            "The type of subagent to use. Required for init action.",
-        ] = None,
-        action: Annotated[
-            str,
-            "'init' (default), 'update', or 'resume'",
-        ] = "init",
-        task_id: Annotated[
-            str | None,
-            "Task ID. Required for update and resume actions.",
-        ] = None,
-        model: Annotated[
-            str | None,
-            "A model name from `la models list`; only when the user asks for one or a skill's procedure names one.",
-        ] = None,
-        effort: Annotated[
-            DelegatedEffort | None,
-            "How much work the subagent puts in; omitted, its own effort on init and the last run's on resume.",
-        ] = None,
+        description: str | None = None,
+        prompt: str | None = None,
+        subagent_type: str | None = None,
+        action: TaskAction = "init",
+        task_id: str | None = None,
+        model: str | None = None,
+        effort: DelegatedEffort | None = None,
         runtime: ToolRuntime = None,  # type: ignore[assignment]
     ) -> str | ToolMessage | Command:
+        prompt = prompt or ""
         # Resolve subagent_type based on action
         effective_type = subagent_type
 

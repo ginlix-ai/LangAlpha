@@ -1,9 +1,10 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Minus } from 'lucide-react';
 import { motion, AnimatePresence, type PanInfo } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
+import { holdModal } from '@/lib/overlayLayer';
 import NavigationPanel from '../NavigationPanel';
 import NavDisplayOptions from '../NavDisplayOptions';
 import { useNavTreeProps, type NavTreeAgents } from '../../hooks/useNavTreeProps';
@@ -103,11 +104,20 @@ export function MobileNavDrawer({ visible, onMinimize, isActive, workspaceId, th
     </>
   ), [onMinimize, t]);
 
+  // A modal while drawn, as a dialog is (useDialogA11y): a native view under
+  // it, the desktop app's browser, would otherwise stay above it and take its taps.
+  const backdropRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = backdropRef.current;
+    return visible && node ? holdModal(node) : undefined;
+  }, [visible]);
+
   return (
     <>
       {/* Dimmed backdrop behind the drawer */}
       {visible && (
         <div
+          ref={backdropRef}
           style={{
             position: 'absolute',
             inset: 0,

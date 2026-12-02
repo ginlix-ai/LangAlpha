@@ -16,10 +16,19 @@ export type FlagSpecs = Readonly<Record<string, FlagSpec>>;
 
 export interface CommandSpec {
   words: readonly string[];
-  /** All required, in order; a last one ending in ``...`` takes the rest of
-   *  the words, joined, so a message needs no quotes. */
+  /** In order; a last one ending in ``...`` takes the rest of the words,
+   *  joined, so a message needs no quotes. All are required but a last one
+   *  ending in ``?``, which may be left out. */
   operands?: readonly string[];
   flags?: FlagSpecs;
+}
+
+/** An operand spec read: ``name``, ``name...`` (takes the rest of the words), either with a ``?`` after it (may be left out). */
+export function operandSpec(spec: string): { name: string; rest: boolean; optional: boolean } {
+  const optional = spec.endsWith("?");
+  const bare = optional ? spec.slice(0, -1) : spec;
+  const rest = bare.endsWith("...");
+  return { name: rest ? bare.slice(0, -3) : bare, rest, optional };
 }
 
 export interface Parsed {
@@ -106,15 +115,15 @@ export function bind(command: CommandSpec, parsed: Parsed): Map<string, string> 
   const specs = command.operands ?? [];
   const operands = new Map<string, string>();
   specs.forEach((spec, i) => {
-    const rest = spec.endsWith("...");
-    const name = rest ? spec.slice(0, -3) : spec;
+    const { name, rest, optional } = operandSpec(spec);
     const value = rest ? parsed.operands.slice(i).join(" ").trim() : parsed.operands[i];
+    if (!value && optional) return;
     if (!value) throw new GrammarError(`Missing <${name}>`);
     operands.set(name, value);
   });
   if (parsed.values.has("wait") && parsed.values.has("detach")) throw new GrammarError("Pass --wait or --detach, not both");
   const extra = parsed.operands[specs.length];
-  if (extra !== undefined && !specs.at(-1)?.endsWith("...")) throw new GrammarError(`Unexpected argument "${extra}"`);
+  if (extra !== undefined && !(specs.length && operandSpec(specs.at(-1)!).rest)) throw new GrammarError(`Unexpected argument "${extra}"`);
   for (const [name, flag] of Object.entries(command.flags ?? {})) {
     if (flag.required && !parsed.values.has(name)) throw new GrammarError(`Missing ${flagName(name, flag)}`);
   }

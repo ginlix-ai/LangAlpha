@@ -24,7 +24,7 @@ from src.llms.claude_code import ClaudeTurnFailed
 from src.server.services.computer_usage.causes import computer_cause
 
 from .cli_slots import computer_cli_slot
-from .hosted import OnOwn, Refused, cli_placement, cloud_runs_in
+from .hosted import OnOwn, Refused, cli_placement, cloud_runs_in, runs_off_computer
 from .machine import RUNS_CLI, ComputerToken
 from .plan import UserPlan
 from .saved import refusal_stamp, refuse, stored_row
@@ -118,51 +118,81 @@ def turn_launcher(
     if slot_wait_s is None:
         slot_wait_s = BACKGROUND_CLI_SLOT_WAIT_S if attaching_only() else CLI_SLOT_WAIT_S
     if admitted.cli_computer is not None:
-        picked = _PickedComputer(admitted.cli_computer, user_id, workspace_id)
-        return _ssh_launcher(
-            Machine(picked.link, picked.root), user_id=user_id, computer_id=admitted.cli_computer, saved=admitted.saved,
-            slot_wait_s=slot_wait_s, queue=queue,
-        )
+        return _picked_launcher(admitted, user_id, workspace_id, slot_wait_s=slot_wait_s, queue=queue)
     if not isinstance(sandbox.provider, SSHProvider):
-        plan = UserPlan(user_id)
-        credential = HostedCredential(user_id, admitted.hosted, workspace_id)
         # Past SSH, a whole machine is the server's own, so there is no
         # sandbox to run the CLI inside: it runs in this worker, which is
         # that machine.
         if cloud_runs_in() == "sandbox" and sandbox.provider.recreatable:
             return sandbox_launcher(
-                sandbox, identity=user_id, credential=credential, plan=plan,
+                sandbox, identity=user_id, credential=HostedCredential(user_id, admitted.hosted, workspace_id),
+                plan=UserPlan(user_id),
                 cli_slot=partial(computer_cli_slot, computer_id, queue=queue) if computer_id is not None else None,
-                slot_wait_s=slot_wait_s,
+                slot_wait_s=slot_wait_s, workspace_id=workspace_id,
             )
-        return LocalLauncher(saved=credential, plan=plan)
+        return _worker_launcher(admitted, user_id, workspace_id)
     if computer_id is None:
         raise RuntimeError("a turn on a computer of the user's own names that computer")
 
     async def link() -> Link:
         await sandbox.wait_ready()
+        await sandbox.assets.wait(workspace_id)
         return await sandbox.runtime.link()
 
     return _ssh_launcher(
         Machine(link, lambda: sandbox.working_dir), user_id=user_id, computer_id=computer_id, saved=admitted.saved,
-        slot_wait_s=slot_wait_s, queue=queue,
+        slot_wait_s=slot_wait_s, queue=queue, resumes=sandbox.provider.channel == "ssh_tunnel",
     )
+
+
+def off_computer_launcher(admitted: Admitted, *, user_id: str, workspace_id: str | None) -> Launcher | None:
+    """The launcher of a CLI that runs off the workspace's computer
+    (``runs_off_computer``), placed as ``turn_launcher`` places it but made
+    without the sandbox, for a compaction between turns under
+    ``attach_only``; None where it runs on that computer."""
+    if not runs_off_computer(admitted):
+        return None
+    if admitted.cli_computer is not None:
+        return _picked_launcher(admitted, user_id, workspace_id, slot_wait_s=BACKGROUND_CLI_SLOT_WAIT_S, queue=None)
+    return _worker_launcher(admitted, user_id, workspace_id)
+
+
+def _picked_launcher(
+    admitted: Admitted, user_id: str, workspace_id: str | None, *, slot_wait_s: float, queue: CliQueue | None,
+) -> SSHLauncher:
+    """The CLI on the own computer admission picked for a workspace on a cloud
+    computer (``Admitted.cli_computer``), from that computer's root."""
+    picked = _PickedComputer(admitted.cli_computer, user_id, workspace_id)
+    return _ssh_launcher(
+        Machine(picked.link, picked.root), user_id=user_id, computer_id=admitted.cli_computer, saved=admitted.saved,
+        slot_wait_s=slot_wait_s, queue=queue, resumes=False,
+    )
+
+
+def _worker_launcher(admitted: Admitted, user_id: str, workspace_id: str | None) -> LocalLauncher:
+    """The CLI in this worker, on the credential of the user's turns on a cloud computer."""
+    return LocalLauncher(saved=HostedCredential(user_id, admitted.hosted, workspace_id), plan=UserPlan(user_id))
 
 
 def _ssh_launcher(
     machine: Machine[Link], *, user_id: str, computer_id: str, saved: str | None, slot_wait_s: float,
-    queue: CliQueue | None,
+    queue: CliQueue | None, resumes: bool,
 ) -> SSHLauncher:
     """The CLI on the own computer ``computer_id``'s ``machine``, signed in with
     the token kept there, or relayed the saved one where admission let it
-    (``saved``), and telling the backend what it found of either."""
+    (``saved``), and telling the backend what it found of either. A turn
+    that loses the machine stops to be resumed (``resumes``) only where the
+    resume waits for that computer: the workspace's own, connected through a
+    tunnel, whose return the backend sees. A directly dialed one, or one
+    picked to run the CLI for a workspace on another, fails as a lost
+    connection instead, since its resume would post at once and fail."""
     token = ComputerToken(user_id, computer_id)
     return SSHLauncher(
         machine, identity=user_id, token_file=token_name(computer_id), cli_slot=partial(computer_cli_slot, computer_id, queue=queue),
         credential=token if saved else None, on_announced=token.announced, on_file_refused=token.file_refused,
         on_blocked=token.blocked, on_no_perl=token.no_perl, on_unsupported=token.unsupported,
         plan=UserPlan(user_id, computer_id),
-        slot_wait_s=slot_wait_s,
+        slot_wait_s=slot_wait_s, resumes=resumes,
     )
 
 

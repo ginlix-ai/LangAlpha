@@ -279,13 +279,6 @@
         "is_reasoning": true,
         "description": "Google's most capable reasoning model, above Gemini 4 Neon, for the hardest multi-step agentic, coding and scientific work",
         "pricing": {
-          "input": 2.0,
-          "cached_input": 0.1,
-          "output": 10.0,
-          "unit": "per_1m_tokens"
-        },
-        "scheduled_pricing": {
-          "effective_from": "2026-12-01",
           "input": 4.0,
           "cached_input": 0.2,
           "output": 20.0,
@@ -298,13 +291,6 @@
         "is_reasoning": true,
         "description": "Retired 2026-11-20, superseded by gemini-4-neon. Kept until the next retirement so a custom model on this id still bills.",
         "pricing": {
-          "input": 2.0,
-          "cached_input": 0.1,
-          "output": 10.0,
-          "unit": "per_1m_tokens"
-        },
-        "scheduled_pricing": {
-          "effective_from": "2026-12-01",
           "input": 4.0,
           "cached_input": 0.2,
           "output": 20.0,

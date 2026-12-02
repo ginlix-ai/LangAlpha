@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, ChevronRight, Copy, MoreHorizontal, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { Check, ChevronRight, Copy, MoreHorizontal, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   DropdownMenu,
@@ -19,20 +19,29 @@ import { QUALITY_CHOICES, isQualityChoice, useBrowserQuality } from '../browserQ
 
 /**
  * What the tab does less often than going somewhere: copy the page's address,
- * reconnect the view, and the computer's live view quality, the same setting as
- * its details, so a choice reaches the next browser the computer opens.
+ * reconnect the view, the computer's live view quality, the same setting as its
+ * details, so a choice reaches the next browser the computer opens, and close
+ * the browser, which otherwise closes only when the agent closes it or it goes
+ * unused. Where the desktop app draws the page natively, the quality is only
+ * that of the stream other devices watch, and the note says so.
  */
 export function BrowserMoreMenu({
   computer,
+  native = false,
   pageUrl,
   onReconnect,
   reconnecting,
+  onClose,
 }: {
   computer: Computer | null;
+  /** The page is drawn natively here, so no quality applies to this view. */
+  native?: boolean;
   /** The page's address, or null on a blank page. */
   pageUrl: string | null;
   onReconnect: () => void;
   reconnecting: boolean;
+  /** Closes the browser; null when none is open. */
+  onClose: (() => void) | null;
 }): React.ReactElement {
   const { t } = useTranslation();
   const { value, label, retinaHeld, autoIs, set } = useBrowserQuality(computer);
@@ -89,12 +98,19 @@ export function BrowserMoreMenu({
                   {value === 'retina' && retinaHeld
                     ? t('computer.browserQuality.retinaFallback', 'Retina needs 2 or more CPUs, so this computer uses Sharp.') + ' '
                     : ''}
-                  {t('filePanel:browser.qualityNote', 'Applies the next time the browser opens.')}
+                  {native
+                    ? t('filePanel:browser.qualityNoteNative', 'This Mac shows the page natively. This sets how it looks from your other devices, the next time the browser opens.')
+                    : t('filePanel:browser.qualityNote', 'Applies the next time the browser opens.')}
                 </p>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
           </>
         )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={!onClose} onSelect={() => onClose?.()}>
+          <X className="h-4 w-4" />
+          {t('filePanel:browser.close', 'Close browser')}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

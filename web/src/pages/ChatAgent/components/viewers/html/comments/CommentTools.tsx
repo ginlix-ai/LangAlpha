@@ -1,38 +1,48 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowUp, Check, MessageSquare, MessageSquarePlus } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowUp, Check, CircleAlert, MessageSquare, MessageSquarePlus } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { InPlaceSwap, SwapCell } from '@/components/ui/crossfade';
-import { artifactPathKey, useArtifactByPath, useArtifactComments } from '@/hooks/useArtifact';
+import { readFailed, useArtifactComments, useArtifactRecord } from '@/hooks/useArtifact';
 import { useLocale } from '@/hooks/useLocale';
 import { ALL, refreshArtifactComments } from '@/lib/artifactCache';
 import { unreadComments } from '@/lib/artifactCommentReads';
+import { targetFor } from '@/lib/artifactTarget';
 import { formatList } from '@/lib/format';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import type { ArtifactComment } from '@/types/api';
+import type { ArtifactComment, ArtifactTarget } from '@/types/api';
 import { useWorkspaceFolders } from '../../../../contexts/WorkspaceContext';
 import type { CommentSendStore } from '../../../artifactComments/commentSendStore';
-import { useArtifactCommentSender } from '../../../artifactComments/sendContext';
+import { useArtifactCommentSender, type ArtifactCommentSender } from '../../../artifactComments/sendContext';
 import { oneLine, openComments } from '../../../artifactComments/commentModel';
 import { queuedBatches, refusalReason, sendBatches, type BatchOutcome } from '../../../artifactComments/commentSends';
 import { SendingGlyph } from './SendingGlyph';
-import { targetKey } from '../../../artifactComments/destinations';
+import { sameTarget, targetKey, threadOf } from '../../../artifactComments/destinations';
 import { useCommentDestinations } from '../../../artifactComments/useCommentDestinations';
+import { useOtherTimeframeRecords } from '../../../artifactComments/useOtherTimeframes';
+import { useCommentSurface } from './commentSurface';
 import type { CommentUi } from './useCommentUi';
 import './CommentTools.css';
 
 interface CommentToolsProps {
   tabId: string;
   workspaceId: string;
-  /** The HTML file, workspace-relative or as the tab holds it. */
-  path: string;
+  /**
+   * What the comments are on, as the tab holds it: an HTML file, or a chart.
+   * How they read is the surface's, as for the layer (`CommentSurface`): read
+   * only offers no mode and no Send all, and only the comments it shows count.
+   */
+  target: ArtifactTarget;
   ui: CommentUi;
-  /** `crumb` sits in the file panel's crumb row, `bar` in the standalone view's top bar. */
-  variant?: 'crumb' | 'bar';
+  /**
+   * `crumb` sits in the file panel's crumb row, `bar` in the standalone
+   * view's top bar, `chart` among a chart's own tool buttons.
+   */
+  variant?: 'crumb' | 'bar' | 'chart';
   /** Comment mode is not offered: a published version is read only. */
   modeDisabled?: boolean;
   /** The mode button's tooltip; left out, a page's. */
@@ -126,17 +136,23 @@ function CountBadge({ text, count, fold, className, title }: {
  * not read. Mounted once the comments are in, so the counts a tab opens with
  * draw settled, and only a change after that moves.
  */
-function Counts({ open, unread, bar }: { open: number; unread: number; bar: boolean }): React.ReactElement {
+function Counts({ open, unread, bar, failed = false }: { open: number; unread: number; bar: boolean; failed?: boolean }): React.ReactElement {
   const { t } = useTranslation();
   const space = bar ? 'pl-1.5' : 'pl-1';
   return (
     <AnimatePresence initial={false}>
-      {open > 0 && (
+      {/* No count where the comments could not be read, which would read as none. */}
+      {failed && (
+        <Grow key="failed" space={space}>
+          <CircleAlert className="h-3 w-3" style={{ color: 'var(--color-icon-danger)' }} aria-hidden />
+        </Grow>
+      )}
+      {!failed && open > 0 && (
         <Grow key="open" space={space}>
           <Tally n={open} />
         </Grow>
       )}
-      {unread > 0 && (
+      {!failed && unread > 0 && (
         <Grow key="unread" space={space}>
           <CountBadge
             className="page-comment-unread-badge"
@@ -162,7 +178,7 @@ interface SendAllOutcome {
   refused: string | null;
 }
 
-function summarize(t: TFunction, locale: string, outcomes: readonly BatchOutcome[], besideThreadId: string | null): SendAllOutcome {
+function summarize(t: TFunction, locale: string, outcomes: readonly BatchOutcome[], { beside }: ArtifactCommentSender): SendAllOutcome {
   const parts: string[] = [];
   let refused = 0;
   // A destination's full batches went to one thread, so they read as one share.
@@ -179,7 +195,7 @@ function summarize(t: TFunction, locale: string, outcomes: readonly BatchOutcome
     else went.set(key, { first: outcome, count: size });
   }
   for (const { first: { batch, threadId }, count } of went.values()) {
-    if (threadId === besideThreadId) {
+    if (sameTarget(beside, batch.to)) {
       parts.push(t('pageViewer:comments.sentAllPartHere', { count }));
     } else if ('newThreadIn' in batch.to) {
       parts.push(t('pageViewer:comments.sentAllPartNew', { count }));
@@ -206,21 +222,25 @@ function summarize(t: TFunction, locale: string, outcomes: readonly BatchOutcome
  * moment; a refused comment stays queued with the reason on its card. Gone
  * once nothing waits and the outcome has been said.
  */
-function SendAll({ comments, artifactId, workspaceId, docPath, sends, bar }: {
+function SendAll({ comments, artifactId, workspaceId, doc, sends, bar, besideHolds = false }: {
   comments: readonly ArtifactComment[];
   artifactId: string;
   workspaceId: string;
-  docPath: string;
+  doc: ArtifactTarget;
   sends: CommentSendStore;
   bar: boolean;
+  /** The composer beside shows its thread's queue, so what waits for that thread is sent from there. */
+  besideHolds?: boolean;
 }): React.ReactElement {
   const { t } = useTranslation();
   const locale = useLocale();
   const queryClient = useQueryClient();
   const sender = useArtifactCommentSender();
-  const { targetFor } = useCommentDestinations(workspaceId, docPath);
+  const destinations = useCommentDestinations(workspaceId, doc);
   // One waiting for a thread the viewer cannot open is not theirs to send.
-  const queued = comments.filter((c) => c.status === 'open' && c.delivery === 'queued' && !c.thread_hidden);
+  const beside = besideHolds ? threadOf(sender.beside) : null;
+  const queued = comments.filter((c) => c.status === 'open' && c.delivery === 'queued' && !c.thread_hidden
+    && (beside === null || c.thread_id !== beside));
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<SendAllOutcome | null>(null);
   useEffect(() => {
@@ -229,20 +249,29 @@ function SendAll({ comments, artifactId, workspaceId, docPath, sends, bar }: {
     return () => clearTimeout(timer);
   }, [outcome]);
 
+  // Where Send all takes them, named as the "To:" menu names each thread.
+  const goesTo = [...new Set(
+    queuedBatches(queued.map((c) => ({ ...c, workspace_id: workspaceId })), destinations.targetFor).map(({ to, comments: batch }) =>
+      destinations.nameOf(to, 'threadId' in to ? batch.find((c) => c.thread_id === to.threadId)?.thread_title : null)),
+  )];
+  const sendAllTitle = goesTo.length > 0
+    ? t('pageViewer:comments.sendAllTo', { count: queued.length, threads: formatList(goesTo, locale) })
+    : t('pageViewer:comments.sendAllTitle', { count: queued.length });
+
   const sendAll = () => {
     if (busy) return;
     // A card already sending its comment keeps that send.
     const waiting = queued
       .filter((c) => sends.get(c.comment_id)?.phase !== 'sending')
       .map((c) => ({ ...c, workspace_id: workspaceId }));
-    const batches = queuedBatches(waiting, targetFor);
+    const batches = queuedBatches(waiting, destinations.targetFor);
     if (batches.length === 0) return;
     setBusy(true);
     setOutcome(null);
     void sendBatches(batches, { sender, sends, reasonOf: (err) => refusalReason(t, err, true) }).then((outcomes) => {
       setBusy(false);
-      setOutcome(summarize(t, locale, outcomes, sender.besideThreadId));
-      refreshArtifactComments(queryClient, [{ artifactId, workspaceId }], ALL);
+      setOutcome(summarize(t, locale, outcomes, sender));
+      refreshArtifactComments(queryClient, [{ artifactId, workspaceId, kind: doc.kind }], ALL);
     });
   };
 
@@ -284,7 +313,7 @@ function SendAll({ comments, artifactId, workspaceId, docPath, sends, bar }: {
                     aria-disabled={busy || undefined}
                     // Its name where its words fold away.
                     aria-label={busy ? t('pageViewer:comments.sending') : t('pageViewer:comments.sendAll')}
-                    title={t('pageViewer:comments.sendAllTitle', { count: queued.length })}
+                    title={sendAllTitle}
                     onClick={sendAll}
                   >
                     <InPlaceSwap
@@ -322,33 +351,82 @@ function SendAll({ comments, artifactId, workspaceId, docPath, sends, bar }: {
  * layer over it shows: the one the tab opened, or another a link led to.
  */
 export function CommentTools({
-  tabId, workspaceId, path, ui, variant = 'crumb', modeDisabled = false, modeTitle,
+  tabId, workspaceId, target, ui, variant = 'crumb', modeDisabled: modeOff = false, modeTitle,
 }: CommentToolsProps): React.ReactElement {
   const { t } = useTranslation();
+  const { readOnly, shows } = useCommentSurface();
+  const modeDisabled = modeOff || readOnly;
   const rootDir = useWorkspaceFolders()?.rootDir;
-  const docPath = ui.docOf(tabId, artifactPathKey(path, rootDir));
-  const { data: artifact } = useArtifactByPath(workspaceId, docPath);
+  const opened = targetFor(target.kind, target.path, rootDir);
+  const doc: ArtifactTarget = { kind: opened.kind, path: ui.docOf(tabId, opened.path) };
+  const recordQuery = useArtifactRecord(workspaceId, doc);
+  const artifact = recordQuery.data;
   const commentsQuery = useArtifactComments(artifact?.artifact_id);
-  const comments = artifact === null ? NONE : commentsQuery.data;
-  const open = comments ? openComments(comments).length : 0;
-  const unread = comments ? unreadComments(comments) : 0;
+  const recorded = artifact === null ? NONE : commentsQuery.data;
+  const comments = useMemo(() => (recorded && shows ? recorded.filter(shows) : recorded), [recorded, shows]);
+  // A chart counts every timeframe of its ticker, each kept on a record of
+  // its own: its pins show only on their own, so the count says what the
+  // others hold. This timeframe's comes from its comments, which move first.
+  const others = useOtherTimeframeRecords(workspaceId, doc, variant === 'chart');
+  const open = (comments ? openComments(comments).length : 0) + others.records.reduce((n, c) => n + c.open_comments, 0);
+  const unread = (comments ? unreadComments(comments) : 0) + others.records.reduce((n, c) => n + c.unread, 0);
+  const failed = readFailed(recordQuery) || readFailed(commentsQuery) || others.failed;
   const mode = ui.modeTab === tabId && !modeDisabled;
   const listOpen = ui.listTab === tabId;
   const openLabel = t('pageViewer:comments.listLabel', { count: open });
-  const listLabel = unread > 0
-    ? t('pageViewer:comments.listLabelUnread', { label: openLabel, unread: t('pageViewer:comments.unreadTitle', { count: unread }) })
-    : openLabel;
-  const counts = comments && <Counts open={open} unread={unread} bar={variant === 'bar'} />;
-  const sendAll = comments && artifact && (
+  const listLabel = failed
+    ? t('pageViewer:comments.loadFailedLabel')
+    : unread > 0
+      ? t('pageViewer:comments.listLabelUnread', { label: openLabel, unread: t('pageViewer:comments.unreadTitle', { count: unread }) })
+      : openLabel;
+  // Drawn once there is something to say: the counts, or that they could not be read.
+  const counts = (comments || failed) && <Counts open={open} unread={unread} bar={variant === 'bar'} failed={failed} />;
+  const sendAll = !readOnly && comments && artifact && (
     <SendAll
       comments={comments}
       artifactId={artifact.artifact_id}
       workspaceId={workspaceId}
-      docPath={docPath}
+      doc={doc}
       sends={ui.sends}
       bar={variant === 'bar'}
+      besideHolds={variant === 'chart'}
     />
   );
+
+  if (variant === 'chart') {
+    // A chart's own tool buttons, its other tools' size. What waits for the
+    // thread beside waits in its composer, so Send all here takes only what
+    // waits elsewhere: another thread the chart is bound to, or all of it
+    // with no chat beside (a phone).
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => ui.setMode(tabId, !mode)}
+          disabled={modeDisabled}
+          className={cn('chart-tool-btn', mode && 'chart-tool-btn-active')}
+          aria-pressed={mode}
+          aria-keyshortcuts="C"
+          aria-label={t('pageViewer:comments.comment')}
+          title={modeTitle ?? t('pageViewer:comments.modeTitle')}
+        >
+          <MessageSquarePlus size={14} />
+        </button>
+        <button
+          type="button"
+          onClick={() => ui.setList(tabId, !listOpen)}
+          className={cn('chart-tool-btn', listOpen && 'chart-tool-btn-active')}
+          aria-pressed={listOpen}
+          aria-label={listLabel}
+          title={listLabel}
+        >
+          <MessageSquare size={14} />
+          {counts}
+        </button>
+        {sendAll}
+      </>
+    );
+  }
 
   if (variant === 'bar') {
     // The bar's own buttons, as its other actions draw them; on a phone the

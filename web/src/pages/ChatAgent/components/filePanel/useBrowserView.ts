@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { nativeBrowserHost } from '@/lib/desktop';
 import { isPageUnseen, onPageUnseenChange } from '@/lib/pageVisibility';
 import type { Computer } from '@/types/api';
 import { useThisMac } from '../../hooks/useRemoteControl';
-import { getBrowserView, navigateBrowser, setBrowserControl } from '../../utils/api';
+import { closeBrowser, fitBrowser, getBrowserView, navigateBrowser, setBrowserControl } from '../../utils/api';
 import { BrowserViewSession, type BrowserViewState } from './browserStream';
 
 /**
@@ -40,7 +41,8 @@ export function useBrowserViews(): BrowserViews {
  * closes the socket, and coming back opens another. The person's hold on the page
  * goes with it: looking away hands it back, since a hold nobody is watching only
  * keeps the agent out. The desktop app on the Mac the workspace is on watches it
- * there, past the server (`BrowserServer.local`).
+ * there, past the server (`BrowserServer.local`), or, where the app hosts the
+ * browser itself, draws it natively (`BrowserServer.native`).
  */
 export function useBrowserView(
   view: BrowserViewSession | null,
@@ -61,8 +63,13 @@ export function useBrowserView(
     return view.watch({
       ask: (want) => getBrowserView(workspaceId, want),
       control: (holder, action, releases) => setBrowserControl(workspaceId, holder, action, releases),
+      fit: (viewer, size) => fitBrowser(workspaceId, viewer, size),
+      close: (viewer) => closeBrowser(workspaceId, viewer),
       navigate: (holder, navigation) => navigateBrowser(workspaceId, holder, navigation),
       local,
+      computer: computerId,
+      // The desktop app on this very Mac draws the browser in its own window.
+      native: local ? nativeBrowserHost() : null,
     });
   }, [view, watching, workspaceId, computerId, local]);
 }

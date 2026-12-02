@@ -53,6 +53,7 @@ vi.mock('@/lib/framer', async () => {
     useTransform: () => ({ get: () => 0, set: () => {}, on: () => () => {} }),
     useSpring: (v: unknown) => ({ get: () => v, set: () => {}, on: () => () => {} }),
     useReducedMotion: () => false,
+    useIsPresent: () => true,
     cubicBezier,
   };
 });
@@ -90,6 +91,7 @@ vi.mock('../../hooks/useChatMessages', async (importOriginal) => ({
   ...(await importOriginal() as Record<string, unknown>),
   useChatMessages: () => ({
     messages: [],
+    liveMessages: { get: () => [], subscribe: () => () => {} },
     isLoading: false,
     hasActiveSubagents: true,
     awaitingReportBack: false,
@@ -139,6 +141,7 @@ vi.mock('../../hooks/useChatMessages', async (importOriginal) => ({
     reconnectIfStaleRun: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
     isOwnRun: () => false,
     getSubagentHistory: vi.fn().mockReturnValue(null),
+    getTaskRuns: () => [],
     subagentHistoryEntries: {},
     resolveSubagentIdToAgentId: vi.fn((id: string) => id),
     hydrateTaskTranscript: vi.fn().mockResolvedValue(false),
@@ -250,7 +253,9 @@ beforeEach(() => {
 describe('ChatView workflow run tabs', () => {
   it('opens the run detail for the deep-linked run', () => {
     mountAtRun('wfa');
-    expect(screen.getByText('first run')).toBeInTheDocument();
+    // Named in the run's detail and as the last step of the header's trail.
+    expect(screen.getAllByText('first run')).toHaveLength(2);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('first run');
     expect(stopButton()).toBeEnabled();
   });
 
@@ -272,7 +277,7 @@ describe('ChatView workflow run tabs', () => {
       />,
     );
 
-    expect(screen.getByText('second run')).toBeInTheDocument();
+    expect(screen.getAllByText('second run')).toHaveLength(2);
     expect(stopButton()).toHaveTextContent('chat.workflowRun.stop');
     expect(stopButton()).toBeEnabled();
 
@@ -318,7 +323,7 @@ describe('ChatView workflow run tabs', () => {
     expect(stopButton()).toBeDisabled();
 
     back('wfa');
-    expect(screen.getByText('first run')).toBeInTheDocument();
+    expect(screen.getAllByText('first run')).toHaveLength(2);
     expect(stopButton()).toBeEnabled();
   });
 });
