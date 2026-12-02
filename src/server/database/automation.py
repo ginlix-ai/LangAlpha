@@ -459,6 +459,69 @@ async def update_automation(
             return dict(result) if result else None
 
 
+async def read_thread_pin(
+    automation_id: str, user_id: str, *, workspace_id: str
+) -> Optional[str]:
+    """The thread the automation is pinned to now, while it still continues
+    a thread in ``workspace_id``; None once its pin was cleared (its thread
+    deleted) or the automation moved."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT conversation_thread_id FROM automations
+                WHERE automation_id = %s AND user_id = %s
+                  AND workspace_id = %s AND thread_strategy = 'continue'
+                """,
+                (automation_id, user_id, workspace_id),
+            )
+            row = await cur.fetchone()
+            return str(row[0]) if row and row[0] else None
+
+
+async def replace_automation_thread(
+    automation_id: str,
+    user_id: str,
+    *,
+    workspace_id: str,
+    expected: Optional[str],
+    thread_id: str,
+) -> Optional[str]:
+    """Pin ``thread_id`` in place of ``expected``, the pin the firing read,
+    and answer the pin the automation holds afterwards. Two firings that
+    overlap each make a thread to pin; only the first replaces ``expected``,
+    and the other is answered with that one's thread, so both continue the
+    same thread. Both the write and the read hold only while the automation
+    still continues a thread in ``workspace_id``, where the firing resolved
+    its turn: an edit that moved it elsewhere pins a thread there, which this
+    firing cannot run. The read is its own statement: one in the update's
+    would see the snapshot from before a concurrent pin committed. None when
+    the automation is gone, moved, or holds no pin."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                UPDATE automations SET conversation_thread_id = %s, updated_at = NOW()
+                WHERE automation_id = %s AND user_id = %s
+                  AND workspace_id = %s AND thread_strategy = 'continue'
+                  AND conversation_thread_id IS NOT DISTINCT FROM %s::uuid
+                """,
+                (thread_id, automation_id, user_id, workspace_id, expected),
+            )
+            if cur.rowcount:
+                return thread_id
+            await cur.execute(
+                """
+                SELECT conversation_thread_id FROM automations
+                WHERE automation_id = %s AND user_id = %s
+                  AND workspace_id = %s AND thread_strategy = 'continue'
+                """,
+                (automation_id, user_id, workspace_id),
+            )
+            row = await cur.fetchone()
+            return str(row[0]) if row and row[0] else None
+
+
 async def delete_automation(
     automation_id: str, user_id: str, *, conn=None
 ) -> bool:

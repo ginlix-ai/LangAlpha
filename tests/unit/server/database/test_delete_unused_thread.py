@@ -35,7 +35,9 @@ async def test_the_lock_comes_before_the_checks(mock_db_connection, mock_cursor)
     order: list[str] = []
 
     async def execute(sql, *args):
-        order.append("lock" if "FOR UPDATE" in sql else "delete")
+        order.append(
+            "lock" if "FOR UPDATE" in sql else "unpin" if "UPDATE automations" in sql else "delete"
+        )
 
     async def key_read(*args):
         order.append("key")
@@ -48,9 +50,10 @@ async def test_the_lock_comes_before_the_checks(mock_db_connection, mock_cursor)
     ):
         assert await delete_unused_thread("t-1", request_key="k-1")
 
-    assert order == ["lock", "key", "key", "delete"]
+    # A pin left on the id would make the row again over its checkpoints.
+    assert order == ["lock", "key", "key", "delete", "unpin"]
     assert has_run.await_args.args[1] == "k-1"
-    delete = mock_cursor.execute.call_args_list[-1].args[0]
+    delete = mock_cursor.execute.call_args_list[-2].args[0]
     assert "DELETE FROM conversation_threads" in delete
     assert "NOT EXISTS" in delete and "conversation_queries" in delete
     assert "conversation_responses" in delete

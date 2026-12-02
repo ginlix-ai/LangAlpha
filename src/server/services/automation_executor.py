@@ -376,11 +376,13 @@ def _pinned_thread(automation: Dict[str, Any]) -> Optional[str]:
 
 @dataclass(frozen=True)
 class _Place:
-    """Where a firing runs: the workspace row its turn names, and the pinned
-    thread it continues (None starts one)."""
+    """Where a firing runs: the workspace row its turn names, the pinned
+    thread it continues (None starts one), and the pin it read, which a new
+    thread replaces only if no one has changed it since."""
 
     workspace: Dict[str, Any]
     thread_id: Optional[str]
+    pin: Optional[str] = None
 
 
 async def _turn_place(automation: Dict[str, Any]) -> _Place:
@@ -390,16 +392,36 @@ async def _turn_place(automation: Dict[str, Any]) -> _Place:
     pin in the automation's workspace, and the fold that moves a thread to
     Home moves its automations with it, so a pin found anywhere else is one
     this run cannot use: it starts a new thread instead, which 'continue'
-    pins. A pinned thread that is gone is made again where the automation
-    lives.
+    pins.
+
+    A pin with no thread row is one whose first turn has not run yet:
+    deleting a thread clears every pin to it in the same statement, since
+    the deleted thread's checkpoints stay and a row made again under its id
+    would run on the deleted conversation. The pin this firing read may
+    predate such a delete, so it is read again: gone means the thread was
+    deleted and a new one starts, and a pin another firing put there since
+    is the thread to continue.
     """
     workspace = await _stored_workspace(automation)
     thread_id = _pinned_thread(automation)
+    pin = str(automation["conversation_thread_id"]) if automation.get("conversation_thread_id") else None
     if thread_id is not None:
         from src.server.database.conversation import get_thread_auth_meta
 
         meta = await get_thread_auth_meta(thread_id)
-        if meta is not None and (
+        if meta is None:
+            held = await auto_db.read_thread_pin(
+                str(automation["automation_id"]), automation["user_id"],
+                workspace_id=str(workspace["workspace_id"]),
+            )
+            if held != thread_id:
+                logger.info(
+                    f"[AUTOMATION_EXEC] The pinned thread was unpinned since it was "
+                    f"read: automation_id={automation.get('automation_id')} "
+                    f"thread_id={thread_id} now={held}"
+                )
+            thread_id = pin = held
+        elif (
             str(meta["workspace_id"]) != str(workspace["workspace_id"])
             or str(meta["user_id"]) != str(automation["user_id"])
         ):
@@ -409,7 +431,34 @@ async def _turn_place(automation: Dict[str, Any]) -> _Place:
                 f"automation_id={automation.get('automation_id')} thread_id={thread_id}"
             )
             thread_id = None
-    return _Place(workspace, thread_id)
+    return _Place(workspace, thread_id, pin)
+
+
+async def _handed_thread_holds(
+    automation: Dict[str, Any], thread_id: str, place: _Place
+) -> bool:
+    """Whether a firing handed on with its thread still runs there. A
+    'continue' firing's thread with no row is one deleted while the firing
+    waited, unless the automation still pins it (its first turn has not
+    run), as ``_turn_place`` reads a pin, and one in another workspace or
+    account is not its to continue; the firing then resolves its thread
+    anew."""
+    if automation.get("thread_strategy") != "continue":
+        return True
+    from src.server.database.conversation import get_thread_auth_meta
+
+    meta = await get_thread_auth_meta(thread_id)
+    if meta is not None:
+        # As _turn_place: only a thread in the automation's workspace and
+        # account is continued.
+        return str(meta["workspace_id"]) == str(place.workspace["workspace_id"]) and str(
+            meta["user_id"]
+        ) == str(automation["user_id"])
+    held = await auto_db.read_thread_pin(
+        str(automation["automation_id"]), automation["user_id"],
+        workspace_id=str(place.workspace["workspace_id"]),
+    )
+    return held == thread_id
 
 
 async def _stored_workspace(automation: Dict[str, Any]) -> Dict[str, Any]:
@@ -498,15 +547,24 @@ class AutomationExecutor:
         self, automation: Dict[str, Any], place: _Place, workspace_id: str
     ) -> str:
         """The pinned thread ``place`` continues, else a new titled one, which
-        'continue' pins in place of any pin the run left behind."""
+        'continue' pins in place of the pin ``place`` read. A firing that
+        overlaps another doing the same takes the thread the other pinned, so
+        the two never run side by side on threads of their own; one that finds
+        the automation moved since it resolved ``place`` pins nothing and runs
+        on its own thread there. A pin published before its row is made reads
+        to the next firing as a thread whose first turn has not run, which it
+        continues."""
         if place.thread_id is not None:
             return place.thread_id
         thread_id = str(uuid4())
         if automation.get("thread_strategy") == "continue":
-            await auto_db.update_automation(
+            pinned = await auto_db.replace_automation_thread(
                 str(automation["automation_id"]), automation["user_id"],
-                conversation_thread_id=thread_id,
+                workspace_id=str(place.workspace["workspace_id"]),
+                expected=place.pin, thread_id=thread_id,
             )
+            if pinned is not None and pinned != thread_id:
+                return pinned
         await self._precreate_titled_thread(automation, thread_id, workspace_id)
         return thread_id
 
@@ -1023,6 +1081,13 @@ class AutomationExecutor:
             # ─── Resolve workspace + thread ───────────────────────
             route = await route.bind(user_id, place.workspace)
             firing.route = route
+            if handed_thread and not await _handed_thread_holds(
+                firing.automation, str(handed_thread), place
+            ):
+                handed_thread = None
+                # The placement may name the same thread, read before it
+                # was deleted.
+                place = await _turn_place(firing.automation)
             firing.thread_id = (
                 str(handed_thread)
                 if handed_thread
