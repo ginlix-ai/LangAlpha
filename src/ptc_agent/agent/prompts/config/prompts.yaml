@@ -66,11 +66,10 @@ defaults:
   # The agent render passes the real value, which needs a thread to name it.
   scratchpad_enabled: false
 
-  # Tool-tier gates for tool_guide. The main agent binds both, so the
-  # default matches it; the subagent compiler passes the real per-agent value
-  # because a subagent that cannot call a tool must not be taught to. An
+  # Tool-tier gate for tool_guide. The agent render passes whether the build
+  # binds the web tools, and the subagent compiler the real per-agent value,
+  # because an agent that cannot call a tool must not be taught to. An
   # installed part's own gates are its defaults (AgentPart.prompt_defaults).
-  show_widget_enabled: true
   web_enabled: true
 
 # System prompt template metadata (for documentation)

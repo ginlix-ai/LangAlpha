@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-import ptc_agent.agent.tools.show_widget as _mod
-from ptc_agent.agent.tools.show_widget import (
+import src.tools.widgets.show_widget as _mod
+from src.tools.widgets.show_widget import (
     DataFilesRefused,
     _attach_widget_data,
     _describe,

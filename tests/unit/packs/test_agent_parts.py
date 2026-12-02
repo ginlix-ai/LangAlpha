@@ -538,7 +538,7 @@ def test_two_parts_cannot_give_one_server_class(installing):
         installing((probe("one"), probe("two")))
 
 
-def _build(**config: Any) -> SimpleNamespace:
+def _build(*, role: str = "analyst", **config: Any) -> SimpleNamespace:
     """A main agent's build in order: its tools, each subagent's, the tools
     the asset gate lets past, and its middleware. Messaging is on, so the
     main-only place has a neighbour after it."""
@@ -614,6 +614,7 @@ def _build(**config: Any) -> SimpleNamespace:
             user_id="parts-user",
             tool_summary="",
             claude_code_launcher=MagicMock(),
+            role=role,
         )
     return SimpleNamespace(
         tools=[t.name for t in built[0]["tools"]],
@@ -720,6 +721,34 @@ def test_the_servers_main_only_tools_and_the_profiles_wakeup_line_go_together(
     own = ["send_message", "schedule_wakeup", "ThreadStatus"]
     assert [name for name in build.tools if name in own] == (own if server else [])
     assert switches.call_args.kwargs["wakeups"] is server
+
+
+@pytest.mark.parametrize("server", [True, False])
+def test_the_servers_shown_tools_and_the_widget_guide_go_together(installing, server):
+    """The agent alone shows the user nothing beside its reply, so its
+    prompt teaches no widget."""
+    installing((RUNTIME,) if server else ())
+
+    build = _build()
+
+    own = ["GetPreviewUrl", "ShowWidget", "reply_to_comment"]
+    assert [name for name in build.tools if name in own] == (own if server else [])
+    assert ("reply_to_comment" in build.exempt) is server
+    assert ("ShowWidget" in build.prompt) is server
+
+
+@pytest.mark.parametrize("server", [True, False])
+def test_the_chief_of_staffs_hand_off_and_its_approval_step_go_together(installing, server):
+    installing((RUNTIME,) if server else ())
+
+    build = _build(role="chief_of_staff")
+
+    assert (build.tools[-1:] == ["delegate_to_analyst"]) is server
+    assert ("delegate_to_analyst" in build.exempt) is server
+    assert ("StandingApprovalMiddleware" in build.middleware) is server
+    analyst = _build()
+    assert "delegate_to_analyst" not in analyst.tools
+    assert "StandingApprovalMiddleware" not in analyst.middleware
 
 
 def _probe_tool(name: str) -> Any:

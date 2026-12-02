@@ -22,13 +22,13 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
+from ptc_agent.agent.middleware.preapproval import preapproved
 from src.tools.secretary._commands import InjectedToolCallId, hitl_confirm
 from src.server.models.user import OtherPreference
 from src.tools.secretary.approvals import (
     AUTO_APPROVE_HANDOFFS,
     AUTO_APPROVE_WORKSPACE_CREATION,
     StandingApprovalMiddleware,
-    preapproved,
 )
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache

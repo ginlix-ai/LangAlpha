@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
+from src.tools.comments.reply import create_reply_to_comment_tool
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import AgentReply
 from src.server.services.artifacts import events

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.agent.tools.show_widget import (
+from src.tools.widgets.show_widget import (
     _INLINE_DATA_CAP,
     DataFilesRefused,
     _resolve_data_files,

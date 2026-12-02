@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from ptc_agent.agent.backends.sandbox import SandboxBackend
     from ptc_agent.agent.middleware.background_subagent.registry import (
         BackgroundTaskRegistry,
     )
@@ -69,7 +70,11 @@ class ToolBuild:
     where it has none. ``computers`` is the user's computers the main agent
     reaches beyond its own, None where it reaches only its own. ``tasks`` is
     the thread's registry of background tasks. ``wakeups`` is whether the
-    main agent may set itself wakeups.
+    main agent may set itself wakeups. ``sandbox`` is the build's computer
+    without the file mounts ``filesystem_backend`` adds, ``workspace_id`` its
+    workspace, empty where it has none, and ``on_signed_url`` whatever the
+    caller of the build handed it to hear of a started preview, None where
+    nothing listens.
     """
 
     feature_enabled: FeatureEnabled
@@ -81,15 +86,18 @@ class ToolBuild:
     computers: ComputerReach | None
     tasks: BackgroundTaskRegistry
     wakeups: bool
+    sandbox: SandboxBackend
+    workspace_id: str
+    on_signed_url: Any
 
 
 #: The named places a tool set may take in the main agent's tool list, for a
 #: set whose tools sit where the agent's own did before any part gave them:
 #: ``LEAD`` right after ExecuteCode and Bash, before the file tools, among
 #: the tools the main agent shares; ``BEFORE_PLAN`` after the parts'
-#: main-only sets and before UpdatePlan; ``AFTER_PLAN`` after UpdatePlan and
-#: the comment reply; ``LAST`` after every other tool but the turn's direct
-#: ones. The three after ``LEAD`` are the main agent's alone.
+#: main-only sets and before UpdatePlan; ``AFTER_PLAN`` after UpdatePlan;
+#: ``LAST`` after every other tool but the turn's direct ones. The three
+#: after ``LEAD`` are the main agent's alone.
 LEAD = "lead"
 BEFORE_PLAN = "before_plan"
 AFTER_PLAN = "after_plan"
@@ -307,6 +315,12 @@ class AgentPart:
     ``place``. A set name another part's set already has in the build is
     refused.
 
+    ``main_middleware`` returns middleware for the main agent alone, read
+    with the build's ``ToolBuild``. They follow the agent's own main-only
+    middleware, in part order and then in the order returned, so their
+    after-model hooks run ahead of its own and read the model's message
+    while it is still the newest.
+
     ``row_writers`` returns middleware that writes rows into the main
     agent's history before a model call. They sit after every row writer of
     the agent's own, so a row of theirs follows the turn's anchor, and
@@ -452,6 +466,7 @@ class AgentPart:
 
     name: str
     tool_sets: Callable[[ToolBuild], tuple[ToolSet, ...]] | None = None
+    main_middleware: Callable[[ToolBuild], tuple[Any, ...]] | None = None
     row_writers: Callable[[RowBuild], tuple[Any, ...]] | None = None
     provenance_extractors: Callable[[], Mapping[str, ProvenanceExtractor]] | None = None
     subagents: Callable[[], tuple[SubagentDefinition, ...]] | None = None

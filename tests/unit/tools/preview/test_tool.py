@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.agent.tools.preview_url import create_preview_url_tool
+from src.tools.preview.tool import create_preview_url_tool
 
 
 @pytest.mark.parametrize(

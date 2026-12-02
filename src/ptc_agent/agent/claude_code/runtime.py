@@ -124,7 +124,6 @@ from ptc_agent.agent.prompts import release
 from src.llms.claude_code import MESSAGE_ID_KEY as CLAUDE_MESSAGE_ID
 from src.llms.claude_code import ClaudeTurnFailed, PlanStopped, another_model_replied_last, computer_lost, last_reply_index
 from src.llms.model_identity import CATALOG_MODEL_KEY
-from src.tools.secretary.approvals import StandingApprovalState
 
 if TYPE_CHECKING:
     from ptc_agent.agent.claude_code.agent_plan import AgentPlan
@@ -202,14 +201,12 @@ async def token_works(launcher: Launcher, model: str) -> bool:
     raise failure
 
 
-class ClaudeCodeState(StandingApprovalState, MainAgentState):
+class ClaudeCodeState(MainAgentState):
     """A Claude Code thread's checkpoint: a main-agent thread's, plus Claude's
-    session, the compaction rules its last turn ran under (``RULES_KEY``),
-    and the calls approved in advance that the approval step marks. The brief
-    a turn opens on after another model's reply (``BRIEF_KEY``) is the main
-    agent's, which writes it between turns. The
-    main-agent state comes last, so its channels (``messages`` a
-    ``DeltaChannel``) win over the plain agent state the approval one extends."""
+    session and the compaction rules its last turn ran under (``RULES_KEY``).
+    The calls approved in advance that the approval step marks, and the brief
+    a turn opens on after another model's reply (``BRIEF_KEY``), are the main
+    agent's, which keeps both."""
 
     claude_session: NotRequired[Annotated[SessionRecords, session_channel()]]
     _claude_code_rules: NotRequired[dict[str, Any]]

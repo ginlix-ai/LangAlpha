@@ -44,29 +44,28 @@ from ptc_agent.agent.middleware.background_subagent.event_capture import Subagen
 from ptc_agent.agent.middleware.comment_guidance import CommentGuidanceMiddleware
 from ptc_agent.agent.middleware.credit_gate import CreditGateMiddleware
 from ptc_agent.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
+from ptc_agent.agent.middleware.preapproval import PreapprovalMiddleware
 from ptc_agent.agent.middleware.steering import SteeringMiddleware
 from ptc_agent.agent.middleware.wakeups import WakeupCancelNoticeMiddleware, quiet_result
 from ptc_agent.agent.parts import DirectToolGuard
 from ptc_agent.core.claude_code_clis import CliQueue
 from src.llms.claude_code import ClaudeCodeTarget
-from src.tools.secretary._commands import HANDOFF_TOOL_NAME
-from src.tools.secretary.approvals import StandingApprovalMiddleware
 
 #: The middleware whose model hooks a held call passes before it runs, as a
 #: langalpha turn's calls pass them after its model step, with the build's
 #: direct-tool guards. A call they stop for has to be one ``waits_for_user``
 #: holds, or the credit gate's.
-_HOLDS = (CreditGateMiddleware, StandingApprovalMiddleware)
+_HOLDS = (CreditGateMiddleware, PreapprovalMiddleware)
 #: The middleware whose model-call hooks write rows the turn opens with.
 _OPENING_ROWS = (WakeupCancelNoticeMiddleware, FileMountNoticeMiddleware)
 
 
 def waits_for_user(held: frozenset[str]):
-    """Which calls may wait for the user: a question, a hand-off's card, or a
-    call of a tool a guard may put to the user (``held``)."""
+    """Which calls may wait for the user: a question, or a call of a tool a
+    guard or a preapproval may put to the user (``held``)."""
 
     def waits(name: str, args: Mapping[str, Any]) -> bool:
-        return name in (ask_user.TOOL_NAME, HANDOFF_TOOL_NAME) or name in held
+        return name == ask_user.TOOL_NAME or name in held
 
     return waits
 
@@ -192,7 +191,10 @@ def claude_code_graph(
         raise RuntimeError("a Claude Code turn runs for a user, on a thread")
     nodes = agent.builder.nodes
     tool_node = nodes["tools"].runnable
-    held = frozenset().union(*(guard.held_tools for guard in guards))
+    held = frozenset().union(
+        *(guard.held_tools for guard in guards),
+        *(m.held_tools for m in middleware if isinstance(m, PreapprovalMiddleware)),
+    )
     spec = RuntimeSpec(
         system_prompt=system_prompt,
         model=target.model,

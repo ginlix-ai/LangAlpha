@@ -140,8 +140,6 @@ from ptc_agent.agent.tools import (
     create_filesystem_tools,
     create_glob_tool,
     create_grep_tool,
-    create_preview_url_tool,
-    create_show_widget_tool,
 )
 from ptc_agent.agent.tools.context_file_policy import agent_md_for
 from ptc_agent.agent.tools.copy_file import create_copy_file_tool
@@ -174,7 +172,6 @@ from ptc_agent.agent.parts import (
     web_tools,
 )
 from ptc_agent.agent.parts import installed as installed_parts
-from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
 from src.config.settings import channel_gateway_configured
 from src.llms.claude_code import ClaudeCodeTarget
 from ptc_agent.agent.tools.plan import build_update_plan_tool
@@ -677,6 +674,7 @@ class PTCAgent:
         # with no place follows the agent's own shared tools, or, when
         # main-only, binds after the subagent snapshot further down; a set
         # at a named place binds where that place is.
+        workspace_id = project.workspace_id if project else ""
         part_build = ToolBuild(
             feature_enabled=self.config.feature_enabled,
             filesystem_backend=filesystem_backend,
@@ -687,6 +685,9 @@ class PTCAgent:
             computers=computers if role == "chief_of_staff" else None,
             tasks=_bg_registry,
             wakeups=wakeups_on,
+            sandbox=backend,
+            workspace_id=workspace_id,
+            on_signed_url=on_signed_url,
         )
         given_tool_sets = [
             (part.name, part.tool_sets(part_build))
@@ -724,17 +725,10 @@ class PTCAgent:
             for tool in tool_set.tools
         )
 
-        # Create the preview URL tool for sandbox service previews
-        workspace_id = project.workspace_id if project else ""
-        preview_url_tool = create_preview_url_tool(backend, workspace_id=workspace_id, on_signed_url=on_signed_url)
-
-        # Create the show widget tool for inline HTML visualizations
-        show_widget_tool = create_show_widget_tool(backend)
-
         # The tools the main agent and its subagents share. Each binds its own
         # ExecuteCode and Bash ahead of them: the main agent's hand off, a
         # subagent's wait (sub_code_tool, sub_bash_tool).
-        shared_tools: list[Any] = [preview_url_tool, show_widget_tool]
+        shared_tools: list[Any] = []
         for tool_set in placed_tool_sets[LEAD]:
             shared_tools.extend(tool_set.tools)
 
@@ -813,7 +807,8 @@ class PTCAgent:
         # server; the rest are named where they are built.
         asset_gate = AssetGateMiddleware(sandbox.assets, workspace_id=workspace_id or None)
         for tool_set in placed_tool_sets[LEAD]:
-            asset_gate.free_of_computer(tool_set.free_of_computer)
+            if tool_set.free_of_computer:
+                asset_gate.free_of_computer(tool_set.free_of_computer)
         if web_main_tools:
             asset_gate.free_of_computer(tool.name for tool in web_main_tools)
         for tool_set in part_tool_sets:
@@ -1152,10 +1147,9 @@ class PTCAgent:
             ]
             tools.append(create_copy_file_tool(reach))
 
-        if role == "chief_of_staff":
-            from src.tools.secretary.approvals import StandingApprovalMiddleware
-
-            main_only_middleware.append(StandingApprovalMiddleware(user_id))
+        for part in installed_parts():
+            if part.main_middleware is not None:
+                main_only_middleware.extend(part.main_middleware(part_build))
 
         # The roster the baseline freezes into <mcp-servers>. Prefer the
         # session-cached summary (precomputed once per session in the
@@ -1532,17 +1526,7 @@ class PTCAgent:
             tools.append(plan_tool)
             asset_gate.free_of_computer([plan_tool.name])
 
-        # Answering the user's comments on files, main agent only and added
-        # after the subagent snapshot: comments are sent to a thread, and a
-        # subagent has no thread of its own. On every turn, not only those
-        # carrying comments, so the tool list holds still for the prompt cache.
-        if thread_id:
-            reply_to_comment_tool = create_reply_to_comment_tool()
-            tools.append(reply_to_comment_tool)
-            asset_gate.free_of_computer([reply_to_comment_tool.name])
-
-        # The parts' main-only sets placed after the plan and the comment
-        # reply.
+        # The parts' main-only sets placed after the plan.
         for tool_set in placed_tool_sets[AFTER_PLAN]:
             tools.extend(tool_set.tools)
             asset_gate.free_of_computer(tool_set.free_of_computer)
@@ -1662,11 +1646,6 @@ class PTCAgent:
         # Main agent only, added after the subagent snapshot was taken above:
         # directly bound MCP tools are the ones a policy has to see every
         # call, and a subagent runs no main-only middleware.
-        if role == "chief_of_staff":
-            from src.tools.secretary.chief_of_staff import CHIEF_OF_STAFF_TOOLS
-
-            tools = [*tools, *CHIEF_OF_STAFF_TOOLS]
-            asset_gate.free_of_computer(tool.name for tool in CHIEF_OF_STAFF_TOOLS)
         for tool_set in placed_tool_sets[LAST]:
             tools = [*tools, *tool_set.tools]
             asset_gate.free_of_computer(tool_set.free_of_computer)

@@ -12,11 +12,11 @@ from typing import TYPE_CHECKING, Annotated, Any
 import structlog
 from langchain_core.tools import BaseTool, InjectedToolCallId
 
+from ptc_agent.agent.backends.sandbox import SandboxBackend
+from ptc_agent.agent.middleware.runtime_context.surface import chat_app_name
+from ptc_agent.agent.middleware.utils import configurable
 from ptc_agent.agent.tools.turn_tool import turn_tool
 from src.utils.storage import is_storage_enabled, upload_bytes
-
-from ..backends.sandbox import SandboxBackend
-from ..middleware.utils import configurable
 
 if TYPE_CHECKING:
     from src.server.services.widget_render import WidgetRenderReport
@@ -328,9 +328,6 @@ def create_show_widget_tool(backend: SandboxBackend) -> BaseTool:
         """
         if not html or not html.strip():
             return "Widget not shown: html is empty.", {}
-        # Imported here: the runtime_context package imports the tools package.
-        from ..middleware.runtime_context.surface import chat_app_name
-
         chat_app = chat_app_name(configurable().get("platform"))
         if chat_app:
             return (

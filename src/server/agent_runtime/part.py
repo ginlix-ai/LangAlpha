@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from ptc_agent.agent.parts import (
     AFTER_PLAN,
     BEFORE_PLAN,
+    LAST,
+    LEAD,
     AgentPart,
     ToolBuild,
     ToolSet,
@@ -64,14 +67,34 @@ def default_engine(config_data: Mapping[str, Any], *, autodetect: bool = True) -
 
 
 def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
-    """The main agent's own reach to the user and its thread. Each is the
-    main agent's alone: a subagent reports to its parent, never to a person,
-    and has no thread of its own to come back to or report to."""
+    """What the user sees of the agent's work, and the main agent's own reach
+    to the user and its thread. A preview and a widget are shown whoever
+    makes them, so subagents share them; the rest is the main agent's alone:
+    a subagent reports to its parent, never to a person, and has no thread
+    of its own to come back to or report to."""
+    from src.tools.comments.reply import create_reply_to_comment_tool
     from src.tools.messaging import build_messaging_tools
+    from src.tools.preview.tool import create_preview_url_tool
     from src.tools.thread_status.tool import build_thread_status_tool
     from src.tools.wakeups.tool import build_schedule_wakeup_tool
+    from src.tools.widgets.show_widget import create_show_widget_tool
 
-    sets: list[ToolSet] = []
+    sets: list[ToolSet] = [
+        # A service the agent runs on the computer, and an HTML view inline
+        # in the chat. Both read the computer, so neither skips the gate.
+        ToolSet(
+            name="preview_and_widget",
+            tools=(
+                create_preview_url_tool(
+                    build.sandbox,
+                    workspace_id=build.workspace_id,
+                    on_signed_url=build.on_signed_url,
+                ),
+                create_show_widget_tool(build.sandbox),
+            ),
+            place=LEAD,
+        ),
+    ]
     # Messaging the user (send_message, list_message_targets), present only
     # when a channel gateway is configured. Never without the sender's own
     # data: the tools act as the sender on their own chats, and in a shared
@@ -103,9 +126,22 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
                 place=BEFORE_PLAN,
             )
         )
-    # What will report back to the thread. A subagent's own commands wait,
-    # and its result covers them.
     if build.thread_id:
+        # Answering the user's comments on files. Comments are sent to a
+        # thread; on every turn, not only those carrying comments, so the
+        # tool list holds still for the prompt cache.
+        reply = create_reply_to_comment_tool()
+        sets.append(
+            ToolSet(
+                name="comment_reply",
+                tools=(reply,),
+                free_of_computer=(reply.name,),
+                main_only=True,
+                place=AFTER_PLAN,
+            )
+        )
+        # What will report back to the thread. A subagent's own commands
+        # wait, and its result covers them.
         status = build_thread_status_tool(
             thread_id=build.thread_id,
             user_id=build.user_id,
@@ -121,12 +157,49 @@ def _tool_sets(build: ToolBuild) -> tuple[ToolSet, ...]:
                 place=AFTER_PLAN,
             )
         )
+    # The Chief of Staff's hand-off to a workspace's analyst: new analysis
+    # goes to a workspace, never to a subagent of its own.
+    if build.role == "chief_of_staff":
+        from src.tools.secretary.chief_of_staff import CHIEF_OF_STAFF_TOOLS
+
+        sets.append(
+            ToolSet(
+                name="chief_of_staff",
+                tools=tuple(CHIEF_OF_STAFF_TOOLS),
+                free_of_computer=tuple(tool.name for tool in CHIEF_OF_STAFF_TOOLS),
+                main_only=True,
+                place=LAST,
+            )
+        )
     return tuple(sets)
+
+
+def _main_middleware(build: ToolBuild) -> tuple[Any, ...]:
+    """The hand-offs the user approved in advance, read where the Chief of
+    Staff proposes one."""
+    if build.role != "chief_of_staff":
+        return ()
+    from src.tools.secretary.approvals import StandingApprovalMiddleware
+
+    return (StandingApprovalMiddleware(build.user_id),)
+
+
+def _prompt_defaults() -> Mapping[str, Any]:
+    return {
+        # Tool-tier gate for tool_guide and the visualizations section. The
+        # main agent binds ShowWidget, so the default matches it; the
+        # subagent compiler passes the real per-agent value because a
+        # subagent that cannot call a tool must not be taught to.
+        "show_widget_enabled": True,
+    }
 
 
 RUNTIME = AgentPart(
     name="runtime",
     tool_sets=_tool_sets,
+    main_middleware=_main_middleware,
+    prompt_defaults=_prompt_defaults,
+    prompt_sources=lambda: (Path(__file__),),
     web=WebTools(
         search=_search,
         fetch=_fetch,

@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.graph import START, MessagesState, StateGraph
 
-from ptc_agent.agent.claude_code.agent import ClaudeCodeGraph, claude_code_graph, waits_for_user
+from ptc_agent.agent.claude_code.agent import ClaudeCodeGraph, claude_code_graph
 from ptc_agent.agent.claude_code.compaction import NO_RULES
 from ptc_agent.agent.claude_code.launcher import _THREAD_KEY, LocalLauncher
 from ptc_agent.agent.claude_code.runtime import TURN_KEY
@@ -331,10 +331,15 @@ async def test_a_claude_code_turn_refuses_the_order_cards_a_later_run_cut_off():
 
 
 def test_a_chief_of_staff_call_waits_for_the_user_only_when_it_puts_a_card_to_them():
-    """A hand-off asks on its card; ``la``'s requests wait in the app, not on the turn."""
-    waits = waits_for_user(frozenset())
-    assert waits("AskUserQuestion", {}) and waits("delegate_to_analyst", {})
-    assert not waits("Bash", {"command": "la workspaces create Research"})
+    """A hand-off asks on its card, held by the approval step of the build
+    that binds it; ``la``'s requests wait in the app, not on the turn."""
+    spec = _built(role="chief_of_staff").turn(_RUN).spec
+    assert "delegate_to_analyst" in {t.name for t in spec.tools}
+    assert spec.waits("AskUserQuestion", {}) and spec.waits("delegate_to_analyst", {})
+    assert not spec.waits("Bash", {"command": "la workspaces create Research"})
+    analyst = _built().turn(_RUN).spec
+    assert "delegate_to_analyst" not in {t.name for t in analyst.tools}
+    assert not analyst.waits("delegate_to_analyst", {})
 
 
 def test_a_claude_code_turn_takes_reports_steers_and_task_resumes_in():
