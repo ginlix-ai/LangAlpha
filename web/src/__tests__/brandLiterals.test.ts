@@ -10,7 +10,9 @@ const SRC = path.resolve(__dirname, '..');
  * copy says `{{brand}}`, which i18n fills in, and code reads `BRAND_NAME` from
  * `config/brand.ts`. Every `LangAlpha` left under `src` outside test code is
  * listed below by file with its exact count, compared both ways, so a new one
- * fails and one taken out has to come off its row.
+ * fails and one taken out has to come off its row. In a catalog's strings the
+ * name is matched in any case, since copy that spells it `langalpha` is read
+ * as the name all the same.
  */
 
 /** Spellings that never follow the name, each with why. */
@@ -21,6 +23,8 @@ const KEEPS: Record<string, [count: number, why: string]> = {
   'packs/finance/locales/marketView/zh-CN.json': [1, '"LangAlpha Data", a data source\'s own name'],
   'locales/setup/en-US.json': [2, '"LangAlpha.ai", the hosted service by its address'],
   'locales/setup/zh-CN.json': [2, '"LangAlpha.ai", the hosted service by its address'],
+  'locales/en-US.json': [2, '"~/.langalpha", the runtime\'s folder on a computer'],
+  'locales/zh-CN.json': [2, '"~/.langalpha", the runtime\'s folder on a computer'],
 };
 
 /**
@@ -33,6 +37,21 @@ const TEXT = /\.(ts|tsx|js|jsx|mjs|json|css|html|md|svg)$/;
 const TEST_CODE = /(^|\/)(__tests__|__preview__|test)\/|\.test\.(ts|tsx|js|jsx)$|\.d\.ts$/;
 // The name as a word: `LangAlphaMark` and the key `goToLangAlpha` are identifiers.
 const NAME = /(?<![A-Za-z0-9_])LangAlpha(?![A-Za-z0-9_])/g;
+const NAME_ANY_CASE = new RegExp(NAME.source, 'gi');
+const CATALOG = /(^|\/)locales\/.*\.json$/;
+
+/** Every string in a catalog, its keys left out. */
+function catalogStrings(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (value && typeof value === 'object') return Object.values(value).flatMap(catalogStrings);
+  return [];
+}
+
+/** How often a file names the product: anywhere in source, in a catalog's strings in any case. */
+function nameCount(file: string, text: string): number {
+  if (!CATALOG.test(file)) return text.match(NAME)?.length ?? 0;
+  return catalogStrings(JSON.parse(text)).reduce((sum, copy) => sum + (copy.match(NAME_ANY_CASE)?.length ?? 0), 0);
+}
 
 function textFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -53,7 +72,7 @@ describe('the product name in source', () => {
     const found: Record<string, number> = {};
     for (const file of textFiles(SRC)) {
       if (TEST_CODE.test(file)) continue;
-      const count = readFileSync(path.join(SRC, file), 'utf8').match(NAME)?.length ?? 0;
+      const count = nameCount(file, readFileSync(path.join(SRC, file), 'utf8'));
       if (count) found[file] = count;
     }
     const listed = (file: string) => KEEPS[file]?.[0] ?? WAITING[file] ?? 0;

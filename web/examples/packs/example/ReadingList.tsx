@@ -1,21 +1,14 @@
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
-import {
-  HeaderButton,
-  ListError,
-  ListSkeleton,
-  MetaText,
-  ServerNameLine,
-  ServerRowShell,
-} from '@/components/mcp/McpPrimitives';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { Button } from '@/components/ui/button';
+import { SkeletonBar } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/use-toast';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { relativeTime } from '@/lib/format';
 import { useScrollMemory } from '@/lib/scrollMemory';
-import { EmptyState } from '@/pages/Plugins/components/EmptyState';
 import type { ReadingItem } from './api';
 import { useReadingList, useRemoveReadingItem } from './useReadingList';
 
@@ -31,41 +24,56 @@ function hostOf(url: string): string {
 /** Only a web page opens: the address is whatever the agent was given. */
 const opensAsPage = (url: string) => /^https?:\/\//i.test(url);
 
+// The page is built from the app's shared primitives alone, so a pack copied
+// from this one depends on nothing another page owns.
+
 function ReadingRow({ item }: { item: ReadingItem }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const now = useNow();
   const remove = useRemoveReadingItem();
   const title = item.title || item.url;
-  const open = opensAsPage(item.url) ? () => window.open(item.url, '_blank', 'noopener') : undefined;
   const onRemove = () =>
     remove.mutate(item.id, {
       onError: () => toast({ variant: 'destructive', title: t('example:removeFailed') }),
     });
   return (
-    <ServerRowShell
-      testid={`reading-item-${item.id}`}
-      onOpen={open}
-      main={
-        <>
-          <ServerNameLine name={title} onOpen={open} />
-          <MetaText title={item.url}>
-            {hostOf(item.url)} · {t('example:added', { date: relativeTime(item.added_at, locale, now) })}
-          </MetaText>
-        </>
-      }
-      actions={
-        <HeaderButton
-          variant="secondary"
-          icon={Trash2}
-          onClick={onRemove}
-          disabled={remove.isPending}
-          aria-label={t('example:removeLabel', { title })}
-        >
-          {remove.isPending ? t('example:removing') : t('example:remove')}
-        </HeaderButton>
-      }
-    />
+    <li
+      data-testid={`reading-item-${item.id}`}
+      className="flex items-start justify-between gap-3 rounded-lg px-3 py-2.5 bg-(--color-bg-card)"
+    >
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {opensAsPage(item.url) ? (
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="truncate text-sm font-medium underline-offset-2 hover:underline"
+            style={{ color: 'var(--color-text-primary)' }}
+          >
+            {title}
+          </a>
+        ) : (
+          <span className="truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
+            {title}
+          </span>
+        )}
+        <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }} title={item.url}>
+          {hostOf(item.url)} · {t('example:added', { date: relativeTime(item.added_at, locale, now) })}
+        </span>
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        className="shrink-0 gap-1.5"
+        onClick={onRemove}
+        disabled={remove.isPending}
+        aria-label={t('example:removeLabel', { title })}
+      >
+        <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+        {remove.isPending ? t('example:removing') : t('example:remove')}
+      </Button>
+    </li>
   );
 }
 
@@ -93,17 +101,28 @@ function ReadingList() {
             </p>
           </div>
           {error && !items ? (
-            <ListError>{t('example:loadFailed')}</ListError>
+            <p role="alert" className="text-sm" style={{ color: 'var(--color-loss)' }}>
+              {t('example:loadFailed')}
+            </p>
           ) : isLoading || !items ? (
-            <ListSkeleton rows={4} />
-          ) : items.length === 0 ? (
-            <EmptyState message={t('example:empty')} />
-          ) : (
             <div className="flex flex-col gap-2">
+              {[0, 1, 2, 3].map((row) => (
+                <SkeletonBar key={row} className="block h-14 w-full rounded-lg" />
+              ))}
+            </div>
+          ) : items.length === 0 ? (
+            <p
+              className="rounded-lg border px-6 py-10 text-center text-sm"
+              style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-tertiary)' }}
+            >
+              {t('example:empty')}
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-2">
               {items.map((item) => (
                 <ReadingRow key={item.id} item={item} />
               ))}
-            </div>
+            </ul>
           )}
         </div>
       </div>

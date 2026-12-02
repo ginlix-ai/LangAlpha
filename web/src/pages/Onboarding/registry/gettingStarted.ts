@@ -36,15 +36,16 @@ const BASE_TASKS = [
     to: '/settings?tab=model',
     visitRoute: (p, s) => p === '/settings' && new URLSearchParams(s).get('tab') === 'model',
   },
-  {
-    id: 'desktopApp',
+  // A product with no download page has no app to send a browser to.
+  ...(DESKTOP_DOWNLOAD_URL ? [{
+    id: 'desktopApp' as const,
     titleKey: 'onboarding.gettingStarted.tasks.desktopApp.title',
     descKey: 'onboarding.gettingStarted.tasks.desktopApp.desc',
     to: DESKTOP_DOWNLOAD_URL,
     external: true,
-    offeredOn: 'browser',
-    doneWhen: 'inDesktopApp',
-  },
+    offeredOn: 'browser' as const,
+    doneWhen: 'inDesktopApp' as const,
+  }] : []),
   {
     id: 'remoteControl',
     titleKey: 'onboarding.gettingStarted.tasks.remoteControl.title',

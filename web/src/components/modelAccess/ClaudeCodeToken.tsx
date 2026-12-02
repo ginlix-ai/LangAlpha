@@ -112,16 +112,21 @@ export function ClaudeCodeTokenSheet({ target = SAVED_TOKEN, onSaved, onCancel, 
         <p className="flex items-start gap-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           <Shield aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            {t(keys.separate, values)}{' '}
-            <a
-              href={CLAUDE_CODE_DOCS.setUp}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80"
-            >
-              {t('modelAccess.claudeCode.setup.learnMore')}
-              <ExternalLink aria-hidden="true" className="h-3 w-3" />
-            </a>
+            {t(keys.separate, values)}
+            {CLAUDE_CODE_DOCS && (
+              <>
+                {' '}
+                <a
+                  href={CLAUDE_CODE_DOCS.setUp}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80"
+                >
+                  {t('modelAccess.claudeCode.setup.learnMore')}
+                  <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                </a>
+              </>
+            )}
           </span>
         </p>
       )}

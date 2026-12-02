@@ -52,16 +52,18 @@ export default function ClaudeCodeAnnouncement() {
           <Link to={CLAUDE_CODE_CHOICE_URL} className={buttonClass({ size: 'sm', className: 'tap-target' })}>
             {t('claudeCodeAnnouncement.switch')}
           </Link>
-          <a
-            href={CLAUDE_CODE_DOCS.fromClaudeSignIn}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={buttonClass({ variant: 'ghost', size: 'sm', className: 'tap-target gap-1.5' })}
-            style={{ color: 'var(--color-text-secondary)' }}
-          >
-            {t('claudeCodeAnnouncement.learnMore')}
-            <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
-          </a>
+          {CLAUDE_CODE_DOCS && (
+            <a
+              href={CLAUDE_CODE_DOCS.fromClaudeSignIn}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClass({ variant: 'ghost', size: 'sm', className: 'tap-target gap-1.5' })}
+              style={{ color: 'var(--color-text-secondary)' }}
+            >
+              {t('claudeCodeAnnouncement.learnMore')}
+              <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+            </a>
+          )}
         </div>
       </div>
       <Button

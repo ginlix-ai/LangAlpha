@@ -1,5 +1,5 @@
 import React from 'react';
-import { loadingMark } from '@/config/brandAssets';
+import { LogoMarkSvg } from '@/components/brand/LangAlphaMark';
 
 interface LogoLoadingProps {
   size?: number;
@@ -19,10 +19,9 @@ function LogoLoading({ size = 60, color = 'currentColor', className = '', style 
         ...style
       }}
     >
-      <svg
+      <LogoMarkSvg
         width={size}
         height={size}
-        viewBox={loadingMark.viewBox}
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         style={{
@@ -30,25 +29,19 @@ function LogoLoading({ size = 60, color = 'currentColor', className = '', style 
           height: '100%',
           filter: 'drop-shadow(0 0 6px var(--color-accent-overlay))',
         }}
-      >
-        {loadingMark.paths.map((path, index) => (
-          <path
-            key={path.d}
-            className={`logo-loading-path${index + 1}`}
-            d={path.d}
-            stroke={color}
-            strokeWidth="3"
-            strokeLinecap={path.linecap}
-            style={{
-              strokeDasharray: 260,
-              strokeDashoffset: 260,
-              // Each stroke trails the one before it by 0.2s.
-              // eslint-disable-next-line no-restricted-syntax -- the draw loop's period and its in-out stroke, which no token names
-              animation: `logo-loading-draw-reverse 4s ease-in-out ${index ? `${(index * 0.2).toFixed(1)}s ` : ''}infinite`,
-            }}
-          />
-        ))}
-      </svg>
+        strokes={(index) => ({
+          className: `logo-loading-path${index + 1}`,
+          stroke: color,
+          strokeWidth: '3',
+          style: {
+            strokeDasharray: 260,
+            strokeDashoffset: 260,
+            // Each stroke trails the one before it by 0.2s.
+            // eslint-disable-next-line no-restricted-syntax -- the draw loop's period and its in-out stroke, which no token names
+            animation: `logo-loading-draw-reverse 4s ease-in-out ${index ? `${(index * 0.2).toFixed(1)}s ` : ''}infinite`,
+          },
+        })}
+      />
 
       <style>{`
         @keyframes logo-loading-draw-reverse {

@@ -47,8 +47,9 @@ function trayMenuTemplate(settings, { traits, appName, actions, packs = null }) 
     : [{ label: 'None', enabled: false }]
 
   return [
-    // With no panel, Market Glance is a window, and this menu is the way to it.
-    ...(traits.panel ? [] : [{ label: 'Open Market Glance…', click: () => actions.showGlance() }]),
+    // With no panel, Market Glance is a window, and this menu is the way to it
+    // while the app offers its pack.
+    ...(traits.panel || !offered('market-glance') ? [] : [{ label: 'Open Market Glance…', click: () => actions.showGlance() }]),
     { label: `Open ${appName}`, click: () => actions.showMain() },
     { type: 'separator' },
     ...(offered('menubar-items') ? [

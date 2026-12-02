@@ -34,16 +34,27 @@ export const SUPPORT_EMAIL: string | null =
     .map((email) => email.trim())
     .find(Boolean) ?? null;
 
-/** Where to get the desktop app, from `VITE_DOWNLOAD_URL`. The page offers both editions, the hosted one
- *  and the one that connects to a self-hosted server, so one link serves every build. */
-export const DESKTOP_DOWNLOAD_URL: string = import.meta.env.VITE_DOWNLOAD_URL || 'https://langalpha.ai/download';
+/**
+ * A product page from its variable: the product's default where the build
+ * sets none, and none where the variable is set and empty, which is how a
+ * product without that page says so (`scripts/product-env.mjs`).
+ */
+function productPage(value: string | undefined, fallback: string): string | null {
+  return value === undefined ? fallback : value.trim() || null;
+}
 
-/** The documentation site, from `VITE_DOCS_URL`: getting started, self-hosting, the CLI and the concepts
- *  behind the app. The app links pages under it by their paths there (`/changelog/`). */
-export const DOCS_URL: string = import.meta.env.VITE_DOCS_URL || 'https://docs.langalpha.ai';
+/** Where to get the desktop app, from `VITE_DOWNLOAD_URL`, or null for a product with no download page. The page
+ *  offers both editions, the hosted one and the one that connects to a self-hosted server, so one link serves
+ *  every build. */
+export const DESKTOP_DOWNLOAD_URL: string | null = productPage(import.meta.env.VITE_DOWNLOAD_URL, 'https://langalpha.ai/download');
+
+/** The documentation site, from `VITE_DOCS_URL`, or null for a product with none: getting started,
+ *  self-hosting, the CLI and the concepts behind the app. The app links pages under it by their paths there
+ *  (`/changelog/`). */
+export const DOCS_URL: string | null = productPage(import.meta.env.VITE_DOCS_URL, 'https://docs.langalpha.ai');
 
 /** The docs page that weighs the hosted platform against a self-hosted install. */
-export const HOSTED_OR_SELF_HOSTED_URL = `${DOCS_URL}/get-started/hosted-or-self-hosted/`;
+export const HOSTED_OR_SELF_HOSTED_URL: string | null = DOCS_URL && `${DOCS_URL}/get-started/hosted-or-self-hosted/`;
 
 /** The portal's support page, where the contact channels live behind sign-in. Null unless the build sets
  *  `VITE_SUPPORT_CONTACT_ENABLED=true` in platform mode, so the Help menu offers it only where a channel is open. */

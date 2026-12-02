@@ -24,6 +24,9 @@ export default defineConfig({
   define: {
     'import.meta.env.VITE_HOST_MODE': JSON.stringify('oss'),
     'import.meta.env.VITE_API_BASE_URL': JSON.stringify(''),
+    // The page routes nothing, and the link check would refuse a product's
+    // opening page that no route of this build takes.
+    'import.meta.env.VITE_OPENING': JSON.stringify(''),
   },
   plugins: [
     // No pack: the chart reaches the shell's tables only through a link check

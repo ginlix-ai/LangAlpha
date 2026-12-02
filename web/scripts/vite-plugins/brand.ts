@@ -64,7 +64,8 @@ function escapeHtml(text: string): string {
 export function withTitle(html: string, name: string | undefined): string {
   if (!name) return html;
   if (!TITLE.test(html)) throw new Error('index.html has no <title> for the product name');
-  return html.replace(TITLE, `<title>${escapeHtml(name)}</title>`);
+  // A function, since a replacement string reads `$&` and `$'` in the name as parts of the match.
+  return html.replace(TITLE, () => `<title>${escapeHtml(name)}</title>`);
 }
 
 /**

@@ -12,7 +12,7 @@ import RulesUnknownBanner from '@/components/organization/RulesUnknownBanner';
 import ClaudeCodeAnnouncement from '@/components/ClaudeCodeAnnouncement/ClaudeCodeAnnouncement';
 import { StaleBuildBoundary } from '@/components/StaleBuildBoundary';
 import { lazyWithMotion, preloadableLazy } from '@/lib/lazyWithMotion';
-import { OPENING_SECTION, PACK_ROUTES, openingPathFor, warmOrderFor, type AppSection, type BaseSection } from '@/lib/appRoutes';
+import { OPENING_SECTION, PACK_ROUTES, turnAwayPathFor, warmOrderFor, type AppSection, type BaseSection } from '@/lib/appRoutes';
 import { whenIdle } from '@/lib/whenIdle';
 import { usePreferencesSync } from '@/lib/preferencesChannel';
 import { withCopy } from '@/i18n';
@@ -53,11 +53,16 @@ const Drive = lazyWithMotion(routeChunks.drive);
  * organization library, the Drive. Anywhere else its address is unknown and
  * goes where every unknown one goes.
  */
-function FeatureRoute({ feature, children }: { feature: string; children: ReactNode }) {
+export function FeatureRoute({ feature, children }: { feature: string; children: ReactNode }) {
   const { data, isPending } = useFeatures();
-  const opening = openingPathFor(useServerPacks());
+  const away = turnAwayPathFor(useServerPacks(), useLocation().pathname);
   if (isPending) return <PageLoading variant="pane" />;
-  return isFeatureEnabled(data, feature) ? children : <Navigate to={opening} replace />;
+  return isFeatureEnabled(data, feature) ? children : <Navigate to={away} replace />;
+}
+
+/** An address no route of the app takes, or none of a pack the server runs. */
+export function UnknownAddress() {
+  return <Navigate to={turnAwayPathFor(useServerPacks(), useLocation().pathname)} replace />;
 }
 const Plugins = lazyWithMotion(routeChunks.plugins);
 const Settings = lazyWithMotion(routeChunks.settings);
@@ -139,7 +144,6 @@ function Main() {
   useWarmSections();
   // A pack the server does not run has no pages here: its addresses go where unknown ones go.
   const offered = useServerPacks();
-  const opening = openingPathFor(offered);
   // Key by top-level path segment so /chat sub-routes share a key (no re-animation)
   const pageKey = location.pathname.split('/')[1] || OPENING_SECTION;
 
@@ -179,7 +183,7 @@ function Main() {
               />
             )),
           )}
-          <Route path="*" element={<Navigate to={opening} replace />} />
+          <Route path="*" element={<UnknownAddress />} />
         </Routes>
       </StaleBuildBoundary>
     </Suspense>

@@ -1,5 +1,5 @@
 import type { SVGProps } from 'react';
-import { inlineMark } from '@/config/brandAssets';
+import { inlineMark, logoMark } from '@/config/brandAssets';
 
 /**
  * Our own mark, drawn rather than fetched.
@@ -24,6 +24,21 @@ export function MarkSvg({ strokes, ...svg }: SVGProps<SVGSVGElement> & { strokes
     <svg viewBox={inlineMark.viewBox} {...svg}>
       {inlineMark.paths.map((path) => (
         <path key={path.d} d={path.d} {...strokes} strokeLinecap={path.linecap} />
+      ))}
+    </svg>
+  );
+}
+
+/**
+ * The mark in the logo's own box, a little smaller in it than in the
+ * favicon's, for the loading mark and the sign-in page. `strokes` styles each
+ * path by its place, since the loading mark draws them one after another.
+ */
+export function LogoMarkSvg({ strokes, ...svg }: SVGProps<SVGSVGElement> & { strokes?: (index: number) => SVGProps<SVGPathElement> }) {
+  return (
+    <svg viewBox={logoMark.viewBox} {...svg}>
+      {logoMark.paths.map((path, index) => (
+        <path key={path.d} d={path.d} {...strokes?.(index)} strokeLinecap={path.linecap} />
       ))}
     </svg>
   );

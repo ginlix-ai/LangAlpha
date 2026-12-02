@@ -3,30 +3,37 @@
 //
 // Prints the VITE_ lines a web build of a deployment needs, read from the
 // server's config.yaml: the product's name, pages and opening page from
-// `product`, the packs from `packs`. That keeps config.yaml the one place a product is named and
+// `product`, the packs from `packs` and the folders they sit in from
+// `pack_roots`. That keeps config.yaml the one place a product is named and
 // the build's env a copy of it. Every line is printed, defaults included, so
 // the output is the build's whole statement of the product.
 //
-// It reads what the server reads: an absent `product` key, or one of its keys,
-// is LangAlpha's value (src/config/product.py), an absent `packs` is finance
-// (src/packs/__init__.py), and an overlay merges as an APP_ENV overlay does
-// (load_yaml_config): maps key by key, lists replaced, a null setting nothing.
+// It reads what the server reads (src/config/product.py): a block that keeps
+// LangAlpha's name takes LangAlpha's value for each key it leaves out, and one
+// naming another product gives its own identity and has only the pages its
+// links list, so a page it leaves out or sets null prints empty, which the app
+// reads as no such page. An absent `packs` is finance (src/packs/__init__.py),
+// and an overlay merges as an APP_ENV overlay does (load_yaml_config): maps
+// key by key, lists replaced, a null setting nothing.
 //
-// The web carries no YAML parser, so this reads the two keys' plain block
+// The web carries no YAML parser, so this reads the three keys' plain block
 // YAML (mappings, block or flow lists, plain or quoted scalars, comments) and
-// refuses anything else in them rather than guess at it.
+// refuses anything else in them rather than guess at it, but for a folded or
+// literal block under a key it never prints (`identity: >`).
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /**
  * A value as read: null, a string, a scalar of another type (which every key
- * read here refuses), a list or a mapping.
- * @typedef {null | string | NotString | YamlValue[] | YamlMap} YamlValue
+ * read here refuses), a folded or literal block's text, a list or a mapping.
+ * @typedef {null | string | NotString | BlockText | YamlValue[] | YamlMap} YamlValue
  * @typedef {{ notString: string }} NotString
+ * @typedef {{ blockText: string }} BlockText
  * @typedef {{ [key: string]: YamlValue }} YamlMap
  * @typedef {{ indent: number, text: string }} Line
- * @typedef {{ name: string, docs: string, download: string, opening: string | null, packs: string[] }} Product
+ * @typedef {{ name: string, docs: string | null, download: string | null, opening: string | null, packs: string[], packRoots: string[] }} Product
  */
 
 const DEFAULTS = {
@@ -38,7 +45,13 @@ const DEFAULTS = {
 const PRODUCT_KEYS = ['name', 'identity', 'links', 'opening'];
 /** @type {('docs' | 'download')[]} */
 const LINK_KEYS = ['docs', 'download'];
-const READ = new Set(['product', 'packs']);
+const READ = new Set(['product', 'packs', 'pack_roots']);
+/** What a name may not hold, as the server refuses: it fills format templates, a shell script and a unit file. */
+const NAME_REFUSED = /[{}"\\$`\p{Cc}]/u;
+/** The root every build reads first, as the server searches src/packs first. */
+const DEFAULT_ROOT = 'src/packs';
+/** web/, which the app's pack roots are relative to. */
+const WEB = path.resolve(import.meta.dirname, '..');
 
 class ProductEnvError extends Error {}
 
@@ -148,6 +161,8 @@ function block(lines, where) {
  */
 function value(rest, children, where) {
   const text = rest.trim();
+  // Kept as text only for a key this script checks and never prints.
+  if (/^[|>][-+1-9]*$/.test(text)) return { blockText: children.map((line) => line.text).join('\n') };
   if (text && children.length) throw new ProductEnvError(`${where} has both a value and lines under it`);
   if (text.startsWith('[')) return flowList(text, where);
   if (text === '{}') return {};
@@ -187,7 +202,15 @@ export function readKeys(yaml, file) {
  * @returns {val is YamlMap}
  */
 function isMap(val) {
-  return val !== null && typeof val === 'object' && !Array.isArray(val) && !('notString' in val);
+  return val !== null && typeof val === 'object' && !Array.isArray(val) && !('notString' in val) && !('blockText' in val);
+}
+
+/**
+ * @param {YamlValue | undefined} val
+ * @returns {val is BlockText}
+ */
+function isBlockText(val) {
+  return val !== null && typeof val === 'object' && !Array.isArray(val) && 'blockText' in val;
 }
 
 /**
@@ -226,6 +249,9 @@ function substitute(text, env) {
  * @param {NodeJS.ProcessEnv} env
  */
 function text(val, where, env) {
+  if (isBlockText(val)) {
+    throw new ProductEnvError(`config.yaml's ${where} is a folded or literal block, which this script does not print: write it on one line`);
+  }
   const filled = typeof val === 'string' ? substitute(val, env) : val;
   if (typeof filled !== 'string' || !filled.trim()) {
     const shown = filled && typeof filled === 'object' && 'notString' in filled ? filled.notString : JSON.stringify(filled);
@@ -249,41 +275,95 @@ function mapping(val, keys, where) {
 }
 
 /**
+ * A link of the product's: a URL as the server takes one, or null for no such page.
+ * @param {YamlValue | undefined} val
+ * @param {string} where
+ * @param {NodeJS.ProcessEnv} env
+ */
+function link(val, where, env) {
+  if (val === null) return null;
+  const url = text(val, where, env);
+  if (!/^https?:\/\//.test(url)) throw new ProductEnvError(`config.yaml's ${where} is an http or https URL or null, not ${url}`);
+  return url;
+}
+
+/**
+ * The pack roots a build reads: src/packs, then each `pack_roots` folder that
+ * also sits under web/ (the server's `examples/packs` is the app's
+ * `web/examples/packs`), each once.
+ * @param {YamlValue | undefined} val
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} webDir
+ */
+function packRootsOf(val, env, webDir) {
+  const named = val ?? [];
+  if (!Array.isArray(named) || !named.every((root) => typeof root === 'string' && root.trim())) {
+    throw new ProductEnvError(`config.yaml's pack_roots is a list of folders, not ${JSON.stringify(named)}`);
+  }
+  const roots = [DEFAULT_ROOT];
+  for (const root of named) {
+    const relative = path.posix.normalize(substitute(/** @type {string} */ (root).trim(), env)).replace(/\/+$/, '');
+    const folder = path.resolve(webDir, relative);
+    const inside = !path.relative(webDir, folder).startsWith('..') && !path.isAbsolute(relative);
+    if (inside && !roots.includes(relative) && fs.existsSync(folder) && fs.statSync(folder).isDirectory()) roots.push(relative);
+  }
+  return roots;
+}
+
+/**
  * The product and packs a merged config names, with the server's defaults and checks.
  * @param {YamlMap} config
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {string} [webDir] the folder pack roots are looked for under
  * @returns {Product}
  */
-export function productOf(config, env = process.env) {
+export function productOf(config, env = process.env, webDir = WEB) {
   const product = mapping(config.product, PRODUCT_KEYS, 'product');
-  if ('identity' in product) text(product.identity, 'product.identity', env);
+  const name = 'name' in product ? text(product.name, 'product.name', env) : DEFAULTS.name;
+  const refused = NAME_REFUSED.exec(name);
+  if (refused) throw new ProductEnvError(`config.yaml's product.name may not hold ${JSON.stringify(refused[0])}`);
+  const another = name !== DEFAULTS.name;
+  if ('identity' in product) {
+    const identity = product.identity;
+    if (isBlockText(identity)) {
+      if (!identity.blockText.trim()) throw new ProductEnvError("config.yaml's product.identity is a non-empty string");
+    } else {
+      text(identity, 'product.identity', env);
+    }
+  } else if (another) {
+    throw new ProductEnvError(
+      `config.yaml's product.identity is required with a name other than ${DEFAULTS.name}, or the agent introduces itself as ${DEFAULTS.name}`,
+    );
+  }
   /** @type {string | null} */
   let opening = null;
   if ('opening' in product && product.opening !== null) {
     opening = text(product.opening, 'product.opening', env);
-    if (!opening.startsWith('/')) throw new ProductEnvError(`config.yaml's product.opening is a path starting with /, not ${opening}`);
+    if (!opening.startsWith('/') || opening.startsWith('//')) {
+      throw new ProductEnvError(`config.yaml's product.opening is a path starting with one /, not ${opening}`);
+    }
   }
+  // `links:` set null is a product with neither page.
+  const noLinks = 'links' in product && product.links === null;
   const links = mapping(product.links, LINK_KEYS, 'product.links');
   /** @param {'docs' | 'download'} key */
   const page = (key) => {
-    if (!(key in links)) return DEFAULTS[key];
-    // The server reads null as a product without that page; the app always
-    // links one, so the build is refused rather than given LangAlpha's.
-    if (links[key] === null) {
-      throw new ProductEnvError(`config.yaml's product.links.${key} is null, and the web build always links a ${key} page: give it a URL`);
-    }
-    return text(links[key], `product.links.${key}`, env);
+    if (noLinks) return null;
+    // LangAlpha's page stands for one left out only while the product is LangAlpha.
+    if (!(key in links)) return another ? null : DEFAULTS[key];
+    return link(links[key], `product.links.${key}`, env);
   };
   const packs = 'packs' in config ? config.packs : DEFAULTS.packs;
-  if (!Array.isArray(packs) || !packs.every((name) => typeof name === 'string')) {
+  if (!Array.isArray(packs) || !packs.every((pack) => typeof pack === 'string')) {
     throw new ProductEnvError(`config.yaml's packs is a list of pack names, not ${JSON.stringify(packs)}`);
   }
   return {
-    name: 'name' in product ? text(product.name, 'product.name', env) : DEFAULTS.name,
+    name,
     docs: page('docs'),
     download: page('download'),
     opening,
-    packs: packs.map((name) => substitute(/** @type {string} */ (name), env)),
+    packs: packs.map((pack) => substitute(/** @type {string} */ (pack), env)),
+    packRoots: packRootsOf(config.pack_roots, env, webDir),
   };
 }
 
@@ -303,16 +383,19 @@ function envValue(val, key) {
  * @param {string} configText
  * @param {string} [overlayText]
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {string} [webDir] the folder pack roots are looked for under
  */
-export function productEnv(configText, overlayText, env = process.env) {
+export function productEnv(configText, overlayText, env = process.env, webDir = WEB) {
   let config = readKeys(configText, 'config');
   if (overlayText !== undefined) config = /** @type {YamlMap} */ (merge(config, readKeys(overlayText, 'overlay')));
-  const product = productOf(config, env);
+  const product = productOf(config, env, webDir);
   return [
     `VITE_BRAND_NAME=${envValue(product.name, 'VITE_BRAND_NAME')}`,
-    `VITE_DOCS_URL=${envValue(product.docs, 'VITE_DOCS_URL')}`,
-    `VITE_DOWNLOAD_URL=${envValue(product.download, 'VITE_DOWNLOAD_URL')}`,
+    // Empty for a page the product does not have.
+    `VITE_DOCS_URL=${envValue(product.docs ?? '', 'VITE_DOCS_URL')}`,
+    `VITE_DOWNLOAD_URL=${envValue(product.download ?? '', 'VITE_DOWNLOAD_URL')}`,
     `VITE_PACKS=${envValue(product.packs.join(','), 'VITE_PACKS')}`,
+    `VITE_PACK_ROOTS=${envValue(product.packRoots.join(','), 'VITE_PACK_ROOTS')}`,
     // Empty when the product names none, which leaves the opening page to the packs.
     `VITE_OPENING=${envValue(product.opening ?? '', 'VITE_OPENING')}`,
   ];

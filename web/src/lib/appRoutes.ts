@@ -110,6 +110,16 @@ export function openingPathFor(offered: OfferedPacks): string {
   return OPENING.pack === null || offered.has(OPENING.pack) ? OPENING.path : CHAT_OPENING;
 }
 
+/**
+ * Where a page that turns a person away sends them (an address no route takes,
+ * a feature that is off): the opening page, or the chat where the opening page
+ * is the very one turning them away, which would send them back to itself.
+ */
+export function turnAwayPathFor(offered: OfferedPacks, pathname: string): string {
+  const opening = openingPathFor(offered);
+  return opening.split(/[?#]/)[0] === pathname ? CHAT_OPENING : opening;
+}
+
 /** The section of `OPENING_PATH`. */
 export const OPENING_SECTION: AppSection = OPENING_PATH.split('/')[1];
 

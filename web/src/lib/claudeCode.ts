@@ -49,15 +49,16 @@ export const CLAUDE_CODE_CONNECTION: ConfiguredProvider = {
 };
 
 /** Where the user docs explain Claude Code mode, and the sections its
- *  surfaces link to in place of explaining it themselves. */
-export const CLAUDE_CODE_DOCS_URL = `${DOCS_URL}/concepts/claude-code/`;
-export const CLAUDE_CODE_DOCS = {
+ *  surfaces link to in place of explaining it themselves; null for a product
+ *  without a docs site, where each surface leaves its link out. */
+const CLAUDE_CODE_DOCS_URL = DOCS_URL && `${DOCS_URL}/concepts/claude-code/`;
+export const CLAUDE_CODE_DOCS = CLAUDE_CODE_DOCS_URL ? {
   howItRuns: `${CLAUDE_CODE_DOCS_URL}#how-it-runs`,
   requirements: `${CLAUDE_CODE_DOCS_URL}#requirements`,
   whereItRuns: `${CLAUDE_CODE_DOCS_URL}#where-it-runs-and-when-it-can-run`,
   setUp: `${CLAUDE_CODE_DOCS_URL}#set-it-up`,
   fromClaudeSignIn: `${CLAUDE_CODE_DOCS_URL}#moving-from-the-claude-sign-in`,
-} as const;
+} as const : null;
 
 const TOKEN_ADDED: ReadonlySet<ClaudeCodeSetupState> = new Set(['connected', 'checking', 'refused', 'offline']);
 

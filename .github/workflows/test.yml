@@ -351,6 +351,14 @@ jobs:
           VITE_HOST_MODE: platform
           VITE_SUPABASE_URL: https://example.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
+      # The sample pack alone, held to the same check: a product built from
+      # the sample carries nothing of finance.
+      - run: pnpm build:example
+        if: ${{ !cancelled() }}
+        env:
+          VITE_HOST_MODE: platform
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
 
   # The page bridge the server splices into agent HTML is plain script typed
   # against the viewer's message protocol in web/, and tested on web's Vitest.

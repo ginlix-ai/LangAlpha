@@ -48,7 +48,7 @@ describe('ClaudeCodeTokenSheet', () => {
   it('says the token is its own credential, and links the docs and the install guide', () => {
     setup();
     expect(screen.getByText(/^LangAlpha keeps this token encrypted\./)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Learn more/ })).toHaveAttribute('href', CLAUDE_CODE_DOCS.setUp);
+    expect(screen.getByRole('link', { name: /Learn more/ })).toHaveAttribute('href', CLAUDE_CODE_DOCS!.setUp);
     expect(screen.getByRole('link', { name: /Install guide/ })).toHaveAttribute('href', 'https://code.claude.com/docs/en/setup');
     expect(screen.getByText('claude setup-token')).toBeInTheDocument();
   });

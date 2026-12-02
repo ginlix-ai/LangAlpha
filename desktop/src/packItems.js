@@ -3,8 +3,8 @@
 // The shell's menu items that lead to one pack's pages, by the pack's name. A
 // server that does not run the pack has none of those pages, so its items go.
 // Until the app's page says which packs it offers (`setPacks`), every item
-// shows: a page that never says is one from before the packs, which ran them
-// all.
+// shows: a page with no `setPacks` to call offers every area these items lead
+// to.
 //
 // Pure, like `policy`: the menus ask it, and main keeps the answer.
 

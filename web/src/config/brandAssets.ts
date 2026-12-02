@@ -8,8 +8,8 @@
 export { default as logoOnDark } from '@brand-assets/logo.svg';
 export { default as logoOnLight } from '@brand-assets/logo-dark.svg';
 
-/** The mark's outline in `logo.svg`'s own box, which the loading animation draws. */
-export { default as loadingMark } from '@brand-assets/logo.svg?mark';
+/** The mark's outline in `logo.svg`'s own box, which the loading animation and the sign-in page draw (`LogoMarkSvg`). */
+export { default as logoMark } from '@brand-assets/logo.svg?mark';
 
 /** The mark's outline in the favicon's box, without its tile, drawn inline in the color around it. */
 export { default as inlineMark } from '@brand-assets/logo-favicon.svg?mark';

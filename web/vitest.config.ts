@@ -49,6 +49,16 @@ export default defineConfig({
   plugins: [packs(`${import.meta.dirname}/src`, ['finance'], REPO_PACK_ROOTS), brand(undefined, undefined, import.meta.dirname), ...reactPlugins()],
   define: monacoVersionDefine(import.meta.dirname),
   test: {
+    // LangAlpha's name, pages and opening whatever .env or the shell says, as
+    // the packs and art above: the suite's copy and links are LangAlpha's.
+    // Empty is the default for the name and the opening; for a page it means
+    // the product has none, so those carry LangAlpha's addresses.
+    env: {
+      VITE_BRAND_NAME: '',
+      VITE_OPENING: '',
+      VITE_DOCS_URL: 'https://docs.langalpha.ai',
+      VITE_DOWNLOAD_URL: 'https://langalpha.ai/download',
+    },
     globals: true,
     // A vm worker keeps every file's module graph until its heap reaches this,
     // then restarts. The default is total memory / workers, which on a 16 GB,

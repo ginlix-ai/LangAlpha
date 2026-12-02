@@ -11,7 +11,7 @@ const shell: ShellPart = {
     {
       section: 'example',
       paths: ['/example'],
-      load: withCopy(() => import('../ReadingList'), ['example', 'mcp']),
+      load: withCopy(() => import('../ReadingList'), ['example']),
     },
   ],
   nav: [

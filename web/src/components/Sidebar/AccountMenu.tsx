@@ -29,12 +29,12 @@ const ReportDialog = lazy(() => import('@/components/report/ReportDialog'));
 
 const MENU_REPORT: ReportSubject = { event: 'user_report', source: 'button' };
 
-/** The documentation site's pages the Help submenu opens. */
-const HELP_ITEMS = [
+/** The documentation site's pages the Help submenu opens; none for a product without one. */
+const HELP_ITEMS = DOCS_URL ? [
   { href: `${DOCS_URL}/whats-new/`, icon: Sparkles, labelKey: 'sidebar.whatsNew' },
   { href: `${DOCS_URL}/changelog/`, icon: History, labelKey: 'sidebar.changelog' },
   { href: `${DOCS_URL}/`, icon: BookOpen, labelKey: 'sidebar.documentation' },
-];
+] : [];
 
 /** The account console's pages the menu opens; none on a self-hosted build. */
 const CONSOLE_ITEMS = [
@@ -213,43 +213,45 @@ const AccountMenu: React.FC = () => {
             {t('sidebar.settings', 'Settings')}
           </DropdownMenuItem>
 
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <CircleHelp className="h-4 w-4" />
-              <span className="flex-1">{t('sidebar.help', 'Help')}</span>
-              <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              {/* A new tab in every build: the desktop shell hands a window.open to
-                  the system browser, so the site never loads inside the app window. */}
-              {HELP_ITEMS.map(({ href, icon: Icon, labelKey }) => (
-                <DropdownMenuItem key={labelKey} asChild>
-                  <a href={href} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2">
-                    <Icon className="h-4 w-4" />
-                    <span className="flex-1">
-                      {t(labelKey)}
-                      <span className="sr-only"> {t('sidebar.opensInNewTab')}</span>
-                    </span>
-                  </a>
-                </DropdownMenuItem>
-              ))}
-              {(reportsEnabled || supportHref) && <DropdownMenuSeparator />}
-              {reportsEnabled && (
-                <DropdownMenuItem onSelect={() => setShowReport(true)}>
-                  <MessageSquareWarning className="h-4 w-4" />
-                  {t('report.menuItem')}
-                </DropdownMenuItem>
-              )}
-              {supportHref && (
-                <DropdownMenuItem asChild>
-                  <a href={supportHref} className="flex items-center gap-2">
-                    <LifeBuoy className="h-4 w-4" />
-                    <span className="flex-1">{t('sidebar.contactSupport')}</span>
-                  </a>
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
+          {(HELP_ITEMS.length > 0 || reportsEnabled || supportHref) && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <CircleHelp className="h-4 w-4" />
+                <span className="flex-1">{t('sidebar.help', 'Help')}</span>
+                <ChevronRight className="h-3.5 w-3.5" style={{ color: 'var(--color-text-tertiary)' }} />
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {/* A new tab in every build: the desktop shell hands a window.open to
+                    the system browser, so the site never loads inside the app window. */}
+                {HELP_ITEMS.map(({ href, icon: Icon, labelKey }) => (
+                  <DropdownMenuItem key={labelKey} asChild>
+                    <a href={href} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2">
+                      <Icon className="h-4 w-4" />
+                      <span className="flex-1">
+                        {t(labelKey)}
+                        <span className="sr-only"> {t('sidebar.opensInNewTab')}</span>
+                      </span>
+                    </a>
+                  </DropdownMenuItem>
+                ))}
+                {HELP_ITEMS.length > 0 && (reportsEnabled || supportHref) && <DropdownMenuSeparator />}
+                {reportsEnabled && (
+                  <DropdownMenuItem onSelect={() => setShowReport(true)}>
+                    <MessageSquareWarning className="h-4 w-4" />
+                    {t('report.menuItem')}
+                  </DropdownMenuItem>
+                )}
+                {supportHref && (
+                  <DropdownMenuItem asChild>
+                    <a href={supportHref} className="flex items-center gap-2">
+                      <LifeBuoy className="h-4 w-4" />
+                      <span className="flex-1">{t('sidebar.contactSupport')}</span>
+                    </a>
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
 
           <DropdownMenuSeparator />
 
