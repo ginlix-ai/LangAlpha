@@ -11,8 +11,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from data_client import edgar_13f, edgar_13f_filers, edgar_form144
-from data_client.edgar_access import DEFAULT_IDENTITY, edgar_identity, engine_available, unknown_company
+from data_client import edgar_13f, edgar_13f_filers, edgar_access, edgar_form144
+from data_client.edgar_access import (
+    EdgarIdentityMissing,
+    edgar_headers,
+    edgar_identity,
+    engine_available,
+    unknown_company,
+)
 from data_client.fmp import ownership
 from data_client.ttl_cache import TtlCache
 
@@ -167,10 +173,10 @@ def test_the_full_index_lists_every_name_a_13f_hr_filer_used_latest_first(monkey
 
     real = httpx.Client
     monkeypatch.setattr(edgar_13f_filers.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
-    monkeypatch.setenv("EDGAR_IDENTITY", "Jane Doe jane@example.com")
+    monkeypatch.setenv("EDGAR_IDENTITY", "Jane Doe jane@doe-research.dev")
     assert edgar_13f_filers._fetch_filers(2026, 3, current=False) == [  # a name changed within the quarter keeps both
         ["1067983", "BERKSHIRE HATHAWAY INC."], ["1067983", "BERKSHIRE HATHAWAY INC"], ["42", "BERKSHIRE HATHAWAY HOMESTATE"]]
-    assert asked[-1] == ("https://www.sec.gov/Archives/edgar/full-index/2026/QTR3/form.gz", "Jane Doe jane@example.com")
+    assert asked[-1] == ("https://www.sec.gov/Archives/edgar/full-index/2026/QTR3/form.gz", "Jane Doe jane@doe-research.dev")
     assert edgar_13f_filers._fetch_filers(2026, 4, current=True) == []  # EDGAR has not listed the quarter's index yet
     with pytest.raises(httpx.HTTPStatusError):
         edgar_13f_filers._fetch_filers(2026, 4, current=False)
@@ -572,12 +578,61 @@ def test_a_ttl_cache_is_bounded_expires_and_refuses_none():
         cache.put("e", None)
 
 
-def test_the_edgar_identity_defaults_once_with_a_warning(monkeypatch, caplog):
-    monkeypatch.setenv("EDGAR_IDENTITY", "")
-    assert edgar_identity() == DEFAULT_IDENTITY
-    assert "EDGAR_IDENTITY is not set" in caplog.text
-    monkeypatch.setenv("EDGAR_IDENTITY", "Jane Doe jane@example.com")
-    assert edgar_identity() == "Jane Doe jane@example.com"
+def test_an_unset_edgar_identity_sends_nothing_and_warns_once(monkeypatch, caplog):
+    import os
+
+    monkeypatch.setattr(edgar_access, "_warned", False)
+    monkeypatch.setenv("EDGAR_IDENTITY", "  ")
+    assert edgar_identity() is None
+    assert "EDGAR_IDENTITY" not in os.environ  # edgartools then refuses instead of sending an empty User-Agent
+    with pytest.raises(EdgarIdentityMissing):
+        edgar_headers()
+    assert caplog.text.count("EDGAR_IDENTITY is not set") == 1
+    monkeypatch.setenv("EDGAR_IDENTITY", "Jane Doe jane@doe-research.dev")
+    assert edgar_identity() == "Jane Doe jane@doe-research.dev"
+    assert edgar_headers() == {"User-Agent": "Jane Doe jane@doe-research.dev"}
+
+
+def test_an_address_that_only_starts_like_an_example_domain_is_sent(monkeypatch):
+    monkeypatch.setenv("EDGAR_IDENTITY", "Jane Doe jane@example.com.doe-research.dev")
+    assert edgar_identity() == "Jane Doe jane@example.com.doe-research.dev"
+
+
+@pytest.mark.parametrize("value", [
+    "Jane Doe jane@example.com", "Jane Doe jane@mail.example.org", "Jane Doe jane@doe.test", "Jane Doe jane@doe.invalid",
+    "Jane Doe jane@example", "Jane Doe jane@localhost", "José Doe jose@doe-research.dev",
+])
+def test_a_placeholder_or_non_ascii_edgar_identity_is_not_sent(monkeypatch, value):
+    monkeypatch.setenv("EDGAR_IDENTITY", value)
+    assert edgar_identity() is None
+
+
+def test_a_padded_edgar_identity_is_stripped_for_edgartools_too(monkeypatch):
+    import os
+
+    monkeypatch.setenv("EDGAR_IDENTITY", " Jane Doe jane@doe-research.dev\r")
+    assert edgar_identity() == "Jane Doe jane@doe-research.dev"
+    assert os.environ["EDGAR_IDENTITY"] == "Jane Doe jane@doe-research.dev"
+
+
+def test_the_sec_ticker_map_is_not_read_without_an_edgar_identity(monkeypatch):
+    monkeypatch.delenv("EDGAR_IDENTITY", raising=False)
+    monkeypatch.setattr(ownership, "_classes", None)
+    opened = []
+    monkeypatch.setattr(ownership.httpx, "AsyncClient", lambda *args, **kwargs: opened.append(kwargs))
+    assert asyncio.run(ownership._share_classes("AAPL")) is None
+    assert opened == []
+
+
+def test_the_13f_filer_index_is_not_fetched_without_an_edgar_identity(monkeypatch):
+    monkeypatch.delenv("EDGAR_IDENTITY", raising=False)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("no request may go out without EDGAR_IDENTITY")
+
+    monkeypatch.setattr(edgar_13f_filers.httpx, "Client", refuse)
+    with pytest.raises(EdgarIdentityMissing):
+        edgar_13f_filers._fetch_filers(2026, 3, current=False)
 
 
 def test_an_unreadable_report_of_the_quarter_asked_leaves_the_readable_ones_served_without_change(monkeypatch):

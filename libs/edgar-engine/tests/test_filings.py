@@ -1,3 +1,4 @@
+import os
 from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
@@ -234,9 +235,8 @@ def test_get_filing_builds_edgartools_filing():
 
 @pytest.mark.network
 def test_select_filing_live_uses_companyfacts():
-    from edgar import set_identity
-
-    set_identity("LangAlpha EdgarEngine user@example.com")
+    if not os.environ.get("EDGAR_IDENTITY"):
+        pytest.skip("reads sec.gov, which needs EDGAR_IDENTITY (a name and an email)")
     ref = select_filing(320193, "10-K", fiscal_year=2023)
     assert ref is not None
     assert (ref.accession, ref.fiscal_year, ref.fiscal_period, ref.fiscal_source) == ("0000320193-23-000106", 2023, "FY", "xbrl")
