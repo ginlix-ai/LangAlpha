@@ -18,20 +18,20 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Sys
 from langchain_core.runnables.config import var_child_runnable_config
 from langgraph.constants import TAG_NOSTREAM
 
-from ptc_agent.agent.middleware import model_resilience
-from ptc_agent.agent.middleware.compaction import compact as compact_module
-from ptc_agent.agent.middleware.compaction import middleware as mw_module
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.measure import Estimate
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.summary_request import (
+from harness.agent.middleware import model_resilience
+from harness.agent.middleware.compaction import compact as compact_module
+from harness.agent.middleware.compaction import middleware as mw_module
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.measure import Estimate
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.summary_request import (
     finished_summary,
     keeps_turns,
     _NO_TAIL_NOTES,
     _NO_TAIL_STATE,
     summary_prompt,
 )
-from ptc_agent.agent.middleware.compaction.utils import parse_summary_message, summary_source
+from harness.agent.middleware.compaction.utils import parse_summary_message, summary_source
 from src.llms import cache_markers
 from src.llms.provider_compaction import COMPACTION_BETA
 

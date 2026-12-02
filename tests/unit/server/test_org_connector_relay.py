@@ -579,7 +579,7 @@ async def test_the_shared_credential_is_written_nowhere(tmp_path, caplog):
         def _exec_generated_client(self):
             from pathlib import Path
 
-            from ptc_agent.core.tool_generator import ToolFunctionGenerator
+            from harness.core.tool_generator import ToolFunctionGenerator
 
             config_path = Path(self._workdir) / ".agents/tools/mcp_client_config.json"
             config_path.parent.mkdir(parents=True, exist_ok=True)

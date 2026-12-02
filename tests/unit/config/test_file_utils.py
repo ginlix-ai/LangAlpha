@@ -1,5 +1,5 @@
 """
-Tests for ptc_agent.config.file_utils — config file discovery and loading.
+Tests for harness.config.file_utils — config file discovery and loading.
 
 Covers:
 - ConfigContext enum
@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.config.file_utils import (
+from harness.config.file_utils import (
     AGENT_CONFIG_FILE,
     clear_config_cache,
     ConfigContext,

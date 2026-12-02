@@ -11,9 +11,9 @@ from typing import Any, TypeVar
 
 from fastapi import HTTPException
 
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-from ptc_agent.core.sandbox.unreachable import unanswered_code
+from harness.core.paths import WorkspaceLayout
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.unreachable import unanswered_code
 from src.observability import safe_record, workspace_fs_bytes
 from src.server.database.home_workspace import is_unbound
 from src.server.database.shared_workspaces import is_holder

@@ -8,7 +8,7 @@ several the same base can carry, so nothing outside it should import it: a
 build without finance must not need to cut it out of generic files.
 
 The agent package names the modules the layers above may import
-(``PUBLIC_MODULES`` in ``ptc_agent/__init__.py``); the rest are its own. The
+(``PUBLIC_MODULES`` in ``harness/__init__.py``); the rest are its own. The
 server, tools and packs still reach into those, and
 ``HARNESS_INTERNAL_IMPORTS`` counts it by importer and by area of the package,
 so it cannot grow. A row shrinks when a facade or a public module takes the
@@ -20,8 +20,8 @@ internals on purpose, and scripts are operators' tools.
 The harness boundary holds, with no exception: a crossing found there is a
 design to fix, never a row to add. Have the caller pass in what the harness
 needs, give it to the agent through an agent part
-(``ptc_agent/agent/parts.py``), or read it from the process's host
-(``ptc_agent/agent/host.py``). ``test_harness_alone.py`` holds the same
+(``harness/agent/parts.py``), or read it from the process's host
+(``harness/agent/host.py``). ``test_harness_alone.py`` holds the same
 boundary at run time, for imports a parse cannot see.
 
 The finance boundary does not hold yet. Its table is today's crossings by
@@ -43,14 +43,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC = REPO_ROOT / "src"
 
-#: The harness: the agent library and the packages it stands on.
-HARNESS_ROOTS = ("ptc_agent", "llms", "config", "utils", "observability")
+#: The harness: the agent library, its old name's alias, and the packages it
+#: stands on.
+HARNESS_ROOTS = ("harness", "ptc_agent", "llms", "config", "utils", "observability")
 
 #: What the harness must not reach, by the first package under ``src``.
 ABOVE_HARNESS = ("server", "tools", "data_client", "packs")
 
 #: The agent package, whose public surface ``HARNESS_INTERNAL_IMPORTS`` holds.
-AGENT_PACKAGE = "ptc_agent"
+AGENT_PACKAGE = "harness"
 
 #: The layers whose imports into the package's own modules are counted.
 SURFACE_IMPORTERS = ("server", "tools", "packs")
@@ -284,7 +285,7 @@ def test_the_harness_imports_nothing_above_it():
 
 
 def test_the_layers_above_reach_no_further_into_the_agent_package():
-    from ptc_agent import PUBLIC_MODULES
+    from harness import PUBLIC_MODULES
 
     found: Counter[tuple[str, str]] = Counter()
     for rel in _sources():

@@ -38,15 +38,15 @@ from langgraph.types import Command, interrupt
 
 # ``execution_token`` is the direct path's per-call grant: set here around the
 # one call an approval authorised, read by the transport that dials the relay.
-from ptc_agent.agent.middleware.direct_mcp import (
+from harness.agent.middleware.direct_mcp import (
     direct_tool_meta,
     execution_token,
     refused_message,
     stamp_result,
 )
-from ptc_agent.agent.middleware.tool.argument_parsing import parse_tool_args
-from ptc_agent.agent.middleware.tool.error_handling import format_tool_error
-from ptc_agent.agent.pending_calls import pending_calls
+from harness.agent.middleware.tool.argument_parsing import parse_tool_args
+from harness.agent.middleware.tool.error_handling import format_tool_error
+from harness.agent.pending_calls import pending_calls
 
 # What the interrupt payload calls itself, and the artifact key a receipt
 # rides under. Both are read by the client.

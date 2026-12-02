@@ -24,7 +24,7 @@ from typing import Any, Literal, Mapping, Optional, Union
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ptc_agent.agent.transcript.identity import DIGEST_VERSION, Window
+from harness.agent.transcript.identity import DIGEST_VERSION, Window
 from src.server.services.history.branch import stale_fork_detail
 
 logger = logging.getLogger(__name__)

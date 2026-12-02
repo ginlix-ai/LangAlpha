@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 from langchain_core.messages import HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.provider_cache import (
+from harness.agent.middleware.provider_cache import (
     breakpoint_marker,
     tag_last_text_block,
 )

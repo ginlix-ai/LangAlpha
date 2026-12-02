@@ -16,12 +16,12 @@ import pytest
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from ptc_agent.config.agent import AgentConfig, SkillsConfig
-from ptc_agent.config.core import (
+from harness.config.agent import AgentConfig, SkillsConfig
+from harness.config.core import (
     FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig,
 )
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.sandbox.asset_gate import AssetGate
+from harness.core.paths import WorkspaceLayout
+from harness.core.sandbox.asset_gate import AssetGate
 from src.server.database import pool as db_pool
 from src.server.database import workspace as workspaces
 from src.server.database.computer import create_computer

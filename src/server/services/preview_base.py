@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from tld import get_fld
 
 if TYPE_CHECKING:
-    from ptc_agent.config.core import SandboxConfig
+    from harness.config.core import SandboxConfig
 
 __all__ = [
     "PreviewBase",

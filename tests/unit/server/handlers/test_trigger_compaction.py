@@ -15,8 +15,8 @@ import pytest
 
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
-from ptc_agent.config.agent import AgentConfig, LLMConfig
-from ptc_agent.config.core import (
+from harness.config.agent import AgentConfig, LLMConfig
+from harness.config.core import (
     DaytonaConfig,
     FilesystemConfig,
     LoggingConfig,
@@ -24,8 +24,8 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.agent.middleware.compaction import NoCompaction
-from ptc_agent.core.project_context import ProjectContext
+from harness.agent.middleware.compaction import NoCompaction
+from harness.core.project_context import ProjectContext
 from fastapi import HTTPException
 
 from src.server.database.workspace_folders import WorkspaceFolderMoving
@@ -36,9 +36,9 @@ HANDLER = "src.server.handlers.thread_maintenance"
 USER_MODELS = "src.server.services.llm.user_models"
 CLIENTS = "src.server.services.llm.clients"
 LLM_HANDLER = "src.server.services.llm.config"
-COMPACT = "ptc_agent.agent.middleware.compaction.compact"
-ASK = "ptc_agent.agent.middleware.compaction.ask_between_turns"
-COMPACT_MESSAGES = "ptc_agent.agent.middleware.compaction.compact_messages"
+COMPACT = "harness.agent.middleware.compaction.compact"
+ASK = "harness.agent.middleware.compaction.ask_between_turns"
+COMPACT_MESSAGES = "harness.agent.middleware.compaction.compact_messages"
 THREAD_META = "src.server.database.conversation.get_thread_auth_meta"
 WORKSPACE_ROW = "src.server.database.workspace.get_workspace"
 
@@ -88,8 +88,8 @@ def _compaction(preserved=None):
     answers it."""
     from langchain_core.messages import HumanMessage
 
-    from ptc_agent.agent.middleware.compaction import Compaction
-    from ptc_agent.agent.middleware.compaction.summarize import Summary
+    from harness.agent.middleware.compaction import Compaction
+    from harness.agent.middleware.compaction.summarize import Summary
 
     event = {"cutoff_index": 1, "summary_message": HumanMessage("ok", id="s"), "file_path": None}
     return Compaction(event, Summary("ok", "model", []), 2, preserved or [])
@@ -99,7 +99,7 @@ def _summary_model(cfg):
     """The model ``Summarizer.for_agent`` runs for ``cfg``, which the graph
     built on ``cfg`` summarizes with. One resolved by name comes back as
     ``"by-name:<name>"``."""
-    from ptc_agent.agent.middleware.compaction.compact import Summarizer
+    from harness.agent.middleware.compaction.compact import Summarizer
 
     with patch(f"{COMPACT}.create_llm", side_effect=lambda name, **_: f"by-name:{name}"):
         return Summarizer.for_agent(cfg).model
@@ -143,7 +143,7 @@ def _asked(answer=None, *, error=None):
     """An ``ask_between_turns`` stand-in answering ``answer`` (a fresh
     compaction by default), or raising ``error``; ``.projects`` records the
     project bound around each call."""
-    from ptc_agent.core.project_context import current_project
+    from harness.core.project_context import current_project
 
     projects: list = []
 
@@ -223,7 +223,7 @@ def mutation_runner():
 async def test_manual_compact_uses_user_compaction_model(base_config):
     """When user_id is passed and pref sets compaction_model, the agent the
     compaction is asked of is built on it."""
-    from ptc_agent.agent.middleware.compaction import Compact
+    from harness.agent.middleware.compaction import Compact
     from src.server import runtime
     from src.server.handlers.thread_maintenance import trigger_compaction
 
@@ -561,7 +561,7 @@ async def test_manual_compact_without_a_role_client_runs_the_turns_model():
     name at the summary level, a blank compaction meaning the model the turn
     runs, as automatic compaction does. The server's own config holds no main
     client to borrow: only ``AgentConfig.create`` hands one in."""
-    from ptc_agent.agent.middleware.compaction.compact import Summarizer
+    from harness.agent.middleware.compaction.compact import Summarizer
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     base_config = _make_agent_config(compaction_model=None)
@@ -709,7 +709,7 @@ async def _compact_after(base_config, values, reader):
 
 
 def _agent_summary():
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     return build_summary_message("the turn's own", None, original_message_count=30)
 
@@ -789,7 +789,7 @@ async def test_manual_offload_writes_its_marker_with_the_ids(base_config):
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(
-            "ptc_agent.agent.middleware.compaction.offload_tool_args",
+            "harness.agent.middleware.compaction.offload_tool_args",
             new=offload_mock,
         ),
     ):
@@ -811,8 +811,8 @@ async def test_manual_offload_writes_its_marker_with_the_ids(base_config):
 
 @pytest.mark.asyncio
 async def test_manual_offload_stamps_what_it_leaves_and_answers_with_the_next_summary(base_config):
-    from ptc_agent.agent.middleware.compaction import Measure
-    from ptc_agent.agent.middleware.compaction.rebuild import LAST_ANSWER_KEY
+    from harness.agent.middleware.compaction import Measure
+    from harness.agent.middleware.compaction.rebuild import LAST_ANSWER_KEY
     from src.server.database.runs import lifecycle as tl_db
     from src.server.handlers.thread_maintenance import ThreadAgent, trigger_offload
 
@@ -827,7 +827,7 @@ async def test_manual_offload_stamps_what_it_leaves_and_answers_with_the_next_su
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub_resolve),
         patch(
-            "ptc_agent.agent.middleware.compaction.offload_tool_args",
+            "harness.agent.middleware.compaction.offload_tool_args",
             new=AsyncMock(return_value=(set(), {"r1"})),
         ),
         patch.object(ThreadAgent, "ask", measure),
@@ -912,7 +912,7 @@ class TestMutationFence:
             patch("src.server.runtime.agent_config", base_config),
             patch(f"{HANDLER}._thread_agent", new=stub_resolve),
             patch(
-                "ptc_agent.agent.middleware.compaction.offload_tool_args",
+                "harness.agent.middleware.compaction.offload_tool_args",
                 new=offload_mock,
             ),
             patch(
@@ -1000,7 +1000,7 @@ class TestMutationFence:
             patch("src.server.runtime.agent_config", base_config),
             patch(f"{HANDLER}._thread_agent", new=stub_resolve),
             patch(
-                "ptc_agent.agent.middleware.compaction.offload_tool_args",
+                "harness.agent.middleware.compaction.offload_tool_args",
                 new=offload_mock,
             ),
             patch(RUNNER_GET_INSTANCE, return_value=runner),
@@ -1026,7 +1026,7 @@ class TestMutationFence:
             patch("src.server.runtime.agent_config", base_config),
             patch(f"{HANDLER}._thread_agent", new=stub_resolve),
             patch(
-                "ptc_agent.agent.middleware.compaction.offload_tool_args",
+                "harness.agent.middleware.compaction.offload_tool_args",
                 new=offload_mock,
             ),
             patch(RUNNER_GET_INSTANCE, return_value=runner),
@@ -1115,7 +1115,7 @@ class TestMutationFence:
                 new=_stub_thread_agent(),
             ),
             patch(
-                "ptc_agent.agent.middleware.compaction.offload_tool_args",
+                "harness.agent.middleware.compaction.offload_tool_args",
                 new=offload_mock,
             ),
             patch(RUNNER_GET_INSTANCE, return_value=runner),
@@ -1388,7 +1388,7 @@ async def test_the_session_is_acquired_with_the_workspace_id_as_a_str(base_confi
 def _claude_code_compaction():
     """What the CLI compacting a session of two answers, one in two records,
     writes: a summary, keeping the last tool result and answer."""
-    from ptc_agent.agent.claude_code.compaction import SessionCompaction
+    from harness.agent.claude_code.compaction import SessionCompaction
 
     entries = [
         {"type": "user", "uuid": "u1"},
@@ -1474,8 +1474,8 @@ async def test_a_claude_code_compactions_summary_request_lands_in_the_usage_reco
     """On the compact's row, as an API thread's summary calls do."""
     from claude_agent_sdk import ResultMessage
 
-    from ptc_agent.agent.claude_code import compaction as compaction_module
-    from ptc_agent.agent.claude_code.cli import RuntimeSpec
+    from harness.agent.claude_code import compaction as compaction_module
+    from harness.agent.claude_code.cli import RuntimeSpec
 
     async def compacted(state):
         result = ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=0,
@@ -1497,7 +1497,7 @@ async def test_a_claude_code_compactions_summary_request_lands_in_the_usage_reco
 
 @pytest.mark.asyncio
 async def test_a_claude_code_session_with_nothing_to_summarize_is_left_as_it_is(base_config):
-    from ptc_agent.agent.middleware.compaction.compact import NOTHING_TO_COMPACT
+    from harness.agent.middleware.compaction.compact import NOTHING_TO_COMPACT
 
     stub, _, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code")
     assert outcome.status_code == 400 and outcome.detail == NOTHING_TO_COMPACT

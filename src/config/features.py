@@ -48,7 +48,7 @@ from src.config import settings
 from src.config.settings import get_infrastructure_config
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.parts import AgentPart
+    from harness.agent.parts import AgentPart
 
 
 class FeatureGate(StrEnum):
@@ -519,7 +519,7 @@ class _Catalogs(NamedTuple):
 def _catalogs(installed: tuple[AgentPart, ...], absent: tuple[AgentPart, ...]) -> _Catalogs:
     # Keyed on the parts, as the skill registry is: a process that installs
     # once builds it once, and a test that swaps them reads its own.
-    from ptc_agent.agent.parts import merge_by_part, place_by_anchor
+    from harness.agent.parts import merge_by_part, place_by_anchor
 
     def declared(parts: tuple[AgentPart, ...]) -> list[tuple[str, tuple[PlacedFeature, ...]]]:
         return [(p.name, tuple(p.features())) for p in parts if p.features is not None]
@@ -546,7 +546,7 @@ def _catalogs(installed: tuple[AgentPart, ...], absent: tuple[AgentPart, ...]) -
 
 def _built() -> _Catalogs:
     # Lazy: the agent package reads this module while it loads.
-    from ptc_agent.agent.parts import absent, installed
+    from harness.agent.parts import absent, installed
 
     return _catalogs(installed(), absent())
 

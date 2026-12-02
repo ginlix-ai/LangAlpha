@@ -6,11 +6,11 @@ import hashlib
 
 import pytest
 
-from ptc_agent.core.sandbox.platform_secrets import (
+from harness.core.sandbox.platform_secrets import (
     PlatformSecretDefinition,
     ReconciledPlatformSecret,
 )
-from ptc_agent.core.sandbox.runtime import ExecResult
+from harness.core.sandbox.runtime import ExecResult
 
 
 # The shared psycopg pool owns background connection workers on the session

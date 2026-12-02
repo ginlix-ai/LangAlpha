@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from ptc_agent.agent.middleware.runtime_context.surface import (
+from harness.agent.middleware.runtime_context.surface import (
     is_chat_app,
     parse_surface,
 )

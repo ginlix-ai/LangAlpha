@@ -18,14 +18,14 @@ from dataclasses import dataclass
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from ptc_agent.core.sandbox.browser_runtime import protocol
-from ptc_agent.core.sandbox.browser_runtime.protocol import (
+from harness.core.sandbox.browser_runtime import protocol
+from harness.core.sandbox.browser_runtime.protocol import (
     HoldAction,
     InstallRefusal,
     NavigateAction,
     NavigateRefusal,
 )
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.core.sandbox.runtime import RuntimeState
 from src.server.services import data_token_sweep, toolset
 from src.server.services.preview_base import preview_base
 from src.server.services.preview_capabilities import proxied, publish

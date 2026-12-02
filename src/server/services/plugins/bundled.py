@@ -1,7 +1,7 @@
 """Bundles that ship with the app, presented as installed plugins.
 
 The same packages the config loader reads to compose the built-in MCP server
-set (``ptc_agent.config.plugins``), shaped for the Plugins page: what a bundle
+set (``harness.config.plugins``), shaped for the Plugins page: what a bundle
 is called, who wrote it, and which servers and skills it owns. They are read
 from disk rather than installed -- nothing fetches them, they occupy none of a
 user's plugin slots, and uninstall has nothing to remove.
@@ -20,8 +20,8 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
-from ptc_agent.agent.parts import AgentPart, absent, installed
-from ptc_agent.config.plugins import BUNDLES_DIR, Bundle, bundles, bundles_on_disk
+from harness.agent.parts import AgentPart, absent, installed
+from harness.config.plugins import BUNDLES_DIR, Bundle, bundles, bundles_on_disk
 from src.server.models.plugin import PluginComponentRef, PluginInfo
 from src.server.services.plugins.agents import AGENTS_DIR, AgentPlan, collect_agents
 from src.server.services.icon_urls import source_icon_url
@@ -72,7 +72,7 @@ def _skill_names(bundle: Bundle) -> tuple[list[str], bool]:
     A skill of a pack this deployment does not run is not the bundle's here:
     it is never loaded, so there is nothing of it to list or switch off.
     """
-    from ptc_agent.agent.middleware.skills.registry import absent_skills
+    from harness.agent.middleware.skills.registry import absent_skills
 
     skills_dir = bundle.path / "skills"
     if not skills_dir.is_dir():
@@ -103,7 +103,7 @@ def _components(bundle: Bundle) -> list[PluginComponentRef]:
     Ownership still counts them: ``_skill_names`` answers for what is on disk,
     because a disable has to subtract everything the bundle brought.
     """
-    from ptc_agent.agent.middleware.skills import list_skills
+    from harness.agent.middleware.skills import list_skills
 
     listed = {entry["name"] for entry in list_skills()}
     skills, _readable = _skill_names(bundle)

@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.registry import TaskRunRejected
+from harness.agent.middleware.background_subagent.registry import TaskRunRejected
 from src.server.services.subagent_run_coordinator import SubagentRunCoordinator
 from tests.unit.redis_mock_pipeline import attach_pipeline
 

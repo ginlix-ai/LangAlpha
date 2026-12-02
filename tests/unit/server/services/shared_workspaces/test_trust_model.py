@@ -132,7 +132,7 @@ async def test_the_credit_gate_never_reserves_for_a_holder():
 
 
 def test_a_shared_turn_reaches_only_the_workspaces_own_memory():
-    from ptc_agent.agent.filesystem_routes import resolve_identity_gates
+    from harness.agent.filesystem_routes import resolve_identity_gates
 
     with patch(
         "src.config.settings.get_workflow_orchestration_config",

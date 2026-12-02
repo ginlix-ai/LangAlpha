@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 
-from ptc_agent.core.mcp_sanitize import looks_like_placeholder
+from harness.core.mcp_sanitize import looks_like_placeholder
 from src.server.models.mcp_server import McpServerInput
 from src.server.services.mcp_probe import probe_configured, probe_verdict
 

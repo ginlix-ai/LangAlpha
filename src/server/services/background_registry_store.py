@@ -10,11 +10,11 @@ import asyncio
 import logging
 from typing import Dict, Optional
 
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
     RunTasksKilled,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
     read_task_result,
 )
 

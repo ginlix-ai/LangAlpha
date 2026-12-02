@@ -6,8 +6,8 @@ import structlog
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 
-from ptc_agent.agent.tools.turn_tool import turn_tool
-from ptc_agent.core.paths import drive_file_path
+from harness.agent.tools.turn_tool import turn_tool
+from harness.core.paths import drive_file_path
 
 logger = structlog.get_logger(__name__)
 

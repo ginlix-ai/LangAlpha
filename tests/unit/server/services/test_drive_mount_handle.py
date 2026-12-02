@@ -20,10 +20,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import drive_mount as D
-from ptc_agent.core.sandbox.drive_mount import NO_DRIVE, DriveDisk
-from ptc_agent.core.sandbox.livefs_mount import MountOutcome
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import drive_mount as D
+from harness.core.sandbox.drive_mount import NO_DRIVE, DriveDisk
+from harness.core.sandbox.livefs_mount import MountOutcome
 from src.server.services.computer_manager._livefs import LivefsMixin
 from src.server.services.livefs import drive_mount as M
 from src.server.services.livefs import drive_notices as N

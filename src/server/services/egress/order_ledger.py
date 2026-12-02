@@ -19,7 +19,7 @@ from src.packs.finance.order_governance import (
     Refusal,
     Settled,
 )
-from ptc_agent.agent.provenance.types import (
+from harness.agent.provenance.types import (
     fingerprint_result,
     hash_args,
     redact_args,

@@ -10,9 +10,9 @@ import shutil
 import subprocess
 import sys
 
-from ptc_agent.core.sandbox import mount_commands
-from ptc_agent.core.sandbox.livefs_runtime import boot, lifecycle
-from ptc_agent.core.sandbox.root_package import RootPackage
+from harness.core.sandbox import mount_commands
+from harness.core.sandbox.livefs_runtime import boot, lifecycle
+from harness.core.sandbox.root_package import RootPackage
 
 
 def test_the_file_mount_package_is_what_its_daemon_computes():

@@ -20,7 +20,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import START, StateGraph
 
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.state import DeltaAgentState
 from scripts.utils import backfill_turn_slices as backfill
 from src.server.services.history import slices
 from src.server.services.history.replay import keys

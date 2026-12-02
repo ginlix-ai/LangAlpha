@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.provenance.types import hash_args
+from harness.agent.provenance.types import hash_args
 from src.server.services.brokerage_orders import AttemptStatus
 from src.server.services.egress import RelayError, RelayRejection
 from src.server.services.egress.execution_token import (

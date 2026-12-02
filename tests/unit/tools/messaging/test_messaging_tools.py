@@ -160,9 +160,9 @@ class TestBothRolesBindThem:
 
         from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
-        from ptc_agent.agent.agent import PTCAgent
-        from ptc_agent.config import AgentConfig, LLMConfig
-        from ptc_agent.config.core import (
+        from harness.agent.agent import PTCAgent
+        from harness.config import AgentConfig, LLMConfig
+        from harness.config.core import (
             DaytonaConfig,
             FilesystemConfig,
             LoggingConfig,
@@ -186,7 +186,7 @@ class TestBothRolesBindThem:
             captured.update(kwargs)
             return MagicMock()
 
-        from ptc_agent.agent import agent as agent_module
+        from harness.agent import agent as agent_module
 
         resolve = agent_module.resolve_identity_gates
 
@@ -196,9 +196,9 @@ class TestBothRolesBindThem:
 
         with (
             patch.object(agent_module, "resolve_identity_gates", side_effect=_gates),
-            patch("ptc_agent.agent.agent.create_agent", side_effect=_capture),
-            patch("ptc_agent.agent.agent.CompactionMiddleware"),
-            patch("ptc_agent.agent.subagents.assembly.SubAgentMiddleware") as subagents,
+            patch("harness.agent.agent.create_agent", side_effect=_capture),
+            patch("harness.agent.agent.CompactionMiddleware"),
+            patch("harness.agent.subagents.assembly.SubAgentMiddleware") as subagents,
         ):
             PTCAgent(config).create_agent(
                 sandbox=MagicMock(),
@@ -255,7 +255,7 @@ class TestBothRolesBindThem:
 
     @pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
     def test_the_prompt_says_how_to_talk_over_chat(self, configured, role):
-        from ptc_agent.agent.middleware.runtime_context.frozen_prompt import (
+        from harness.agent.middleware.runtime_context.frozen_prompt import (
             FrozenPromptMiddleware,
         )
 
@@ -1342,7 +1342,7 @@ class _Computers:
         self.asked: list[list[tuple[str, str]]] = []
 
     async def attach(self, files):
-        from ptc_agent.agent.tools.computer_reach import Attached, ComputerUnreachable
+        from harness.agent.tools.computer_reach import Attached, ComputerUnreachable
 
         self.asked.append(list(files))
         if any(computer == "Basement" for computer, _ in files):

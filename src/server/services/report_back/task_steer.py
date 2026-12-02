@@ -21,11 +21,11 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
 from src.server.database.runs.outbox import MAX_RESUME_REFUSALS
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.middleware.steering import TaskResume
+    from harness.agent.middleware.steering import TaskResume
 
 from src.server.services.report_back._owner import turn_owner
 
@@ -189,10 +189,10 @@ async def steers_cannot_resume(thread_id: str, task_id: str) -> str | None:
     ledger's view of the refusals ``Task(action="resume")`` makes that no
     retry can lift (one that can, a contended namespace, is left to it), and
     a stop, which only an explicit resume undoes."""
-    from ptc_agent.agent.middleware.background_subagent.task import (
+    from harness.agent.middleware.background_subagent.task import (
         WORKFLOW_SUBAGENT_TYPE,
     )
-    from ptc_agent.agent.wire import CREDIT_STOP_ERROR_TYPE
+    from harness.agent.wire import CREDIT_STOP_ERROR_TYPE
     from src.server.database.runs import subagent_runs as sr_db
 
     task = await sr_db.get_task(thread_id, task_id)
@@ -310,7 +310,7 @@ async def take_resumes(thread_id: str, run_id: str) -> list["TaskResume"]:
     """Hold for ``run_id`` the task steers waiting on the thread, one resume
     per task. Steers for a task that is running again go to that run, and
     those for one that cannot resume go back."""
-    from ptc_agent.agent.middleware.steering import TaskResume
+    from harness.agent.middleware.steering import TaskResume
     from src.server.database.runs import outbox as outbox_db
     from src.server.database.runs import subagent_runs as sr_db
 

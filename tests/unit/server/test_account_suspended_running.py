@@ -23,14 +23,14 @@ pytestmark = pytest.mark.asyncio
 
 
 def _gate(port):
-    from ptc_agent.agent.middleware.credit_gate import CreditGateState, CreditLease
+    from harness.agent.middleware.credit_gate import CreditGateState, CreditLease
 
     lease = CreditLease(recorded_as="u", sender="u", run_ref="r", port=port)
     return CreditGateState(run_ref="r", kind="run", port=port, lease=lease)
 
 
 async def _boundary(gate):
-    from ptc_agent.agent.middleware.credit_gate import (
+    from harness.agent.middleware.credit_gate import (
         CreditGateMiddleware,
         current_credit_gate,
     )
@@ -85,10 +85,10 @@ async def _after_batch(port):
     """The CLI's after-tool hook as the batch's last result comes back."""
     from langchain_core.messages import ToolMessage
 
-    from ptc_agent.agent.claude_code.mid_turn import AfterTool, HandOff
-    from tests.unit.ptc_agent.agent.claude_code.test_runtime import UNWATCHED
-    from ptc_agent.agent.claude_code.tools_bridge import ToolResults
-    from ptc_agent.agent.middleware.credit_gate import current_credit_gate
+    from harness.agent.claude_code.mid_turn import AfterTool, HandOff
+    from tests.unit.harness.agent.claude_code.test_runtime import UNWATCHED
+    from harness.agent.claude_code.tools_bridge import ToolResults
+    from harness.agent.middleware.credit_gate import current_credit_gate
 
     async def take():
         return HandOff()
@@ -146,8 +146,8 @@ async def test_claude_code_after_a_batch_reads_nothing_with_the_flag_off():
 async def test_the_claude_code_model_step_ends_a_suspended_accounts_run():
     from langgraph.prebuilt import ToolNode
 
-    from ptc_agent.agent.claude_code.runtime import build_claude_code_graph
-    from ptc_agent.agent.middleware.credit_gate import current_credit_gate
+    from harness.agent.claude_code.runtime import build_claude_code_graph
+    from harness.agent.middleware.credit_gate import current_credit_gate
     from src.server.services.credit_gate_port import PlatformCreditGatePort
 
     model = build_claude_code_graph(ToolNode([])).builder.nodes["model"].runnable

@@ -22,10 +22,10 @@ from src.server.database.shared_workspaces import is_holder
 from src.server.utils.api import CurrentUserId
 from src.server.services.persistence.transfer import held_bytes_budget, scan_cap_bytes
 from src.server.agent_files.db_json_route import DbJsonRoute
-from ptc_agent.core.sandbox.file_version import FileStamp
-from ptc_agent.core.sandbox.text_write import WriteGuard, WritePreconditionFailed
-from ptc_agent.core.sandbox.runtime import STREAM_CHUNK_BYTES
-from ptc_agent.core.paths import logged_path
+from harness.core.sandbox.file_version import FileStamp
+from harness.core.sandbox.text_write import WriteGuard, WritePreconditionFailed
+from harness.core.sandbox.runtime import STREAM_CHUNK_BYTES
+from harness.core.paths import logged_path
 from src.server.utils.uploads import read_capped
 from src.utils.storage import is_storage_enabled
 from src.utils.error_text import single_line

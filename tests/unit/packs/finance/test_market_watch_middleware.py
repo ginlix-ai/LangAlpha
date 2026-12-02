@@ -17,7 +17,7 @@ import pytz
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.packs.finance.market_watch import MarketWatchMiddleware, _any_venue_open
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     is_runtime_update_message,
     runtime_update_from_message,
 )
@@ -140,7 +140,7 @@ def _patched(watchlist, snaps=_SNAPS, phase=MarketPhase.REGULAR, cfg=_CFG):
         )
         stack.enter_context(
             patch(
-                "ptc_agent.agent.middleware.utils.get_config",
+                "harness.agent.middleware.utils.get_config",
                 MagicMock(return_value=cfg),
             )
         )
@@ -240,7 +240,7 @@ async def test_noop_without_thread_id(recording_handler):
     request = _human_request()
 
     with patch(
-        "ptc_agent.agent.middleware.utils.get_config",
+        "harness.agent.middleware.utils.get_config",
         MagicMock(return_value={"configurable": {}}),
     ):
         await _call(mw, request, recording_handler)
@@ -255,7 +255,7 @@ async def test_noop_outside_runnable_context(recording_handler):
     request = _human_request()
 
     with patch(
-        "ptc_agent.agent.middleware.utils.get_config",
+        "harness.agent.middleware.utils.get_config",
         MagicMock(side_effect=RuntimeError("no ctx")),
     ):
         await _call(mw, request, recording_handler)
@@ -400,7 +400,7 @@ async def test_watchlist_change_mid_window_refetches(recording_handler):
         ),
         patch(f"{_MOD}.clock_for_ref", return_value=_fake_clock(MarketPhase.REGULAR)),
         patch(
-            "ptc_agent.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
+            "harness.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
         ),
     ):
         first = _human_request()
@@ -438,7 +438,7 @@ async def test_venue_close_mid_window_stops_injection(recording_handler):
             ],
         ),
         patch(
-            "ptc_agent.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
+            "harness.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
         ),
     ):
         first = _human_request()
@@ -502,7 +502,7 @@ async def test_stamps_when_hk_open_while_us_closed(recording_handler):
         ),
         patch(f"{_MOD}.clock_for_ref", side_effect=_by_venue),
         patch(
-            "ptc_agent.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
+            "harness.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
         ),
     ):
         await _call(mw, request, recording_handler)
@@ -555,7 +555,7 @@ async def test_provider_failure_is_silent(recording_handler):
         patch(f"{_MOD}.get_market_data_provider", return_value=provider),
         patch(f"{_MOD}.clock_for_ref", return_value=_fake_clock(MarketPhase.REGULAR)),
         patch(
-            "ptc_agent.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
+            "harness.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
         ),
     ):
         result = await _call(mw, request, recording_handler)
@@ -575,7 +575,7 @@ async def test_post_throttle_failure_is_silent(recording_handler):
         patch(f"{_MOD}.get_watchlist", AsyncMock(return_value=["NVDA"])),
         patch(f"{_MOD}.clock_for_ref", side_effect=RuntimeError("boom")),
         patch(
-            "ptc_agent.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
+            "harness.agent.middleware.utils.get_config", MagicMock(return_value=_CFG)
         ),
     ):
         result = await _call(mw, request, recording_handler)

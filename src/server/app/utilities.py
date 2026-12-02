@@ -39,7 +39,7 @@ async def health_check():
     A draining process answers 503 with ``draining`` true, so nothing new is
     routed to it.
     """
-    from ptc_agent.core.mcp_registry import get_global_registry
+    from harness.core.mcp_registry import get_global_registry
     from src.server import runtime
     from src.server.services.runs import restart_drain
     from src.server.utils.checkpointer import get_checkpointer_health

@@ -22,7 +22,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from ptc_agent.agent.middleware.preapproval import preapproved
+from harness.agent.middleware.preapproval import preapproved
 from src.tools.secretary._commands import InjectedToolCallId, hitl_confirm
 from src.server.models.user import OtherPreference
 from src.tools.secretary.approvals import (
@@ -519,7 +519,7 @@ def test_a_declined_hand_off_keeps_the_work_unrouted_and_the_users_reason():
     prefix."""
     from src.tools.secretary._commands import decline_handoff_command
 
-    from ptc_agent.agent.wire import _format_rejection_message
+    from harness.agent.wire import _format_rejection_message
 
     bare = decline_handoff_command(
         {"decisions": [{"type": "reject", "message": _format_rejection_message(None)}]},

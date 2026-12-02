@@ -1720,7 +1720,7 @@ class TestStreaming:
         # Two terminal consumers read this stream and the sandbox one caps
         # itself; the relay's bound exists so the host half is not the weaker
         # of the pair. Pinned together so they cannot drift apart silently.
-        from ptc_agent.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
+        from harness.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
         from src.server.services.egress.relay import MAX_RESPONSE_BYTES
 
         assert MAX_RESPONSE_BYTES == _REPLY_MAX_BYTES
@@ -2391,7 +2391,7 @@ class TestPlatformCredential:
 
     @pytest.fixture
     def platform(self, env):
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.egress.platform_accounts import (
             PLATFORM_ACCOUNTS,
             PlatformAccount,
@@ -2491,7 +2491,7 @@ class TestPaidCallDispatch:
 
     @pytest.fixture
     def paid(self, env):
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.egress.firecrawl_meter import FirecrawlMeter
         from src.server.services.egress.platform_accounts import (
             PLATFORM_ACCOUNTS,
@@ -2598,7 +2598,7 @@ def test_a_platform_account_server_is_turned_off_when_no_call_could_reach_it(
     """A platform-account server was offered with no relay secret, or with no
     key for its vendor: its tools were listed, and every sandbox call failed
     for want of a grant the unset relay never makes, or of a key to send."""
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from src.server.services.egress import platform_accounts
 
     monkeypatch.setenv("FIRECRAWL_API_KEY", shared_key)

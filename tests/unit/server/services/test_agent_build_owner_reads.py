@@ -13,12 +13,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
-from ptc_agent.agent import agent as agent_module
-from ptc_agent.agent.agent import PTCAgent
+from harness.agent import agent as agent_module
+from harness.agent.agent import PTCAgent
 from src.server.services.agent_build import build_ptc_graph_with_session
-from ptc_agent.agent.middleware.runtime_context.epoch import Workspace
-from ptc_agent.config.agent import AgentConfig, LLMConfig
-from ptc_agent.config.core import (
+from harness.agent.middleware.runtime_context.epoch import Workspace
+from harness.config.agent import AgentConfig, LLMConfig
+from harness.config.core import (
     DaytonaConfig,
     FilesystemConfig,
     LoggingConfig,
@@ -26,7 +26,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.project_context import ProjectContext
+from harness.core.project_context import ProjectContext
 from src.tools.thread_status import tool as thread_status_tool
 
 SENDER = "user-sender"
@@ -60,11 +60,11 @@ def _build(**kwargs) -> dict[str, MagicMock]:
     }
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=llm),
-        patch("ptc_agent.agent.middleware.compaction.compact.create_llm", return_value=llm),
-        patch("ptc_agent.agent.agent.create_agent", side_effect=fake_create_agent),
-        patch("ptc_agent.agent.agent.resolve_identity_gates", spies["gates"]),
-        patch("ptc_agent.agent.agent.build_filesystem_backend", spies["filesystem"]),
-        patch("ptc_agent.agent.agent.HandOff", spies["hand_off"]),
+        patch("harness.agent.middleware.compaction.compact.create_llm", return_value=llm),
+        patch("harness.agent.agent.create_agent", side_effect=fake_create_agent),
+        patch("harness.agent.agent.resolve_identity_gates", spies["gates"]),
+        patch("harness.agent.agent.build_filesystem_backend", spies["filesystem"]),
+        patch("harness.agent.agent.HandOff", spies["hand_off"]),
         patch("src.tools.thread_status.tool.build_thread_status_tool", spies["thread_status"]),
     ):
         PTCAgent(config).create_agent(

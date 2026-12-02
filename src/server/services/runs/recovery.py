@@ -387,7 +387,7 @@ class RecoveryScanner:
         disabled cache has no keys to stamp and never blocks recovery.
         """
         try:
-            from ptc_agent.agent.middleware.background_subagent.redis_stream import (
+            from harness.agent.middleware.background_subagent.redis_stream import (
                 stamp_task_retention,
             )
 
@@ -529,7 +529,7 @@ class RecoveryScanner:
             return "cancelled", None, None, newest, stamp
 
         if pending_interrupts:
-            from ptc_agent.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+            from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
             from src.server.contracts.status import classify_interrupts
 
             reason, pause_message = classify_interrupts(pending_interrupts)
@@ -557,7 +557,7 @@ class RecoveryScanner:
         which its row holds for the run_end and a replay: no finalize of its
         own gathered them. None on a failed read, which leaves the live view
         the file as it is now."""
-        from ptc_agent.agent.middleware.image_capture import recorded_images
+        from harness.agent.middleware.image_capture import recorded_images
         from src.server.services.history.reader import CheckpointHistoryReader
 
         try:

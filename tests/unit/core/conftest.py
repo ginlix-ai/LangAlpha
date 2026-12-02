@@ -2,7 +2,7 @@
 
 import pytest
 
-from ptc_agent.core.mcp_registry import clear_global_registry
+from harness.core.mcp_registry import clear_global_registry
 
 
 @pytest.fixture(autouse=True)

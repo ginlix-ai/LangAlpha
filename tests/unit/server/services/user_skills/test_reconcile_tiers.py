@@ -14,8 +14,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.project_context import ProjectContext
+from harness.core.paths import SandboxLayout
+from harness.core.project_context import ProjectContext
 from src.server.services.user_skills import reconcile as R
 from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
 

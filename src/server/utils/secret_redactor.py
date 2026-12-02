@@ -4,7 +4,7 @@ Used by file viewer and download endpoints to prevent API key leakage
 when agents write secrets to files in the sandbox.
 
 Resolution logic mirrors LeakDetectionMiddleware.__init__ in
-src/ptc_agent/agent/middleware/tool/leak_detection.py.
+src/harness/agent/middleware/tool/leak_detection.py.
 """
 
 import os
@@ -180,7 +180,7 @@ async def _connector_secret_literals(user_id: str) -> dict[str, str]:
     ``looks_like_secret`` keeps ordinary config (``application/json``,
     ``LOG_LEVEL=ERROR``) from being redacted out of served files.
     """
-    from ptc_agent.core.mcp_sanitize import (
+    from harness.core.mcp_sanitize import (
         VAULT_REF_RE,
         iter_arg_credentials,
         looks_like_secret,

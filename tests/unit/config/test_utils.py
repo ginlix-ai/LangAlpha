@@ -1,5 +1,5 @@
 """
-Tests for ptc_agent.config.utils — config factory functions and validators.
+Tests for harness.config.utils — config factory functions and validators.
 
 Covers:
 - validate_required_sections()
@@ -15,8 +15,8 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.config.core import DaytonaConfig
-from ptc_agent.config.utils import (
+from harness.config.core import DaytonaConfig
+from harness.config.utils import (
     create_filesystem_config,
     create_logging_config,
     create_mcp_config,

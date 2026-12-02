@@ -162,7 +162,7 @@ class FakeClient:
 
     def _steering_eval(self, script, keys, argv):
         """The steering middleware's take script, or NotImplemented for another."""
-        from ptc_agent.agent.middleware import steering
+        from harness.agent.middleware import steering
 
         if script is not None and script is getattr(steering, "_TAKE_LUA", None):
             queue, take = keys

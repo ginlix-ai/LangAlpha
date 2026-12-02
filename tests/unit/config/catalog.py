@@ -10,8 +10,8 @@ from collections.abc import Callable
 
 import pytest
 
-from ptc_agent.agent import parts
-from ptc_agent.agent.parts import AgentPart
+from harness.agent import parts
+from harness.agent.parts import AgentPart
 from src.config.features import (
     FeatureCategory,
     FeatureGate,

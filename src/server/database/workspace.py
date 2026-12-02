@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from psycopg.rows import dict_row
 
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.database.computer import (
     COMPUTER_STATUSES,
     get_computer,

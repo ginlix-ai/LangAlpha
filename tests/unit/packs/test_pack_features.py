@@ -11,7 +11,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 import src.config.features as features
-from ptc_agent.agent.parts import AgentPart
+from harness.agent.parts import AgentPart
 from src.config.features import (
     FeatureSpec,
     PlacedFeature,

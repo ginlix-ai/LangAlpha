@@ -19,9 +19,9 @@ from daytona.common.errors import (
     DaytonaTimeoutError,
 )
 
-from ptc_agent.config.core import DaytonaConfig
-from ptc_agent.core.sandbox import abandoned
-from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+from harness.config.core import DaytonaConfig
+from harness.core.sandbox import abandoned
+from harness.core.sandbox.providers.daytona import DaytonaProvider
 
 
 def _provider(client) -> DaytonaProvider:

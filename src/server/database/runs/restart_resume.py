@@ -6,8 +6,8 @@ from typing import Any, Dict, List, Optional
 
 from psycopg.rows import dict_row
 
-from ptc_agent.agent.middleware.background_subagent.task import WORKFLOW_SUBAGENT_TYPE
-from ptc_agent.agent.wire import RESTART_STOP_ERROR_TYPE
+from harness.agent.middleware.background_subagent.task import WORKFLOW_SUBAGENT_TYPE
+from harness.agent.wire import RESTART_STOP_ERROR_TYPE
 from src.server.contracts.status import (
     COMPUTER_LOST_REASON,
     RESTART_INTERRUPTED_META,

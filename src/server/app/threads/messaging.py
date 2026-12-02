@@ -10,7 +10,7 @@ import asyncio
 from fastapi import Depends, Header, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from ptc_agent.config.agent import RunModel
+from harness.config.agent import RunModel
 from src.config.settings import get_sse_keepalive_interval
 from src.server.services.llm.subagents import run_effort
 from src.server.utils.api import (
@@ -611,7 +611,7 @@ async def _handle_send_message(
         from src.server.services.llm import thread_model
         from src.server.services.thread_agent import thread_resolver
         from src.server.dependencies.usage_limits import enforce_credit_limit
-        from ptc_agent.config.agent import CredentialSource
+        from harness.config.agent import CredentialSource
 
         # A turn naming no model runs the thread's own, the last one a client
         # named for it. Read here rather than in the resolver so automation

@@ -11,7 +11,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.config.agent import CredentialSource
+from harness.config.agent import CredentialSource
 from src.llms.claude_code import is_claude_code_model
 from src.llms.model_spec import (
     canonical_reasoning_efforts,

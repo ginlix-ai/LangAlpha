@@ -19,8 +19,8 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from starlette.requests import ClientDisconnect
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.app import computers
 from src.server.database.computer import get_computer, get_computers_for_user
 from src.server.dependencies.usage_limits import assert_provider_allowed

@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import BaseSubagent
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import BaseSubagent
 from src.server.services.subagents.context import Connector, SubagentContext
 
 USER = "user-fake-1"

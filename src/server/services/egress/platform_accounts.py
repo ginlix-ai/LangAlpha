@@ -24,7 +24,7 @@ from src.server.services.firecrawl_accounts import (
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from src.server.services.egress.metering import Meter
 
 

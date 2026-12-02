@@ -542,11 +542,11 @@ def test_market_watch_stamp_is_skipped():
 def test_runtime_update_row_is_hidden_and_opens_no_run():
     """A durable row is a real message in history now, so the projector has to
     recognize the writer's own stamp rather than a marker in the text."""
-    from ptc_agent.agent.middleware.runtime_context import (
+    from harness.agent.middleware.runtime_context import (
         DurableUpdate,
         build_update_message,
     )
-    from ptc_agent.agent.transcript.classify import is_run_boundary_message
+    from harness.agent.transcript.classify import is_run_boundary_message
 
     row = build_update_message(
         DurableUpdate(
@@ -573,7 +573,7 @@ def test_orchestrator_message_is_hidden_and_opens_no_run():
     """The orchestrator's re-invoke trigger and task notices land mid-turn; read
     as input, each opened a transcript turn of its own and became that turn's
     request. Checkpoints from before the stamp carry only the message name."""
-    from ptc_agent.agent.transcript.classify import (
+    from harness.agent.transcript.classify import (
         ORCHESTRATOR_SOURCE,
         is_run_boundary_message,
     )
@@ -598,7 +598,7 @@ def test_orchestrator_message_is_hidden_and_opens_no_run():
 def test_empty_call_retry_hint_is_hidden_and_opens_no_run():
     """The hint a retry sends lands mid-turn, between a broken answer and the
     retried one; read as input it would show as a user message and open a run."""
-    from ptc_agent.agent.transcript.classify import (
+    from harness.agent.transcript.classify import (
         EMPTY_CALL_RETRY_SOURCE,
         is_run_boundary_message,
     )
@@ -743,8 +743,8 @@ def test_a_plain_task_input_still_projects_as_a_user_message():
 
 
 def test_summary_message_projects_summarize_complete():
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
-    from ptc_agent.agent.transcript import TranscriptTarget
+    from harness.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.transcript import TranscriptTarget
 
     message = build_summary_message(
         "we discussed rates",
@@ -789,7 +789,7 @@ def test_token_usage_projected_after_message_content():
 def test_token_usage_carries_the_threshold_its_call_ran_under():
     # The turn's own preset, not the deployment default: the threshold is per
     # turn and only the checkpoint outlives it.
-    from ptc_agent.agent.middleware.compaction.usage_event import stamp_usage
+    from harness.agent.middleware.compaction.usage_event import stamp_usage
 
     message = AIMessage(
         content="answer",
@@ -804,7 +804,7 @@ def test_token_usage_carries_the_threshold_its_call_ran_under():
 def test_token_usage_carries_what_its_call_read_from_cache_and_its_models_window():
     # The ring's cache rate and window are all replay has of the call: the
     # cache read from the message's own usage, the window stamped on it.
-    from ptc_agent.agent.middleware.compaction.usage_event import stamp_usage
+    from harness.agent.middleware.compaction.usage_event import stamp_usage
 
     message = AIMessage(
         content="answer",
@@ -825,7 +825,7 @@ def test_token_usage_carries_what_its_call_read_from_cache_and_its_models_window
 
 
 def test_a_call_reporting_no_input_is_neither_stamped_nor_emitted():
-    from ptc_agent.agent.middleware.compaction.usage_event import stamp_usage
+    from harness.agent.middleware.compaction.usage_event import stamp_usage
 
     message = AIMessage(content="answer", id="ai-1")
 
@@ -842,7 +842,7 @@ def test_token_usage_of_a_call_saved_before_the_stamp_has_no_window():
 
 def _compacted(message, summary_id, text="condensed", count=30):
     """``message`` as the response to a call that compacted to ``summary_id``."""
-    from ptc_agent.agent.middleware.compaction.utils import stamp_compaction_summary
+    from harness.agent.middleware.compaction.utils import stamp_compaction_summary
 
     stamp_compaction_summary(
         message,
@@ -888,7 +888,7 @@ def test_a_compacted_calls_summary_replays_right_before_its_response():
 
 
 def test_a_summary_replayed_inline_does_not_also_open_the_span():
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
     from src.server.services.history.projector import context_signal_items
     from src.server.services.history.slices import SpanDelta
 
@@ -948,7 +948,7 @@ def test_workflow_run_items_replays_every_field_the_emitter_declares():
     # missing from this one renders live and blanks on refresh.
     from types import SimpleNamespace
 
-    from ptc_agent.agent.middleware.background_subagent.workflow.emitter import (
+    from harness.agent.middleware.background_subagent.workflow.emitter import (
         WORKFLOW_FRAME_FIELDS,
     )
     from src.server.services.history.projector import workflow_run_items
@@ -1198,7 +1198,7 @@ def test_a_reply_the_claude_plan_ran_out_during_replays_its_notice_after_it():
 def test_a_close_out_reply_replays_its_plan_calls_alone():
     # Live it is never streamed; its reasoning stays only for the provider,
     # so a reload must not draw a Thinking block after the answer.
-    from ptc_agent.agent.middleware.plan_close_out import CLOSE_OUT_KEY
+    from harness.agent.middleware.plan_close_out import CLOSE_OUT_KEY
 
     msgs = [
         AIMessage(content="The answer.", id="ai-answer"),

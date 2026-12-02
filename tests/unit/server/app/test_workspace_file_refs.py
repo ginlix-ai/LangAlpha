@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.core.sandbox.glob_runtime import expand_braces
+from harness.core.sandbox.glob_runtime import expand_braces
 from src.server.app.share_files import resolve_shared_file
 from src.server.app.workspace_files._shared import previous_roots_of
 from src.server.app.workspace_files.crud import resolve_workspace_file

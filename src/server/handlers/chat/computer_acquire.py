@@ -32,7 +32,7 @@ def computer_unavailable(exc: Exception, shared: bool) -> Exception | None:
     for the person who sent it, or None to raise ``exc`` as it is: another
     workspace's, a refusal already worded (a host outage, a move, a stop, an
     HTTP answer), and any failure past the computer."""
-    from ptc_agent.core.sandbox.runtime import SandboxHostUnavailableError
+    from harness.core.sandbox.runtime import SandboxHostUnavailableError
     from src.server.database.workspace import WorkspaceMovingError
     from src.server.services.computer_errors import (
         ComputerUnavailableError,

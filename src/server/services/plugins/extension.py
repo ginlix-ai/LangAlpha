@@ -15,7 +15,7 @@ land; ``materialize_binds`` writes it.
 ``servers{}`` describes each entry: how it reads in the UI and the prompt, and
 how much of its tool surface the agent sees. ``apply_server_metadata`` copies
 it onto the plans. The same key is read from the bundles that ship with the
-app (``ptc_agent.config.plugins``), which is why the model lives there.
+app (``harness.config.plugins``), which is why the model lives there.
 
 Nothing in this namespace is fatal. The block is our own invention, optional
 by construction, and every defect in it is an authoring slip in a field the
@@ -39,8 +39,8 @@ from pydantic import (
     model_validator,
 )
 
-from ptc_agent.config.core import VaultBlueprint
-from ptc_agent.config.plugins import NAMESPACE, ServerMeta
+from harness.config.core import VaultBlueprint
+from harness.config.plugins import NAMESPACE, ServerMeta
 from src.server.models.mcp_names import DESCRIPTION_MAX, INSTRUCTION_MAX
 from src.server.models.plugin import Diagnostic
 from src.server.services.plugins.mcp import McpEntryPlan

@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxAllocation
+from harness.core.sandbox.runtime import RuntimeState, SandboxAllocation
 from src.observability import event_log
 from src.server.database import computer_runs as runs_db
 from src.server.database.computer import (

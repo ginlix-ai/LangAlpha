@@ -120,7 +120,7 @@ def _items(value: Any) -> list[str] | None:
 def _tools(value: Any, plan: AgentPlan) -> tuple[list[str] | None, list[str]]:
     """The tool words ``value`` binds (None for the default), and the servers
     its ``mcp__`` names reach."""
-    from ptc_agent.agent.subagents.tool_sets import tool_word_sets
+    from harness.agent.subagents.tool_sets import tool_word_sets
 
     if value is None:
         return None, []

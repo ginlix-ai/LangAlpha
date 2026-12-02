@@ -298,7 +298,7 @@ def _served_on_computer(workspace_id: str, layout, owner: str):
 async def test_a_threads_transcript(patched_get_db_connection, cleanup_tables, seats):
     """The computer's agents read the shared thread's transcript and none
     kept private; a turn in the private thread reads it only as Maya's."""
-    from ptc_agent.core.paths import SandboxLayout
+    from harness.core.paths import SandboxLayout
     from src.server.services.livefs.history_files import private_thread_history
 
     async with patched_get_db_connection() as conn:

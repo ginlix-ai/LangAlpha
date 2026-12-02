@@ -12,7 +12,7 @@ import logging
 import re
 from collections.abc import Iterable, Mapping
 
-from ptc_agent.core.mcp_sanitize import looks_like_placeholder
+from harness.core.mcp_sanitize import looks_like_placeholder
 from src.server.database.user_vault_secrets import (
     MAX_SECRETS_PER_USER,
     create_user_secret,

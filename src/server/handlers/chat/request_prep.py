@@ -20,10 +20,10 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional, get_args
 
 
-from ptc_agent.agent.limits import UNBOUNDED_RECURSION_LIMIT
-from ptc_agent.agent.middleware.provenance.command_trace import REPORT_COMMAND_KEY
-from ptc_agent.agent.middleware.runtime_context import HomeAway, TurnContext, parse_surface
-from ptc_agent.agent.tools.command_handoff import JOB_ENV_KEY
+from harness.agent.limits import UNBOUNDED_RECURSION_LIMIT
+from harness.agent.middleware.provenance.command_trace import REPORT_COMMAND_KEY
+from harness.agent.middleware.runtime_context import HomeAway, TurnContext, parse_surface
+from harness.agent.tools.command_handoff import JOB_ENV_KEY
 from src.config.settings import (
     get_langsmith_metadata,
     get_langsmith_tags,
@@ -47,7 +47,7 @@ from src.server.services.runs.pending_input import (
 )
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs.hook_jobs import SURFACE_META
-from ptc_agent.agent.wire import Device
+from harness.agent.wire import Device
 from src.server.models.chat import CommandReport, summarize_hitl_response_map
 from src.server.utils.skill_context import (
     detect_slash_commands,
@@ -854,7 +854,7 @@ def turn_skill_names(config) -> set[str] | None:
     """
     if config is None:
         return None
-    from ptc_agent.agent.middleware.skills.registry import (
+    from harness.agent.middleware.skills.registry import (
         build_effective_skill_registry,
     )
 

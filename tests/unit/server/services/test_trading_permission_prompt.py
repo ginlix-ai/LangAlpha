@@ -5,17 +5,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     BaselineContextMiddleware,
     is_runtime_update_message,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.profile import (
+from harness.agent.middleware.runtime_context.profile import (
     ProfileSnapshot,
     profile_diff_lines,
     render_user_profile,
 )
-from ptc_agent.config.core import MCPConfig, MCPServerConfig
+from harness.config.core import MCPConfig, MCPServerConfig
 from src.server.services import trading_rule as trading_rule_module
 from src.server.services.brokerage_capabilities import vendor_for_url
 from src.server.services.egress import direct_tools
@@ -327,11 +327,11 @@ async def test_the_ptc_view_carries_the_rule_without_a_tool_snapshot():
                 new=AsyncMock(return_value=[]),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=MagicMock(),
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="S",
             ),
         ):

@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.services.computer_manager import _machine_backup
 from src.server.services.computer_manager._machine_backup import MachineBackupMixin
 from src.server.services.computer_manager._sessions import SessionCacheMixin

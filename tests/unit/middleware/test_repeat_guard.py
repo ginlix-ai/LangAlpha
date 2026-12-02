@@ -15,7 +15,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from ptc_agent.agent.limits import (
+from harness.agent.limits import (
     LA_STILL_RUNNING,
     REFUSAL_KEY,
     is_pending_read,
@@ -23,8 +23,8 @@ from ptc_agent.agent.limits import (
     pending_read,
     read_a_running_thread,
 )
-from ptc_agent.agent.middleware import repeat_guard
-from ptc_agent.agent.middleware.repeat_guard import (
+from harness.agent.middleware import repeat_guard
+from harness.agent.middleware.repeat_guard import (
     END_LIMIT,
     POLL_LIMIT,
     POLL_REFUSAL,

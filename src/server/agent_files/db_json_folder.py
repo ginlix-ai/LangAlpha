@@ -18,8 +18,8 @@ from src.server.agent_files.db_json_route import (
     Stored,
     UserDataValidationError,
 )
-from ptc_agent.agent.backends.langgraph_store import ReadOnlyStoreError, lock_for_namespace
-from ptc_agent.agent.backends.results import WriteTextResult
+from harness.agent.backends.langgraph_store import ReadOnlyStoreError, lock_for_namespace
+from harness.agent.backends.results import WriteTextResult
 
 
 class DbJsonFolderRoute(DbJsonRoute):

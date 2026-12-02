@@ -12,17 +12,17 @@ import asyncio
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent import run_executor
-from ptc_agent.agent.middleware.background_subagent.outcomes import (
+from harness.agent.middleware.background_subagent import run_executor
+from harness.agent.middleware.background_subagent.outcomes import (
     Outcome,
     is_restart_stop,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     RESTART_CANCEL,
     TIME_LIMIT_CANCEL,
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.wire import RESTART_STOP_ERROR_TYPE
+from harness.agent.wire import RESTART_STOP_ERROR_TYPE
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
 

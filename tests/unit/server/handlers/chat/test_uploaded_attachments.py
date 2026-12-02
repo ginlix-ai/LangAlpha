@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from PIL import Image
 
-from ptc_agent.core.project_context import ProjectContext
+from harness.core.project_context import ProjectContext
 from src.server.handlers.chat.attachments import attach_request_files
 from src.server.models.chat import ChatRequest
 from src.server.models.chat_attachment import NATIVE_MAX_BYTES, MissingAttachment, TurnAttachments

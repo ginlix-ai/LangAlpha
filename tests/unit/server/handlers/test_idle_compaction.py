@@ -23,7 +23,7 @@ from src.server.handlers.idle_compaction import (
     _unless_returned,
     fire,
 )
-from ptc_agent.config.agent import CompactionConfig, IdleCompactConfig
+from harness.config.agent import CompactionConfig, IdleCompactConfig
 from src.server.utils.checkpoint_helpers import INTERRUPT_CHANNEL
 
 ROW = {
@@ -496,7 +496,7 @@ def session_at(monkeypatch):
     """A Claude Code thread's checkpoint holding ``values``, as ``_session_due`` reads it."""
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.claude_code.runtime import session_graph
+    from harness.agent.claude_code.runtime import session_graph
 
     saver = InMemorySaver()
     monkeypatch.setattr("src.server.utils.checkpoint_helpers.get_checkpointer", lambda: saver)
@@ -528,7 +528,7 @@ async def test_a_claude_code_firing_is_judged_on_its_checkpoint_and_the_users_se
 ):
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from ptc_agent.agent.claude_code.compaction import CompactionRules
+    from harness.agent.claude_code.compaction import CompactionRules
 
     monkeypatch.setattr(CompactionRules, "idle_plan", lambda self, records: (due, "under_cold" if not due else "cold"))
     row = await session_at({
@@ -553,8 +553,8 @@ async def test_the_detached_agent_compacts_on_the_sessions_pin_and_writes_with_n
     from langchain_core.messages import AIMessage, HumanMessage
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.claude_code.runtime import session_graph
-    from ptc_agent.config.agent import CompactionConfig
+    from harness.agent.claude_code.runtime import session_graph
+    from harness.config.agent import CompactionConfig
     from src.llms.claude_code import ClaudeCodeTarget
     from src.server.services.livefs.history_files import ComputerHistory
 

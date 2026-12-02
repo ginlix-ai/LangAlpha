@@ -33,12 +33,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, Optional
 
-from ptc_agent.agent.middleware.compaction import idle
-from ptc_agent.agent.middleware.compaction.idle import IDLE_DEADLINE_MARGIN_S
-from ptc_agent.agent.middleware.compaction.measure import measured_tokens
-from ptc_agent.agent.middleware.compaction.rebuild import IDLE_TTL_SECONDS, LAST_ANSWER_KEY, cold_threshold
-from ptc_agent.agent.middleware.compaction.types import IdleClock
-from ptc_agent.config.agent import CompactionConfig
+from harness.agent.middleware.compaction import idle
+from harness.agent.middleware.compaction.idle import IDLE_DEADLINE_MARGIN_S
+from harness.agent.middleware.compaction.measure import measured_tokens
+from harness.agent.middleware.compaction.rebuild import IDLE_TTL_SECONDS, LAST_ANSWER_KEY, cold_threshold
+from harness.agent.middleware.compaction.types import IdleClock
+from harness.config.agent import CompactionConfig
 from src.server.database import idle_compactions as idle_db
 from src.server.database.runs.hook_jobs import IDLE_COMPACT_HOOK
 from src.server.services.idle_policy import spared_by_idle_sweep
@@ -175,7 +175,7 @@ async def arm_after_turn(job: dict[str, Any]) -> None:
 async def _arm(thread_id: str, payload: Mapping[str, Any], settings: CompactionConfig) -> tuple[str | None, int]:
     """Arm the firing and return no reason, else say why not; with the
     arming run's ``run_seq``, which bounds what a disarm may drop."""
-    from ptc_agent.agent.claude_code.session import claude_code_rules
+    from harness.agent.claude_code.session import claude_code_rules
     from src.server.database.computer import get_computer_for_workspace
     from src.server.database.conversation import threads_read
     from src.server.database.runs import lifecycle as tl_db
@@ -264,7 +264,7 @@ async def _claude_code_firing(
     from src.server.utils.checkpoint_helpers import read_claude_session
 
     # Only a Claude Code thread loads the SDK (see ``read_next_summary``).
-    from ptc_agent.agent.claude_code.compaction import CompactionRules
+    from harness.agent.claude_code.compaction import CompactionRules
 
     due, reason = CompactionRules.from_reading(rules).idle_plan(await read_claude_session(thread_id, pointer))
     if not due:

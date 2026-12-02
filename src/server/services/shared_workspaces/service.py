@@ -20,7 +20,7 @@ from typing import Any, Optional
 from fastapi import HTTPException
 from psycopg.rows import tuple_row
 
-from ptc_agent.core.sandbox.providers import BROUGHT_KINDS
+from harness.core.sandbox.providers import BROUGHT_KINDS
 from src.config import settings
 from src.server.database import pool
 from src.server.database import shared_workspaces as db

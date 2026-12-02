@@ -14,15 +14,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.agent.claude_code.machine_token import token_name
-from ptc_agent.agent.claude_code.ssh_launcher import SSHLauncher
-from ptc_agent.core.sandbox.providers._ssh_transport import Machine
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.agent.claude_code.machine_token import token_name
+from harness.agent.claude_code.ssh_launcher import SSHLauncher
+from harness.core.sandbox.providers._ssh_transport import Machine
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.models.claude_code import ClaudeCodeComputers
 from src.server.services.claude_code import hosted as hosted_module
-from ptc_agent.config.agent import Admitted
+from harness.config.agent import Admitted
 from src.server.services.claude_code.hosted import Hosted, OnCloud, OnOwn, Refused
 from src.server.services.claude_code.launchers import turn_launcher
 from src.server.services.claude_code.machine import MachineAnswer, answer_key, pick_cli_computer, unreached_key
@@ -300,7 +300,7 @@ async def test_a_refusal_of_a_cloud_computer_that_runs_claude_code_stands_and_pi
     with (
         platform(**given), patch(CLI, AsyncMock(return_value=(STUDIO, None))) as picked,
         patch(f"{HOSTED}.backend_available", lambda: backend),
-        patch("ptc_agent.core.claude_code_managed.local_managed", AsyncMock(return_value=["m.json"] if managed else [])),
+        patch("harness.core.claude_code_managed.local_managed", AsyncMock(return_value=["m.json"] if managed else [])),
     ):
         where = await hosted_module.cli_placement("user-1", "ws-1")
     assert isinstance(where, Refused) and where.reason == refusal

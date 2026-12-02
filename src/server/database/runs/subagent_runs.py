@@ -38,9 +38,9 @@ from psycopg.types.json import Jsonb
 from src.server.database.claude_code_hosted import CLAUDE_CODE_TURN, CLI_COMPUTER, STORED_TURN
 from src.server.database.home_workspace import STAND_IN_COMPUTER
 
-from ptc_agent.config.agent import RunModel
+from harness.config.agent import RunModel
 from src.server.database import pool
-from ptc_agent.agent.wire import (
+from harness.agent.wire import (
     REPORT_BACK_STATUSES,
     RESTART_STOP_ERROR_TYPE,
 )

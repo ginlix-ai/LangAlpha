@@ -30,21 +30,21 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     DockerConfig,
     ResourceTier,
 )
-from ptc_agent.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
-from ptc_agent.core.sandbox.providers import _docker_image as docker_image
-from ptc_agent.core.sandbox.providers import docker as docker_provider
-from ptc_agent.core.sandbox.providers._tiers import parse_memory
-from ptc_agent.core.sandbox.providers.docker import (
+from harness.core.sandbox._shared import TOOLSET_SOURCE_DIR, package_files
+from harness.core.sandbox.providers import _docker_image as docker_image
+from harness.core.sandbox.providers import docker as docker_provider
+from harness.core.sandbox.providers._tiers import parse_memory
+from harness.core.sandbox.providers.docker import (
     DockerProvider,
     DockerRuntime,
     _DOCKER_STATE_MAP,
     _parse_proxy_port_range,
 )
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxTransientError,
@@ -202,7 +202,7 @@ class TestDockerRuntimeProperties:
         """So a stop of it counts as done, not refused."""
         from aiodocker.exceptions import DockerError
 
-        from ptc_agent.core.sandbox.runtime import SandboxGoneError
+        from harness.core.sandbox.runtime import SandboxGoneError
 
         container.stop = AsyncMock(side_effect=DockerError(404, {"message": "No such container"}))
         container.show = AsyncMock(side_effect=DockerError(404, {"message": "No such container"}))
@@ -693,7 +693,7 @@ class TestDockerProvider:
             names = tar.getnames()
         assert names[0] == "Dockerfile.sandbox"
         assert names[1:] == [
-            f"src/ptc_agent/core/sandbox/toolset_runtime/{path.name}"
+            f"src/harness/core/sandbox/toolset_runtime/{path.name}"
             for path in package_files(TOOLSET_SOURCE_DIR)
         ]
         assert build_kwargs["path_dockerfile"] == "Dockerfile.sandbox"
@@ -979,7 +979,7 @@ class TestDockerProvider:
     @pytest.mark.asyncio
     async def test_get_container_not_found_raises(self, provider, mock_client):
         from aiodocker.exceptions import DockerError
-        from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxFailureKind
+        from harness.core.sandbox.runtime import SandboxGoneError, SandboxFailureKind
 
         mock_client.containers.get = AsyncMock(side_effect=DockerError(404, {"message": "missing"}))
         with pytest.raises(SandboxGoneError) as error:
@@ -990,7 +990,7 @@ class TestDockerProvider:
     @pytest.mark.parametrize("status", [403, 500])
     async def test_get_error_does_not_authorize_replacement(self, provider, mock_client, status):
         from aiodocker.exceptions import DockerError
-        from ptc_agent.core.sandbox.runtime import SandboxFailureKind
+        from harness.core.sandbox.runtime import SandboxFailureKind
 
         error = DockerError(status, {"message": "unavailable"})
         mock_client.containers.get = AsyncMock(side_effect=error)

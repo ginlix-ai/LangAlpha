@@ -47,11 +47,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.gzip import GZipMiddleware
 
-from ptc_agent.core.sandbox.livefs_runtime.protocol import PREFIX as LIVEFS_PREFIX
-from ptc_agent.core.sandbox.platform_secrets import PlatformSecretError
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.livefs_runtime.protocol import PREFIX as LIVEFS_PREFIX
+from harness.core.sandbox.platform_secrets import PlatformSecretError
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.services.computer_errors import NeedsComputer
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.packs import HttpPart, ServerPart, load_packs
 from src.server import runtime
 from src.server.agent_runtime import install_agent_runtime
@@ -456,7 +456,7 @@ async def _lifespan(app: FastAPI):
     # Warm and validate repository-shipped workflows so bad seeds are logged
     # during startup rather than on the first request.
     try:
-        from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
+        from harness.agent.middleware.background_subagent.workflow.prebuilt import (
             get_prebuilt_workflows,
         )
 
@@ -473,7 +473,7 @@ async def _lifespan(app: FastAPI):
 
     # Initialize PTC Agent configuration and session service
     try:
-        from ptc_agent.config import load_from_files, ConfigContext
+        from harness.config import load_from_files, ConfigContext
 
         logger.info("Loading PTC Agent configuration...")
         runtime.agent_config = await load_from_files(
@@ -516,7 +516,7 @@ async def _lifespan(app: FastAPI):
         # Session borrows the same tool snapshot instead of spawning its own
         # MCP cohort. Failures here are non-fatal: Sessions fall back to a
         # per-instance registry.
-        from ptc_agent.core.mcp_registry import (
+        from harness.core.mcp_registry import (
             MCPRegistry,
             set_global_registry,
         )
@@ -936,7 +936,7 @@ async def _lifespan(app: FastAPI):
     # in the background, so this worker heals when it answers instead of
     # serving without its tools until a restart. Last, so nothing above can
     # fail startup with the task running.
-    from ptc_agent.core.mcp_registry import get_global_registry, reconnect_builtin_remote
+    from harness.core.mcp_registry import get_global_registry, reconnect_builtin_remote
 
     mcp_reconnect: asyncio.Task[None] | None = None
     booted_registry = get_global_registry()
@@ -1137,7 +1137,7 @@ async def _lifespan(app: FastAPI):
     # 4. Forget this worker's PTC handles. A sibling worker may still be using
     # the same computer, so process shutdown must not stop the shared sandbox.
     try:
-        from ptc_agent.core.session import SessionManager
+        from harness.core.session import SessionManager
 
         logger.info("Detaching PTC sessions...")
         SessionManager.detach_all()
@@ -1148,7 +1148,7 @@ async def _lifespan(app: FastAPI):
     # 4.5. Drop the global MCP registry reference (frozen snapshot — no
     # subprocesses to terminate). Hygiene only.
     try:
-        from ptc_agent.core.mcp_registry import clear_global_registry
+        from harness.core.mcp_registry import clear_global_registry
 
         clear_global_registry()
     except Exception as e:
@@ -1534,7 +1534,7 @@ app.add_middleware(
 
 def _install_loopback_guard() -> None:
     """Ahead of CORS, whose configured list may allow every origin."""
-    from ptc_agent.core.sandbox.providers.local import local_computer_allowed
+    from harness.core.sandbox.providers.local import local_computer_allowed
 
     if not local_computer_allowed():
         return

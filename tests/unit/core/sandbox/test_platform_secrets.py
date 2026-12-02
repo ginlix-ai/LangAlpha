@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     DockerConfig,
@@ -19,7 +19,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox.platform_secrets import (
+from harness.core.sandbox.platform_secrets import (
     PlatformSecretConfigurationError,
     build_platform_secret_bindings,
     platform_secrets_active,
@@ -229,7 +229,7 @@ class _FakeRuntime:
     updates_env = True
 
     def __init__(self, *, env_value: str, post_scrub_value: str = "dtn_secret_new"):
-        from ptc_agent.core.sandbox.runtime import RuntimeState
+        from harness.core.sandbox.runtime import RuntimeState
 
         self.env_value = env_value
         self.post_scrub_value = post_scrub_value
@@ -241,7 +241,7 @@ class _FakeRuntime:
         return self.env_value
 
     async def exec(self, command, timeout=60):
-        from ptc_agent.core.sandbox.runtime import ExecResult
+        from harness.core.sandbox.runtime import ExecResult
 
         self.calls.append(("exec", command))
         names = re.findall(r'"([A-Za-z_][A-Za-z0-9_]*)"', command)
@@ -276,7 +276,7 @@ class _FakeRuntime:
 
 @pytest.mark.asyncio
 async def test_probe_hashes_the_whole_set_in_one_exec():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         probe_runtime_platform_secrets,
     )
 
@@ -297,7 +297,7 @@ async def test_probe_hashes_the_whole_set_in_one_exec():
 
 @pytest.mark.asyncio
 async def test_probe_rejects_invalid_env_var_name():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         probe_runtime_platform_secrets,
     )
 
@@ -309,11 +309,11 @@ async def test_probe_rejects_invalid_env_var_name():
 
 @pytest.mark.asyncio
 async def test_probe_raises_on_nonzero_exit():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         PlatformSecretVerificationError,
         probe_runtime_platform_secrets,
     )
-    from ptc_agent.core.sandbox.runtime import ExecResult
+    from harness.core.sandbox.runtime import ExecResult
 
     class _BrokenExecRuntime(_FakeRuntime):
         async def exec(self, command, timeout=60):
@@ -327,11 +327,11 @@ async def test_probe_raises_on_nonzero_exit():
 
 @pytest.mark.asyncio
 async def test_probe_rejects_malformed_output():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         PlatformSecretVerificationError,
         probe_runtime_platform_secrets,
     )
-    from ptc_agent.core.sandbox.runtime import ExecResult
+    from harness.core.sandbox.runtime import ExecResult
 
     class _GarbageRuntime(_FakeRuntime):
         async def exec(self, command, timeout=60):
@@ -345,8 +345,8 @@ async def test_probe_rejects_malformed_output():
 
 @pytest.mark.asyncio
 async def test_wait_for_state_times_out_and_rejects_error_state():
-    from ptc_agent.core.sandbox.platform_secrets import _wait_for_state
-    from ptc_agent.core.sandbox.runtime import RuntimeState
+    from harness.core.sandbox.platform_secrets import _wait_for_state
+    from harness.core.sandbox.runtime import RuntimeState
 
     stuck = _FakeRuntime(env_value="x")
     stuck._state = RuntimeState.STARTING
@@ -361,7 +361,7 @@ async def test_wait_for_state_times_out_and_rejects_error_state():
 
 @pytest.mark.asyncio
 async def test_ensure_running_swallows_start_error_when_state_recovers():
-    from ptc_agent.core.sandbox.platform_secrets import _ensure_running
+    from harness.core.sandbox.platform_secrets import _ensure_running
 
     class _AmbiguousStartRuntime(_FakeRuntime):
         async def start(self, timeout=120):
@@ -378,7 +378,7 @@ async def test_ensure_running_swallows_start_error_when_state_recovers():
 
 @pytest.mark.asyncio
 async def test_converge_scrubs_unconditionally_in_order():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         converge_sandbox_platform_secrets,
     )
 
@@ -408,7 +408,7 @@ async def test_converge_scrubs_unconditionally_in_order():
 
 @pytest.mark.asyncio
 async def test_converge_raises_when_verification_fails():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         PlatformSecretVerificationError,
         converge_sandbox_platform_secrets,
     )
@@ -424,7 +424,7 @@ async def test_converge_raises_when_verification_fails():
 
 @pytest.mark.asyncio
 async def test_capability_absent_defaults_raise():
-    from ptc_agent.core.sandbox.runtime import SandboxProvider, SandboxRuntime
+    from harness.core.sandbox.runtime import SandboxProvider, SandboxRuntime
 
     class _Stub:
         pass
@@ -438,12 +438,12 @@ async def test_capability_absent_defaults_raise():
 
 
 def test_hosted_daytona_env_excludes_plaintext_and_mounts_secret(monkeypatch):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
     monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.ptc_sandbox.create_provider",
         return_value=fake_provider(),
     ):
         sandbox = PTCSandbox(_config())
@@ -470,17 +470,17 @@ def test_hosted_daytona_env_excludes_plaintext_and_mounts_secret(monkeypatch):
     ],
 )
 def test_credential_env_name(name, credential):
-    from ptc_agent.core.sandbox.platform_secrets import is_credential_env_name
+    from harness.core.sandbox.platform_secrets import is_credential_env_name
 
     assert is_credential_env_name(name) is credential
 
 
 def _hosted_sandbox(monkeypatch, config: CoreConfig):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.ptc_sandbox.create_provider",
         return_value=fake_provider(),
     ):
         return PTCSandbox(config)
@@ -556,12 +556,12 @@ def test_hosted_env_withholds_a_credential_under_another_name(monkeypatch, value
 def test_ungated_modes_keep_current_plaintext_behavior(
     monkeypatch, host_mode, provider, platform_secrets
 ):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", host_mode)
     monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.ptc_sandbox.create_provider",
         return_value=fake_provider("docker" if provider == "memory" else provider),
     ):
         sandbox = PTCSandbox(
@@ -581,15 +581,15 @@ def test_an_ssh_machine_gets_server_env_only_when_the_deployment_trusts_it(
 ):
     # Config load replaces ${FMP_API_KEY} with the host's value, so the server
     # env arrives here as a literal no placeholder check can tell from a constant.
-    from ptc_agent.core.sandbox.providers.ssh import SSHProvider
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.providers.ssh import SSHProvider
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", "oss")
     config = _config(namespace="", platform_secrets=())
     config.sandbox.ssh.trusted_host = trusted
     config.mcp.servers[0].env = {"FMP_API_KEY": "real-fmp-value"}
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.ptc_sandbox.create_provider",
         return_value=SSHProvider.__new__(SSHProvider),
     ):
         sandbox = PTCSandbox(config)
@@ -641,7 +641,7 @@ class _FixedEnvRuntime(_FakeRuntime):
 
 @pytest.mark.asyncio
 async def test_remount_on_a_fixed_env_runtime_sends_only_the_bindings():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         remount_platform_secret_bindings,
     )
 
@@ -673,7 +673,7 @@ async def test_remount_on_a_fixed_env_runtime_sends_only_the_bindings():
 async def test_verify_requires_the_marker_and_a_fixed_env_a_new_sandbox(
     runtime_cls, env_value, passes
 ):
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         PlatformSecretReplacementRequired,
         PlatformSecretVerificationError,
         verify_runtime_platform_secrets,

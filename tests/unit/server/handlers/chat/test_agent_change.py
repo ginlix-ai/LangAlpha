@@ -19,7 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.state import DeltaAgentState
 from src.llms.claude_code import MESSAGE_ID_KEY
 from src.server.handlers.chat.agent_change import cancel_tool_calls_it_lacks, opens_afresh
 

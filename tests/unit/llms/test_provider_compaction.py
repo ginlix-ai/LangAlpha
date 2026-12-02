@@ -412,7 +412,7 @@ class TestAdopt:
         assert adopt(history, _claude(), "anthropic") is None
 
     def test_a_summary_built_with_a_native_answer_round_trips(self):
-        from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+        from harness.agent.middleware.compaction.utils import build_summary_message
 
         summary = build_summary_message(
             "what happened", None, source="provider", native={"block": _BLOCK}, origin="anthropic"

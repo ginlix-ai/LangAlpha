@@ -17,9 +17,9 @@ from typing import Any, Literal, Optional
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY as DIRECT_MCP_KEY
-from ptc_agent.agent.middleware.wakeups import TOOL_NAME
-from ptc_agent.agent.transcript.classify import human_kind, is_run_boundary_message
+from harness.agent.middleware.direct_mcp import METADATA_KEY as DIRECT_MCP_KEY
+from harness.agent.middleware.wakeups import TOOL_NAME
+from harness.agent.transcript.classify import human_kind, is_run_boundary_message
 from src.tools.wakeups.call import asks_change
 
 _HANDOFF_TOOL = "delegate_to_analyst"

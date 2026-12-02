@@ -9,9 +9,9 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.models.computer import (
     ComputerSSHPairingError,
     ComputerSSHPairingReport,

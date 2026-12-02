@@ -15,8 +15,8 @@ import time
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
+from harness.config.core import MCPServerConfig
+from harness.core.tool_generator import ToolFunctionGenerator
 
 # Line-oriented JSON-RPC stdio server, parameterized by mode. State that must
 # survive a client-initiated restart (spawn counts, first-spawn behavior) lives

@@ -18,14 +18,14 @@ from unittest.mock import AsyncMock
 import asyncssh
 import pytest
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import remove_script
-from ptc_agent.core.sandbox.providers._ssh_root import root_dir_script
-from ptc_agent.core.sandbox.providers._ssh_shell import (
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers._ssh_authorized_key import remove_script
+from harness.core.sandbox.providers._ssh_root import root_dir_script
+from harness.core.sandbox.providers._ssh_shell import (
     home_shared_script,
     uninstall_script,
 )
-from ptc_agent.core.sandbox.providers._ssh_transport import ScriptResult
+from harness.core.sandbox.providers._ssh_transport import ScriptResult
 from src.server.models.computer import ComputerFilesRemoval
 from src.server.services import ssh_removal, ssh_tunnel_sweep
 

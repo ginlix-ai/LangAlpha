@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.registry import TaskRunRejected
+from harness.agent.middleware.background_subagent.registry import TaskRunRejected
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.services.subagent_run_coordinator import SubagentRunCoordinator
 

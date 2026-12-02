@@ -16,9 +16,9 @@ from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.sandbox.asset_gate import AssetGate
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.paths import WorkspaceLayout
+from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.runtime import (
     RuntimeState,
     SandboxFailureKind,
     SandboxGoneError,
@@ -2501,7 +2501,7 @@ class TestCleanupIdle:
     ):
         """A machine whose provider stops it sooner than the deployment's
         default is reaped sooner, before its provider stops it unannounced."""
-        from ptc_agent.config.core import DaytonaConfig
+        from harness.config.core import DaytonaConfig
 
         idle_since = datetime.now(timezone.utc) - timedelta(minutes=10)
         short = _make_computer(
@@ -3443,7 +3443,7 @@ class TestHasFailed:
         sandbox._init_error = None
         sandbox._lost = None
         # Call the real has_failed logic
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         result = PTCSandbox.has_failed(sandbox)
         assert result is False
@@ -3454,7 +3454,7 @@ class TestHasFailed:
         sandbox._ready_event = asyncio.Event()
         sandbox._init_error = None
         sandbox._lost = None
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         result = PTCSandbox.has_failed(sandbox)
         assert result is False
@@ -3466,7 +3466,7 @@ class TestHasFailed:
         sandbox._ready_event.set()
         sandbox._init_error = None
         sandbox._lost = None
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         result = PTCSandbox.has_failed(sandbox)
         assert result is False
@@ -3478,7 +3478,7 @@ class TestHasFailed:
         sandbox._ready_event.set()
         sandbox._init_error = SandboxGoneError("sb-1", "not found")
         sandbox._lost = None
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         result = PTCSandbox.has_failed(sandbox)
         assert result is True
@@ -3486,7 +3486,7 @@ class TestHasFailed:
     def test_lost_after_init(self):
         """A reconnect that found the sandbox gone fails a handle that was ready,
         so the next acquisition recovers instead of reusing it."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         sandbox = MagicMock()
         sandbox._ready_event = None
@@ -4574,7 +4574,7 @@ class TestARestartOnItsOwnSandboxResyncsEveryWorkspace:
 # Phase 2 error narrowing + _clear_session helper (Fix 2)
 # ---------------------------------------------------------------------------
 
-from ptc_agent.core.sandbox.runtime import SandboxTransientError  # noqa: E402
+from harness.core.sandbox.runtime import SandboxTransientError  # noqa: E402
 
 
 class TestPhase2ErrorNarrowing:
@@ -5163,7 +5163,7 @@ class TestStatusRoutesToDbFallback:
 
     @staticmethod
     def _ssh_session(root: str = "/Users/dev/langalpha"):
-        from ptc_agent.config.core import SSHConfig
+        from harness.config.core import SSHConfig
 
         session = _make_mock_session()  # on 'sandbox-abc'
         session.config.filesystem.working_directory = root
@@ -6732,7 +6732,7 @@ class TestSetWorkspaceSpec:
     @patch(f"{_SPEC}.get_computer", new_callable=AsyncMock)
     async def test_extra_large_is_refused_on_a_daytona_computer(self, mock_get_computer):
         """Daytona's own tiers stop at Large, whatever E2B offers."""
-        from ptc_agent.config.core import DaytonaConfig
+        from harness.config.core import DaytonaConfig
 
         mock_get_computer.return_value = self._computer(kind="daytona")
         manager = self._make_manager()
@@ -7842,7 +7842,7 @@ class TestPlatformSecretWiring:
 
         with (
             patch(
-                "ptc_agent.core.sandbox.platform_secrets.platform_secrets_active",
+                "harness.core.sandbox.platform_secrets.platform_secrets_active",
                 return_value=True,
             ),
             patch(
@@ -7882,7 +7882,7 @@ class TestPlatformSecretWiring:
         resync = AsyncMock(return_value=3)
         with (
             patch(
-                "ptc_agent.core.sandbox.platform_secrets.platform_secrets_active",
+                "harness.core.sandbox.platform_secrets.platform_secrets_active",
                 return_value=True,
             ),
             patch(
@@ -7907,7 +7907,7 @@ class TestPlatformSecretWiring:
         self,
     ):
         """Replacing it here would take the sandbox from under this turn."""
-        from ptc_agent.core.sandbox.platform_secrets import (
+        from harness.core.sandbox.platform_secrets import (
             PlatformSecretReplacementRequired,
         )
 
@@ -7918,7 +7918,7 @@ class TestPlatformSecretWiring:
 
         with (
             patch(
-                "ptc_agent.core.sandbox.platform_secrets.platform_secrets_active",
+                "harness.core.sandbox.platform_secrets.platform_secrets_active",
                 return_value=True,
             ),
             patch(
@@ -7951,7 +7951,7 @@ class TestPlatformSecretWiring:
         resync = AsyncMock(return_value=3)
         with (
             patch(
-                "ptc_agent.core.sandbox.platform_secrets.platform_secrets_active",
+                "harness.core.sandbox.platform_secrets.platform_secrets_active",
                 return_value=True,
             ),
             patch(

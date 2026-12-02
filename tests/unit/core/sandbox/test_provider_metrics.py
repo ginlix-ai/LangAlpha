@@ -9,11 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox.providers._metrics import normalize_samples
-from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
-from ptc_agent.core.sandbox.providers.docker import DockerProvider
-from ptc_agent.core.sandbox.providers.e2b import E2BProvider
-from ptc_agent.core.sandbox.providers.ssh import SSHProvider
+from harness.core.sandbox.providers._metrics import normalize_samples
+from harness.core.sandbox.providers.daytona import DaytonaProvider
+from harness.core.sandbox.providers.docker import DockerProvider
+from harness.core.sandbox.providers.e2b import E2BProvider
+from harness.core.sandbox.providers.ssh import SSHProvider
 
 
 @pytest.mark.parametrize(

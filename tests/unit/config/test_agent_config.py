@@ -1,5 +1,5 @@
 """
-Tests for ptc_agent.config.agent — AgentConfig, LLMConfig, and related models.
+Tests for harness.config.agent — AgentConfig, LLMConfig, and related models.
 
 Covers:
 - AgentConfig.create() with various arguments
@@ -17,7 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import (
+from harness.config.agent import (
     AgentConfig,
     LLMConfig,
     LLMDefinition,
@@ -26,7 +26,7 @@ from ptc_agent.config.agent import (
     SubagentsConfig,
     CompactionConfig,
 )
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,

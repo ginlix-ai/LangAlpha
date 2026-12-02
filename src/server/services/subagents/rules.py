@@ -18,11 +18,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from ptc_agent.agent.roles import ALL_ROLES
-from ptc_agent.agent.subagents.builtins import absent_subagents
-from ptc_agent.agent.subagents.merge import BROKERAGE_ACCESS
-from ptc_agent.agent.subagents.tool_sets import tool_word_sets
-from ptc_agent.core.paths import SUBAGENT_NAME
+from harness.agent.roles import ALL_ROLES
+from harness.agent.subagents.builtins import absent_subagents
+from harness.agent.subagents.merge import BROKERAGE_ACCESS
+from harness.agent.subagents.tool_sets import tool_word_sets
+from harness.core.paths import SUBAGENT_NAME
 
 from .frontmatter import UNSAVABLE
 

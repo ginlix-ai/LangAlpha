@@ -18,8 +18,8 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any, NoReturn
 
-from ptc_agent.config.agent import Admitted
-from ptc_agent.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
+from harness.config.agent import Admitted
+from harness.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
 from src.llms.claude_code import (
     FEATURE,
     ClaudeTurnFailed,

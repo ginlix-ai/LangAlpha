@@ -25,8 +25,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
-from ptc_agent.core.sandbox.assets import _read_unified_manifest
+from harness.core.paths import SandboxLayout, WorkspaceLayout
+from harness.core.sandbox.assets import _read_unified_manifest
 from src.server.database.conversation import ThreadPrefixes
 from src.server.database.workspace_file import WorkspaceSyncBusy
 from src.server.services.persistence import restore

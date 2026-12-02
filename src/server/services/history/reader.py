@@ -1,6 +1,6 @@
 """Checkpoint history reader — materialize thread transcripts from checkpoints.
 
-``messages`` is a ``DeltaChannel`` (see ``ptc_agent.agent.state``), so a raw
+``messages`` is a ``DeltaChannel`` (see ``harness.agent.state``), so a raw
 ``checkpointer.aget_tuple`` cannot materialize it: deltas live in
 ``checkpoint_writes`` and are only replayed by a compiled graph. This module
 compiles a no-op ``StateGraph(MainAgentState)`` against the server checkpointer
@@ -17,7 +17,7 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import Any
 
-from ptc_agent.agent.main_state import MainAgentState
+from harness.agent.main_state import MainAgentState
 from src.server.services.history import slices
 from src.server.utils.checkpoint_helpers import (
     Boundary,
@@ -189,7 +189,7 @@ class CheckpointHistoryReader:
     def __init__(self, checkpointer: Any):
         # Imported here so this module never sits on the agent middleware
         # package's order-sensitive import graph; the reader is built once.
-        from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+        from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
             task_namespace_graph,
         )
 

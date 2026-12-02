@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ptc_agent.core.sandbox.jobs import Ended, JobContext
+from harness.core.sandbox.jobs import Ended, JobContext
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="class")]
 

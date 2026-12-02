@@ -17,7 +17,7 @@ from fastapi import HTTPException
 
 from src.server.services.claude_code import saved
 from src.server.services.claude_code.machine import ComputerToken, MachineAnswer
-from ptc_agent.agent.claude_code.launcher import Credential
+from harness.agent.claude_code.launcher import Credential
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.services.claude_code.launchers import HostedCredential
 from src.server.services.claude_code.saved import token_check_key, token_hash
@@ -132,7 +132,7 @@ async def test_no_saved_token_is_still_signed_out():
 @pytest.mark.asyncio
 async def test_settings_reads_an_expired_token_as_refused_without_spending_a_check():
     check = AsyncMock(return_value=True)
-    with serving(Cache()), patch("ptc_agent.agent.claude_code.runtime.token_works", check):
+    with serving(Cache()), patch("harness.agent.claude_code.runtime.token_works", check):
         assert await saved.token_state("user-1", _row(expires_at=NOW - timedelta(days=1))) == "rejected"
     check.assert_not_awaited()
 
@@ -151,7 +151,7 @@ async def test_a_status_check_flags_a_refused_token_and_clears_the_flag_of_one_c
     with (
         serving(cache), _flag_writer() as flag, _store(_row()),
         patch(f"{SAVED}.clear_access_token_refused", new_callable=AsyncMock) as clear,
-        patch("ptc_agent.agent.claude_code.runtime.token_works", AsyncMock(return_value=works)),
+        patch("harness.agent.claude_code.runtime.token_works", AsyncMock(return_value=works)),
     ):
         await saved.check_token("user-1", _row(flagged=flagged), token_check_key(TOKEN), AsyncMock(return_value=True))
     assert flag.await_count == int(not works)
@@ -176,7 +176,7 @@ async def test_a_refusal_a_turn_met_while_a_status_check_ran_stands_over_its_ans
     with (
         serving(cache), _flag_writer(), _store(_row(flagged=True)),
         patch(f"{SAVED}.clear_access_token_refused", new_callable=AsyncMock) as clear,
-        patch("ptc_agent.agent.claude_code.runtime.token_works", served_then_refused),
+        patch("harness.agent.claude_code.runtime.token_works", served_then_refused),
     ):
         await saved.check_token("user-1", _row(), token_check_key(TOKEN), AsyncMock(return_value=True))
         assert await saved.token_state("user-1", _row(flagged=True)) == "rejected"
@@ -196,7 +196,7 @@ async def test_a_check_of_a_flagged_token_leaves_a_refusal_a_turn_met_while_it_r
     with (
         serving(cache), _flag_writer(), _store(restamped),
         patch(f"{SAVED}.clear_access_token_refused", new_callable=AsyncMock, return_value=False) as clear,
-        patch("ptc_agent.agent.claude_code.runtime.token_works", served_then_refused),
+        patch("harness.agent.claude_code.runtime.token_works", served_then_refused),
     ):
         await saved.check_token("user-1", _row(flagged=True), token_check_key(TOKEN), AsyncMock(return_value=True))
         assert await saved.token_state("user-1", restamped) == "rejected"

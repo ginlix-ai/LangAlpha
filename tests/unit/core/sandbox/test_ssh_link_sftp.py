@@ -15,8 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox.providers import _ssh_transport
-from ptc_agent.core.sandbox.providers._ssh_transport import Link
+from harness.core.sandbox.providers import _ssh_transport
+from harness.core.sandbox.providers._ssh_transport import Link
 
 
 class _SFTP:

@@ -22,16 +22,16 @@ from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
-from ptc_agent.agent.middleware.utils import append_to_system_message
-from ptc_agent.agent.middleware.system_prompt_caching import SystemPromptCacheMiddleware
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.utils import append_to_system_message
+from harness.agent.middleware.system_prompt_caching import SystemPromptCacheMiddleware
+from harness.agent.middleware.runtime_context import (
     ENVELOPE_CLOSE,
     ENVELOPE_OPEN,
     BaselineContextMiddleware,
     RowCarrierMiddleware,
     TurnContextMiddleware,
 )
-from ptc_agent.agent.middleware.runtime_context.changes import sha256_text
+from harness.agent.middleware.runtime_context.changes import sha256_text
 
 
 # ---------------------------------------------------------------------------

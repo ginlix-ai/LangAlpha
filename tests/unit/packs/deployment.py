@@ -39,8 +39,8 @@ from types import MappingProxyType
 import pytest
 
 import src.packs as packs
-from ptc_agent.agent import parts
-from ptc_agent.agent.host import Host, host, install_host
+from harness.agent import parts
+from harness.agent.host import Host, host, install_host
 from src.packs import Pack
 from src.server.agent_runtime import install_agent_runtime
 

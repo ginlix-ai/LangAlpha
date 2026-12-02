@@ -12,8 +12,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.runtime_context.surface import is_chat_app
-from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from harness.agent.middleware.runtime_context.surface import is_chat_app
+from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
 from src.server.models.chat import ShownSend
 
 # Same hard-coded logger name request_prep uses — existing log routing keys off it.
@@ -50,7 +50,7 @@ async def open_with_steers_ahead(
     input_id = fresh_input_message_id(request, input_state)
     if not input_id:
         return None
-    from ptc_agent.agent.middleware.steering import steers_ahead_message
+    from harness.agent.middleware.steering import steers_ahead_message
     from src.server.services.report_back.steer import take_steers_ahead
 
     steers = await take_steers_ahead(thread_id, run_id)

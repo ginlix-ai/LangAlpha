@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers.ssh import SSHProbe
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers.ssh import SSHProbe
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.server.models.computer import (
     ComputerReinstallRequest,
     ComputerSSHReconnectTarget,

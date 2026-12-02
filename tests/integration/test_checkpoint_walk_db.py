@@ -18,7 +18,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command, interrupt
 
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.state import DeltaAgentState
 from src.server.handlers import checkpoint_handler
 from src.server.services.history import branch
 from src.server.utils import checkpoint_helpers

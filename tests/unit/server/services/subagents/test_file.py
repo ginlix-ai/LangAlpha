@@ -10,9 +10,9 @@ import pytest
 
 from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.agent_files.subagents import SubagentsBackend
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import BaseSubagent
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import BaseSubagent
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.services.subagents.rules import changed_fields
 from src.server.services.subagents.file import SubagentFile, render_subagent
 from tests.unit.packs.deployment import runs

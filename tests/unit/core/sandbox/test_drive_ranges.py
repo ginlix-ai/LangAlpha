@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from ptc_agent.core.sandbox.livefs_runtime import drive_ranges
+from harness.core.sandbox.livefs_runtime import drive_ranges
 
 pytestmark = pytest.mark.enable_socket
 

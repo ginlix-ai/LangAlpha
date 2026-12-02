@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.subagents import create_subagents
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import ResolvedSubagents, narrow_to_request, turn_roster
-from ptc_agent.config.agent import AgentConfig, LLMConfig, SubagentConfig, SubagentsConfig
+from harness.agent.subagents import create_subagents
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import ResolvedSubagents, narrow_to_request, turn_roster
+from harness.config.agent import AgentConfig, LLMConfig, SubagentConfig, SubagentsConfig
 from src.server.services.llm import subagents as turn_subagents
 from src.server.services.llm.subagents import (
     model_on_plan,

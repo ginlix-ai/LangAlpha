@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.core.sandbox.assets import _read_unified_manifest
+from harness.core.sandbox.assets import _read_unified_manifest
 
 
 def _sandbox(manifest):

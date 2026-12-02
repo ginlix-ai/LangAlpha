@@ -17,7 +17,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from ptc_agent.agent.state import ensure_message_ids
+from harness.agent.state import ensure_message_ids
 from src.llms.claude_code import another_model_replied_last, claude_replied_last
 from src.server.services import pending_work
 

@@ -9,12 +9,12 @@ profile in the two keys the ranking replaced (``deliverable``, and
 
 import pytest
 
-from ptc_agent.agent.middleware.runtime_context.profile import (
+from harness.agent.middleware.runtime_context.profile import (
     ProfileSnapshot,
     render_user_profile,
 )
-from ptc_agent.agent.prompts import reset_loader
-from ptc_agent.agent.middleware.runtime_context.agent_preferences import (
+from harness.agent.prompts import reset_loader
+from harness.agent.middleware.runtime_context.agent_preferences import (
     upgraded_agent_preference,
 )
 

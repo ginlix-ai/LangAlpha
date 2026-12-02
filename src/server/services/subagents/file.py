@@ -32,8 +32,8 @@ from src.server.agent_files.db_json_route import (
     StaleVersion,
     UserDataValidationError,
 )
-from ptc_agent.core.paths import SUBAGENT_FILE_NAME
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.paths import SUBAGENT_FILE_NAME
+from harness.core.sandbox.livefs_mount import CallContext
 
 from .context import list_connectors, load_context, load_main_values
 from .frontmatter import FrontmatterFault, load_frontmatter, unsavable_char

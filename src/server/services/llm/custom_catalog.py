@@ -26,7 +26,7 @@ def validate_custom_models(
     gives. Checks added since entries were first saved hold only an entry this
     save adds or changes, for the same reason: a save carries the whole list.
     """
-    from ptc_agent.agent.prompts.guidance import VALID_GUIDANCE
+    from harness.agent.prompts.guidance import VALID_GUIDANCE
 
     from src.llms.llm import LLM, CUSTOM_MODEL_NAME_RE
     from src.llms.model_spec import ModelSpec, reasoning_block

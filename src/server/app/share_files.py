@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import Response, StreamingResponse
 
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.server.app.share_access import SharedFileTarget, resolve_shared_files
 from src.server.app.share_pages import unavailable_response
 from src.server.app.workspace_files._shared import (

@@ -18,8 +18,8 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import START, StateGraph
 from langsmith import tracing_context
 
-from ptc_agent.agent.main_state import MainAgentState
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.main_state import MainAgentState
+from harness.agent.state import DeltaAgentState
 from src.server.database.conversation import threads_write
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]

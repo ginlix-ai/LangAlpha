@@ -14,7 +14,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.services.computer_errors import ComputerRepairRefused
 from tests.conftest import create_test_app
 
@@ -28,7 +28,7 @@ KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh
 
 @pytest.fixture(autouse=True)
 def sandbox_config():
-    from ptc_agent.config.core import SandboxConfig
+    from harness.config.core import SandboxConfig
 
     with patch("src.server.app.computers._sandbox_config", return_value=SandboxConfig()):
         yield

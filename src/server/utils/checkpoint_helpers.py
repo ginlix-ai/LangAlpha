@@ -113,8 +113,8 @@ async def read_claude_session(
     in ``checkpoint_ns``, the thread's or a task lane's, replayed from the
     checkpoints' writes: the channel keeps no value of its own in a
     checkpoint, so a raw read of one has none."""
-    from ptc_agent.agent.claude_code.session import SessionState
-    from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+    from harness.agent.claude_code.session import SessionState
+    from harness.agent.middleware.background_subagent.workflow.ui_snapshot import (
         task_namespace_graph,
     )
 

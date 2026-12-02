@@ -1,5 +1,5 @@
 """
-Tests for ptc_agent.config.core — core configuration models and defaults.
+Tests for harness.config.core — core configuration models and defaults.
 
 Covers:
 - SecurityConfig default values vs DEFAULT_ALLOWED_IMPORTS/DEFAULT_BLOCKED_PATTERNS
@@ -10,7 +10,7 @@ Covers:
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     DEFAULT_ALLOWED_IMPORTS,
     DEFAULT_BLOCKED_PATTERNS,
     CoreConfig,

@@ -12,8 +12,8 @@ from deepagents.middleware.patch_tool_calls import PatchToolCallsMiddleware
 from langchain.agents import create_agent
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 
-from ptc_agent.agent.limits import UNBOUNDED_RECURSION_LIMIT
-from ptc_agent.agent.middleware import (
+from harness.agent.limits import UNBOUNDED_RECURSION_LIMIT
+from harness.agent.middleware import (
     CompactionMiddleware,
     EmptyToolCallRetryMiddleware,
     ReasoningCompatibilityMiddleware,
@@ -22,12 +22,12 @@ from ptc_agent.agent.middleware import (
     ToolErrorHandlingMiddleware,
     ToolResultNormalizationMiddleware,
 )
-from ptc_agent.agent.middleware.system_prompt_caching import (
+from harness.agent.middleware.system_prompt_caching import (
     SystemPromptCacheMiddleware,
 )
-from ptc_agent.agent.state import DeltaAgentState
-from ptc_agent.agent.turn import build_model_resilience_middleware, turn_model
-from ptc_agent.config import AgentConfig
+from harness.agent.state import DeltaAgentState
+from harness.agent.turn import build_model_resilience_middleware, turn_model
+from harness.config import AgentConfig
 from src.tools.market_data.tool import (
     get_company_overview,
     get_daily_prices,

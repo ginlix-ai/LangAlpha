@@ -11,8 +11,8 @@ import pytest
 
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.tool.leak_detection import LeakDetectionMiddleware
-from ptc_agent.config.core import MCPServerConfig
+from harness.agent.middleware.tool.leak_detection import LeakDetectionMiddleware
+from harness.config.core import MCPServerConfig
 
 
 def _make_server(name: str = "test", env: dict | None = None, enabled: bool = True) -> MCPServerConfig:

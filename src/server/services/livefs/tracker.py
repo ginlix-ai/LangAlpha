@@ -30,7 +30,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MountError
+from harness.core.sandbox.livefs_runtime.protocol import MountError
 from src.server.services.livefs.tokens import lapsed, runs_low
 
 if TYPE_CHECKING:

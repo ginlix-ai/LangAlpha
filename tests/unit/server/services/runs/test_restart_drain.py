@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-import ptc_agent.core.mcp_registry as mcp_registry
+import harness.core.mcp_registry as mcp_registry
 from src.server.app.utilities import health_check
 from src.server.services.runs import restart_drain
 

@@ -9,7 +9,7 @@ import os
 
 import pytest
 
-from ptc_agent.core.sandbox.glob_runtime import (
+from harness.core.sandbox.glob_runtime import (
     MAX_BRACE_PATTERNS,
     TooManyPatterns,
     expand_braces,

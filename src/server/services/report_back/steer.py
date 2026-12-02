@@ -51,8 +51,8 @@ import logging
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
-from ptc_agent.agent.middleware.steering import ALL_KINDS, SteeredReport
-from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from harness.agent.middleware.steering import ALL_KINDS, SteeredReport
+from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
 from src.server.database.runs.alerts import table as alert_table
 from src.server.services.report_back import command as command_rb
 from src.server.services.report_back.notify_turn import NotOwed, ReportPipeline
@@ -760,7 +760,7 @@ async def confirm_checkpointed_task_holds(
 
 
 async def _confirm_found(held: list[str], state, owner: tuple[str, str]) -> list[str]:
-    from ptc_agent.agent.middleware.steering import checkpointed_holds
+    from harness.agent.middleware.steering import checkpointed_holds
     from src.server.database.runs import outbox as outbox_db
 
     messages = ((getattr(state, "values", None) or {}) if state else {}).get(

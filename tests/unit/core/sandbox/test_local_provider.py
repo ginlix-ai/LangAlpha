@@ -13,23 +13,23 @@ import sys
 
 import pytest
 
-from ptc_agent.config.core import LocalConfig, SandboxConfig
-from ptc_agent.core.sandbox._defaults import DEFAULT_DEPENDENCIES
-from ptc_agent.core.sandbox.providers import (
+from harness.config.core import LocalConfig, SandboxConfig
+from harness.core.sandbox._defaults import DEFAULT_DEPENDENCIES
+from harness.core.sandbox.providers import (
     build_provider,
     builds_computers,
     is_machine_kind,
     provider_class,
 )
-from ptc_agent.core.sandbox.providers import _ssh_bootstrap as bootstrap
-from ptc_agent.core.sandbox.providers._ssh_shell import layout_script
-from ptc_agent.core.sandbox.providers.local import (
+from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
+from harness.core.sandbox.providers._ssh_shell import layout_script
+from harness.core.sandbox.providers.local import (
     LocalComputerNotAllowed,
     LocalProvider,
     LocalRuntime,
     local_computer_allowed,
 )
-from ptc_agent.core.sandbox.providers.local_runtime import (
+from harness.core.sandbox.providers.local_runtime import (
     _write_atomic,
     install_groups,
     machine_env,
@@ -100,7 +100,7 @@ class TestTheGate:
             "import sys\n"
             "sys.modules['pwd'] = None\n"
             "sys.modules['grp'] = None\n"
-            "from ptc_agent.core.sandbox.providers.local import local_computer_allowed\n"
+            "from harness.core.sandbox.providers.local import local_computer_allowed\n"
             "print(local_computer_allowed())\n"
         )
         env = {"PATH": os.environ["PATH"], "HOST_MODE": "platform", "PYTHON_DOTENV_DISABLED": "1"}
@@ -344,7 +344,7 @@ class TestWhatTheKindIs:
 class TestTheDefaultRoot:
     @pytest.mark.asyncio
     async def test_the_next_free_folder_is_picked(self, monkeypatch, tmp_path):
-        import ptc_agent.core.sandbox.providers.local as local
+        import harness.core.sandbox.providers.local as local
 
         base = str(tmp_path / "LangAlpha")
         monkeypatch.setattr(local, "machine_home", lambda: str(tmp_path))
@@ -360,7 +360,7 @@ class TestTheDefaultRoot:
 
     @pytest.mark.asyncio
     async def test_with_none_free_the_create_is_refused(self, monkeypatch, tmp_path):
-        import ptc_agent.core.sandbox.providers.local as local
+        import harness.core.sandbox.providers.local as local
 
         monkeypatch.setattr(local, "machine_home", lambda: str(tmp_path))
 

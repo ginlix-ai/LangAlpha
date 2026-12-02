@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.server.services.agent_build import _read_workspace_naming
-from ptc_agent.agent.middleware.runtime_context.epoch import Workspace
+from harness.agent.middleware.runtime_context.epoch import Workspace
 
 WS = "a0000001-0000-4000-8000-000000000001"
 

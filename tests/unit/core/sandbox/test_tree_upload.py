@@ -18,8 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import ExecResult
-from ptc_agent.core.sandbox.tree_upload import (
+from harness.core.sandbox.runtime import ExecResult
+from harness.core.sandbox.tree_upload import (
     TreeUploadError,
     build_tar_gz,
     upload_tree,

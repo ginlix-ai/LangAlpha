@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
+from harness.core.paths import SandboxLayout, WorkspaceLayout
 from src.server.database.conversation import ThreadPrefixes
 from src.server.database.workspace_file import WorkspaceSyncBusy
 from src.server.database.workspace_folders import WorkspaceFolderMoving

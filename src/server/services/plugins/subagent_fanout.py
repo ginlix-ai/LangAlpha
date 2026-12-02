@@ -40,7 +40,7 @@ _CAP_REASON = (
 
 def reserved_subagent_names() -> frozenset[str]:
     """Names a plugin's subagent can't take: the deployment's and the bundles'."""
-    from ptc_agent.agent.subagents.merge import base_subagents
+    from harness.agent.subagents.merge import base_subagents
     from src.server import runtime
     from src.server.services.plugins.bundled import bundled_agent_plans
 

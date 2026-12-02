@@ -6,7 +6,7 @@ import logging
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, Dict, Optional
 
-from ptc_agent.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers import provider_class
 
 from src.server.database.computer import (
     RETIRE_BY_OWNER,

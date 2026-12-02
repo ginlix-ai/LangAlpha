@@ -22,8 +22,8 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ValidationError
 
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.livefs_runtime.drive_protocol import (
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_runtime.drive_protocol import (
     ACTION_PREFIX,
     FEED_WAIT_S,
     PROCESS_HEADER,
@@ -33,7 +33,7 @@ from ptc_agent.core.sandbox.livefs_runtime.drive_protocol import (
     WireEntry,
     encode_frame,
 )
-from ptc_agent.core.sandbox.livefs_runtime.protocol import CALL_HEADER, PREFIX
+from harness.core.sandbox.livefs_runtime.protocol import CALL_HEADER, PREFIX
 from src.server.app.drive_http import byte_range, etag_of, receive
 from src.server.app.mount_calls import caller, mutation
 from src.server.database.computer import get_computer

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 
-from ptc_agent.core.sandbox.runtime import SessionCommandResult
+from harness.core.sandbox.runtime import SessionCommandResult
 from tests.integration.sandbox.conftest import _make_core_config
 from tests.integration.sandbox.memory_provider import MemoryProvider
 
@@ -42,12 +42,12 @@ def sandbox_base_dir(tmp_path):
 @pytest_asyncio.fixture
 async def sandbox(sandbox_base_dir):
     """Self-contained PTCSandbox backed by MemoryProvider."""
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
     provider = MemoryProvider(base_dir=sandbox_base_dir)
     config = _make_core_config(working_directory=sandbox_base_dir)
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.ptc_sandbox.create_provider",
         return_value=provider,
     ):
         sb = PTCSandbox(config)

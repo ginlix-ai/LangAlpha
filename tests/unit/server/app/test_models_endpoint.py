@@ -14,9 +14,9 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.config.agent import AgentConfig, LLMConfig
+from harness.config.agent import AgentConfig, LLMConfig
 from src.llms.preferences import COMPACTION_PROFILE_NAMES
-from ptc_agent.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
+from harness.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
 from tests.conftest import create_test_app
 
 DB = "src.server.app.api_keys"

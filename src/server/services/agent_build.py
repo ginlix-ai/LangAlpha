@@ -8,17 +8,17 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from ptc_agent.agent.agent import AgentRole, PTCAgent
-from ptc_agent.agent.graph import fetch_user_data_counts
-from ptc_agent.agent.middleware.compaction.window import WindowCoverage
-from ptc_agent.agent.middleware.runtime_context import TurnContext
-from ptc_agent.agent.middleware.runtime_context.epoch import Workspace
-from ptc_agent.agent.middleware.subagent_switch import SubagentSwitchReader
-from ptc_agent.agent.middleware.wakeups import CancelNotices
-from ptc_agent.agent.tools.computer_reach import ComputerReach
-from ptc_agent.config import AgentConfig
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.session import Session
+from harness.agent.agent import AgentRole, PTCAgent
+from harness.agent.graph import fetch_user_data_counts
+from harness.agent.middleware.compaction.window import WindowCoverage
+from harness.agent.middleware.runtime_context import TurnContext
+from harness.agent.middleware.runtime_context.epoch import Workspace
+from harness.agent.middleware.subagent_switch import SubagentSwitchReader
+from harness.agent.middleware.wakeups import CancelNotices
+from harness.agent.tools.computer_reach import ComputerReach
+from harness.config import AgentConfig
+from harness.core.project_context import ProjectContext
+from harness.core.session import Session
 
 logger = logging.getLogger(__name__)
 

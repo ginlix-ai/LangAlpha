@@ -160,7 +160,7 @@ async def test_the_listing_shows_only_what_a_workspace_resolves():
     listing it would offer the member something no workspace can get."""
     from contextlib import ExitStack
 
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from src.server.app.mcp_org_connectors import list_org_connectors
     from src.server.services.mcp_config import Origin
     from tests.unit.server.services.test_resolve_mcp_config import _base_config, _resolve

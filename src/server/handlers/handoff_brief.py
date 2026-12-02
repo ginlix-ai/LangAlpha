@@ -1,5 +1,5 @@
 """Writing the brief a thread hands Claude Code when it moves there from
-another model (``ptc_agent.agent.middleware.compaction.brief``).
+another model (``harness.agent.middleware.compaction.brief``).
 
 The model the thread was on writes it where it reads the thread cheaply
 (``CompactionMiddleware._reads_cheaply``), else the compaction model; when
@@ -23,8 +23,8 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.compaction import WriteBrief
-from ptc_agent.agent.middleware.compaction.brief import (
+from harness.agent.middleware.compaction import WriteBrief
+from harness.agent.middleware.compaction.brief import (
     BRIEF_KEY,
     HandOffBrief,
     brief_due,
@@ -78,7 +78,7 @@ async def _brief_between_turns(
     """Write the thread's brief under the fence and keep it in the checkpoint
     for the turn to read; ``started`` is True once the fence is held."""
     from src.server.handlers.thread_maintenance import _hold_thread_mutation
-    from ptc_agent.core.sandbox.attach_only import SandboxNotRunning, attach_only
+    from harness.core.sandbox.attach_only import SandboxNotRunning, attach_only
 
     try:
         with attach_only():

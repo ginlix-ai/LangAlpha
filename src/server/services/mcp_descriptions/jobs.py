@@ -12,7 +12,7 @@ import logging
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from urllib.parse import urlsplit
 
 from src.config.settings import get_mcp_descriptions_config

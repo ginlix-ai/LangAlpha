@@ -6,15 +6,15 @@ from collections.abc import Iterator, Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.provenance import (
+from harness.agent.provenance import (
     ProvenanceSource,
     fingerprint_result_with_body,
     redact_args,
 )
-from ptc_agent.agent.provenance.trace import new_record_id, now_iso
+from harness.agent.provenance.trace import new_record_id, now_iso
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.parts import ProvenanceExtractor
+    from harness.agent.parts import ProvenanceExtractor
 
 # Market tools whose identifier is a single symbol-bearing arg.
 _MARKET_SYMBOL_ARGS = ("symbol", "underlying")

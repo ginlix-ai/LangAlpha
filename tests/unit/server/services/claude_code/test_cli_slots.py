@@ -15,8 +15,8 @@ import time
 
 import pytest
 
-from ptc_agent.core.claude_code_clis import CLIS_MAX, CliCount
-from ptc_agent.core.sandbox.providers._ssh_transport import SlotWaitTimeout
+from harness.core.claude_code_clis import CLIS_MAX, CliCount
+from harness.core.sandbox.providers._ssh_transport import SlotWaitTimeout
 from src.server.services.claude_code import cli_slots
 
 CID = "c-1"

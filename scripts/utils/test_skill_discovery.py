@@ -25,7 +25,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 
 async def load_config():
-    from ptc_agent.config.loaders import load_from_files
+    from harness.config.loaders import load_from_files
     from src.server.agent_runtime import install_agent_runtime
 
     # The config is the server's, so it names the subagents its packs add.
@@ -118,8 +118,8 @@ async def test_discover_all_known(sandbox, skill_dirs):
     """Test 3: adiscover_skills with all skills known → 0 downloads."""
     section("Test 3: adiscover_skills with known_skills (0 downloads expected)")
 
-    from ptc_agent.agent.backends.daytona import DaytonaBackend
-    from ptc_agent.agent.middleware.skills.discovery import (
+    from harness.agent.backends.daytona import DaytonaBackend
+    from harness.agent.middleware.skills.discovery import (
         SkillMetadata,
         adiscover_skills,
     )
@@ -176,8 +176,8 @@ async def test_discover_empty_known(sandbox, skill_dirs):
     """Test 4: adiscover_skills with no known skills → downloads all."""
     section("Test 4: adiscover_skills with empty known_skills (downloads expected)")
 
-    from ptc_agent.agent.backends.daytona import DaytonaBackend
-    from ptc_agent.agent.middleware.skills.discovery import adiscover_skills
+    from harness.agent.backends.daytona import DaytonaBackend
+    from harness.agent.middleware.skills.discovery import adiscover_skills
 
     backend = DaytonaBackend(sandbox=sandbox)
 
@@ -223,8 +223,8 @@ async def test_discover_partial_known(sandbox, skill_dirs):
     """Test 5: adiscover_skills with partial known → downloads only unknown."""
     section("Test 5: adiscover_skills with partial known_skills")
 
-    from ptc_agent.agent.backends.daytona import DaytonaBackend
-    from ptc_agent.agent.middleware.skills.discovery import (
+    from harness.agent.backends.daytona import DaytonaBackend
+    from harness.agent.middleware.skills.discovery import (
         SkillMetadata,
         adiscover_skills,
     )
@@ -280,9 +280,9 @@ async def test_middleware_integration(sandbox, skill_dirs):
     """Test 6: SkillsMiddleware receives known_skills from manifest."""
     section("Test 6: SkillsMiddleware integration with known_skills")
 
-    from ptc_agent.agent.backends.daytona import DaytonaBackend
-    from ptc_agent.agent.middleware.skills.discovery import SkillMetadata
-    from ptc_agent.agent.middleware.skills.middleware import SkillsMiddleware
+    from harness.agent.backends.daytona import DaytonaBackend
+    from harness.agent.middleware.skills.discovery import SkillMetadata
+    from harness.agent.middleware.skills.middleware import SkillsMiddleware
 
     manifest = sandbox.skills_manifest
     assert manifest and manifest.get("skills")
@@ -335,7 +335,7 @@ async def main():
     config = await load_config()
     core_config = config.to_core_config()
 
-    from ptc_agent.core.sandbox import PTCSandbox
+    from harness.core.sandbox import PTCSandbox
 
     sandbox = PTCSandbox(config=core_config)
 

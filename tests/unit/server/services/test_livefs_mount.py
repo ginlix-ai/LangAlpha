@@ -27,11 +27,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import livefs_mount
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.livefs_runtime import lifecycle, protocol
-from ptc_agent.core.sandbox.livefs_runtime.protocol import CONFIG_ENV, MountError
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import livefs_mount
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_runtime import lifecycle, protocol
+from harness.core.sandbox.livefs_runtime.protocol import CONFIG_ENV, MountError
 from src.server.database.livefs_tokens import Served, TokenRow
 from src.server.services import transcripts
 from src.server.services.computer_manager import ComputerManager

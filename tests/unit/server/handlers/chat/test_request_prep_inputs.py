@@ -18,7 +18,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, StateGraph
 
-from ptc_agent.agent.state import DeltaAgentState
+from harness.agent.state import DeltaAgentState
 from src.server.models.additional_context import SkillContext
 
 PREP = "src.server.handlers.chat.request_prep"

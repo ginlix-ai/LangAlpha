@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.session import Session, SessionManager
+from harness.config.core import MCPServerConfig
+from harness.core.session import Session, SessionManager
 
 
 def _server(name):

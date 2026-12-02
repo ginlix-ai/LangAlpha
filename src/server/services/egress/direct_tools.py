@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, Mapping
 
 from langchain_core.tools import BaseTool
 
-from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY, execution_token
+from harness.agent.middleware.direct_mcp import METADATA_KEY, execution_token
 from src.config.env import EGRESS_RELAY_SECRET, SERVER_LOOPBACK_URL
 from src.observability.langsmith_run import TOOL_PROVIDER
 from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus, get_connection
@@ -53,7 +53,7 @@ from src.server.services.tool_binding import (
 )
 
 if TYPE_CHECKING:
-    from ptc_agent.core.session import Session
+    from harness.core.session import Session
     from src.server.services.computer_manager._types import WorkspaceToolView
 
 logger = logging.getLogger(__name__)

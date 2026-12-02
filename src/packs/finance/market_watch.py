@@ -33,24 +33,24 @@ from langchain_core.messages import HumanMessage, ToolMessage
 
 from langchain.agents.middleware.types import AgentMiddleware
 
-from ptc_agent.agent.middleware.utils import configurable as run_configurable
-from ptc_agent.agent.middleware.provenance.body_store import (
+from harness.agent.middleware.utils import configurable as run_configurable
+from harness.agent.middleware.provenance.body_store import (
     drain_body_writes,
     schedule_body_write,
     store_body,
 )
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     RUNTIME_UPDATE_SOURCE,
     DurableUpdate,
     build_update_message,
     render_stamp,
 )
-from ptc_agent.agent.middleware.runtime_context.durable import last_stated
-from ptc_agent.agent.middleware.runtime_context.turn import (
+from harness.agent.middleware.runtime_context.durable import last_stated
+from harness.agent.middleware.runtime_context.turn import (
     MARKET_WATCH_KEPT_SINCE,
     MARKET_WATCH_ROW_KIND,
 )
-from ptc_agent.agent.provenance.types import (
+from harness.agent.provenance.types import (
     ProvenanceSource,
     build_provenance_event,
     fingerprint_result_with_body,

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.config.agent import Admitted, RunOn, TaskAsk, TaskModel, TaskModelRefused
+from harness.config.agent import Admitted, RunOn, TaskAsk, TaskModel, TaskModelRefused
 from tests.unit.middleware.test_subagent_run_ledger_admission import (
     FakeLedger,
     FakeOwner,

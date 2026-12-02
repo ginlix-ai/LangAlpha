@@ -29,7 +29,7 @@ from src.utils.storage import (
 
 logger = logging.getLogger(__name__)
 
-# Inline/spill cap. Canonical home is ``ptc_agent.agent.provenance.types``;
+# Inline/spill cap. Canonical home is ``harness.agent.provenance.types``;
 # re-declared here (not imported) to keep this server-side module free of the
 # agent package's import graph and unaffected by the sibling edit adding it
 # there. Both copies MUST hold the same value.

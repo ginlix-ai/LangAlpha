@@ -12,8 +12,8 @@ import re
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.tool_generator import (
+from harness.config.core import MCPServerConfig
+from harness.core.tool_generator import (
     MCP_CLIENT_CODEGEN_VERSION,
     ToolFunctionGenerator,
 )
@@ -54,13 +54,13 @@ class TestCodegenVersion:
     def test_emission_probe_matches_golden(self):
         # Emission drift must be a reviewed diff, not a silent hash move.
         # On an intentional emitter change, regenerate with:
-        #   uv run python -c "from ptc_agent.core.tool_generator import \
+        #   uv run python -c "from harness.core.tool_generator import \
         #     _emission_probe_text; import pathlib; pathlib.Path( \
         #     'tests/unit/core/emission_probe_golden.txt').write_text( \
         #     _emission_probe_text())"
         from pathlib import Path
 
-        from ptc_agent.core.tool_generator import _emission_probe_text
+        from harness.core.tool_generator import _emission_probe_text
 
         golden = (Path(__file__).parent / "emission_probe_golden.txt").read_text()
         assert _emission_probe_text() == golden
@@ -70,7 +70,7 @@ class TestCodegenVersion:
         # SyntaxError pinned only by text compare, because name sanitization
         # was gated on trust. Parsing the live emission is a golden guarantee:
         # the test above holds the golden byte-equal to it.
-        from ptc_agent.core.tool_generator import (
+        from harness.core.tool_generator import (
             _EMISSION_PROBE_TOOL,
             _EMISSION_PROBE_TOOL_2,
         )
@@ -89,7 +89,7 @@ class TestCodegenVersion:
         import hashlib
         from pathlib import Path
 
-        from ptc_agent.core.tool_generator import client_runtime_source
+        from harness.core.tool_generator import client_runtime_source
 
         golden = (Path(__file__).parent / "emission_probe_golden.txt").read_text()
         expected = hashlib.sha256(
@@ -102,7 +102,7 @@ class TestCodegenVersion:
         # generation time in generate_client_config — a logic-only change
         # there must move the version, which it can only do if the probe
         # includes the emitted epilogue.
-        from ptc_agent.core.tool_generator import _emission_probe_text
+        from harness.core.tool_generator import _emission_probe_text
 
         probe = _emission_probe_text()
         assert "_apply_config_dict" in probe

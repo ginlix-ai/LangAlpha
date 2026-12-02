@@ -1,6 +1,6 @@
 """One user's subagents for one turn: their rows merged, and what can be served.
 
-The merge is pure (``ptc_agent.agent.subagents.merge``). What lives here needs
+The merge is pure (``harness.agent.subagents.merge``). What lives here needs
 the turn: the user's rows, their plan and keys, and, once the clients exist,
 which pinned models got one. A pinned model the turn cannot serve becomes
 Inherit for this turn only; the saved value is never touched, because a model
@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from ptc_agent.agent.subagents.merge import (
+from harness.agent.subagents.merge import (
     BaseSubagent,
     ResolvedSubagents,
     merge_subagents,
@@ -20,8 +20,8 @@ from ptc_agent.agent.subagents.merge import (
     plan_gated,
     turn_roster,
 )
-from ptc_agent.agent.roles import AgentRole
-from ptc_agent.config.agent import RunModel, SubagentsConfig
+from harness.agent.roles import AgentRole
+from harness.config.agent import RunModel, SubagentsConfig
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import LLM
 from src.llms.model_identity import catalog_model, client_effort
@@ -61,7 +61,7 @@ async def read_user_subagents(user_id: str, subagents: SubagentsConfig | None) -
 async def builtin_subagent_reads(subagents: SubagentsConfig | None) -> SubagentReads:
     """:func:`read_user_subagents` with nothing of any one person's: the
     deployment's subagents alone, for a turn in a shared workspace."""
-    from ptc_agent.agent.subagents.merge import add_plugin_bases, base_subagents
+    from harness.agent.subagents.merge import add_plugin_bases, base_subagents
     from src.server.services.subagents.context import _agent_config
 
     subagents = subagents or _agent_config().subagents

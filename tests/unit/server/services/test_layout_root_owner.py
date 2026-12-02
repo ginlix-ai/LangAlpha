@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import FilesystemConfig
+from harness.config.core import FilesystemConfig
 from src.server.services.computer_manager import ComputerBinding, ComputerManager
 
 _PROVISIONING = "src.server.services.computer_manager._provisioning"

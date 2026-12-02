@@ -21,7 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import BaseModel
 
-from ptc_agent.config.agent import CredentialSource
+from harness.config.agent import CredentialSource
 from src.server.services.llm.service import LLMService
 
 

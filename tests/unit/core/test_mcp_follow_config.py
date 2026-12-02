@@ -10,16 +10,16 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
 
-import ptc_agent.core.mcp_registry as mcp_registry
-from ptc_agent.config.core import MCPConfig, MCPServerConfig
-from ptc_agent.core.mcp_registry import (
+import harness.core.mcp_registry as mcp_registry
+from harness.config.core import MCPConfig, MCPServerConfig
+from harness.core.mcp_registry import (
     MCPRegistry,
     MCPServerConnector,
     follow_config,
     get_global_registry,
     set_global_registry,
 )
-from ptc_agent.core.mcp_schema import MCPToolInfo
+from harness.core.mcp_schema import MCPToolInfo
 
 pytestmark = pytest.mark.asyncio
 

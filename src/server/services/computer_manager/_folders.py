@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import anyio
-from ptc_agent.core.paths import SandboxLayout, workspace_root
-from ptc_agent.core.sandbox.livefs_runtime import tree_runtime
+from harness.core.paths import SandboxLayout, workspace_root
+from harness.core.sandbox.livefs_runtime import tree_runtime
 
 from src.server.database.computer import DEFAULT_ROOT_DIR
 from src.server.database.session_lock import await_settled

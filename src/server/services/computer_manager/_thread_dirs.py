@@ -12,8 +12,8 @@ import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.core.paths import THREAD_DIR_NAME, THREAD_DIRS_SET_ASIDE, WorkspaceLayout
-from ptc_agent.core.sandbox.livefs_runtime import tree_runtime
+from harness.core.paths import THREAD_DIR_NAME, THREAD_DIRS_SET_ASIDE, WorkspaceLayout
+from harness.core.sandbox.livefs_runtime import tree_runtime
 
 if TYPE_CHECKING:
     from src.server.database.conversation import ThreadPrefixes

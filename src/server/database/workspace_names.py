@@ -15,7 +15,7 @@ import re
 import unicodedata
 from typing import Iterable, Optional
 
-from ptc_agent.core.paths import COMPUTER_ROOT_ENTRIES, LEGACY_ROOT_DIRS
+from harness.core.paths import COMPUTER_ROOT_ENTRIES, LEGACY_ROOT_DIRS
 
 WORKSPACE_NAME_MAX_CHARS = 80
 # NAME_MAX on Linux counts bytes, and a CJK character is three of them.

@@ -14,7 +14,7 @@ packs, so the route reads its files there on use rather than at import.
 from __future__ import annotations
 
 from src.server.agent_files.db_json_route import README_FILE, DbJsonRoute, FilesOnUse
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.models.profile_vocabulary import STRUCTURED_PREFERENCES
 from src.server.services.profile_files import (
     PREFERENCE_FILE,

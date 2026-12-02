@@ -3,7 +3,7 @@ Centralized configuration access.
 
 Credentials come from environment variables (.env). Infrastructure settings
 come from config.yaml via InfrastructureConfig. Agent/tool settings come from
-agent_config.yaml via AgentConfig (ptc_agent.config).
+agent_config.yaml via AgentConfig (harness.config).
 """
 
 import logging

@@ -12,8 +12,8 @@ import shlex
 from importlib.resources import files
 from typing import Dict, Optional
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import authorized_key_line
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
 from src.server.services.ssh_computers import ensure_client_key
 from src.server.services.ssh_pairing import state
 from src.server.services.ssh_tunnels import (

@@ -13,10 +13,10 @@ from unittest.mock import MagicMock
 import pytest
 from langchain_core.messages import AIMessageChunk
 
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
+from harness.agent.middleware.background_subagent.token_forwarder import (
     _SubagentTokenForwarder,
 )
 
@@ -325,8 +325,8 @@ async def test_forward_error_uses_the_declared_spelling_not_the_class_name():
     spelling. Nothing failed - the stop just rendered as a failure, and the
     "task stopped" copy was unreachable in every locale.
     """
-    from ptc_agent.agent.middleware.credit_gate import CreditStopError
-    from ptc_agent.agent.wire import CREDIT_STOP_ERROR_TYPE
+    from harness.agent.middleware.credit_gate import CreditStopError
+    from harness.agent.wire import CREDIT_STOP_ERROR_TYPE
 
     registry = BackgroundTaskRegistry()
     task = await _register(registry)
@@ -366,14 +366,14 @@ async def test_arun_subagent_streaming_emits_error_event_on_exception(monkeypatc
     of _arun_subagent_streaming so the registry's outer wrapper can record it
     on task.error.
     """
-    from ptc_agent.agent.middleware.background_subagent import subagent as sa
-    from ptc_agent.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent import subagent as sa
+    from harness.agent.middleware.background_subagent.middleware import (
         current_background_tool_call_id,
     )
 
     parent_config = {"configurable": {"thread_id": "t1"}}
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.subagent.get_config",
+        "harness.agent.middleware.background_subagent.subagent.get_config",
         lambda: parent_config,
     )
 
@@ -561,14 +561,14 @@ async def test_atask_pipeline_forwards_messages_chunks_to_registry(monkeypatch):
     """End-to-end: when the Task tool drives the subagent through astream,
     each ``messages``-mode chunk lands as a captured-event record on the
     registry — i.e. on the per-task SSE stream the frontend will read."""
-    from ptc_agent.agent.middleware.background_subagent import subagent as sa
-    from ptc_agent.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent import subagent as sa
+    from harness.agent.middleware.background_subagent.middleware import (
         current_background_tool_call_id,
     )
 
     parent_config = {"configurable": {"thread_id": "t1"}}
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.subagent.get_config",
+        "harness.agent.middleware.background_subagent.subagent.get_config",
         lambda: parent_config,
     )
 
@@ -823,14 +823,14 @@ async def test_atask_pipeline_forwards_custom_events_to_registry(monkeypatch):
     """End-to-end: when the subagent emits a ``custom``-mode payload, the
     Task-tool driver routes it through ``forward_custom`` so the per-task
     buffer carries it for SSE replay."""
-    from ptc_agent.agent.middleware.background_subagent import subagent as sa
-    from ptc_agent.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent import subagent as sa
+    from harness.agent.middleware.background_subagent.middleware import (
         current_background_tool_call_id,
     )
 
     parent_config = {"configurable": {"thread_id": "t1"}}
     monkeypatch.setattr(
-        "ptc_agent.agent.middleware.background_subagent.subagent.get_config",
+        "harness.agent.middleware.background_subagent.subagent.get_config",
         lambda: parent_config,
     )
 

@@ -62,15 +62,15 @@ async def turn():
     from langchain_core.messages import AIMessage, HumanMessage
     from langgraph.store.memory import InMemoryStore
 
-    from ptc_agent.agent.backends import user_memory_namespace
-    from ptc_agent.agent.graph import build_ptc_graph
-    from ptc_agent.config.agent import AgentConfig, LLMConfig
-    from ptc_agent.config.core import (
+    from harness.agent.backends import user_memory_namespace
+    from harness.agent.graph import build_ptc_graph
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import (
         DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig,
     )
-    from ptc_agent.core.mcp_registry import MCPRegistry
-    from ptc_agent.core.paths import SandboxLayout
-    from ptc_agent.core.sandbox.asset_gate import AssetGate
+    from harness.core.mcp_registry import MCPRegistry
+    from harness.core.paths import SandboxLayout
+    from harness.core.sandbox.asset_gate import AssetGate
 
     class Model(GenericFakeChatModel):
         def bind_tools(self, tools, **kwargs):
@@ -108,7 +108,7 @@ async def turn():
 
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=model),
-        patch("ptc_agent.agent.middleware.compaction.compact.create_llm", return_value=model),
+        patch("harness.agent.middleware.compaction.compact.create_llm", return_value=model),
     ):
         graph = await build_ptc_graph("conversation-1", config, Sessions(), store=store, user_id="user-1")
         out = await graph.ainvoke(
@@ -129,15 +129,15 @@ print(json.dumps({"refused": refused, "messages": messages, "error": error}))
 _PUBLIC = _REFUSE + r'''
 import importlib
 
-import ptc_agent
+import harness
 
 failed = {}
-for name in ptc_agent.PUBLIC_MODULES:
+for name in harness.PUBLIC_MODULES:
     try:
         importlib.import_module(name)
     except Exception as e:
         failed[name] = f"{type(e).__name__}: {e}"
-print(json.dumps({"refused": refused, "public": list(ptc_agent.PUBLIC_MODULES), "failed": failed}))
+print(json.dumps({"refused": refused, "public": list(harness.PUBLIC_MODULES), "failed": failed}))
 '''
 
 

@@ -17,7 +17,7 @@ from datetime import timedelta
 import asyncssh
 import pytest
 
-from ptc_agent.core.sandbox.providers.ssh import generate_client_key
+from harness.core.sandbox.providers.ssh import generate_client_key
 from src.server.ssh_gateway import admission, relay, server
 from src.server.services.ssh_tunnels import GatewayAddress
 from src.server.ssh_gateway.server import Gateway, _Forward

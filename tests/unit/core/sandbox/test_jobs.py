@@ -25,11 +25,11 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import execution, jobs
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import execution, jobs
 from chartkit.protocol import CHART_FILE_ENV
-from ptc_agent.core.sandbox.providers._ssh_shell import stop_script
-from ptc_agent.core.sandbox.runtime import ExecResult
+from harness.core.sandbox.providers._ssh_shell import stop_script
+from harness.core.sandbox.runtime import ExecResult
 
 # Clean, so no shell function or shim on the developer's PATH changes what runs.
 _PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -517,7 +517,7 @@ async def test_a_code_runs_missing_import_is_read_from_its_own_exception_only(
     stderr, never names a package to install: only the interpreter's own
     unhandled exception does, which the shipped sitecustomize writes to a
     file no subprocess inherits."""
-    from ptc_agent.core.sandbox import mcp_setup
+    from harness.core.sandbox import mcp_setup
 
     site_dir = tmp_path / "site"
     site_dir.mkdir()

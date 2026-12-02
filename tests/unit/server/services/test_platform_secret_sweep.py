@@ -21,7 +21,7 @@ COMPUTER_ID = "11111111-1111-4111-8111-111111111111"
 
 _SWEEP = "src.server.services.platform_secret_sweep"
 _ROLLOUT = "src.server.services.platform_secret_rollout"
-_MECHANICS = "ptc_agent.core.sandbox.platform_secrets"
+_MECHANICS = "harness.core.sandbox.platform_secrets"
 _LIVEFS = "src.server.services.livefs.mount"
 
 
@@ -509,7 +509,7 @@ async def test_a_never_certified_e2b_sandbox_is_verified_not_scrubbed():
 
 
 def _needs_replacing():
-    from ptc_agent.core.sandbox.platform_secrets import (
+    from harness.core.sandbox.platform_secrets import (
         PlatformSecretReplacementRequired,
     )
 

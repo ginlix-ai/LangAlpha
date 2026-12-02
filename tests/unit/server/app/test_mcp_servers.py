@@ -17,7 +17,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from src.server.app.mcp_servers import _derive_status
 from src.server.database.account_disables import AccountDisables
 from src.server.database.mcp_servers import MAX_CATALOG_SERVERS_PER_USER

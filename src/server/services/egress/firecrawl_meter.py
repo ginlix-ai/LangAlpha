@@ -25,7 +25,7 @@ from dataclasses import replace
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
-from ptc_agent.agent.provenance.types import redact_args
+from harness.agent.provenance.types import redact_args
 from src.server.services.egress import RelayError, RelayRejection, firecrawl_catalog
 from src.server.services.egress.firecrawl_catalog import Capability, Provider
 from src.server.services.egress.metering import Charge, MeteredSource

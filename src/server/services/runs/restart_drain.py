@@ -104,7 +104,7 @@ async def _watch() -> None:
 
 
 async def _drain(reason: str) -> None:
-    from ptc_agent.agent.middleware.background_subagent.registry import (
+    from harness.agent.middleware.background_subagent.registry import (
         CANCEL_UNWIND_TIMEOUT,
     )
     from src.server.database.runs.restart_resume import enqueue_for_stopped_tasks

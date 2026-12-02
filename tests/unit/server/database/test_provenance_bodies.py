@@ -734,7 +734,7 @@ class TestBodyCapStaysInSyncWithAgentSide:
         # keep the server side out of the agent import graph; both copies MUST
         # hold the same value — the inline/spill boundary IS the in-sandbox
         # transport cap. Pin the invariant so editing one can't silently desync.
-        from ptc_agent.agent.provenance.types import (
+        from harness.agent.provenance.types import (
             RESULT_BODY_MAX_BYTES as AGENT_MAX_BYTES,
         )
 

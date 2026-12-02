@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ptc_agent.agent.provenance.types import hash_args
+from harness.agent.provenance.types import hash_args
 from src.config.env import EGRESS_RELAY_SECRET
 from src.server.database.order_attempts import claim_dispatch, fetch_attempt_status
 from src.server.services.brokerage_orders import AttemptStatus

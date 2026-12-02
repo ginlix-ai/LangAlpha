@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from ptc_agent.core.sandbox.livefs_runtime.protocol import (
+from harness.core.sandbox.livefs_runtime.protocol import (
     MAX_FILE_BYTES,
     MOUNT,
     PREFIX,

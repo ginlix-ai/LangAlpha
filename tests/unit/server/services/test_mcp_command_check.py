@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.core.sandbox import mcp_setup
-from ptc_agent.core.sandbox.runtime import ExecResult
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
+from harness.core.sandbox import mcp_setup
+from harness.core.sandbox.runtime import ExecResult
+from harness.core.tool_generator import ToolFunctionGenerator
 from src.server.models.mcp_server import McpServerInput
 from src.server.services import mcp_command_check as cc
 from src.server.services.mcp_validation import Passed

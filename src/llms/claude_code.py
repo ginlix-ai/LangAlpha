@@ -5,7 +5,7 @@ langalpha never calls a ``claude-code`` row over an API. The factory builds a
 profile and copies every built client goes through still apply, that refuses
 to be called. A turn reads what to run off it (the model id, the effort, the
 billing stamps) and hands the turn to the runtime in
-``ptc_agent.agent.claude_code``, which this module never imports: the runtime's
+``harness.agent.claude_code``, which this module never imports: the runtime's
 SDK is an optional extra that only a Claude Code turn loads.
 """
 

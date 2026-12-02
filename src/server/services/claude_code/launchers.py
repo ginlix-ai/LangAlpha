@@ -12,14 +12,14 @@ import asyncio
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.claude_code.launcher import Credential, Launcher, LocalLauncher
-from ptc_agent.agent.claude_code.machine_token import token_name
-from ptc_agent.agent.claude_code.sandbox_launcher import sandbox_launcher
-from ptc_agent.agent.claude_code.ssh_launcher import CLI_SLOT_WAIT_S, SSHLauncher
-from ptc_agent.config.agent import Admitted
-from ptc_agent.core.claude_code_clis import CliQueue
-from ptc_agent.core.sandbox.providers._ssh_transport import Link, Machine
-from ptc_agent.core.sandbox.providers.ssh import SSHProvider
+from harness.agent.claude_code.launcher import Credential, Launcher, LocalLauncher
+from harness.agent.claude_code.machine_token import token_name
+from harness.agent.claude_code.sandbox_launcher import sandbox_launcher
+from harness.agent.claude_code.ssh_launcher import CLI_SLOT_WAIT_S, SSHLauncher
+from harness.config.agent import Admitted
+from harness.core.claude_code_clis import CliQueue
+from harness.core.sandbox.providers._ssh_transport import Link, Machine
+from harness.core.sandbox.providers.ssh import SSHProvider
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.services.computer_usage.causes import computer_cause
 
@@ -30,7 +30,7 @@ from .plan import UserPlan
 from .saved import refusal_stamp, refuse, stored_row
 
 if TYPE_CHECKING:
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
 #: How long a CLI started under ``attach_only`` (an idle compaction) waits
 #: for a slot on its computer: one taken by a turn or a subagent there is
@@ -245,7 +245,7 @@ class _PickedComputer:
         return linked
 
     async def _dial(self) -> Machine[Link]:
-        from ptc_agent.core.project_context import context_without_project
+        from harness.core.project_context import context_without_project
         from src.server.database.computer import get_computer
         from src.server.models.computer import ComputerStatus as Lifecycle
         from src.server.services.computer_manager._attach_only import refuse_start

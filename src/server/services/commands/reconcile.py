@@ -25,8 +25,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import jobs
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import jobs
 
 from src.server.database.runs import command_runs as cr_db
 

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.agent.middleware.tool.asset_gate import AssetGateMiddleware
-from ptc_agent.core.sandbox.asset_gate import AssetGate
+from harness.agent.middleware.tool.asset_gate import AssetGateMiddleware
+from harness.core.sandbox.asset_gate import AssetGate
 
 
 def _request(name: str):

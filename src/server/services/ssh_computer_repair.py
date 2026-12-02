@@ -15,10 +15,10 @@ import posixpath
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers._ssh_bootstrap import STATE_DIR
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers._ssh_bootstrap import STATE_DIR
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.server.database.computer import get_computers_for_user
 from src.server.database.ssh_tunnels import get_user_tunnel, renew_tunnel
 from src.server.models.computer import (

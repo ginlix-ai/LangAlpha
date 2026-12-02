@@ -11,29 +11,29 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.types import Overwrite
 
-from ptc_agent.agent.middleware.compaction import middleware as middleware_module
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.notes import notes_window_carry
-from ptc_agent.agent.middleware.compaction.window import trim, window_cut
-from ptc_agent.agent.middleware.runtime_context.durable import (
+from harness.agent.middleware.compaction import middleware as middleware_module
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.notes import notes_window_carry
+from harness.agent.middleware.compaction.window import trim, window_cut
+from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
     build_update_message,
 )
-from ptc_agent.agent.middleware.subagent_switch import (
+from harness.agent.middleware.subagent_switch import (
     SUBAGENTS_ROW_KIND,
     SUBAGENTS_SCHEMA_VERSION,
     last_announced,
     subagents_window_carry,
 )
-from ptc_agent.agent.transcript import (
+from harness.agent.transcript import (
     EarlierTurnsMissing,
     Window,
     build_directory,
     load_manifest,
 )
-from ptc_agent.agent.transcript import identity
-from ptc_agent.agent.transcript.render import split_runs
+from harness.agent.transcript import identity
+from harness.agent.transcript.render import split_runs
 from tests.unit.middleware.compaction.window_harness import NOTES_DIR, THREAD
 
 INDEX_LIMIT = identity._INDEX_LIMIT

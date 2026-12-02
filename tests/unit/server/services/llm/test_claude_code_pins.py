@@ -178,7 +178,7 @@ async def test_a_subagent_counts_as_pinned_only_by_the_pin_it_has_now(model, rol
     """A steer waiting on a task asks what its subagent is pinned to now,
     as a turn's merge would read it, not what its last run ran on."""
     from src.server.services.llm.subagents import pinned_to_claude_code
-    from tests.unit.ptc_agent.agent.test_subagent_merge import OFFERED, _bases
+    from tests.unit.harness.agent.test_subagent_merge import OFFERED, _bases
 
     rows = [{**_custom("macro-desk", model), "roles": roles}] if model else []
     reads = AsyncMock(return_value=(rows, _bases(), OFFERED))

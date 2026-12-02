@@ -53,7 +53,7 @@ async def list_builtin_servers(
     if runtime.agent_config is None:
         # Startup race: report an empty list rather than 500.
         return BuiltinServerList(servers=[])
-    from ptc_agent.core.mcp_registry import get_global_registry
+    from harness.core.mcp_registry import get_global_registry
 
     # Provenance, not state: a server whose bundle is off keeps its own
     # enabled flag and travels with ``plugin_enabled=False``, the same way a
@@ -131,7 +131,7 @@ async def get_builtin_server_tools(name: str, user_id: CurrentUserId) -> dict:
     """
     if name not in builtin_names():
         raise HTTPException(status_code=404, detail="Unknown builtin server")
-    from ptc_agent.core.mcp_registry import get_global_registry
+    from harness.core.mcp_registry import get_global_registry
 
     registry = get_global_registry()
     connector = registry.connectors.get(name) if registry else None

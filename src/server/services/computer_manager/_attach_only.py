@@ -9,7 +9,7 @@ an acquire that would start, wait for or rebuild the computer raises
 checks.
 """
 
-from ptc_agent.core.sandbox.attach_only import (
+from harness.core.sandbox.attach_only import (
     SandboxNotRunning,
     attach_only,
     attaching_only,

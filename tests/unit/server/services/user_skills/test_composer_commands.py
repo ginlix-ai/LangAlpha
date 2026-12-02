@@ -52,7 +52,7 @@ def test_every_shipped_skill_name_is_reserved():
     registered and says nothing about the ones that did not, which is the
     half this guard exists for.
     """
-    from ptc_agent.config.plugins import bundled_skill_dirs
+    from harness.config.plugins import bundled_skill_dirs
 
     shipped = {
         p.name
@@ -98,8 +98,8 @@ def test_the_preview_shows_the_skill_the_operator_actually_delivers(
     runs the operator's version of, which is the one mismatch this page must
     not have.
     """
-    from ptc_agent.agent.middleware.skills.content import load_skill_content
-    from ptc_agent.agent.middleware.skills.registry import get_skill_registry
+    from harness.agent.middleware.skills.content import load_skill_content
+    from harness.agent.middleware.skills.registry import get_skill_registry
     from src.server import runtime
     from src.server.services.user_skills.validate import configured_skill_dirs
 

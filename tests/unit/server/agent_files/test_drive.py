@@ -24,16 +24,16 @@ from langchain_core.runnables.config import var_child_runnable_config
 from src.server.agent_files import drive as drive_route
 from src.server.agent_files import routes as agent_file_routes
 from src.server.agent_files.drive import DriveAbsent, DriveRefused, DriveRoute
-from ptc_agent.agent.filesystem_routes import (
+from harness.agent.filesystem_routes import (
     build_filesystem_backend,
     resolve_identity_gates,
 )
-from ptc_agent.agent.tools.file_ops import create_filesystem_tools
-from ptc_agent.agent.tools.glob import create_glob_tool
-from ptc_agent.agent.tools.grep import create_grep_tool
-from ptc_agent.core.path_fold import resolve_agent_path, virtual_agent_path
-from ptc_agent.core.sandbox.drive_mount import DRIVE_NOT_HERE, DriveDisk, drive_refusal
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.agent.tools.file_ops import create_filesystem_tools
+from harness.agent.tools.glob import create_glob_tool
+from harness.agent.tools.grep import create_grep_tool
+from harness.core.path_fold import resolve_agent_path, virtual_agent_path
+from harness.core.sandbox.drive_mount import DRIVE_NOT_HERE, DriveDisk, drive_refusal
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.database.drive.records import Content, DriveError, Entry
 
 ROOT = "/home/workspace"
@@ -811,7 +811,7 @@ class TestCommentPictures:
     async def test_read_attaches_the_owners_picture(self, fake, run, stored):
         from langchain_core.messages import ToolMessage
 
-        from ptc_agent.agent.middleware.file_operations.multimodal import MultimodalMiddleware
+        from harness.agent.middleware.file_operations.multimodal import MultimodalMiddleware
 
         backend, _, (read, _write, _edit) = _tools()
         run("run-1")
@@ -873,7 +873,7 @@ class TestCommentPictures:
 
     @pytest.mark.asyncio
     async def test_a_picture_over_the_reads_cap_is_refused_as_any_file(self, fake, run, stored):
-        from ptc_agent.core.sandbox.files import FileOverCap
+        from harness.core.sandbox.files import FileOverCap
 
         backend, _ = _build()
         run("run-1")

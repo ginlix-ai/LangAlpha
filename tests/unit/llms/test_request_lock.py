@@ -108,9 +108,9 @@ def _request_of(client: Any) -> dict[str, Any] | None:
 
 def _graph_build_of(model_name: str, client: Any) -> dict[str, Any]:
     """The main agent's build around this model, as create_agent receives it."""
-    from ptc_agent.agent.agent import PTCAgent
-    from ptc_agent.config.agent import AgentConfig, LLMConfig
-    from ptc_agent.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
+    from harness.agent.agent import PTCAgent
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
 
     built: list[tuple[Any, dict[str, Any]]] = []
 
@@ -127,8 +127,8 @@ def _graph_build_of(model_name: str, client: Any) -> dict[str, Any]:
     sandbox.workspace.return_value.workspace = "/home/workspace"
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=client),
-        patch("ptc_agent.agent.middleware.compaction.compact.create_llm", return_value=compaction_llm),
-        patch("ptc_agent.agent.agent.create_agent", side_effect=capture),
+        patch("harness.agent.middleware.compaction.compact.create_llm", return_value=compaction_llm),
+        patch("harness.agent.agent.create_agent", side_effect=capture),
     ):
         PTCAgent(config).create_agent(llm=client, thread_id="lock-thread", sandbox=sandbox, mcp_registry=MagicMock(),
                                       user_id="lock-user", tool_summary="", claude_code_launcher=MagicMock())

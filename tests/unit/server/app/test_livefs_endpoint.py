@@ -26,9 +26,9 @@ from langgraph.store.memory import InMemoryStore
 from src.server.agent_files import db_json_route
 from src.server.agent_files.automations import AutomationsBackend
 from src.server.agent_files.db_json_route import Plan
-from ptc_agent.agent.backends.langgraph_store import MAX_CONTENT_BYTES
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.livefs_runtime.protocol import MAX_FILE_BYTES
+from harness.agent.backends.langgraph_store import MAX_CONTENT_BYTES
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_runtime.protocol import MAX_FILE_BYTES
 from src.config import logging_config
 from src.observability.private_query import drop_span_query
 from src.server.app import livefs as livefs_app

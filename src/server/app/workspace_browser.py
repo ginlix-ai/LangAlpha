@@ -17,8 +17,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from ptc_agent.core.sandbox.browser_runtime import protocol
-from ptc_agent.core.sandbox.browser_runtime.protocol import (
+from harness.core.sandbox.browser_runtime import protocol
+from harness.core.sandbox.browser_runtime.protocol import (
     CloseRefusal,
     HoldAction,
     NavigateAction,

@@ -25,9 +25,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import FilesystemConfig
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxTransientError
+from harness.config.core import FilesystemConfig
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
 from src.server.services.computer_manager import ComputerBinding, ComputerManager
 from src.server.services.workspace_manager import WorkspaceManager
 from tests.computer_manager_patch import cm_patch
@@ -484,7 +484,7 @@ class TestStopOwnershipFence(_Base):
         ],
     )
     async def test_an_errored_sandbox_settles_an_abandoned_stop(self, state, settles):
-        from ptc_agent.core.sandbox.runtime import RuntimeState
+        from harness.core.sandbox.runtime import RuntimeState
 
         manager = self._manager()
         manager._settle_machine_stop = AsyncMock()

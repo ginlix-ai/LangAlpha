@@ -17,7 +17,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
 
-from ptc_agent.config.agent import RunModel
+from harness.config.agent import RunModel
 
 from src.tools.secretary._commands import (
     decline_handoff_command,

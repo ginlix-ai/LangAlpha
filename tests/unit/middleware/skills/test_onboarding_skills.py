@@ -12,12 +12,12 @@ import re
 import pytest
 import yaml
 
-from ptc_agent.agent.middleware.skills.content import (
+from harness.agent.middleware.skills.content import (
     SkillRequest,
     build_skill_content,
     resolve_skill_dir,
 )
-from ptc_agent.agent.middleware.skills.registry import (
+from harness.agent.middleware.skills.registry import (
     builtin_skills,
     get_command_to_skill_map,
     get_skill,
@@ -147,7 +147,7 @@ def test_the_skill_names_every_action_and_the_brief_block(shipped_skill_md):
 def test_the_proposal_names_the_question_tool_as_it_is_bound(shipped_skill_md):
     """The proposal step spells out the tool's arguments; they must be the
     ones the bound tool takes."""
-    from ptc_agent.agent.middleware.ask_user import AskUserMiddleware
+    from harness.agent.middleware.ask_user import AskUserMiddleware
 
     (tool,) = AskUserMiddleware().tools
     body = _body(shipped_skill_md)

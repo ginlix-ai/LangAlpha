@@ -4,8 +4,8 @@ Covers §5: zero-user-server identity short-circuit, append-only built-in tools,
 deterministic byte-stable summaries, and builtin-only ``.connectors``.
 """
 
-from ptc_agent.agent.prompts.formatter import build_tool_summary_from_registry
-from ptc_agent.config.core import (
+from harness.agent.prompts.formatter import build_tool_summary_from_registry
+from harness.config.core import (
     CoreConfig,
     FilesystemConfig,
     LoggingConfig,
@@ -14,8 +14,8 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.mcp_composite import SchemaOnlyRegistry, build_composite_registry
-from ptc_agent.core.mcp_registry import MCPRegistry, MCPToolInfo
+from harness.core.mcp_composite import SchemaOnlyRegistry, build_composite_registry
+from harness.core.mcp_registry import MCPRegistry, MCPToolInfo
 
 
 class _FakeConnector:

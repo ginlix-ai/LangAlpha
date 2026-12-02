@@ -12,12 +12,12 @@ import re
 
 import pytest
 
-from ptc_agent.agent.middleware.runtime_context.baseline import (
+from harness.agent.middleware.runtime_context.baseline import (
     BaselineContextMiddleware,
 )
-from ptc_agent.agent.middleware.runtime_context.profile import render_user_profile
-from ptc_agent.agent.middleware.skills.registry import builtin_skills
-from ptc_agent.agent.prompts import reset_loader
+from harness.agent.middleware.runtime_context.profile import render_user_profile
+from harness.agent.middleware.skills.registry import builtin_skills
+from harness.agent.prompts import reset_loader
 from src.server.models.profile_vocabulary import (
     STRUCTURED_PREFERENCES,
     structured_preferences,

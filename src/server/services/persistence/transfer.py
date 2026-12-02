@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any
 
-from ptc_agent.core.paths import (
+from harness.core.paths import (
     BACKUP_EXCLUDE_DIRS,
     HIDDEN_DIR_NAMES,
     OS_LITTER_BASENAMES,
@@ -35,15 +35,15 @@ from ptc_agent.core.paths import (
     SandboxLayout,
     WorkspaceLayout,
 )
-from ptc_agent.core.path_fold import BACKUP_EXCLUDE_AGENT_SUBDIRS
-from ptc_agent.core.sandbox._shared import (
+from harness.core.path_fold import BACKUP_EXCLUDE_AGENT_SUBDIRS
+from harness.core.sandbox._shared import (
     _TRANSFER_RUNTIME_SOURCE,
     TRANSFER_RUNTIME_SANDBOX_NAME,
 )
-from ptc_agent.core.sandbox.wsfiles_transfer_runtime import RESULT_MARKER
-from ptc_agent.core.sandbox.providers import MACHINE_KINDS
-from ptc_agent.core.sandbox.retry import RetryPolicy
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.wsfiles_transfer_runtime import RESULT_MARKER
+from harness.core.sandbox.providers import MACHINE_KINDS
+from harness.core.sandbox.retry import RetryPolicy
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.database.blob_keys import INLINE_MAX_BYTES, RELAY_MAX_BYTES
 from src.utils.storage import get_blob_transfer_mode
 

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Dict, Literal, Optional
 
-from ptc_agent.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 from src.server.contracts.status import (
     GATEWAY_OUTAGE_META,
     is_restart_interrupted,

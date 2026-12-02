@@ -20,7 +20,7 @@ from typing import Any, ClassVar
 from jsonschema.validators import validator_for
 from referencing import Registry
 
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE
+from harness.core.mcp_sanitize import VAULT_REF_RE
 from src.server.models.mcp_server import coerce_mcp_name
 from src.server.models.plugin import Diagnostic
 from src.server.services.plugins.manifest import SPEC_URL, check_schema_version

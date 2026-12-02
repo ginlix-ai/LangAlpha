@@ -331,7 +331,7 @@ async def test_a_run_admitted_during_the_drop_keeps_the_copy_it_saves_live(
     import psycopg
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from ptc_agent.agent.transcript import TranscriptTarget, Window
+    from harness.agent.transcript import TranscriptTarget, Window
     from src.server.services import transcripts
 
     monkeypatch.setattr(
@@ -546,7 +546,7 @@ async def test_a_task_finishing_mid_export_ends_stored_finished(
     stored is current."""
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from ptc_agent.agent.transcript import TranscriptTarget, load_manifest
+    from harness.agent.transcript import TranscriptTarget, load_manifest
     from src.server.database.runs import subagent_runs
     from src.server.database.thread_transcripts import ThreadCheckpoint, load_stored
     from src.server.services import transcripts

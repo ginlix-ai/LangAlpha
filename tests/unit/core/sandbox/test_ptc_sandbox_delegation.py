@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -28,7 +28,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxGoneError,
@@ -79,12 +79,12 @@ def mock_provider(mock_runtime):
 class TestPTCSandboxDelegation:
     """Patch create_provider to return mock, verify PTCSandbox routes through runtime."""
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_execute_bash_routes_to_runtime_exec(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -93,12 +93,12 @@ class TestPTCSandboxDelegation:
         await sandbox.execute_bash_command("ls -la")
         mock_runtime.exec.assert_called()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_aupload_file_bytes_routes_to_runtime(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -107,12 +107,12 @@ class TestPTCSandboxDelegation:
         await sandbox.aupload_file_bytes("/test/file.txt", b"content")
         mock_runtime.upload_file.assert_called()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_adownload_file_bytes_routes_to_runtime(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -121,14 +121,14 @@ class TestPTCSandboxDelegation:
         await sandbox.adownload_file_bytes("/test/file.txt")
         mock_runtime.download_file.assert_called()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_a_capped_download_starts_over_after_a_transient_failure(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Nothing has left before the download ends, so a reset mid-file is
         retried from the start, as the whole-file download is."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         mock_provider.is_transient_error = MagicMock(
@@ -153,13 +153,13 @@ class TestPTCSandboxDelegation:
         assert data == b"%PDF-1.7 rest"
         assert attempts == ["/w/r.pdf", "/w/r.pdf"]
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_a_capped_download_stops_at_the_cap_and_holds_a_download_slot(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.files import FileOverCap
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.files import FileOverCap
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -186,12 +186,12 @@ class TestPTCSandboxDelegation:
         assert set(free) == {3}
         assert sandbox._download_semaphore._value == 4
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_als_directory_routes_to_runtime(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -200,12 +200,12 @@ class TestPTCSandboxDelegation:
         await sandbox.als_directory("/home/workspace")
         mock_runtime.list_files.assert_called()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_stop_sandbox_routes_to_runtime(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -214,14 +214,14 @@ class TestPTCSandboxDelegation:
         await sandbox.stop_sandbox()
         mock_runtime.stop.assert_called()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_a_refused_stop_raises(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Swallowed, the caller recorded the computer stopped over a machine
         still running, which Docker and SSH never stop on their own."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -231,7 +231,7 @@ class TestPTCSandboxDelegation:
         with pytest.raises(RuntimeError, match="daemon refused"):
             await sandbox.stop_sandbox()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "error, state_after",
@@ -243,7 +243,7 @@ class TestPTCSandboxDelegation:
     async def test_a_stop_that_finds_the_machine_down_succeeds(
         self, mock_create_provider, mock_provider, mock_runtime, error, state_after
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -254,12 +254,12 @@ class TestPTCSandboxDelegation:
 
         await sandbox.stop_sandbox()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_cleanup_routes_to_runtime_and_provider(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -269,12 +269,12 @@ class TestPTCSandboxDelegation:
         mock_runtime.delete.assert_called()
         mock_provider.close.assert_called()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_close_routes_to_provider(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -282,13 +282,13 @@ class TestPTCSandboxDelegation:
         await sandbox.close()
         mock_provider.close.assert_called()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_archived_sandbox_is_restored_not_replaced(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Daytona reports recoverable=False on every healthy sandbox, archived included."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         mock_runtime.get_state.return_value = RuntimeState.ARCHIVED
@@ -300,13 +300,13 @@ class TestPTCSandboxDelegation:
 
         mock_runtime.start.assert_awaited_once()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_archiving_sandbox_waits_for_the_archive_then_restores(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """A start mid-archive can land after the container is gone and strand the sandbox."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         states = iter(
@@ -336,14 +336,14 @@ class TestPTCSandboxDelegation:
         assert mock_runtime.start.await_args.kwargs["timeout"] == 300
         observed.assert_called_once_with("archived")
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_sandbox_still_archiving_is_transient_and_never_started(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Still archiving is a sandbox that exists, so a retry and never a replacement."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
-        from ptc_agent.core.sandbox.runtime import SandboxTransientError
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.runtime import SandboxTransientError
 
         mock_create_provider.return_value = mock_provider
         mock_runtime.get_state = AsyncMock(return_value=RuntimeState.ARCHIVING)
@@ -356,7 +356,7 @@ class TestPTCSandboxDelegation:
         with (
             patch("asyncio.sleep", new=AsyncMock(side_effect=sleep)),
             patch(
-                "ptc_agent.core.sandbox.reconnect.time.monotonic",
+                "harness.core.sandbox.reconnect.time.monotonic",
                 side_effect=lambda: clock[0],
             ),
         ):
@@ -368,13 +368,13 @@ class TestPTCSandboxDelegation:
         assert clock[0] <= 47  # the wait is bounded by time, not poll count
         mock_runtime.start.assert_not_awaited()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_archive_cancelled_mid_wait_starts_the_stopped_sandbox(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """A cancelled archive ends stopped, which is safe to start."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         mock_runtime.get_state = AsyncMock(
@@ -388,13 +388,13 @@ class TestPTCSandboxDelegation:
 
         mock_runtime.start.assert_awaited_once()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_archive_cancelled_into_running_is_used_as_is(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Something else started it mid-wait: usable, so no retry and no start."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         mock_runtime.get_state = AsyncMock(
@@ -408,13 +408,13 @@ class TestPTCSandboxDelegation:
 
         mock_runtime.start.assert_not_awaited()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_errored_sandbox_the_provider_cannot_recover_is_gone(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Gone survives a transient-looking reason, and cleanup keeps the sandbox."""
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         mock_provider.is_transient_error = MagicMock(
@@ -435,12 +435,12 @@ class TestPTCSandboxDelegation:
         await sandbox.cleanup()
         mock_runtime.delete.assert_not_awaited()
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_cleanup_deletes_once_a_reconnect_completes(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         mock_runtime.fetch_working_dir = AsyncMock(return_value="/home/workspace")
@@ -463,7 +463,7 @@ class TestEgressRelayCredentialPush:
     """
 
     def _sandbox(self, mock_create_provider, mock_provider, mock_runtime):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -471,7 +471,7 @@ class TestEgressRelayCredentialPush:
         sandbox._work_dir = "/home/workspace"
         return sandbox
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_publish_stages_to_temp_then_atomically_replaces(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -496,7 +496,7 @@ class TestEgressRelayCredentialPush:
         # The temp path (no shell-special chars → quoted verbatim) is the source.
         assert dest in publish_cmd
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_nonzero_exit_fails_closed_and_scavenges_temp(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -515,7 +515,7 @@ class TestEgressRelayCredentialPush:
             "rm -f" in c.args[0] for c in mock_runtime.exec.call_args_list
         )
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_removal_reports_confirmed_success(
         self, mock_create_provider, mock_provider, mock_runtime

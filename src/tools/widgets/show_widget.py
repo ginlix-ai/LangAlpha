@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING, Annotated, Any
 import structlog
 from langchain_core.tools import BaseTool, InjectedToolCallId
 
-from ptc_agent.agent.backends.sandbox import SandboxBackend
-from ptc_agent.agent.middleware.runtime_context.surface import chat_app_name
-from ptc_agent.agent.middleware.utils import configurable
-from ptc_agent.agent.tools.turn_tool import turn_tool
+from harness.agent.backends.sandbox import SandboxBackend
+from harness.agent.middleware.runtime_context.surface import chat_app_name
+from harness.agent.middleware.utils import configurable
+from harness.agent.tools.turn_tool import turn_tool
 from src.utils.storage import is_storage_enabled, upload_bytes
 
 if TYPE_CHECKING:

@@ -38,15 +38,15 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from psycopg.rows import dict_row, tuple_row
 
-from ptc_agent.agent.main_state import MainAgentState
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.notes import notes_window_carry
-from ptc_agent.agent.middleware.compaction.types import OffloadSettings
-from ptc_agent.agent.middleware.compaction.window import window_cut
-from ptc_agent.agent.middleware.subagent_switch import subagents_window_carry
-from ptc_agent.agent.transcript import Window
-from ptc_agent.core.sandbox.livefs_mount import TranscriptReach
+from harness.agent.main_state import MainAgentState
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.notes import notes_window_carry
+from harness.agent.middleware.compaction.types import OffloadSettings
+from harness.agent.middleware.compaction.window import window_cut
+from harness.agent.middleware.subagent_switch import subagents_window_carry
+from harness.agent.transcript import Window
+from harness.core.sandbox.livefs_mount import TranscriptReach
 from scripts.ops import thin_message_snapshots as thinning
 from scripts.ops._delta_loads import Mode
 from tests.unit.middleware.compaction import window_harness as h

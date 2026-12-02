@@ -23,19 +23,19 @@ import shlex
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.paths import (
+from harness.config.core import SSHConfig
+from harness.core.paths import (
     CLAUDE_CODE_TOKEN_DIR,
     LEFTOVERS_TRASH_PREFIX,
     workspace_root,
 )
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import remove_script
-from ptc_agent.core.sandbox.providers._ssh_shell import (
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers._ssh_authorized_key import remove_script
+from harness.core.sandbox.providers._ssh_shell import (
     home_shared_script,
     uninstall_script,
 )
-from ptc_agent.core.sandbox.providers._ssh_transport import TRANSPORT_ERRORS, Link
+from harness.core.sandbox.providers._ssh_transport import TRANSPORT_ERRORS, Link
 from src.server.database import claude_code_plan
 from src.server.database.computer import get_computers_for_user
 from src.server.database.ssh_keys import get_user_ssh_public_key

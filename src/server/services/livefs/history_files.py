@@ -23,11 +23,11 @@ import posixpath
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from typing import Any
 
-from ptc_agent.agent.backends import ReadOnlyStoreError
-from ptc_agent.agent.backends.text_grep import PageGrep, compile_grep, grep_texts
-from ptc_agent.agent.backends.results import GrepAnswer
-from ptc_agent.agent.transcript import TranscriptTarget
-from ptc_agent.core.paths import THREAD_DIR_NAME, SandboxLayout, WorkspaceLayout
+from harness.agent.backends import ReadOnlyStoreError
+from harness.agent.backends.text_grep import PageGrep, compile_grep, grep_texts
+from harness.agent.backends.results import GrepAnswer
+from harness.agent.transcript import TranscriptTarget
+from harness.core.paths import THREAD_DIR_NAME, SandboxLayout, WorkspaceLayout
 from src.server.database.thread_transcripts import ON_COMPUTER, Scope, own_thread
 from src.server.services import transcripts
 from src.server.services.livefs.history import (

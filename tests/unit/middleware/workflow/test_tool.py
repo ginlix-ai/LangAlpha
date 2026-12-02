@@ -6,25 +6,25 @@ from typing import Any
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.spawn import (
+from harness.agent.middleware.background_subagent.spawn import (
     NamespaceUnfenced,
     RunLedgerUnavailable,
     SpawnSetupError,
     SpawnStoppedError,
     TaskRunRefused,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow import tool as tool_module
-from ptc_agent.agent.middleware.background_subagent.workflow.engine import (
+from harness.agent.middleware.background_subagent.workflow import tool as tool_module
+from harness.agent.middleware.background_subagent.workflow.engine import (
     MAX_DESCRIPTION_CHARS,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.tool import (
+from harness.agent.middleware.background_subagent.workflow.tool import (
     _script_path_is_unreadable,
     create_run_workflow_tool,
 )
-from ptc_agent.core.paths import (
+from harness.core.paths import (
     MEMO_USER_DIR,
     MEMORY_USER_DIR,
     WorkspaceLayout,

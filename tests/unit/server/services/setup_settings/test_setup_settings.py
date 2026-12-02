@@ -11,9 +11,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ptc_agent.config import core
-from ptc_agent.config.core import KindsInReach, kind_availability
-from ptc_agent.config.utils import create_sandbox_config
+from harness.config import core
+from harness.config.core import KindsInReach, kind_availability
+from harness.config.utils import create_sandbox_config
 from src.server.app import deployment_setup, web_dist
 from src.server.services.setup_settings import apply, environment, step
 from src.server.services.setup_settings.catalog import key_names, key_specs
@@ -310,7 +310,7 @@ class TestRefresh:
             yield
 
     def _config(self):
-        from ptc_agent.config.core import MCPConfig, SandboxConfig
+        from harness.config.core import MCPConfig, SandboxConfig
 
         return MagicMock(
             sandbox=SandboxConfig(provider="docker"),
@@ -327,7 +327,7 @@ class TestRefresh:
             patch.object(apply, "read_deployment_settings", AsyncMock(return_value=rows)),
             patch.object(apply, "_current_config", return_value=config),
             patch(
-                "ptc_agent.config.file_utils.load_agent_config",
+                "harness.config.file_utils.load_agent_config",
                 return_value={"sandbox": {}, "search_api": "tavily"},
             ),
         ):
@@ -353,7 +353,7 @@ class TestRefresh:
     async def test_boot_drops_the_config_read_before_the_saved_keys(self):
         """Reading the rows loads the config to look for platform secrets, so
         its ``${VAR}`` expansions predate the export."""
-        from ptc_agent.config import file_utils
+        from harness.config import file_utils
 
         file_utils._config_cache["stale-test-entry"] = {}
         rows = {"TAVILY_API_KEY": "t"}

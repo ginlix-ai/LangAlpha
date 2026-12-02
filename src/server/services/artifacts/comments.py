@@ -13,7 +13,7 @@ rendered message, which is what a reader is shown in its place: the note and
 each comment's pin and words, and what the agent's guidance for them says
 (``guidance``). The turn's input message keeps it too (``stamp_send``), since
 the agent is told that guidance once while it is in view rather than in every
-message (``ptc_agent/agent/middleware/comment_guidance.py``).
+message (``harness/agent/middleware/comment_guidance.py``).
 """
 
 from __future__ import annotations
@@ -25,12 +25,12 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, Literal, NamedTuple, get_args
 
 from fastapi import HTTPException
-from ptc_agent.core.paths import drive_comment_folder, drive_file_path
+from harness.core.paths import drive_comment_folder, drive_file_path
 
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import ClaimedComment
 from src.server.database.artifacts.records import RecordKind
-from ptc_agent.agent.wire import GuidancePart
+from harness.agent.wire import GuidancePart
 from src.server.models.chat import (
     ChatMessage,
     ChatRequest,

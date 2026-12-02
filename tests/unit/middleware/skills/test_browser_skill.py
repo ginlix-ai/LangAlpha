@@ -1,7 +1,7 @@
 """The browser skill is offered only to a person who turned the browser on."""
 
-import ptc_agent.agent.middleware.skills.registry as registry
-from ptc_agent.agent.middleware.skills.registry import get_skill_registry
+import harness.agent.middleware.skills.registry as registry
+from harness.agent.middleware.skills.registry import get_skill_registry
 from src.config.features import FeatureGate, feature_catalog
 
 

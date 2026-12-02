@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.config import plugins as bundle_reader
+from harness.config import plugins as bundle_reader
 from src.server.services.plugins import bundled
 from src.server.services.plugins.bundled import list_bundled, server_icon_source
 
@@ -218,7 +218,7 @@ class TestTheShippedBundlesAreIntact:
         )
 
     def test_no_two_bundles_claim_the_same_component(self):
-        from ptc_agent.agent.middleware.skills.registry import absent_skills
+        from harness.agent.middleware.skills.registry import absent_skills
         from src.server.services.plugins.bundled import component_owners
 
         # A pack's skill where it does not run is no bundle's, so not counted.

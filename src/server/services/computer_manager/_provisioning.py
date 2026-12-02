@@ -14,13 +14,13 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from ptc_agent.config import AgentConfig
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.sandbox import assets as sandbox_assets
-from ptc_agent.core.sandbox.migration import LayoutMigrationError
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxGoneError
-from ptc_agent.core.session import Session, SessionManager
+from harness.config import AgentConfig
+from harness.core.paths import WorkspaceLayout
+from harness.core.project_context import ProjectContext
+from harness.core.sandbox import assets as sandbox_assets
+from harness.core.sandbox.migration import LayoutMigrationError
+from harness.core.sandbox.runtime import RuntimeState, SandboxGoneError
+from harness.core.session import Session, SessionManager
 
 from src.server.database.computer import (
     DEFAULT_ROOT_DIR,

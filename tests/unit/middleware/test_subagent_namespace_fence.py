@@ -16,10 +16,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent.middleware import (
+from harness.agent.middleware.background_subagent.middleware import (
     BackgroundSubagentMiddleware,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     BackgroundTaskRegistry,
 )
@@ -273,7 +273,7 @@ async def test_hydrate_running_meta_builds_live_task_with_real_identity():
         "task_run_id": "tr-remote-1",
     }
     with patch(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream.read_task_meta",
+        "harness.agent.middleware.background_subagent.redis_stream.read_task_meta",
         AsyncMock(return_value=meta),
     ):
         task = await mw._hydrate_from_checkpoint("abc123", "thread-x")
@@ -299,7 +299,7 @@ async def test_hydrate_running_meta_without_fence_stays_completed():
         checkpointer=_checkpointer({}),
     )
     with patch(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream.read_task_meta",
+        "harness.agent.middleware.background_subagent.redis_stream.read_task_meta",
         AsyncMock(return_value={"tool_call_id": "tc-remote", "status": "running"}),
     ):
         task = await mw._hydrate_from_checkpoint("abc123", "thread-x")
@@ -319,7 +319,7 @@ async def test_hydrate_running_meta_survives_missing_checkpoint():
         checkpointer=_checkpointer(None),
     )
     with patch(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream.read_task_meta",
+        "harness.agent.middleware.background_subagent.redis_stream.read_task_meta",
         AsyncMock(
             return_value={"tool_call_id": "tc-remote", "status": "running"}
         ),
@@ -338,7 +338,7 @@ async def test_hydrate_no_meta_no_checkpoint_returns_none():
         checkpointer=_checkpointer(None),
     )
     with patch(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream.read_task_meta",
+        "harness.agent.middleware.background_subagent.redis_stream.read_task_meta",
         AsyncMock(return_value=None),
     ):
         assert await mw._hydrate_from_checkpoint("abc123", "thread-x") is None
@@ -375,7 +375,7 @@ async def test_concurrent_hydrations_publish_one_object():
         checkpointer=_yielding_checkpointer({}),
     )
     with patch(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream.read_task_meta",
+        "harness.agent.middleware.background_subagent.redis_stream.read_task_meta",
         AsyncMock(return_value=dict(_COMPLETED_META)),
     ):
         t1, t2 = await asyncio.gather(
@@ -411,7 +411,7 @@ async def test_parallel_resumes_through_hydration_register_the_spawned_writer():
         "subagent_type": "general-purpose",
     }
     with patch(
-        "ptc_agent.agent.middleware.background_subagent.redis_stream.read_task_meta",
+        "harness.agent.middleware.background_subagent.redis_stream.read_task_meta",
         AsyncMock(return_value=dict(_COMPLETED_META)),
     ):
         r1, r2 = await asyncio.gather(

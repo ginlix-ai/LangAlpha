@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import ptc_agent.core.mcp_registry as mcp_registry
+import harness.core.mcp_registry as mcp_registry
 from src.server.app.utilities import health_check
 
 pytestmark = pytest.mark.asyncio

@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.compaction import NoCompaction, Parts
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.sandbox.attach_only import SandboxNotRunning, attaching_only
+from harness.agent.middleware.compaction import NoCompaction, Parts
+from harness.core.project_context import ProjectContext
+from harness.core.sandbox.attach_only import SandboxNotRunning, attaching_only
 from src.server.services.turn_runtime import TurnRoute
 
 HANDLER = "src.server.handlers.thread_maintenance"
-ASK = "ptc_agent.agent.middleware.compaction.ask_between_turns"
+ASK = "harness.agent.middleware.compaction.ask_between_turns"
 PARTS = {"system": 10_000, "tools": 9_000, "skills": 2_000}
 
 
@@ -127,9 +127,9 @@ def test_a_pin_is_counted_as_claude_counts_its_prompt_and_tools(monkeypatch):
 
     from langchain_core.messages import SystemMessage
 
-    from ptc_agent.agent.claude_code.runtime import ClaudeTurn
-    from ptc_agent.agent.middleware.compaction import utils
-    from ptc_agent.agent.middleware.compaction.utils import count_tokens_claude, count_tokens_tiktoken
+    from harness.agent.claude_code.runtime import ClaudeTurn
+    from harness.agent.middleware.compaction import utils
+    from harness.agent.middleware.compaction.utils import count_tokens_claude, count_tokens_tiktoken
 
     # tiktoken fetches its encoding over the network on first use.
     fake = SimpleNamespace(encode=lambda text, **_: [0] * (len(text) // 4 + 1))

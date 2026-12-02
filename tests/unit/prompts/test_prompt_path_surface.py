@@ -15,12 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.agent.parts import installed
-from ptc_agent.agent.prompts import get_loader, reset_loader, workspace_path_vars
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
+from harness.agent.parts import installed
+from harness.agent.prompts import get_loader, reset_loader, workspace_path_vars
+from harness.core.paths import SandboxLayout, WorkspaceLayout
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-TEMPLATES_DIR = REPO_ROOT / "src" / "ptc_agent" / "agent" / "prompts" / "templates"
+TEMPLATES_DIR = REPO_ROOT / "src" / "harness" / "agent" / "prompts" / "templates"
 PLUGINS_DIR = REPO_ROOT / "plugins"
 
 # Each entry: (name, compiled pattern, why it is banned).

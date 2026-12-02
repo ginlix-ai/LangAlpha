@@ -10,8 +10,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from ptc_agent.agent.middleware.file_operations.image_fit import usable_image
-from ptc_agent.core.project_context import ProjectContext
+from harness.agent.middleware.file_operations.image_fit import usable_image
+from harness.core.project_context import ProjectContext
 
 from src.llms.llm import get_image_types, get_input_modalities, image_route
 from src.server.models.chat_attachment import (

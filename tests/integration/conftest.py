@@ -28,7 +28,7 @@ from daytona import (
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from ptc_agent.core.sandbox.runtime import SandboxHostUnavailableError
+from harness.core.sandbox.runtime import SandboxHostUnavailableError
 
 
 # ---------------------------------------------------------------------------
@@ -157,8 +157,8 @@ def _count_daytona_answers() -> None:
     """Count every Daytona call that came back: a sandbox created or found,
     a command run. The provider and runtime are the only ways tests reach
     Daytona, so a run with none of these heard nothing from it."""
-    from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
-    from ptc_agent.core.sandbox.providers.daytona_runtime import DaytonaRuntime
+    from harness.core.sandbox.providers.daytona import DaytonaProvider
+    from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
 
     for owner, name in ((DaytonaProvider, "create"), (DaytonaProvider, "get"), (DaytonaRuntime, "exec")):
         original = getattr(owner, name)
@@ -547,7 +547,7 @@ async def patched_get_db_connection(test_db_pool, test_db_uri):
     holders = [
         module
         for name, module in list(sys.modules.items())
-        if name.startswith(("src.", "ptc_agent."))
+        if name.startswith(("src.", "harness."))
         and getattr(module, "get_db_connection", None) is _pool_gdc
     ]
     from contextlib import ExitStack

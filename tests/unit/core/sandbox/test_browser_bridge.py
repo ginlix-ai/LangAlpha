@@ -20,8 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.sandbox._shared import _internal_package_files, _internal_package_uploads
-from ptc_agent.core.sandbox.browser_runtime import (
+from harness.core.sandbox._shared import _internal_package_files, _internal_package_uploads
+from harness.core.sandbox.browser_runtime import (
     care,
     choices,
     daemon,
@@ -43,14 +43,14 @@ from ptc_agent.core.sandbox.browser_runtime import (
     window,
     wrapper,
 )
-from ptc_agent.core.sandbox.browser_runtime.devtools import DevToolsError
-from ptc_agent.core.sandbox.browser_runtime.host import Host
-from ptc_agent.core.sandbox.browser_runtime.launch import Launch
-from ptc_agent.core.sandbox.browser_runtime.relay import rewrite_head
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.providers._image_recipe import Copy, Run, image_recipe
-from ptc_agent.core.sandbox.toolset_runtime import converge as toolset_converge
-from ptc_agent.core.sandbox.toolset_runtime import units as toolset_units
+from harness.core.sandbox.browser_runtime.devtools import DevToolsError
+from harness.core.sandbox.browser_runtime.host import Host
+from harness.core.sandbox.browser_runtime.launch import Launch
+from harness.core.sandbox.browser_runtime.relay import rewrite_head
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers._image_recipe import Copy, Run, image_recipe
+from harness.core.sandbox.toolset_runtime import converge as toolset_converge
+from harness.core.sandbox.toolset_runtime import units as toolset_units
 
 _ROOT = Path(__file__).resolve().parents[4]
 _DOCKERFILE = (_ROOT / "Dockerfile.sandbox").read_text()
@@ -3155,7 +3155,7 @@ def test_a_search_for_the_longest_text_typed_still_opens():
 def test_every_top_level_domain_is_one_whole_label():
     """IANA's names in another script are ``xn--`` labels, which a wrap at their
     hyphens would cut in two and leave out of the table."""
-    from ptc_agent.core.sandbox.browser_runtime.tlds import TLDS
+    from harness.core.sandbox.browser_runtime.tlds import TLDS
 
     for tld in TLDS:
         assert re.fullmatch(r"[a-z0-9]+|xn--[a-z0-9]+(-[a-z0-9]+)*", tld), tld

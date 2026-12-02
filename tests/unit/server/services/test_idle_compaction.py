@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.config.agent import Admitted, CompactionConfig, IdleCompactConfig
+from harness.config.agent import Admitted, CompactionConfig, IdleCompactConfig
 from src.config import features
 from src.server.services import idle_compaction
 from src.server.services.idle_compaction import Firing, IdleCompactionSweeper, arm_after_turn, plan_firing, start_sweeper

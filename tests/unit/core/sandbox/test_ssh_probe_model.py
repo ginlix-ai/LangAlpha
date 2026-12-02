@@ -16,9 +16,9 @@ import sys
 
 import pytest
 
-from ptc_agent.core import claude_code_managed
-from ptc_agent.core.claude_code_managed import claude_code_managed_sh
-from ptc_agent.core.sandbox.providers.ssh import (
+from harness.core import claude_code_managed
+from harness.core.claude_code_managed import claude_code_managed_sh
+from harness.core.sandbox.providers.ssh import (
     _PROBE_SCRIPT,
     IS_MUSL_SH,
     MUSL_UNSUPPORTED,

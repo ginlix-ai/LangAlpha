@@ -98,7 +98,7 @@ async def test_with_teams_off_and_no_policy_nothing_new_is_read():
 
 @pytest.mark.asyncio
 async def test_resolution_drops_own_servers():
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from tests.unit.server.services.test_resolve_mcp_config import (
         _base_config,
         _resolve,
@@ -118,7 +118,7 @@ async def test_resolution_drops_own_servers():
 @finance
 @pytest.mark.asyncio
 async def test_resolution_drops_own_servers_and_keeps_brokerages():
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from tests.unit.server.services.test_resolve_mcp_config import (
         _base_config,
         _resolve,
@@ -137,7 +137,7 @@ async def test_resolution_drops_own_servers_and_keeps_brokerages():
 
 @pytest.mark.asyncio
 async def test_resolution_refuses_while_the_policy_is_unknown():
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from tests.unit.server.services.test_resolve_mcp_config import (
         _base_config,
         _resolve,
@@ -150,7 +150,7 @@ async def test_resolution_refuses_while_the_policy_is_unknown():
 
 @pytest.mark.asyncio
 async def test_discovery_drops_a_result_for_a_server_the_rule_withholds(monkeypatch):
-    from ptc_agent.config.core import MCPServerConfig
+    from harness.config.core import MCPServerConfig
     from src.server.services.mcp_discovery import _stale_server_names
 
     monkeypatch.setattr(

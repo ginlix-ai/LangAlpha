@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import Any, Required, TypedDict
 
-from ptc_agent.agent.tools.plan import PLAN_ARTIFACT_TYPE
+from harness.agent.tools.plan import PLAN_ARTIFACT_TYPE
 from src.server.database.replay_facts import LEGACY_KEY
 from src.server.services.history.projector import todo_plan_payload
 from src.server.services.history.replay import facts as replay_facts

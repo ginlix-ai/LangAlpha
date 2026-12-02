@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE
+from harness.core.mcp_sanitize import VAULT_REF_RE
 from src.utils.hosts import canonical_host, idna_editions_differ
 from src.server.database.mcp_oauth import ConnectionStatus
 from src.server.models.mcp_names import (

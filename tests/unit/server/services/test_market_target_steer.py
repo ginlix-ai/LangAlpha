@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.steering import SteeredReport
+from harness.agent.middleware.steering import SteeredReport
 from src.server.services.market_targets import delivery, inline
 from src.server.services.report_back import steer
 from src.server.services.report_back.notify_turn import NotOwed
@@ -268,7 +268,7 @@ async def _confirm_found(owner: tuple[str, str]):
     close = AsyncMock(return_value=["job-1"])
     with (
         patch(
-            "ptc_agent.agent.middleware.steering.checkpointed_holds",
+            "harness.agent.middleware.steering.checkpointed_holds",
             return_value={"job-1"},
         ),
         patch(f"{_OUTBOX}.held_notice_jobs", new=read),

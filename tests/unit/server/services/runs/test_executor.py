@@ -28,7 +28,7 @@ from src.server.services.runs.executor import (
     LocalRunExecution,
     LocalRunStatus,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     RunTasksKilled,
 )
@@ -1190,11 +1190,11 @@ class _InFlightGraph:
 
 def _ptc_workflow(graph: _InFlightGraph):
     """A PTC turn's stream as ptc_run composes it, over the real orchestrator."""
-    from ptc_agent.agent.middleware.background_subagent.orchestrator import (
+    from harness.agent.middleware.background_subagent.orchestrator import (
         BackgroundSubagentOrchestrator,
     )
-    from ptc_agent.agent.middleware.credit_gate import run_with_credit_gate
-    from ptc_agent.core.project_context import ProjectContext, run_with_project
+    from harness.agent.middleware.credit_gate import run_with_credit_gate
+    from harness.core.project_context import ProjectContext, run_with_project
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.runs.sse_producer import RunSSEProducer
 
@@ -2340,7 +2340,7 @@ class TestRunEndCountsSettledSubagents:
 
     @pytest.mark.asyncio
     async def test_bills_only_tasks_whose_usage_is_final(self):
-        from ptc_agent.agent.middleware.background_subagent.registry import (
+        from harness.agent.middleware.background_subagent.registry import (
             BackgroundTaskRegistry,
         )
 
@@ -2975,7 +2975,7 @@ class TestCleanupSpillLockFence:
     have written round-2 events — a late cleanup delete would erase them."""
 
     def _task(self, claim: str | None):
-        from ptc_agent.agent.middleware.background_subagent.registry import (
+        from harness.agent.middleware.background_subagent.registry import (
             BackgroundTask,
         )
 
@@ -3076,7 +3076,7 @@ class TestReplayOwnershipRecheck:
 
     @pytest.mark.asyncio
     async def test_records_after_steal_are_dropped(self):
-        from ptc_agent.agent.middleware.background_subagent.registry import (
+        from harness.agent.middleware.background_subagent.registry import (
             BackgroundTask,
         )
 
@@ -3118,7 +3118,7 @@ class TestReplayOwnershipRecheck:
         recheck passes. The record's own run stamp is the durable fence —
         round-2 records carry round-2's id and must be dropped; unstamped
         (legacy-writer) records and own-round records pass."""
-        from ptc_agent.agent.middleware.background_subagent.registry import (
+        from harness.agent.middleware.background_subagent.registry import (
             BackgroundTask,
         )
 

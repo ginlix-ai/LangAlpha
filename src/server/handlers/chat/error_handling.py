@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import psycopg
 from fastapi import HTTPException
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     SandboxGoneError,
     SandboxHostUnavailableError,
     SandboxTransientError,
@@ -36,7 +36,7 @@ from src.server.services.runs.pending_input import (
 from .admission_gate import ADMISSION_CONFLICT_CODES, admission_conflict_detail
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.middleware.runtime_context import TurnContext
+    from harness.agent.middleware.runtime_context import TurnContext
     from src.server.models.chat import ChatRequest
     from src.server.services.runs.admission import RunScope
 

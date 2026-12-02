@@ -17,7 +17,7 @@ from datetime import datetime, timezone as dt_timezone
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote
 
-from ptc_agent.core.paths import computer_roots
+from harness.core.paths import computer_roots
 from src.llms.model_identity import model_label
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.conversation.responses import get_recent_responses_for_thread

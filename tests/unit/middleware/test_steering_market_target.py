@@ -14,12 +14,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.background_subagent import utils
-from ptc_agent.agent.middleware.background_subagent.orchestrator import (
+from harness.agent.middleware.background_subagent import utils
+from harness.agent.middleware.background_subagent.orchestrator import (
     BackgroundSubagentOrchestrator,
 )
-from ptc_agent.agent.middleware.steering import SteeredReport, SteeringMiddleware
-from ptc_agent.agent.transcript.classify import (
+from harness.agent.middleware.steering import SteeredReport, SteeringMiddleware
+from harness.agent.transcript.classify import (
     MARKET_TARGET_TRIGGER,
     STEERING_TRIGGER,
     is_steering_trigger,

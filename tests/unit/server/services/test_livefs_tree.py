@@ -31,8 +31,8 @@ from src.server.agent_files import db_json_route
 from src.server.agent_files.automations import AutomationsBackend
 from src.server.agent_files.subagents import SubagentsBackend
 from src.server.agent_files.db_json_route import Plan
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.livefs_runtime.protocol import INLINE_MAX_BYTES
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_runtime.protocol import INLINE_MAX_BYTES
 from src.server.database import workspace as workspace_db
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.thread_transcripts import ListedFile, StoredFile
@@ -466,7 +466,7 @@ async def test_every_file_lists_the_size_version_and_content_its_read_returns(
     when a listing names a version it holds, and takes a listed file's
     content in place of a read, so each route has to agree with its read."""
     from src.server.agent_files.user_data import UserDataBackend
-    from ptc_agent.agent.backends.workflows import build_workflow_value
+    from harness.agent.backends.workflows import build_workflow_value
     from src.server.services.livefs import cache as livefs_cache
 
     big = "é" * (INLINE_MAX_BYTES // 2 + 1)
@@ -689,14 +689,14 @@ SHIPPED = "shipped\n"
 def racing(tree, monkeypatch):
     """The mount over a yielding store holding a memory file and a saved
     workflow, beside a shipped workflow no save has forked yet."""
-    from ptc_agent.agent.backends.workflows import build_workflow_value
+    from harness.agent.backends.workflows import build_workflow_value
 
     monkeypatch.setattr(
         "src.config.settings.get_workflow_orchestration_config",
         lambda: SimpleNamespace(enabled=True, max_script_bytes=64 * 1024),
     )
     monkeypatch.setattr(
-        "ptc_agent.agent.filesystem_routes.get_prebuilt_workflows",
+        "harness.agent.filesystem_routes.get_prebuilt_workflows",
         lambda: SimpleNamespace(files=lambda: {"shipped.js": SHIPPED}),
     )
     store = _YieldingStore()
@@ -863,7 +863,7 @@ async def test_the_channels_route_stays_off_the_mount_even_when_built(
 ):
     """Were the mount's composite ever built with the channels route, the
     tree still never serves it."""
-    from ptc_agent.agent import filesystem_routes
+    from harness.agent import filesystem_routes
     from src.server.agent_files.channels import ChannelsBackend
     from src.server.services.livefs import tree as tree_module
 

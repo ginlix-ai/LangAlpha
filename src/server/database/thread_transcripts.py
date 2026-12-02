@@ -16,7 +16,7 @@ from typing import Any
 from psycopg.errors import ForeignKeyViolation
 from psycopg.rows import dict_row
 
-from ptc_agent.core.paths import THREAD_DIR_NAME
+from harness.core.paths import THREAD_DIR_NAME
 from src.server.database.conversation.thread_reach import reaches_sql, served_on_computer_sql
 from src.server.database.pool import get_db_connection
 
@@ -99,7 +99,7 @@ async def load_stored(
     """Each thread's stored agents by prefix, or only the one ``prefix``
     names: the header and the manifest alone, which is all a render needs of
     what it replaces."""
-    from ptc_agent.agent.transcript.store import MANIFEST, TASK_META
+    from harness.agent.transcript.store import MANIFEST, TASK_META
 
     if not thread_ids:
         return {}

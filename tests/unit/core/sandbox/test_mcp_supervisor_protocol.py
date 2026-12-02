@@ -21,8 +21,8 @@ from typing import Any
 
 import pytest
 
-from ptc_agent.core.sandbox.supervisor_runtime import daemon as d
-from ptc_agent.core.sandbox.supervisor_runtime import protocol as p
+from harness.core.sandbox.supervisor_runtime import daemon as d
+from harness.core.sandbox.supervisor_runtime import protocol as p
 
 #: Every read is bounded, so a framing regression fails the test instead of
 #: parking the suite on a blocking recv.
@@ -672,7 +672,7 @@ def test_the_sandbox_client_carries_the_same_wire_constants(root, monkeypatch):
     once kept the daemon from ever binding on a Mac, so the daemon, its
     starter and the client must still meet at one path a socket can hold.
     """
-    from ptc_agent.core.sandbox import mcp_client_runtime as client
+    from harness.core.sandbox import mcp_client_runtime as client
 
     assert client._SUPERVISOR_PROTOCOL_VERSION == p.VERSION
     assert client._SUPERVISOR_PACKAGE == p.PACKAGE_NAME
@@ -719,7 +719,7 @@ class TestClientRequestIdentity:
     """
 
     def test_the_id_carries_the_process(self):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         c._message_id_counter = 0
         first, second = c._next_supervisor_id(), c._next_supervisor_id()
@@ -732,13 +732,13 @@ class TestClientRequestIdentity:
     def test_the_id_stays_an_integer(self):
         # A warm sandbox's daemon predates this change and rejects a non-int
         # id before the handshake, so the wire type cannot move to a hex uuid.
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         assert isinstance(c._next_supervisor_id(), int)
 
 
 def test_in_process_stdio_queue_wait_uses_the_call_deadline(monkeypatch):
-    from ptc_agent.core.sandbox import mcp_client_runtime as c
+    from harness.core.sandbox import mcp_client_runtime as c
 
     seen = {}
 
@@ -766,7 +766,7 @@ class TestAckGatedRetry:
     """
 
     def test_a_break_after_the_ack_raises_instead_of_retrying(self, monkeypatch):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
 
@@ -785,7 +785,7 @@ class TestAckGatedRetry:
         assert len(attempts) == 1
 
     def test_a_break_before_the_ack_is_retried_with_a_fresh_id(self, monkeypatch):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
 
@@ -808,7 +808,7 @@ class TestAckGatedRetry:
     def test_exhausted_pre_ack_retries_fall_back_in_process(
         self, monkeypatch, capsys, code
     ):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
         delays = []
@@ -837,7 +837,7 @@ class TestAckGatedRetry:
         "code", ["transport", "not_enabled", "unknown_server", "config_mismatch"]
     )
     def test_terminal_failure_raises_without_retry_or_fallback(self, monkeypatch, code):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
 
@@ -858,7 +858,7 @@ class TestAckGatedRetry:
         assert len(attempts) == 1
 
     def test_draining_reconnects_and_returns_the_fresh_daemons_reply(self, monkeypatch):
-        from ptc_agent.core.sandbox import mcp_client_runtime as c
+        from harness.core.sandbox import mcp_client_runtime as c
 
         attempts = []
 
@@ -969,7 +969,7 @@ def test_a_failure_before_the_ack_still_ends_in_a_terminal_frame(start_superviso
 
 @pytest.mark.parametrize("content", [None, "{bad", "{}", '{"servers": []}'])
 def test_client_missing_config_does_not_use_root_and_can_recover(tmp_path, monkeypatch, content):
-    from ptc_agent.core.sandbox import mcp_client_runtime as client
+    from harness.core.sandbox import mcp_client_runtime as client
 
     root_config = tmp_path / ".agents/tools/mcp_client_config.json"
     root_config.parent.mkdir(parents=True)

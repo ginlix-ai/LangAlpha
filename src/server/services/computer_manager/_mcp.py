@@ -10,9 +10,9 @@ from dataclasses import replace
 from types import MappingProxyType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.core.mcp_sanitize import is_untrusted_server
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.session import Session
+from harness.core.mcp_sanitize import is_untrusted_server
+from harness.core.project_context import ProjectContext
+from harness.core.session import Session
 
 from src.server.services.mcp_tool_split import build_direct_entries
 from src.server.services.org_connectors import current_org_digest
@@ -24,7 +24,7 @@ from src.server.services.egress.session_binding import (
 )
 
 if TYPE_CHECKING:
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.session_lock import await_settled
@@ -93,7 +93,7 @@ class McpSecretsMixin:
         as new as anything an earlier writer decrypted, and every commit also
         pushes, so the file converges on the committed vault.
         """
-        from ptc_agent.core.sandbox.assets import publish_vault_secrets
+        from harness.core.sandbox.assets import publish_vault_secrets
         from src.server.database.user_vault_secrets import (
             get_user_vault_fingerprint,
             get_user_vault_snapshot,
@@ -124,7 +124,7 @@ class McpSecretsMixin:
 
         No busy guard or eviction is needed for this non-destructive work. Failures
         propagate, and slow-path acquisitions retry using the session generation."""
-        from ptc_agent.core.sandbox.platform_secrets import (
+        from harness.core.sandbox.platform_secrets import (
             PlatformSecretReplacementRequired,
             platform_secrets_active,
         )
@@ -454,8 +454,8 @@ class McpSecretsMixin:
         server set. Without user servers, preserve the built-in registry identity.
         workspace_id names the project this composite is for: the session is cached
         per machine, so its own label is whichever sibling built it."""
-        from ptc_agent.core.mcp_registry import build_composite_registry
-        from ptc_agent.agent.prompts.formatter import (
+        from harness.core.mcp_registry import build_composite_registry
+        from harness.agent.prompts.formatter import (
             build_tool_summary_from_registry,
         )
 

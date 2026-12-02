@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -23,7 +23,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxHostUnavailableError,
@@ -193,7 +193,7 @@ class TestCleanupIdleWorkspacesGuard:
 
     @pytest.mark.asyncio
     async def test_skips_machine_with_active_task(self):
-        from ptc_agent.config import AgentConfig
+        from harness.config import AgentConfig
 
         config = MagicMock(spec=AgentConfig)
         config.to_core_config.return_value.sandbox = SandboxConfig()
@@ -223,7 +223,7 @@ class TestCleanupIdleWorkspacesGuard:
 
     @pytest.mark.asyncio
     async def test_stops_machine_without_active_task(self):
-        from ptc_agent.config import AgentConfig
+        from harness.config import AgentConfig
 
         config = MagicMock(spec=AgentConfig)
         config.to_core_config.return_value.sandbox = SandboxConfig()
@@ -259,14 +259,14 @@ class TestSessionClosedIsTransient:
     """DaytonaProvider classifies closed-client errors as transient."""
 
     def test_session_is_closed(self):
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+        from harness.core.sandbox.providers.daytona import DaytonaProvider
 
         provider = DaytonaProvider.__new__(DaytonaProvider)
         exc = Exception("DaytonaError: Session is closed: Daytona client is closed")
         assert provider.is_transient_error(exc) is True
 
     def test_client_is_closed(self):
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+        from harness.core.sandbox.providers.daytona import DaytonaProvider
 
         provider = DaytonaProvider.__new__(DaytonaProvider)
         exc = Exception("client is closed")
@@ -274,7 +274,7 @@ class TestSessionClosedIsTransient:
 
     def test_execute_command_with_closed_session_is_transient(self):
         """The 'failed to execute command' guard must not block closed-client errors."""
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+        from harness.core.sandbox.providers.daytona import DaytonaProvider
 
         provider = DaytonaProvider.__new__(DaytonaProvider)
         exc = Exception(
@@ -284,7 +284,7 @@ class TestSessionClosedIsTransient:
         assert provider.is_transient_error(exc) is True
 
     def test_execution_error_still_not_transient(self):
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+        from harness.core.sandbox.providers.daytona import DaytonaProvider
 
         provider = DaytonaProvider.__new__(DaytonaProvider)
         exc = Exception("Failed to execute command: exit code 1")
@@ -294,12 +294,12 @@ class TestSessionClosedIsTransient:
 class TestEnsureSandboxConnectedRecreatesProvider:
     """_ensure_sandbox_connected always recreates provider for reconnect."""
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_provider_recreated_on_reconnect(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -327,7 +327,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
 
     @staticmethod
     def _sandbox(mock_create_provider, mock_provider, mock_runtime, reconnect):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -339,7 +339,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
         sandbox.reconnect = AsyncMock(side_effect=reconnect)
         return sandbox
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_concurrent_callers_share_one_reconnect(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -355,7 +355,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
 
         assert sandbox.reconnect.await_count == 1
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_concurrent_callers_share_its_failure(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -378,7 +378,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
         assert outcomes == [verdict, verdict, verdict]
         assert sandbox.reconnect.await_count == 1
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_a_caller_after_it_ended_reconnects_anew(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -399,7 +399,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
         assert sandbox.reconnect.await_count == 2
         assert sandbox._reconnect_task is None
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_a_caller_giving_up_does_not_cancel_it_for_the_others(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -424,7 +424,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
 
         assert sandbox.reconnect.await_count == 1
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_a_failure_no_caller_waited_for_is_not_reported_unretrieved(
         self, mock_create_provider, mock_provider, mock_runtime, caplog
@@ -460,12 +460,12 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
 class TestInitTaskCancellation:
     """_init_task is cancelled during stop_sandbox() and cleanup()."""
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_init_task_cancelled_on_stop(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())
@@ -485,12 +485,12 @@ class TestInitTaskCancellation:
 
         assert sandbox._init_task is None
 
-    @patch("ptc_agent.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_init_task_cancelled_on_cleanup(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
         mock_create_provider.return_value = mock_provider
         sandbox = PTCSandbox(config=_make_config())

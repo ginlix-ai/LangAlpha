@@ -16,16 +16,16 @@ import json_repair
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage
 from langgraph.types import Overwrite
 
-from ptc_agent.agent.middleware.image_capture import (
+from harness.agent.middleware.image_capture import (
     collect_sandbox_paths,
     recorded_images,
 )
 
-from ptc_agent.agent.middleware.runtime_context.turn import (
+from harness.agent.middleware.runtime_context.turn import (
     TURN_DEADLINE_KEY,
     TURN_TIME_LIMIT_KEY,
 )
-from ptc_agent.agent.middleware.wakeups import QuietMark, quiet_result
+from harness.agent.middleware.wakeups import QuietMark, quiet_result
 
 from src.llms.content_normalizer import (
     normalize_text_content,

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -24,10 +24,10 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.sandbox.assets import publish_vault_secrets, sync_sandbox_assets
-from ptc_agent.core.sandbox.migration import CURRENT_LAYOUT_VERSION
-from ptc_agent.core.sandbox.runtime import ExecResult, SandboxRuntime
+from harness.core.project_context import ProjectContext
+from harness.core.sandbox.assets import publish_vault_secrets, sync_sandbox_assets
+from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
+from harness.core.sandbox.runtime import ExecResult, SandboxRuntime
 from tests.unit.core.sandbox.fake_provider import fake_provider
 
 WORK_DIR = "/home/workspace"
@@ -37,7 +37,7 @@ PROJECT = ProjectContext("ws-1", DIR_NAME)
 
 
 def _make_sandbox():
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
     config = CoreConfig(
         sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
@@ -47,7 +47,7 @@ def _make_sandbox():
         filesystem=FilesystemConfig(),
     )
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.ptc_sandbox.create_provider",
         return_value=fake_provider(),
     ):
         sandbox = PTCSandbox(config=config)
@@ -83,7 +83,7 @@ class TestTheMigrationStampsItself:
             return_value=await _settled_manifest(sandbox, layout_version=3)
         )
         with patch(
-            "ptc_agent.core.sandbox.assets.run_layout_migrations",
+            "harness.core.sandbox.assets.run_layout_migrations",
             AsyncMock(side_effect=RuntimeError("move failed")),
         ):
             with pytest.raises(RuntimeError, match="move failed"):
@@ -98,7 +98,7 @@ class TestTheMigrationStampsItself:
         sandbox._read_unified_manifest = AsyncMock(return_value=remote)
 
         with patch(
-            "ptc_agent.core.sandbox.assets.run_layout_migrations",
+            "harness.core.sandbox.assets.run_layout_migrations",
             AsyncMock(return_value=CURRENT_LAYOUT_VERSION),
         ):
             result = await sandbox.sync_sandbox_assets(
@@ -120,7 +120,7 @@ class TestTheMigrationStampsItself:
         )
         migrate = AsyncMock(return_value=CURRENT_LAYOUT_VERSION)
 
-        with patch("ptc_agent.core.sandbox.assets.run_layout_migrations", migrate):
+        with patch("harness.core.sandbox.assets.run_layout_migrations", migrate):
             await sandbox.sync_sandbox_assets(reusing_sandbox=True, project=PROJECT)
 
         assert migrate.await_args.kwargs["dir_name"] == DIR_NAME
@@ -136,7 +136,7 @@ class TestTheMigrationStampsItself:
         )
         migrate = AsyncMock(return_value=CURRENT_LAYOUT_VERSION)
 
-        with patch("ptc_agent.core.sandbox.assets.run_layout_migrations", migrate):
+        with patch("harness.core.sandbox.assets.run_layout_migrations", migrate):
             await sandbox.sync_sandbox_assets(
                 reusing_sandbox=True,
                 project=PROJECT,
@@ -188,7 +188,7 @@ class TestTheMigrationStampsItself:
         sandbox._build_complete_skills_cache = MagicMock()
 
         with patch(
-            "ptc_agent.core.sandbox.assets.run_layout_migrations",
+            "harness.core.sandbox.assets.run_layout_migrations",
             AsyncMock(return_value=CURRENT_LAYOUT_VERSION),
         ):
             await sandbox.sync_sandbox_assets(
@@ -208,14 +208,14 @@ class TestAMissingStampOnAMachineBornLater:
 
     @pytest.mark.asyncio
     async def test_ssh_starts_from_its_first_layout(self):
-        from ptc_agent.core.sandbox.providers.ssh import SSHProvider
+        from harness.core.sandbox.providers.ssh import SSHProvider
 
         sandbox = _make_sandbox()
         sandbox.provider = object.__new__(SSHProvider)
         sandbox._read_unified_manifest = AsyncMock(return_value=None)
         migrate = AsyncMock(side_effect=lambda _rt, _wd, version, **_kw: version)
 
-        with patch("ptc_agent.core.sandbox.assets.run_layout_migrations", migrate):
+        with patch("harness.core.sandbox.assets.run_layout_migrations", migrate):
             await sandbox.sync_sandbox_assets(reusing_sandbox=True, project=PROJECT)
 
         assert migrate.await_args.args[2] == SSHProvider.first_layout_version
@@ -226,7 +226,7 @@ class TestAMissingStampOnAMachineBornLater:
         sandbox._read_unified_manifest = AsyncMock(return_value=None)
         migrate = AsyncMock(return_value=CURRENT_LAYOUT_VERSION)
 
-        with patch("ptc_agent.core.sandbox.assets.run_layout_migrations", migrate):
+        with patch("harness.core.sandbox.assets.run_layout_migrations", migrate):
             await sandbox.sync_sandbox_assets(reusing_sandbox=True, project=PROJECT)
 
         assert migrate.await_args.args[2] == 1
@@ -247,7 +247,7 @@ class TestASyncBesideATurnNeverMigrates:
         )
         migrate = AsyncMock(side_effect=lambda _rt, _wd, version, **_kw: version)
 
-        with patch("ptc_agent.core.sandbox.assets.run_layout_migrations", migrate):
+        with patch("harness.core.sandbox.assets.run_layout_migrations", migrate):
             await sandbox.sync_sandbox_assets(
                 reusing_sandbox=True,
                 project=PROJECT,

@@ -31,7 +31,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE
+from harness.core.mcp_sanitize import VAULT_REF_RE
 from src.server.database.plugins import (
     list_plugin_owned_secrets,
     list_plugin_referenced_secrets,

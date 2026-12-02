@@ -94,7 +94,7 @@ export function showsLiveInStatus(toolName: string | undefined, args: ToolCallAr
 
 // Single source of truth for "what tool name indicates a file
 // write/edit/read?" — these are the only tool decorators registered in the
-// agent (see src/ptc_agent/agent/tools/file_ops.py: @tool("Read"),
+// agent (see src/harness/agent/tools/file_ops.py: @tool("Read"),
 // @tool("Write"), @tool("Edit")). Used by classifyFromArgs and categorizeTool.
 const FILE_WRITE_TOOLS = new Set(['Write', 'Edit']);
 const FILE_READ_TOOLS = new Set(['Read']);

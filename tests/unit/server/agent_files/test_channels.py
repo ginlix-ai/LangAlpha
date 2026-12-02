@@ -22,8 +22,8 @@ from src.server.agent_files.db_json_route import (
     ReadUnavailable,
     UserDataValidationError,
 )
-from ptc_agent.agent.filesystem_routes import IdentityGates, build_filesystem_backend
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.agent.filesystem_routes import IdentityGates, build_filesystem_backend
+from harness.core.sandbox.livefs_mount import CallContext
 from src.config import env
 from src.server.services import channel_settings
 from src.server.utils.pg_sanitize import normalize_uuid

@@ -5,7 +5,7 @@ import re
 import pytest
 import yaml
 
-from ptc_agent.agent.middleware.skills.registry import (
+from harness.agent.middleware.skills.registry import (
     builtin_skills,
     subagent_withheld_skills,
     get_command_to_skill_map,
@@ -77,7 +77,7 @@ def test_command_shortcuts():
 
 
 def _shipped_names() -> list[str]:
-    from ptc_agent.config.plugins import bundled_skill_dirs
+    from harness.config.plugins import bundled_skill_dirs
 
     shipped = {p.parent.name for root in bundled_skill_dirs() for p in root.glob("*/SKILL.md")}
     return sorted(name for name in builtin_skills() if name in shipped)

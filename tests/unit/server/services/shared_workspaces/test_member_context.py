@@ -17,7 +17,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from ptc_agent.agent.transcript.sender import MemberSender
+from harness.agent.transcript.sender import MemberSender
 from src.config.features import FeatureGate, feature_catalog
 from src.config.models import FeatureFlagOverride, InfrastructureConfig
 from src.server.database.shared_workspaces import SharedRow

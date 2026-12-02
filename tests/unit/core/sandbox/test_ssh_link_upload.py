@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.core.sandbox.providers._ssh_transport import _COMMAND_SLOTS, Link
+from harness.core.sandbox.providers._ssh_transport import _COMMAND_SLOTS, Link
 
 
 class _SFTP:

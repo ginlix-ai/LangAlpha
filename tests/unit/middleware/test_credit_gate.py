@@ -24,8 +24,8 @@ import asyncio
 
 import pytest
 
-from ptc_agent.agent.middleware import credit_gate as credit_gate_module
-from ptc_agent.agent.middleware.credit_gate import (
+from harness.agent.middleware import credit_gate as credit_gate_module
+from harness.agent.middleware.credit_gate import (
     CreditGateMiddleware,
     CreditGateState,
     CreditLease,

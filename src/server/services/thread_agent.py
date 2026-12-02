@@ -18,14 +18,14 @@ from fastapi import HTTPException
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.launcher import Launcher
-    from ptc_agent.agent.middleware.member_context import MemberContext
-    from ptc_agent.agent.roles import AgentRole
-    from ptc_agent.agent.transcript import BorrowedFiles
-    from ptc_agent.config.agent import Admitted, AgentConfig
-    from ptc_agent.core.claude_code_clis import CliQueue
-    from ptc_agent.core.project_context import ProjectContext
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.agent.claude_code.launcher import Launcher
+    from harness.agent.middleware.member_context import MemberContext
+    from harness.agent.roles import AgentRole
+    from harness.agent.transcript import BorrowedFiles
+    from harness.config.agent import Admitted, AgentConfig
+    from harness.core.claude_code_clis import CliQueue
+    from harness.core.project_context import ProjectContext
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
     from src.server.services.computer_manager._types import WorkspaceToolView
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.forks.model import ForkLineage

@@ -35,21 +35,21 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.types import Command
 
-from ptc_agent.agent.limits import UNBOUNDED_RECURSION_LIMIT
-from ptc_agent.agent.middleware.runtime_context.turn import TURN_TIME_LIMIT_KEY
-from ptc_agent.agent.middleware.background_subagent import dispatch as dispatch_mod
-from ptc_agent.agent.middleware.background_subagent import spawn as spawn_mod
-from ptc_agent.agent.middleware.background_subagent.context import (
+from harness.agent.limits import UNBOUNDED_RECURSION_LIMIT
+from harness.agent.middleware.runtime_context.turn import TURN_TIME_LIMIT_KEY
+from harness.agent.middleware.background_subagent import dispatch as dispatch_mod
+from harness.agent.middleware.background_subagent import spawn as spawn_mod
+from harness.agent.middleware.background_subagent.context import (
     current_background_agent_id,
     current_background_token_tracker,
     current_background_tool_call_id,
 )
-from ptc_agent.agent.middleware.background_subagent.dispatch import (
+from harness.agent.middleware.background_subagent.dispatch import (
     SubagentDispatcher,
     dispatch_background_subagent,
     run_subagent_graph,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     BackgroundTaskRegistry,
 )
@@ -273,7 +273,7 @@ def test_a_run_that_ends_on_refusals_hands_back_what_the_subagent_said():
     """The repeat guard ends a run on refused calls with no closing reply, so
     its last message is a refusal: the answer is the last thing the subagent
     said, as the durable result reads it."""
-    from ptc_agent.agent.middleware.background_subagent.subagent import (
+    from harness.agent.middleware.background_subagent.subagent import (
         return_command_with_state_update,
     )
 
@@ -301,7 +301,7 @@ def test_a_run_that_ends_on_refusals_hands_back_what_the_subagent_said():
 
 
 def test_a_run_that_said_nothing_hands_back_nothing():
-    from ptc_agent.agent.middleware.background_subagent.subagent import (
+    from harness.agent.middleware.background_subagent.subagent import (
         return_command_with_state_update,
     )
 

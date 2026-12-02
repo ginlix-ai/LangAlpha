@@ -18,7 +18,7 @@ import pytest
 
 from psycopg.errors import LockNotAvailable
 
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.database import workspace_file as wf
 from src.server.services.persistence import backup, restore
 from src.server.services.persistence.transfer import ScanResult

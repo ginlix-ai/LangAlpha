@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import psycopg.pq
 import pytest
 
-from ptc_agent.config.core import ResourceTier
+from harness.config.core import ResourceTier
 from src.server.database import computer_runs
 from src.server.services.computer_usage import transitions
 

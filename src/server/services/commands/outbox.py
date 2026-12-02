@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import src.packs as packs
 
 if TYPE_CHECKING:
-    from ptc_agent.core.sandbox.jobs import Outbox
+    from harness.core.sandbox.jobs import Outbox
 
 #: Stores a staged outbox on the finalize's connection, inside a savepoint of
 #: its own; raises when it cannot.

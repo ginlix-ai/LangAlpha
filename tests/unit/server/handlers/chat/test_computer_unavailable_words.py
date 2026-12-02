@@ -3,7 +3,7 @@ workspace; a personal workspace's turn keeps the failure as it was."""
 
 from fastapi import HTTPException
 
-from ptc_agent.core.sandbox.runtime import SandboxHostUnavailableError
+from harness.core.sandbox.runtime import SandboxHostUnavailableError
 from src.server.handlers.chat.computer_acquire import StoppedAwaitingComputer, computer_unavailable
 from src.server.services.computer_errors import ComputerUnavailableError, MachineLockTimeout
 

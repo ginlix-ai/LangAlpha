@@ -18,21 +18,21 @@ from typing import Any, Protocol
 
 import structlog
 
-from ptc_agent.agent.backends.results import (
+from harness.agent.backends.results import (
     EditTextResult,
     GrepAnswer,
     RouteRefused,
     RouteUnavailable,
     WriteTextResult,
 )
-from ptc_agent.agent.backends.read_window import MAX_READ_CHARS
-from ptc_agent.agent.backends.text_grep import PageGrep
-from ptc_agent.agent.middleware.utils import run_ids
-from ptc_agent.core.paths import DRIVE_COMMENTS, DRIVE_PERSONAL, name_fold
-from ptc_agent.core.sandbox.drive_mount import DRIVE_NOT_HERE, DriveDisk
-from ptc_agent.core.sandbox.files import FileOverCap
-from ptc_agent.core.sandbox.livefs_mount import CallContext
-from ptc_agent.core.sandbox.path_locks import path_write_lock
+from harness.agent.backends.read_window import MAX_READ_CHARS
+from harness.agent.backends.text_grep import PageGrep
+from harness.agent.middleware.utils import run_ids
+from harness.core.paths import DRIVE_COMMENTS, DRIVE_PERSONAL, name_fold
+from harness.core.sandbox.drive_mount import DRIVE_NOT_HERE, DriveDisk
+from harness.core.sandbox.files import FileOverCap
+from harness.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.path_locks import path_write_lock
 from src.server.database.drive.policy import checkout_refusal
 from src.server.database.drive.records import (
     Actor,

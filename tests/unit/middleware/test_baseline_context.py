@@ -35,8 +35,8 @@ from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 
-from ptc_agent.agent.tools.context_file_policy import MAX_AGENT_MD_SIZE
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.tools.context_file_policy import MAX_AGENT_MD_SIZE
+from harness.agent.middleware.runtime_context import (
     ENVELOPE_OPEN,
     HARNESS_BLOCKS,
     RUNTIME_UPDATE_KEY,
@@ -52,13 +52,13 @@ from ptc_agent.agent.middleware.runtime_context import (
     is_runtime_update_message,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.baseline import _workspace_block
-from ptc_agent.agent.middleware.runtime_context.changes import render_diff, sha256_text
-from ptc_agent.agent.middleware.runtime_context.durable import (
+from harness.agent.middleware.runtime_context.baseline import _workspace_block
+from harness.agent.middleware.runtime_context.changes import render_diff, sha256_text
+from harness.agent.middleware.runtime_context.durable import (
     DurableUpdate,
     build_update_message,
 )
-from ptc_agent.agent.middleware.runtime_context.epoch import (
+from harness.agent.middleware.runtime_context.epoch import (
     ANALYST_MACHINE,
     HOME_MACHINE,
     HOSTED,
@@ -69,11 +69,11 @@ from ptc_agent.agent.middleware.runtime_context.epoch import (
     OTHER_COMPUTERS,
     Workspace,
 )
-from ptc_agent.agent.middleware.runtime_context.harness_blocks import (
+from harness.agent.middleware.runtime_context.harness_blocks import (
     harness_update_kind,
 )
-from ptc_agent.agent.middleware.runtime_context.profile import ProfileSnapshot, ProfileSwitches
-from ptc_agent.core.paths import (
+from harness.agent.middleware.runtime_context.profile import ProfileSnapshot, ProfileSwitches
+from harness.core.paths import (
     MEMORY_INDEX_FILENAME,
     MEMORY_USER_DIR,
     WorkspaceLayout,
@@ -656,7 +656,7 @@ class TestCrossWriterChanges:
 
     def test_returning_to_the_baseline_value_still_files_a_row(self):
         """Otherwise a now-wrong "changed" notice stands for the rest of the epoch."""
-        from ptc_agent.agent.middleware.runtime_context.changes import SourceRead
+        from harness.agent.middleware.runtime_context.changes import SourceRead
 
         epoch = BaselineEpoch.from_state(
             {
@@ -682,8 +682,8 @@ class TestCrossWriterChanges:
     def test_a_change_past_the_cut_does_not_show_the_hidden_part(self):
         """The row is diffed against the file as cut, so what the cut hides
         never arrives through the side door of a change row."""
-        from ptc_agent.agent.middleware.runtime_context.changes import SourceRead
-        from ptc_agent.agent.tools.context_file_policy import AGENT_MD, visible
+        from harness.agent.middleware.runtime_context.changes import SourceRead
+        from harness.agent.tools.context_file_policy import AGENT_MD, visible
 
         shown = "kept line\n" * (MAX_AGENT_MD_SIZE // 10)
         before = shown + "hidden before\n" * 50
@@ -2238,7 +2238,7 @@ class TestTheChannelsParagraph:
 def test_a_summary_written_before_the_block_went_alone_restates_nothing():
     """Its text already rides with the block, so restating it after the kept
     turns would send it twice."""
-    from ptc_agent.agent.middleware.runtime_context.baseline import _compaction_note
+    from harness.agent.middleware.runtime_context.baseline import _compaction_note
     from src.llms.provider_compaction import SIDECAR_KEY
 
     def event(**marker):

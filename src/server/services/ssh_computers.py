@@ -30,11 +30,11 @@ from typing import (
     Optional,
 )
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
-from ptc_agent.core.sandbox.providers._ssh_authorized_key import authorized_key_line
-from ptc_agent.core.sandbox.providers._ssh_connect import not_connected_error
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import ssh as ssh_provider
+from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
+from harness.core.sandbox.providers._ssh_connect import not_connected_error
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.server.database.computer import (
     count_live_computers_of_kind,
     get_computer_for_workspace,

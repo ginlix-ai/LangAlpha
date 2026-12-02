@@ -22,7 +22,7 @@ import re
 from dataclasses import asdict
 from typing import Any
 
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.services.livefs import cache
 
 logger = logging.getLogger(__name__)

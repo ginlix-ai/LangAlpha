@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
 from src.server.handlers.chat.steering import steer_payload
 from src.server.services.report_back.steer import _steer_offer
 from src.server.services.shared_workspaces.turn import TurnIdentity

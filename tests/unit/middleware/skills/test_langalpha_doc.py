@@ -13,11 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.agent.parts import installed
+from harness.agent.parts import installed
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SKILL_DIR = REPO_ROOT / "plugins" / "langalpha_service" / "skills" / "langalpha-doc"
-TEMPLATES_DIR = REPO_ROOT / "src" / "ptc_agent" / "agent" / "prompts" / "templates"
+TEMPLATES_DIR = REPO_ROOT / "src" / "harness" / "agent" / "prompts" / "templates"
 SANDBOX_PREFIX = ".agents/skills/langalpha-doc/"
 _POINTER_RE = re.compile(re.escape(SANDBOX_PREFIX) + r"([\w./-]+\.md)")
 

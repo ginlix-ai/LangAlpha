@@ -15,16 +15,16 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.agent.claude_code.ssh_launcher import SSHLauncher
-from ptc_agent.core.sandbox.providers import _ssh_transport
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
+from harness.agent.claude_code.ssh_launcher import SSHLauncher
+from harness.core.sandbox.providers import _ssh_transport
+from harness.core.sandbox.providers import ssh as ssh_provider
 from src.server.services.claude_code import checks
 from src.server.services.claude_code import machine as machines
 from src.server.services.llm.claude_code import CLAUDE_CODE_OFF, require_runnable
 from src.server.services.ssh_computers import probe_response
 from tests.integration.claude_code import test_ssh_launcher as launcher_tests
 from tests.integration.claude_code.test_ssh_launcher import CID, ROOT, Machine, launcher_finds, write_machine_token
-from tests.unit.ptc_agent.agent.claude_code.fake_api import TOKEN, FakeMessagesAPI
+from tests.unit.harness.agent.claude_code.fake_api import TOKEN, FakeMessagesAPI
 from tests.unit.server.services.claude_code.fakes import Cache, serving
 
 pytestmark = [pytest.mark.integration, pytest.mark.provider_docker, pytest.mark.enable_socket, pytest.mark.asyncio]

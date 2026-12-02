@@ -46,7 +46,7 @@ from langchain_core.tools import tool  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from src.llms.llm import create_llm, get_input_modalities  # noqa: E402
-from ptc_agent.agent.middleware.file_operations.multimodal import (  # noqa: E402
+from harness.agent.middleware.file_operations.multimodal import (  # noqa: E402
     attach_to_tool_result,
     build_content_blocks,
 )

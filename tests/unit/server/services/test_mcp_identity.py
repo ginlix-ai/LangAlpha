@@ -12,7 +12,7 @@ import base64
 
 import pytest
 
-from ptc_agent.core.mcp_schema import client_identity
+from harness.core.mcp_schema import client_identity
 from src.server.services.brand_icons import _from_data_uri
 from src.server.services.mcp_identity import bounded_identity, icon_source
 

@@ -9,7 +9,7 @@ exactly the case where the user most needs the sentence telling them what to do.
 
 from __future__ import annotations
 
-from ptc_agent.core.sandbox.mcp_client_runtime import _RELAY_ERROR_HINTS
+from harness.core.sandbox.mcp_client_runtime import _RELAY_ERROR_HINTS
 from src.server.services.egress import RelayError
 
 
@@ -38,7 +38,7 @@ def test_a_refusal_shows_the_relays_detail_after_its_hint():
     cost, the auth service's reason for a denial."""
     import httpx
 
-    from ptc_agent.core.sandbox.mcp_client_runtime import _relay_error
+    from harness.core.sandbox.mcp_client_runtime import _relay_error
 
     def refusal(code: str, body: str) -> httpx.Response:
         return httpx.Response(402, headers={"x-relay-error": code}, content=body.encode())

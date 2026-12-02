@@ -1,4 +1,4 @@
-"""Tests for the skill content layer (``ptc_agent`` skills middleware).
+"""Tests for the skill content layer (``harness`` skills middleware).
 
 Covers two pure functions that the SkillsMiddleware composes:
 
@@ -8,7 +8,7 @@ Covers two pure functions that the SkillsMiddleware composes:
 - ``compute_already_loaded`` — which skills' bodies are still live in the
   effective (post-compaction) message window, so the body can be skipped.
 
-Import + patch targets use the bare ``ptc_agent.X`` namespace — the package's
+Import + patch targets use the bare ``harness.X`` namespace — the package's
 one module identity (a ``src.``-prefixed import would create a distinct module
 object whose patches never reach production code; ruff TID251 bans it).
 """
@@ -19,14 +19,14 @@ import pytest
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.compaction.utils import compacted_skills
-from ptc_agent.agent.middleware.skills.content import (
+from harness.agent.middleware.compaction.utils import compacted_skills
+from harness.agent.middleware.skills.content import (
     SkillRequest,
     build_skill_content,
     compute_already_loaded,
 )
 
-MOD = "ptc_agent.agent.middleware.skills.content"
+MOD = "harness.agent.middleware.skills.content"
 
 
 def _ctx(name: str, instruction: str | None = None) -> SkillRequest:

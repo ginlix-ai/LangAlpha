@@ -390,7 +390,7 @@ _MIX_EXPLICIT_CACHE = (0.00, 0.73, 0.23, 0.04)
 # model name resolves to its manifest provider, and the manifest carries no
 # openrouter-routed model on a platform card, so no call reaches this mix
 # through that route. The set stays literal because ``src/llms`` cannot import
-# from ``ptc_agent``.
+# from ``harness``.
 _EXPLICIT_CACHE_PROVIDERS = frozenset({"anthropic", "claude-oauth"})
 
 # What one call bills at, per 1M tokens, on the model carrying most of our

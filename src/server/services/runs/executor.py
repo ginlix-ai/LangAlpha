@@ -1456,7 +1456,7 @@ class LocalRunExecutor:
         from src.server.services.background_registry_store import (
             BackgroundRegistryStore,
         )
-        from ptc_agent.agent.middleware.background_subagent.tail_drain import (
+        from harness.agent.middleware.background_subagent.tail_drain import (
             drain_tail_writers,
         )
 

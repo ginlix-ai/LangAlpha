@@ -26,8 +26,8 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 from urllib.parse import urlsplit
 
-from ptc_agent.core.sandbox.providers._ssh_shell import TUNNEL_UNINSTALL_SCRIPT
-from ptc_agent.core.sandbox.providers.ssh import (
+from harness.core.sandbox.providers._ssh_shell import TUNNEL_UNINSTALL_SCRIPT
+from harness.core.sandbox.providers.ssh import (
     GatewayAccess,
     generate_client_key,
     set_gateway_loader,

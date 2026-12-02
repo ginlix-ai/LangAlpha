@@ -11,9 +11,9 @@ import os
 import pytest
 import pytest_asyncio
 
-from ptc_agent.config.core import DockerConfig
-from ptc_agent.core.sandbox.providers.docker import DockerProvider, DockerRuntime
-from ptc_agent.core.sandbox.runtime import RuntimeState
+from harness.config.core import DockerConfig
+from harness.core.sandbox.providers.docker import DockerProvider, DockerRuntime
+from harness.core.sandbox.runtime import RuntimeState
 
 pytestmark = [
     pytest.mark.asyncio,

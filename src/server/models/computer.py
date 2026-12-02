@@ -15,8 +15,8 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ptc_agent.core.sandbox.browser_runtime.protocol import BringRefusal, StreamQualityName
-from ptc_agent.core.sandbox.providers.ssh_errors import MACHINE_ID_PATTERN
+from harness.core.sandbox.browser_runtime.protocol import BringRefusal, StreamQualityName
+from harness.core.sandbox.providers.ssh_errors import MACHINE_ID_PATTERN
 
 from src.server.services.persistence.sync_result import UnsavedReason
 

@@ -76,7 +76,7 @@ class TestMultimodalUploadPipeline:
     # -- Save to real sandbox -------------------------------------------------
 
     async def test_request_uploads_use_each_resolved_project_before_turn_binding(self, shared_sandbox):
-        from ptc_agent.core.project_context import ProjectContext, current_project
+        from harness.core.project_context import ProjectContext, current_project
         from src.server.handlers.chat.attachments import attach_request_files
 
         assert current_project() is None

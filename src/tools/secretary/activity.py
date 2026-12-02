@@ -15,7 +15,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime, time, timezone as dt_timezone
 from typing import Any
 
-from ptc_agent.agent.middleware.runtime_context.epoch import MACHINE_PHRASES
+from harness.agent.middleware.runtime_context.epoch import MACHINE_PHRASES
 from src.server.database.automation_executions import list_settled_since
 from src.server.database.conversation.threads_read import get_recent_threads_for_user
 from src.server.database.workspace import get_workspaces_for_user

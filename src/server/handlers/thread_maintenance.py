@@ -16,8 +16,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.runtime_context import TurnContext
-from ptc_agent.core.project_context import ProjectContext
+from harness.agent.middleware.runtime_context import TurnContext
+from harness.core.project_context import ProjectContext
 from src.llms.claude_code import ClaudeCodeTarget, ClaudeTurnFailed, claude_replied_last, is_claude_code_model
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.contracts.run_times import run_settled_at
@@ -75,8 +75,8 @@ class ThreadAgent:
         (``ask_between_turns``), with the project bound as a run binds it, on
         ``values``, the thread's state by default. Raises ``NoCompaction`` when
         the agent compacts nothing (compaction off in its config)."""
-        from ptc_agent.agent.middleware.compaction import ask_between_turns
-        from ptc_agent.core.project_context import project_bound
+        from harness.agent.middleware.compaction import ask_between_turns
+        from harness.core.project_context import project_bound
 
         with project_bound(self.project):
             return await ask_between_turns(
@@ -91,7 +91,7 @@ class ThreadAgent:
         """The CLI's own compaction of the thread's Claude Code session
         (``ClaudeTurn.compact_between_turns``), with the project bound as a
         run binds it; None when there is nothing to compact."""
-        from ptc_agent.core.project_context import project_bound
+        from harness.core.project_context import project_bound
 
         with project_bound(self.project):
             turn = self.graph.turn({"configurable": {"thread_id": self.thread_id}})
@@ -101,8 +101,8 @@ class ThreadAgent:
         """What the thread's next call sends ahead of its messages, in tokens
         by part: its Claude Code session's (``ClaudeTurn.ahead_parts``), else
         as the agent's own model chain counts them (``Parts``)."""
-        from ptc_agent.agent.middleware.compaction import Parts
-        from ptc_agent.core.project_context import project_bound
+        from harness.agent.middleware.compaction import Parts
+        from harness.core.project_context import project_bound
 
         if not self.claude_code:
             return await self.ask(Parts())
@@ -166,8 +166,8 @@ async def _thread_agent(
     from src.server.utils.error_sanitization import sandbox_unreachable_detail
     from src.server.services.workspace_manager import WorkspaceManager
     from src.server.services.agent_build import build_ptc_graph_with_session
-    from ptc_agent.agent.backends.sandbox import SandboxBackend
-    from ptc_agent.core.paths import SandboxLayout
+    from harness.agent.backends.sandbox import SandboxBackend
+    from harness.core.paths import SandboxLayout
 
     # Validate thread + workspace
     thread_info = await qr_db.get_thread_with_summary(thread_id)
@@ -497,8 +497,8 @@ async def _summarize(agent: ThreadAgent, config):
     """The pipeline automatic compaction runs when the agent compacts nothing,
     on the user's resolved config, naming the notes when the user's flag is
     on, as the agent build does."""
-    from ptc_agent.agent.middleware.compaction import compact_messages
-    from ptc_agent.agent.middleware.compaction.notes import ThreadScratchpad
+    from harness.agent.middleware.compaction import compact_messages
+    from harness.agent.middleware.compaction.notes import ThreadScratchpad
 
     logger.info(f"[compact] thread {agent.thread_id}: the agent compacts nothing")
     scratchpad = (
@@ -653,8 +653,8 @@ async def trigger_compaction(
     messages, the record replay reads, stay as they are.
     """
     try:
-        from ptc_agent.agent.middleware.compaction import Compact, NoCompaction
-        from ptc_agent.agent.middleware.compaction.compact import NOTHING_TO_COMPACT
+        from harness.agent.middleware.compaction import Compact, NoCompaction
+        from harness.agent.middleware.compaction.compact import NOTHING_TO_COMPACT
 
         # The mutation fence FIRST — before any graph state reads or writes:
         # exclusive T(thread) refuses while a fenced run or tail writer is
@@ -729,13 +729,13 @@ async def trigger_offload(thread_id: str, *, user_id: str | None = None) -> dict
         first after the offload (see ``read_next_summary``)
     """
     try:
-        from ptc_agent.agent.middleware.compaction import (
+        from harness.agent.middleware.compaction import (
             Measure,
             OffloadSettings,
             offload_tool_args,
             record_offloads,
         )
-        from ptc_agent.agent.middleware.compaction.rebuild import (
+        from harness.agent.middleware.compaction.rebuild import (
             LAST_ANSWER_KEY,
             offloaded_reading,
         )
@@ -847,7 +847,7 @@ async def _summary_to_hand_off(thread_id: str):
     messages)."""
     from langchain_core.messages import HumanMessage
 
-    from ptc_agent.agent.middleware.compaction.utils import handed_off
+    from harness.agent.middleware.compaction.utils import handed_off
     from src.llms.provider_compaction import is_opaque
 
     checkpointer = get_checkpointer()
@@ -931,7 +931,7 @@ async def _hand_off(
     provider can read (``HandOff``), in place of the digest; ``started`` is
     True once it holds the thread and has checked it has one to write.
     Nothing is written when it cannot: the digest stays."""
-    from ptc_agent.agent.middleware.compaction import HandOff, NoCompaction
+    from harness.agent.middleware.compaction import HandOff, NoCompaction
     from src.config.settings import get_compaction_timeout
 
     try:

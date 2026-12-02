@@ -30,7 +30,7 @@ def refuse_while_awaiting_user(claude_session: Any, messages: list) -> None:
     """Refuse a compaction while a call Claude Code deferred waits for the
     user: the compaction's CLI would load the session with that call pending
     and nothing to run it, and run until the compaction budget."""
-    from ptc_agent.agent.claude_code.session import awaiting_user
+    from harness.agent.claude_code.session import awaiting_user
 
     if awaiting_user(claude_session, messages):
         raise HTTPException(

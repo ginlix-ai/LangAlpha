@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from langchain_core.messages import HumanMessage
 
-from ptc_agent.agent.middleware.runtime_context import (
+from harness.agent.middleware.runtime_context import (
     ELAPSED_MIN_GAP,
     RUNTIME_UPDATE_KEY,
     RUNTIME_UPDATE_SOURCE,
@@ -27,7 +27,7 @@ from ptc_agent.agent.middleware.runtime_context import (
     render_update_row,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.state import STATE_BASELINE
+from harness.agent.middleware.runtime_context.state import STATE_BASELINE
 from src.packs.finance.market_clock import MARKET_CLOCK
 from tests.unit.packs.deployment import runs
 
@@ -1116,7 +1116,7 @@ class TestTheRowIsRenderedOnce:
     async def test_it_renders_identically_at_both_guidance_levels(self):
         """A row persists across a mid-thread model switch, so a guidance flip
         must not rewrite content the model already read."""
-        from ptc_agent.agent.prompts import guidance_template_vars, init_loader
+        from harness.agent.prompts import guidance_template_vars, init_loader
 
         message = await _row(
             timezone="America/New_York",
@@ -1180,7 +1180,7 @@ class TestAResumedTurnOpensOnTheFirstModelCall:
 class TestAFailureCostsTheRowNeverTheTurn:
     @pytest.mark.asyncio
     async def test_a_render_that_raises_returns_no_row(self, monkeypatch):
-        import ptc_agent.agent.prompts as prompts
+        import harness.agent.prompts as prompts
 
         def _boom(dt, timezone_str=None):
             raise RuntimeError("no clock")
@@ -1267,12 +1267,12 @@ class TestTheRulesKey:
         ],
     )
     def test_every_stored_form_reads_back_byte_for_byte(self, key):
-        from ptc_agent.agent.middleware.runtime_context.turn import RulesKey
+        from harness.agent.middleware.runtime_context.turn import RulesKey
 
         assert str(RulesKey.parse(key)) == key
 
     def test_the_fields_name_what_the_paragraph_reads(self):
-        from ptc_agent.agent.middleware.runtime_context.turn import RulesKey
+        from harness.agent.middleware.runtime_context.turn import RulesKey
 
         assert RulesKey.parse("web:AAPL@phone+automation") == RulesKey(
             "web", "AAPL", "phone", automation=True

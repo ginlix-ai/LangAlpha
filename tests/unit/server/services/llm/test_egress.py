@@ -543,7 +543,7 @@ async def test_the_google_genai_sdk_gives_up_on_the_refusal_at_once(dns):
 async def test_the_model_retry_layer_moves_on_after_one_attempt():
     from langchain.agents.middleware import ModelRequest
 
-    from ptc_agent.agent.middleware.model_resilience import ModelResilienceMiddleware
+    from harness.agent.middleware.model_resilience import ModelResilienceMiddleware
 
     refusal = egress.EndpointRefused("The base URL cannot be used.")
     assert extract_status_code(refusal) == 422 and not is_retryable_error(refusal)

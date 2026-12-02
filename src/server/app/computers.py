@@ -15,14 +15,14 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.providers.local import NoFreeRootFolder
-from ptc_agent.core.sandbox.providers.ssh_errors import (
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers.local import NoFreeRootFolder
+from harness.core.sandbox.providers.ssh_errors import (
     SSHConnectError,
     SSHFolderMarked,
     connect_failure,
 )
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import activity, browser_settings
 from src.server.services.activity import Action

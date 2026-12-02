@@ -22,11 +22,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from ptc_agent.agent.middleware.skills.lock import (
+from harness.agent.middleware.skills.lock import (
     LOCK_FILE_VERSION,
     merge_lock_files,
 )
-from ptc_agent.core.sandbox import skill_sync
+from harness.core.sandbox import skill_sync
 from tests.unit.restored_overlay import archive, python3_on_path
 
 

@@ -669,7 +669,7 @@ async def list_models():
 
     models = get_configured_llm_models()
     config = LLM.get_model_config()
-    from ptc_agent.config.agent import COMPACTION_PROFILES
+    from harness.config.agent import COMPACTION_PROFILES
     from src.server.services.llm.config import system_default_models
 
     llm_cfg = runtime.agent_config.llm if runtime.agent_config and runtime.agent_config.llm else None

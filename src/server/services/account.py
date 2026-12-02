@@ -16,7 +16,7 @@ from types import MappingProxyType
 
 from fastapi import HTTPException
 
-from ptc_agent.core.sandbox.providers import BROUGHT_KINDS
+from harness.core.sandbox.providers import BROUGHT_KINDS
 from src.config.features import is_feature_enabled_system
 from src.config.models import OrgLibraryPolicy, PolicyLayer, SharedWorkspacesPolicy
 from src.server.database import mcp_config_version

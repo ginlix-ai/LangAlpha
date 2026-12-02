@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from src.server.services import mcp_discovery
 from src.server.services.mcp_discovery import (
     MAX_SCHEMA_CHARS_PER_SERVER,

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from src.server.services.history.replay.turn import Inputs
 
 # Bump to re-project every stored turn when its output changes for a reason
-# the digested sources below do not show (a ptc_agent helper's output).
+# the digested sources below do not show (a harness helper's output).
 LINES_VERSION = 1
 
 _HERE = Path(__file__).resolve().parent
@@ -62,13 +62,13 @@ def projection_sources() -> list[Path]:
             _SRC / "server/services/runs/credit_usage.py",
             _SRC / "server/contracts/status.py",
             # The spellings status.py classifies with.
-            _SRC / "ptc_agent/agent/wire.py",
+            _SRC / "harness/agent/wire.py",
             _SRC / "server/contracts/run_times.py",
             _SRC / "server/contracts/turn_kinds.py",
             _SRC / "llms/content_utils.py",
             _SRC / "llms/token_counter.py",
             # The token_usage payload, built where the live emitter builds it.
-            _SRC / "ptc_agent/agent/middleware/compaction/usage_event.py",
+            _SRC / "harness/agent/middleware/compaction/usage_event.py",
         ]
     )
 

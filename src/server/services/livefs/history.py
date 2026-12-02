@@ -22,9 +22,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
-from ptc_agent.agent.transcript import transcript_subdir
-from ptc_agent.core.paths import THREAD_DIR_NAME, SandboxLayout, WorkspaceLayout
-from ptc_agent.core.sandbox.livefs_runtime.protocol import Refusal
+from harness.agent.transcript import transcript_subdir
+from harness.core.paths import THREAD_DIR_NAME, SandboxLayout, WorkspaceLayout
+from harness.core.sandbox.livefs_runtime.protocol import Refusal
 from src.server.database.thread_transcripts import ON_COMPUTER, Scope
 from src.server.services import transcripts
 from src.server.services.forks.start import ThreadStart

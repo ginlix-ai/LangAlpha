@@ -47,11 +47,11 @@ from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.models.computer_cause import StartCause
 from src.server.services.workspace_manager import WorkspaceManager
-from ptc_agent.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
-from ptc_agent.core.sandbox import PTCSandbox
-from ptc_agent.core.sandbox.execution import app_command
-from ptc_agent.core.sandbox.preview_probe import app_opens, head_preview
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
+from harness.core.sandbox import PTCSandbox
+from harness.core.sandbox.execution import app_command
+from harness.core.sandbox.preview_probe import app_opens, head_preview
+from harness.core.sandbox.runtime import (
     PreviewPortInUse,
     RuntimeState,
     SandboxTransientError,

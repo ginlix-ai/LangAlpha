@@ -4,7 +4,7 @@ The file mount's daemon names the file it reads or saves in ``path=`` and
 ``to=``, and the file panel, a share link and the memo routes name files the
 same way. An automation's file is named after the automation and a
 subagent's after the subagent, which operator records leave out
-(``ptc_agent.core.paths.logged_path``). The two records that would otherwise
+(``harness.core.paths.logged_path``). The two records that would otherwise
 keep the whole URL, uvicorn's access line and the server span, keep its path
 alone for every mount request and for any request whose query names a file in
 the automations or subagents folder. The Subagents pane's routes name the
@@ -26,8 +26,8 @@ from urllib.parse import unquote_plus
 def _markers() -> tuple[str, tuple[str, ...]]:
     # On first use: these modules sit in the agent package, whose import
     # pulls in the agent, and this one loads with the logging setup.
-    from ptc_agent.core.paths import SandboxLayout
-    from ptc_agent.core.sandbox.livefs_runtime.protocol import PREFIX
+    from harness.core.paths import SandboxLayout
+    from harness.core.sandbox.livefs_runtime.protocol import PREFIX
 
     folders = (SandboxLayout.AUTOMATIONS_DIR, SandboxLayout.USER_AGENTS_DIR)
     return f"{PREFIX}/", tuple(f"/{posixpath.basename(folder)}/" for folder in folders)

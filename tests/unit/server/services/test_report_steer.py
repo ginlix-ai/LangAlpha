@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.middleware.steering import SteeredReport
+from harness.agent.middleware.steering import SteeredReport
 from src.server.services.report_back import steer
 from src.server.services.report_back.notify_turn import NotOwed
 

@@ -827,7 +827,7 @@ async def get_provider_allowances(
     machine its owner brings is False while the policy keeps work off one,
     or cannot be read, since the gate refuses both.
     """
-    from ptc_agent.core.sandbox.providers import BROUGHT_KINDS
+    from harness.core.sandbox.providers import BROUGHT_KINDS
     from src.server.services.policy import OWN_MACHINES
     from src.server.services.account import policy_for
 

@@ -26,8 +26,8 @@ import src.server.services.workspace_files  # noqa: F401
 from tests.conftest import create_test_app
 from tests.integration.sandbox.conftest import _make_core_config
 from tests.integration.sandbox.memory_provider import MemoryProvider
-from ptc_agent.core.project_context import ProjectContext
-from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.project_context import ProjectContext
+from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -82,7 +82,7 @@ async def sandbox(sandbox_base_dir):
     provider = MemoryProvider(base_dir=sandbox_base_dir)
     config = _make_core_config(working_directory=sandbox_base_dir)
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.ptc_sandbox.create_provider",
         return_value=provider,
     ):
         sb = PTCSandbox(config)

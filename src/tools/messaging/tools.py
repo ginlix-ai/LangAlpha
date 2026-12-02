@@ -24,13 +24,13 @@ import httpx
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, StructuredTool
 
-from ptc_agent.agent.roles import AgentRole
-from ptc_agent.agent.tools.computer_reach import (
+from harness.agent.roles import AgentRole
+from harness.agent.tools.computer_reach import (
     Attached,
     ComputerReach,
     ComputerUnreachable,
 )
-from ptc_agent.agent.tools.turn_tool import input_schema
+from harness.agent.tools.turn_tool import input_schema
 from src.config import env
 from src.config.settings import channel_gateway_configured
 from src.server.services.shared_workspaces.access import shared_org_of

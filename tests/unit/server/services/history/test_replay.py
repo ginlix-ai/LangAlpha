@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.image_capture import CAPTURED_IMAGES_KEY
+from harness.agent.middleware.image_capture import CAPTURED_IMAGES_KEY
 
 from src.server.services.history.reader import TaskHistory
 from src.server.services.history.replay import (
@@ -126,7 +126,7 @@ async def test_summarization_event_reemitted_at_turn_head(monkeypatch):
     # Compaction's summary message lives in _summarization_event state, never
     # the messages channel — the reader surfaces the turn it landed in and
     # replay re-emits summarize/complete before the turn's model output.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     summary_message = build_summary_message(
         "earlier turns condensed", None, original_message_count=30
@@ -192,7 +192,7 @@ async def test_manual_compact_and_offload_close_the_turn_they_followed(monkeypat
     # beside a ui record each. The turn shows the records where the live
     # client showed them, after everything it streamed, and not the state
     # they changed as compaction at its head.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     summary_message = build_summary_message(
         "earlier turns condensed", None, original_message_count=9
@@ -238,7 +238,7 @@ async def test_manual_offload_leaves_the_turns_own_compaction_at_its_head(monkey
     # The turn compacted and offloaded on its own before the user offloaded
     # more after it: the turn's own signals stay at its head, net of the ids
     # the manual offload added.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     own_summary = build_summary_message("the turn's own", None, original_message_count=30)
     offload, _ = _manual_markers(own_summary)
@@ -270,7 +270,7 @@ async def test_a_compact_right_after_the_turn_keeps_the_summary_the_turn_wrote(
     # it, so the turn's span ends on the user's summary. The agent's still
     # shows at the turn's head, off the compact's record, and the compact
     # closes the turn as before.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
     from src.server.services.history.projector import context_window_record
 
     own_summary = build_summary_message("the turn's own", None, original_message_count=30)
@@ -303,7 +303,7 @@ async def test_a_compact_right_after_the_turn_keeps_the_summary_the_turn_wrote(
 async def test_a_second_compact_does_not_show_the_first_as_the_turns_own(monkeypatch):
     # Both compacts followed the same turn, so its span ends on the second's
     # summary; the first's text comes off the second's record.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
     from src.server.services.history.projector import context_window_record
 
     first = build_summary_message("first", None, original_message_count=9)
@@ -336,7 +336,7 @@ async def test_a_second_compact_does_not_show_the_first_as_the_turns_own(monkeyp
 def _compacted(message, summary):
     """``message`` as the response to a call that compacted to ``summary``,
     stamped as the compaction middleware stamps it."""
-    from ptc_agent.agent.middleware.compaction.utils import stamp_compaction_summary
+    from harness.agent.middleware.compaction.utils import stamp_compaction_summary
     from src.server.services.history.projector import summarize_payload
 
     fields = summarize_payload(summary)
@@ -359,7 +359,7 @@ def _signals(items, turn_index=0):
 async def test_a_mid_turn_compaction_replays_between_the_calls_it_fell_between(
     monkeypatch,
 ):
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     summary = build_summary_message("condensed", None, original_message_count=30)
     turn = _turn(
@@ -392,7 +392,7 @@ async def test_a_mid_turn_compaction_replays_between_the_calls_it_fell_between(
 
 async def test_every_compaction_in_a_turn_replays_where_it_fired(monkeypatch):
     # The state diff sees only the last summary; each response keeps its own.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     first = build_summary_message("first", None, original_message_count=30)
     second = build_summary_message("second", None, original_message_count=12)
@@ -424,7 +424,7 @@ async def test_every_compaction_in_a_turn_replays_where_it_fired(monkeypatch):
 async def test_a_compact_after_the_turn_keeps_its_inline_summary_once(monkeypatch):
     # The compact's record keeps the summary the agent wrote during the turn,
     # which its response already replays where it fired.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
     from src.server.services.history.projector import context_window_record
 
     own_summary = build_summary_message("the turn's own", None, original_message_count=30)
@@ -462,7 +462,7 @@ async def test_a_subagents_first_run_keeps_its_compaction_notice(monkeypatch):
     # A notice at the head of a task's first run comes before any assistant
     # message the client could hang it on; a stamped one follows the run's
     # earlier responses, where it fired.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     task_artifact = {"task_id": "tsk1", "action": "init", "description": "d", "prompt": "p"}
     turn_msgs = [
@@ -945,7 +945,7 @@ async def test_subagent_transcript_projected_once_with_image_map(monkeypatch):
 
 
 async def test_subagent_private_state_and_ui_are_checkpoint_projected(monkeypatch):
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     task_artifact = {
         "task_id": "tsk1",
@@ -1673,7 +1673,7 @@ async def test_model_fallback_projected_from_ui_records(monkeypatch):
 
 
 async def test_a_turn_that_opened_on_a_brief_replays_its_mark_ahead_of_the_reply(monkeypatch):
-    from ptc_agent.agent.middleware.compaction.brief import BRIEF_PREFIX, handoff_mark
+    from harness.agent.middleware.compaction.brief import BRIEF_PREFIX, handoff_mark
 
     brief = {"text": BRIEF_PREFIX + "BRIEF BODY", "through": "other-1", "source": "model", "from_model": "deepseek-flash"}
     turn = _turn(
@@ -1693,7 +1693,7 @@ async def test_a_turn_that_waited_for_a_claude_code_cli_replays_each_wait_where_
     """One at the turn's start follows its hand-off, which came first; one a
     CLI started mid-turn sits after the message that CLI went on from, as
     each showed live."""
-    from ptc_agent.agent.middleware.compaction.brief import handoff_mark
+    from harness.agent.middleware.compaction.brief import handoff_mark
     from src.llms.claude_code import CliWait
 
     fields = {"computer_id": "c", "name": "Mac", "running": 4, "cap": 4, "settable": True, "max": 8}
@@ -1855,7 +1855,7 @@ async def test_namespace_signals_ride_the_first_run_only(monkeypatch):
     # task with two claimed segments still emits one set, ahead of both. This
     # bounds what the shared message-to-SSE conversion may cover — pulling the
     # signal projections into it would repeat them once per segment.
-    from ptc_agent.agent.middleware.compaction.utils import build_summary_message
+    from harness.agent.middleware.compaction.utils import build_summary_message
 
     def launch(ordinal, action, prompt):
         return [

@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional
 
-from ptc_agent.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+from harness.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 
 # The public vocabulary is a PARTITION, not a list: every status is live
 # (still owed to the user), terminal (settled), or one of the two singletons —
@@ -188,7 +188,7 @@ def bills_subagents(row: Optional[dict[str, Any]]) -> bool:
 # A graceful restart stops each running turn and each running subagent run so
 # the next process can resume them: the turn's row carries this metadata key,
 # the subagent run's failure the agent's ``RESTART_STOP_ERROR_TYPE``
-# (``ptc_agent/agent/wire.py``). The resume reads both from the ledger, so
+# (``harness/agent/wire.py``). The resume reads both from the ledger, so
 # neither may follow a name in code.
 RESTART_INTERRUPTED_META = "interrupted_by_restart"
 # What came of the main agent's stop of a task, the reply it is given.

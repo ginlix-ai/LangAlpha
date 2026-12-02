@@ -11,14 +11,14 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
-from ptc_agent.core.sandbox.providers import (
+from harness.core.sandbox.providers import (
     MACHINE_KINDS,
     PROVIDER_KINDS,
     builds_computers,
     provider_class,
 )
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
-from ptc_agent.core.session import Session, SessionManager
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.session import Session, SessionManager
 
 
 from src.server.database.computer import (
@@ -1036,7 +1036,7 @@ class MachineLifecycleMixin:
         """Read what a whole machine (``MACHINE_KINDS``) says of itself (its
         system and hardware) and keep it for its details. Off the start's path, since only
         the Computers dialog reads it; a failure keeps the last reading."""
-        from ptc_agent.core.sandbox.providers.ssh import MACHINE_FACTS_SCRIPT, read_machine
+        from harness.core.sandbox.providers.ssh import MACHINE_FACTS_SCRIPT, read_machine
         from src.server.database.computer import record_machine_facts
         from src.server.services.ssh_computers import machine_config
 

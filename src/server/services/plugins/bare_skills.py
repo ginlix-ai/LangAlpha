@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ptc_agent.agent.middleware.skills.discovery import validate_skill_name
+from harness.agent.middleware.skills.discovery import validate_skill_name
 from src.server.models.plugin import Diagnostic
 from src.server.services.os_litter import is_os_litter
 from src.server.services.plugins.agents import AGENTS_DIR, is_agent_file

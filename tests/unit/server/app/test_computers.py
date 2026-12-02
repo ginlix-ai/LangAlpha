@@ -47,7 +47,7 @@ def sandbox_config():
     Daytona by default with nothing else offered; a test that offers a kind
     sets ``offered_providers`` on what this yields.
     """
-    from ptc_agent.config.core import SandboxConfig
+    from harness.config.core import SandboxConfig
 
     config = SandboxConfig()
     with patch("src.server.app.computers._sandbox_config", return_value=config):
@@ -825,7 +825,7 @@ def ssh_computers_held():
 
 def _found(**overrides):
     """What a probe of the machine in ``_SSH_CREATE`` finds."""
-    from ptc_agent.core.sandbox.providers.ssh import SSHProbe
+    from harness.core.sandbox.providers.ssh import SSHProbe
 
     fields = {
         "host_key": _HOST_KEY,
@@ -1254,8 +1254,8 @@ async def test_an_ssh_failure_answers_alike_however_it_was_wrapped(
     nor a workspace's start other than its computer's."""
     from fastapi import HTTPException
 
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-    from ptc_agent.core.sandbox.runtime import SandboxTransientError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.runtime import SandboxTransientError
     from src.server.app.computers import _computer_action_errors
     from src.server.app.workspaces import _workspace_action_errors
 

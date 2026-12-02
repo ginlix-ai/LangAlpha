@@ -76,7 +76,7 @@ def test_an_empty_list_loads_nothing(deploy):
 
 def test_a_pack_whose_agent_part_has_another_name_is_refused(monkeypatch):
     """The server hands a pack's turn inputs to the part by the pack's name."""
-    from ptc_agent.agent.parts import AgentPart
+    from harness.agent.parts import AgentPart
 
     module = types.ModuleType("src.packs.probe.pack")
     module.PACK = packs.Pack(name="probe", agent=AgentPart(name="other"))

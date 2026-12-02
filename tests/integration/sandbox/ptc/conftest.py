@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest_asyncio
 
-from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
 
 async def _setup_ptc_sandbox(config) -> PTCSandbox:

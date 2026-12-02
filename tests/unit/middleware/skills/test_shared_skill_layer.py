@@ -3,12 +3,12 @@ it, so a user disable of it alone must not strand their first mandated read."""
 
 import pytest
 
-from ptc_agent.agent.middleware.skills.registry import (
+from harness.agent.middleware.skills.registry import (
     builtin_skills,
     build_effective_skill_registry,
     resolve_disabled_skills,
 )
-from ptc_agent.core.sandbox.assets import _collect_local_skill_names
+from harness.core.sandbox.assets import _collect_local_skill_names
 
 LAYER = "research-conventions"
 #: The layer, the skills that read it and dashboard-page are finance's.
@@ -26,7 +26,7 @@ def _shipped_dependents() -> list[str]:
     layer has to declare it there; scanning the bundles is what catches the
     next research skill that lands without the declaration.
     """
-    from ptc_agent.config.plugins import bundled_skill_dirs
+    from harness.config.plugins import bundled_skill_dirs
 
     found = set()
     for root in bundled_skill_dirs():

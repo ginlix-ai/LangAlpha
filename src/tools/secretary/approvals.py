@@ -4,15 +4,15 @@ The settings live in ``other_preference``, which the agent cannot write. New
 workspaces are made with ``la``, whose approval reads its setting itself
 (``cli_approval``). The hand-off's is read when the model proposes the call
 and recorded against that call in the thread state, never when the tool runs
-(``ptc_agent.agent.middleware.preapproval``), so a hand-off the user declined
+(``harness.agent.middleware.preapproval``), so a hand-off the user declined
 while its card was pending does not run.
 """
 
 import logging
 from typing import Any
 
-from ptc_agent.agent.middleware.preapproval import PreapprovalMiddleware
-from ptc_agent.agent.pending_calls import pending_calls
+from harness.agent.middleware.preapproval import PreapprovalMiddleware
+from harness.agent.pending_calls import pending_calls
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
 
 logger = logging.getLogger(__name__)

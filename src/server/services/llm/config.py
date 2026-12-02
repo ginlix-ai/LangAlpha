@@ -12,8 +12,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.roles import AgentRole
-from ptc_agent.agent.subagents.merge import turn_roster
+from harness.agent.roles import AgentRole
+from harness.agent.subagents.merge import turn_roster
 
 from src.llms.claude_code import FEATURE, is_claude_code_model, rows_available
 from src.llms.preferences import (
@@ -240,7 +240,7 @@ def select_model(
     Priority is per-request > user preference > deployment default; slot picks
     which config field and preference key that means (see ``_SLOT_MODEL_MAP``).
     """
-    from ptc_agent.config import LLMConfig
+    from harness.config import LLMConfig
 
     model_field, pref_key = _SLOT_MODEL_MAP[slot]
     saved = saved_default_model(model_pref, slot)
@@ -605,7 +605,7 @@ def apply_compaction(
     ``provider_compaction`` feature, and whether the provider can compact for
     this turn, are weighed when the middleware is built and called.
     """
-    from ptc_agent.config.agent import COMPACTION_PROFILES
+    from harness.config.agent import COMPACTION_PROFILES
 
     config.compaction.native = not custom and tuning.native_compaction is not False
     if tuning.cold_compaction is False:

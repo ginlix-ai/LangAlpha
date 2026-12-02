@@ -331,7 +331,7 @@ async def graph(test_db_pool, thread):
     from langgraph.graph import START, StateGraph
     from langgraph.types import interrupt
 
-    from ptc_agent.agent.state import DeltaAgentState
+    from harness.agent.state import DeltaAgentState
 
     saver = AsyncPostgresSaver(test_db_pool)
 

@@ -512,12 +512,12 @@ async def _resume_through_the_inbox(
 
     from langchain_core.messages import ToolMessage
 
-    from ptc_agent.agent.middleware.background_subagent.context import (
+    from harness.agent.middleware.background_subagent.context import (
         hand_off_steer_resume,
         steer_resume_busy,
         steer_resume_final,
     )
-    from ptc_agent.agent.middleware.steering import (
+    from harness.agent.middleware.steering import (
         SteeringMiddleware,
         TaskResume,
         _resume_call,
@@ -646,8 +646,8 @@ async def test_a_resume_waits_for_its_machine_instead_of_posting_into_it_asleep(
 
 
 def test_a_resumed_task_reads_a_members_steer_as_theirs():
-    from ptc_agent.agent.middleware.steering import TaskResume
-    from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+    from harness.agent.middleware.steering import TaskResume
+    from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
     member = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
     entry = task_steer._entry({"input_id": "i-1", "content": "<sender>Ana</sender> says stop",
@@ -662,8 +662,8 @@ def test_a_resumed_task_reads_a_members_steer_as_theirs():
 
 
 def test_a_resume_escapes_a_tag_in_a_steer_no_member_wrote_beside_a_members():
-    from ptc_agent.agent.middleware.steering import TaskResume
-    from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+    from harness.agent.middleware.steering import TaskResume
+    from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
     member = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
     entries = [

@@ -9,13 +9,13 @@ from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 from langgraph.store.memory import InMemoryStore
 
-from ptc_agent.agent.backends.langgraph_store import StoreBackend
-from ptc_agent.agent.backends.workflows import (
+from harness.agent.backends.langgraph_store import StoreBackend
+from harness.agent.backends.workflows import (
     WorkflowsBackend,
     prebuilt_workflow_backend,
     workflow_namespace,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
+from harness.agent.middleware.background_subagent.workflow.prebuilt import (
     PrebuiltWorkflowRegistry,
 )
 import src.config.settings as settings_mod

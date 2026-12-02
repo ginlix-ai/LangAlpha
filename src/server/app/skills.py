@@ -27,13 +27,13 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile
 
-from ptc_agent.agent.middleware.skills import (
+from harness.agent.middleware.skills import (
     build_effective_skill_registry,
     builtin_skills,
     list_skills,
     resolve_skill_dir,
 )
-from ptc_agent.agent.middleware.skills.discovery import validate_skill_name
+from harness.agent.middleware.skills.discovery import validate_skill_name
 from src.server.database.account_disables import list_account_disables
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.home_workspace import get_home_stand_in_id, is_home_id

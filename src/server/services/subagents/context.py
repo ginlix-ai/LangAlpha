@@ -13,10 +13,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.subagents.merge import BaseSubagent, add_plugin_bases, base_subagents
+from harness.agent.subagents.merge import BaseSubagent, add_plugin_bases, base_subagents
 
 if TYPE_CHECKING:
-    from ptc_agent.config.agent import AgentConfig, SubagentsConfig
+    from harness.config.agent import AgentConfig, SubagentsConfig
     from src.server.services.llm.capabilities import TierPermits
 
 class SubagentsUnavailable(RuntimeError):
@@ -274,7 +274,7 @@ async def _skill_names(user_id: str) -> frozenset[str]:
     user-wide, so a name only one workspace has would be missing everywhere
     else.
     """
-    from ptc_agent.agent.middleware.skills import (
+    from harness.agent.middleware.skills import (
         get_skill_registry,
         subagent_withheld_skills,
     )

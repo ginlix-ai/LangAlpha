@@ -7,13 +7,13 @@ import pytest
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
 
-from ptc_agent.agent.limits import REFUSAL_KEY
-from ptc_agent.agent.middleware.background_subagent.subagent import _with_own_deadline
-from ptc_agent.agent.middleware.runtime_context.durable import (
+from harness.agent.limits import REFUSAL_KEY
+from harness.agent.middleware.background_subagent.subagent import _with_own_deadline
+from harness.agent.middleware.runtime_context.durable import (
     last_stated,
     runtime_update_from_message,
 )
-from ptc_agent.agent.middleware.runtime_context.turn import (
+from harness.agent.middleware.runtime_context.turn import (
     NON_CHANGE_ROW_KINDS,
     TIME_UP_REFUSAL,
     TIME_UP_ROW_KIND,

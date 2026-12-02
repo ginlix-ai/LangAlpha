@@ -44,7 +44,7 @@ from typing import Any, Final
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
-from ptc_agent.core.sandbox.providers import MACHINE_KINDS
+from harness.core.sandbox.providers import MACHINE_KINDS
 from src.config.settings import (
     get_cli_approval_hold_seconds,
     get_cli_approval_max_pending,

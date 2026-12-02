@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, call, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.agent.claude_code.launcher import Credential
+from harness.agent.claude_code.launcher import Credential
 from src.server.database.claude_code_hosted import CLAUDE_CODE_TURN, STORED_TURN, CLOUD_TURN
 from src.server.services.claude_code import hosted as hosted_module
 from src.server.services.claude_code.flow import backend_on

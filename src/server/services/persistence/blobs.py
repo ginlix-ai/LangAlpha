@@ -12,7 +12,7 @@ import mimetypes
 from dataclasses import dataclass
 from typing import Any
 
-from ptc_agent.core.paths import WorkspaceLayout
+from harness.core.paths import WorkspaceLayout
 from src.server.database.blob_keys import (
     BLOB_CONTENT_TYPE,
     RELAY_MAX_BYTES,

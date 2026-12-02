@@ -7,12 +7,12 @@ import asyncio
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.middleware.runtime_context.profile import line_text
-from ptc_agent.agent.middleware.runtime_context.state import as_dict
-from ptc_agent.agent.middleware.runtime_context.templates import render_template
+from harness.agent.middleware.runtime_context.profile import line_text
+from harness.agent.middleware.runtime_context.state import as_dict
+from harness.agent.middleware.runtime_context.templates import render_template
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.middleware.runtime_context.profile import ProfileSnapshot
+    from harness.agent.middleware.runtime_context.profile import ProfileSnapshot
 
 _PROFILE_LABELS = {
     "portfolio_count": "Portfolio holdings",

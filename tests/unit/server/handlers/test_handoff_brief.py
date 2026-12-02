@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ptc_agent.agent.middleware.compaction.brief import BRIEF_KEY
+from harness.agent.middleware.compaction.brief import BRIEF_KEY
 from src.llms.claude_code import MESSAGE_ID_KEY
 from src.server.handlers import handoff_brief
 # Imported before any test patches ``thread_agent.thread_route``: a first

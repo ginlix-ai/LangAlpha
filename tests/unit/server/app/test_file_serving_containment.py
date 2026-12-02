@@ -51,8 +51,8 @@ from src.server.app.workspace_files.crud import (
 )
 from src.server.utils.http_headers import content_disposition
 from src.server.app.workspace_files.serve import _owner_visible, serve_workspace_file
-from ptc_agent.core.sandbox.providers.ssh_runtime import SSHRuntime
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
+from harness.core.sandbox.runtime import SandboxTransientError
 
 WS_ID = "ws-containment-1"
 OWNER = "user-containment-1"
@@ -1043,7 +1043,7 @@ VAULT_SECRET = "vault-secret-value-1234"
 # A version line as stat prints it (size, mtime, ctime, inode), and the clock.
 STAMPED = "10 1700000000.5 1700000000.5 42"
 CLOCK = "1700000100"
-_VERSION_MIN_AGE = "ptc_agent.core.sandbox.file_version._SETTLED_AFTER_S"
+_VERSION_MIN_AGE = "harness.core.sandbox.file_version._SETTLED_AFTER_S"
 
 
 @pytest.fixture

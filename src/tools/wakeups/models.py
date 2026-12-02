@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from ptc_agent.agent.middleware.wakeups import QuietMark
+from harness.agent.middleware.wakeups import QuietMark
 from src.tools.wakeups.wording import (
     ALL_KINDS,
     ORDER_TARGET_FIELDS,

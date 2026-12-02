@@ -2614,7 +2614,7 @@ class TestBuiltinToolsSeparateEmptyFromUnknown:
         tool = SimpleNamespace(name="quote", description="d", input_schema={})
         registry = self._registry(price=SimpleNamespace(tools=[tool]))
         with patch("src.server.app.mcp_builtin.builtin_names", return_value={"price"}), \
-             patch("ptc_agent.core.mcp_registry.get_global_registry", return_value=registry):
+             patch("harness.core.mcp_registry.get_global_registry", return_value=registry):
             out = await get_builtin_server_tools("price", "u-1")
         assert out["connected"] is True
         assert [t["name"] for t in out["tools"]] == ["quote"]
@@ -2627,7 +2627,7 @@ class TestBuiltinToolsSeparateEmptyFromUnknown:
 
         registry = self._registry(price=SimpleNamespace(tools=[]))
         with patch("src.server.app.mcp_builtin.builtin_names", return_value={"price"}), \
-             patch("ptc_agent.core.mcp_registry.get_global_registry", return_value=registry):
+             patch("harness.core.mcp_registry.get_global_registry", return_value=registry):
             out = await get_builtin_server_tools("price", "u-1")
         assert out["connected"] is True
         assert out["tools"] == []
@@ -2639,7 +2639,7 @@ class TestBuiltinToolsSeparateEmptyFromUnknown:
         # Configured (so not a 404) but absent from the registry: this is what
         # a dropped connector looks like from here.
         with patch("src.server.app.mcp_builtin.builtin_names", return_value={"price"}), \
-             patch("ptc_agent.core.mcp_registry.get_global_registry",
+             patch("harness.core.mcp_registry.get_global_registry",
                    return_value=self._registry()):
             out = await get_builtin_server_tools("price", "u-1")
         assert out["connected"] is False
@@ -2650,7 +2650,7 @@ class TestBuiltinToolsSeparateEmptyFromUnknown:
         from src.server.app.mcp_builtin import get_builtin_server_tools
 
         with patch("src.server.app.mcp_builtin.builtin_names", return_value={"price"}), \
-             patch("ptc_agent.core.mcp_registry.get_global_registry", return_value=None):
+             patch("harness.core.mcp_registry.get_global_registry", return_value=None):
             out = await get_builtin_server_tools("price", "u-1")
         assert out["connected"] is False
 

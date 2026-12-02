@@ -33,7 +33,7 @@ dependencies = [
     # >=1.2.2 brings upstream id-stamping for DeltaChannel writes (ensure_message_ids
     # in pregel/_messages.py), which stamps id-less BaseMessage/dict/list writes
     # before persistence — the mechanism that keeps reconstruction deterministic
-    # paired with the non-minting reducer in ptc_agent.agent.state.
+    # paired with the non-minting reducer in harness.agent.state.
     # >=1.2.16 is the release verified without our old shims: 1.2.13 snapshots a
     # new branch's delta channels (a run or update from an older checkpoint no
     # longer replays the writes it dropped), and 1.2.15 stamps ids on
@@ -98,7 +98,7 @@ dependencies = [
     "langsmith-fetch>=0.3.1",
     "structlog",
     # Floor at 0.6.11: that release made the messages delta reducer non-minting
-    # (our vendored copy in ptc_agent.agent.state matches it — see the parity test)
+    # (our vendored copy in harness.agent.state matches it — see the parity test)
     # and switched PatchToolCallsMiddleware off the id-less `Overwrite` write, so
     # langgraph's ensure_message_ids covers every id-less messages write and no
     # app-side id-stamping shim is needed.
@@ -183,7 +183,7 @@ observability = [
 # `uv run playwright install chromium` to enable the `?format=pdf` routes;
 # without it the endpoints return 501 (lazy import, graceful no-op).
 pdf = ["playwright>=1.49"]
-# The Claude Code runtime (src/ptc_agent/agent/claude_code): the Agent SDK and
+# The Claude Code runtime (src/harness/agent/claude_code): the Agent SDK and
 # the claude CLI it bundles, about 290 MB installed. An extra so images that
 # never run a Claude Code turn do not carry the CLI; the package is imported
 # only by that runtime. Pinned exactly: the runtime subclasses the SDK's
@@ -191,25 +191,27 @@ pdf = ["playwright>=1.49"]
 claude-code = ["claude-agent-sdk==0.2.180"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ptc_agent"]
+packages = ["src/harness", "src/ptc_agent"]
 
 [tool.uv]
 required-version = ">=0.6.15"
 
 [tool.ruff]
-extend-exclude = ["src/llms/vendor", "src/ptc_agent/core/sandbox/livefs_runtime/mfusepy.py"]
+extend-exclude = ["src/llms/vendor", "src/harness/core/sandbox/livefs_runtime/mfusepy.py"]
 # The packages support 3.11; a [tool.ruff] table of its own would make it the
 # config root and drop the rules below.
-per-file-target-version = { "libs/market-protocol/**" = "py311", "libs/chartkit/**" = "py311", "libs/edgar-engine/**" = "py311", "src/ptc_agent/core/sandbox/browser_runtime/**" = "py39" }
+per-file-target-version = { "libs/market-protocol/**" = "py311", "libs/chartkit/**" = "py311", "libs/edgar-engine/**" = "py311", "src/harness/core/sandbox/browser_runtime/**" = "py39" }
 
 [tool.ruff.lint]
 ignore = ["E741"]  # allow short names like l, O, I (common in OHLCV code)
 extend-select = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-# ptc_agent has ONE module identity: the bare package. A src.-prefixed import
+# harness has ONE module identity: the bare package. A src.-prefixed import
 # creates a second copy of every module (separate singletons, unpatched twins).
-"src.ptc_agent".msg = "import ptc_agent bare — src.ptc_agent creates a duplicate module identity"
+"src.harness".msg = "import harness bare: src.harness creates a duplicate module identity"
+# The package's old name, which resolves to the same modules for one release.
+"ptc_agent".msg = "ptc_agent is renamed harness: import harness"
 # market_protocol is the libs/market-protocol package; src/ no longer holds a copy.
 "src.market_protocol".msg = "import market_protocol, the libs/market-protocol package"
 # src/ is on the path, so a bare import would load a second Pack class and a
@@ -217,9 +219,12 @@ extend-select = ["TID251"]
 "packs".msg = "import src.packs: a bare packs import is a second copy of the pack contract"
 
 [tool.ruff.lint.per-file-ignores]
-# Relative imports inside ptc_agent statically resolve to src.ptc_agent in
-# ruff's view but bind to the package's load identity at runtime — exempt.
-"src/ptc_agent/**" = ["TID251"]
+# Relative imports inside harness statically resolve to src.harness in
+# ruff's view but bind to the package's load identity at runtime: exempt.
+"src/harness/**" = ["TID251"]
+# The old name's alias and the test that holds it to the new one.
+"src/ptc_agent/__init__.py" = ["TID251"]
+"tests/unit/test_ptc_agent_alias.py" = ["TID251"]
 "src/server/app/setup.py" = ["E402"]  # router imports intentionally placed after app creation
 "src/llms/__init__.py" = ["E402"]  # patch must be applied before importing modules that use langchain_anthropic
 

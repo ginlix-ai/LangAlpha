@@ -11,13 +11,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.subagents.merge import (
+from harness.agent.subagents.merge import (
     add_plugin_bases,
     base_subagents,
     merge_subagents,
 )
-from ptc_agent.config import plugins as bundle_reader
-from ptc_agent.config.agent import SubagentsConfig
+from harness.config import plugins as bundle_reader
+from harness.config.agent import SubagentsConfig
 from src.server.database.account_disables import AccountDisables
 from src.server.database.plugin_subagents import (
     MAX_PLUGIN_SUBAGENTS_PER_USER,

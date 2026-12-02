@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.services.agent_build import build_ptc_graph_with_session
-from ptc_agent.agent.middleware.runtime_context.epoch import Workspace
+from harness.agent.middleware.runtime_context.epoch import Workspace
 
 
 def _make_session(summary):
@@ -88,8 +88,8 @@ async def test_graph_redacts_the_owners_whole_vault_read_fresh():
     whole vault rather than the names this workspace's servers reference, and
     it reads the DB: the sandbox's cached copy is process-local, so a rotation
     handled by another worker leaves it holding the retired value."""
-    from ptc_agent.agent.middleware.tool.leak_detection import LeakDetectionMiddleware
-    from ptc_agent.core.project_context import ProjectContext
+    from harness.agent.middleware.tool.leak_detection import LeakDetectionMiddleware
+    from harness.core.project_context import ProjectContext
 
     session = _make_session('summary')
     session.sandbox.vault_secrets = {'KEY': 'synthetic-retired-value'}
@@ -114,7 +114,7 @@ async def test_graph_redacts_the_owners_whole_vault_read_fresh():
 
 @pytest.mark.asyncio
 async def test_graph_does_not_continue_with_wrong_secrets_when_vault_read_fails():
-    from ptc_agent.core.project_context import ProjectContext
+    from harness.core.project_context import ProjectContext
 
     agent = MagicMock()
     with (

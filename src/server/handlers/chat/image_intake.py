@@ -17,11 +17,11 @@ from typing import TYPE_CHECKING
 import httpx
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.file_operations.image_fit import (
+from harness.agent.middleware.file_operations.image_fit import (
     UnreadableImage,
     identify_image,
 )
-from ptc_agent.agent.middleware.file_operations.multimodal import MAX_CONTENT_BYTES
+from harness.agent.middleware.file_operations.multimodal import MAX_CONTENT_BYTES
 from src.utils.guarded_fetch import (
     BlockedAddressError,
     OverCap,

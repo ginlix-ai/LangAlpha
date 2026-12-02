@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.jobs import JobState, Outbox
+from harness.core.sandbox.jobs import JobState, Outbox
 from src.server.database.runs.command_runs import Outcome
 from src.server.services.commands import settle
 from src.server.services.commands import watcher as w
@@ -625,8 +625,8 @@ async def test_an_away_machines_commands_are_looked_at_again_quietly_without_a_d
 
 def _dial_unanswered():
     """A direct dial the machine did not answer, as the runtime raises it."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-    from ptc_agent.core.sandbox.runtime import SandboxTransientError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.runtime import SandboxTransientError
 
     try:
         raise SSHConnectError("timeout", "mini did not answer within 10 seconds.")
@@ -686,7 +686,7 @@ async def test_a_machine_that_never_comes_back_has_its_commands_settled_as_lost(
 @pytest.mark.asyncio
 async def test_the_tunnel_gateway_down_is_not_the_machine_away():
     """Ours to fix, and no reason to give the machine's commands up."""
-    from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+    from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 
     row = _row(away_since=NOW - timedelta(days=30))
     gateway = SSHConnectError("gateway_unreachable", "The tunnel is not answering.")

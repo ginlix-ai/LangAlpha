@@ -201,7 +201,7 @@ async def test_a_skill_behind_a_feature_counts_once_the_user_turns_it_on(monkeyp
     # behind one the user hasn't turned on is never preloaded; the names a
     # preference may hold leave it out the same way.
     from src.config.features import feature_catalog
-    from ptc_agent.agent.middleware.skills.registry import builtin_skills
+    from harness.agent.middleware.skills.registry import builtin_skills
 
     gated = next(s for s in builtin_skills().values() if s.feature in feature_catalog() and not s.hidden)
 

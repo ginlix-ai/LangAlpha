@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ptc_agent.agent.parts import (
+from harness.agent.parts import (
     AFTER_PLAN,
     BEFORE_PLAN,
     LAST,

@@ -25,7 +25,7 @@ import tempfile
 import uuid
 from typing import Any
 
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     ExecResult,
     RuntimeState,
     SandboxProvider,

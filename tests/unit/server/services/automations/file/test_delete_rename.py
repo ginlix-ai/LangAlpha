@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from ptc_agent.agent.backends import ReadOnlyStoreError
+from harness.agent.backends import ReadOnlyStoreError
 from src.server.agent_files.db_json_route import UserDataValidationError
 from tests.unit.server.services.automations.file._support import (
     BRIEF,

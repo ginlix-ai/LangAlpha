@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.agent.wire import (
+from harness.agent.wire import (
     CREDIT_STOP_ERROR_TYPE,
     INTERRUPT_REASON_CREDIT_PAUSE,
 )

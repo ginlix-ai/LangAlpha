@@ -15,8 +15,8 @@ from typing import Any, Literal, Union
 
 from pydantic import BaseModel, NonNegativeInt, TypeAdapter, ValidationError
 
-from ptc_agent.core.sandbox.browser_runtime.protocol import BringRefusal
-from ptc_agent.core.sandbox.providers import provider_class
+from harness.core.sandbox.browser_runtime.protocol import BringRefusal
+from harness.core.sandbox.providers import provider_class
 from src.server.models.computer import (
     BrowserSigninBringResponse,
     BrowserSigninRefusal,

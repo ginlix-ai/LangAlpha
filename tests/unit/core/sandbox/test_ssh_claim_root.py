@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import subprocess
 
-from ptc_agent.core.sandbox.providers._ssh_root import ROOT_MARKER, claim_root_script
+from harness.core.sandbox.providers._ssh_root import ROOT_MARKER, claim_root_script
 
 ME = "a" * 32
 GONE = "3cd2aabcfce04ecf83f69a2e2952866c"
@@ -129,7 +129,7 @@ def test_a_missing_folder_is_left_for_the_start_to_make(tmp_path):
 
 
 def _knows(home, root=None) -> bool:
-    from ptc_agent.core.sandbox.providers._ssh_shell import knows_computer_script
+    from harness.core.sandbox.providers._ssh_shell import knows_computer_script
 
     done = subprocess.run(
         ["bash", "-c", knows_computer_script(str(home), ME, str(root) if root else None)],

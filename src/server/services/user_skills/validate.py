@@ -27,14 +27,14 @@ from typing import Any
 
 import yaml
 
-from ptc_agent.agent.middleware.skills.discovery import (
+from harness.agent.middleware.skills.discovery import (
     MAX_SKILL_NAME_LENGTH,
     parse_skill_metadata,
     validate_skill_name,
 )
-from ptc_agent.agent.middleware.skills.registry import builtin_skills, part_skills
-from ptc_agent.agent.parts import AgentPart, absent, installed
-from ptc_agent.config.agent import host_skill_dirs
+from harness.agent.middleware.skills.registry import builtin_skills, part_skills
+from harness.agent.parts import AgentPart, absent, installed
+from harness.config.agent import host_skill_dirs
 from src.server.services.os_litter import is_os_litter
 from src.server.services.user_skills.limits import (
     MAX_SKILL_DESCRIPTION_CHARS,

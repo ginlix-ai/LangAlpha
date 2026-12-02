@@ -22,7 +22,7 @@ class TestRunSSEProducerFormatting:
     ):
         from types import SimpleNamespace
 
-        from ptc_agent.config.agent import CredentialPayer
+        from harness.config.agent import CredentialPayer
         from src.server.services.runs.sse_producer import RunSSEProducer
 
         config = (
@@ -1360,7 +1360,7 @@ class _InFlightGraph:
 
 def _orchestrated(graph):
     """The PTC shape: the real orchestrator around the graph."""
-    from ptc_agent.agent.middleware.background_subagent.orchestrator import (
+    from harness.agent.middleware.background_subagent.orchestrator import (
         BackgroundSubagentOrchestrator,
     )
 
@@ -1926,7 +1926,7 @@ class TestSupersededInterrupt:
     pause the checkpoint holds and nothing else."""
 
     async def _steered_past_a_question(self, asks_on):
-        from ptc_agent.agent.middleware.background_subagent.orchestrator import (
+        from harness.agent.middleware.background_subagent.orchestrator import (
             BackgroundSubagentOrchestrator,
         )
         from src.server.services.runs.sse_producer import RunSSEProducer
@@ -1943,7 +1943,7 @@ class TestSupersededInterrupt:
         handler = RunSSEProducer(thread_id="t-steer", run_id="r-steer")
         config = {"configurable": {"thread_id": "t-steer"}}
         with patch(
-            "ptc_agent.agent.middleware.background_subagent.utils.build_message_checker",
+            "harness.agent.middleware.background_subagent.utils.build_message_checker",
             new=AsyncMock(return_value=_checker),
         ):
             frames = [

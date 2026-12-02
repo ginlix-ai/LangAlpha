@@ -3,8 +3,8 @@ gate it rides on, shown on a base skill so it holds in every deployment."""
 
 import pytest
 
-import ptc_agent.agent.middleware.skills.registry as registry
-from ptc_agent.agent.middleware.skills.registry import (
+import harness.agent.middleware.skills.registry as registry
+from harness.agent.middleware.skills.registry import (
     builtin_skills,
     get_command_to_skill_map,
     get_skill,

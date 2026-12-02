@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from ptc_agent.agent.transcript.classify import is_run_boundary_message
+from harness.agent.transcript.classify import is_run_boundary_message
 from src.server.database.conversation.replay_rows import ThreadRows
 from src.server.database.conversation.turn_slices import RunRow, StoredSlice
 from src.server.services.history import replay

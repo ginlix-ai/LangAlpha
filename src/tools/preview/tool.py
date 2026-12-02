@@ -6,10 +6,10 @@ from typing import Any
 import structlog
 from langchain_core.tools import BaseTool
 
-from ptc_agent.agent.backends.sandbox import SandboxBackend
-from ptc_agent.agent.tools.turn_tool import turn_tool
-from ptc_agent.agent.tools.utils import mark_sandbox_raised
-from ptc_agent.core.sandbox.runtime import PreviewInfo
+from harness.agent.backends.sandbox import SandboxBackend
+from harness.agent.tools.turn_tool import turn_tool
+from harness.agent.tools.utils import mark_sandbox_raised
+from harness.core.sandbox.runtime import PreviewInfo
 from src.observability import TOOL_CHANNEL, TOOL_PROVIDER
 
 logger = structlog.get_logger(__name__)

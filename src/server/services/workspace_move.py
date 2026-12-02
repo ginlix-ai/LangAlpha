@@ -10,7 +10,7 @@ import asyncio
 import logging
 from typing import Any, Dict, Mapping, Optional
 
-from ptc_agent.core.sandbox.providers import provider_class
+from harness.core.sandbox.providers import provider_class
 from src.server.database import workspace_move as db
 from src.server.database.workspace_move import MoveRefused
 from src.server.models.workspace_move import WorkspaceMoveError, WorkspaceMoveOut

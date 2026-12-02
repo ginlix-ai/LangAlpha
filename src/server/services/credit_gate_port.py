@@ -1,6 +1,6 @@
 """Server wiring for the runtime credit gate.
 
-The gate middleware (``ptc_agent.agent.middleware.credit_gate``) is
+The gate middleware (``harness.agent.middleware.credit_gate``) is
 deployment-agnostic: it talks to a duck-typed port. This module is the
 platform-mode implementation — leases against the quota service's
 ``/api/auth/billing/leases`` endpoints, heartbeats into this service's own
@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from ptc_agent.agent.middleware.credit_gate import (
+from harness.agent.middleware.credit_gate import (
     LEASE_RENEW_MARGIN_SECONDS,
     CreditGateState,
     CreditLease,

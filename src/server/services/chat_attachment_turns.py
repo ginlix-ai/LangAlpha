@@ -15,7 +15,7 @@ import asyncio
 import logging
 from typing import Any, Optional
 
-from ptc_agent.core.project_context import ProjectContext, current_project
+from harness.core.project_context import ProjectContext, current_project
 from src.server.database import chat_attachments as db
 from src.server.database.blob_keys import RELAY_MAX_BYTES
 from src.server.database.chat_attachments import ChatAttachmentRow

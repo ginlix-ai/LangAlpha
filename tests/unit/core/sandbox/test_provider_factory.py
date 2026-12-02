@@ -7,7 +7,7 @@ address two backends at once.
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     DockerConfig,
@@ -18,7 +18,7 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.sandbox.providers import build_provider, create_provider
+from harness.core.sandbox.providers import build_provider, create_provider
 
 
 def _core_config(sandbox: SandboxConfig, working_directory: str) -> CoreConfig:

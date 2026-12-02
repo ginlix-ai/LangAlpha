@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.sandbox.providers import _ssh_bootstrap as bootstrap
-from ptc_agent.core.sandbox.providers._ssh_bootstrap import STAMP, recipe_hash, stamp_check_script
+from harness.core.sandbox.providers import _ssh_bootstrap as bootstrap
+from harness.core.sandbox.providers._ssh_bootstrap import STAMP, recipe_hash, stamp_check_script
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")

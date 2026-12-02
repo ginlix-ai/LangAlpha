@@ -9,12 +9,12 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Set, Tuple
 
-from ptc_agent.core.mcp_composite import builtin_registry_of
-from ptc_agent.core.mcp_registry import get_global_registry
-from ptc_agent.core.sandbox.browser_runtime.protocol import Choices
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.runtime import SandboxProvider
-from ptc_agent.core.session import Session
+from harness.core.mcp_composite import builtin_registry_of
+from harness.core.mcp_registry import get_global_registry
+from harness.core.sandbox.browser_runtime.protocol import Choices
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.runtime import SandboxProvider
+from harness.core.session import Session
 from src.server.services import browser_settings
 from src.server.services.livefs.drive_mount import DriveRuns
 from src.server.services.livefs.tracker import MountTracker

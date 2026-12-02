@@ -70,7 +70,7 @@ async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
             from src.server.agent_runtime import install_agent_runtime
 
             install_agent_runtime()
-            from ptc_agent.config import ConfigContext, load_from_files
+            from harness.config import ConfigContext, load_from_files
 
             runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
         yield

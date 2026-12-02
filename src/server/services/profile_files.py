@@ -21,8 +21,8 @@ from psycopg.rows import dict_row
 
 import src.packs as packs
 from src.server.agent_files.db_json_route import README_FILE, DbJsonFile, Plan
-from ptc_agent.core.paths import USER_DATA_FILES, SandboxLayout
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.paths import USER_DATA_FILES, SandboxLayout
+from harness.core.sandbox.livefs_mount import CallContext
 from src.packs import PackError
 from src.server.database import user as user_db
 from src.server.database.user_lock import lock_user_profile

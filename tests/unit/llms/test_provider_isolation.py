@@ -61,32 +61,32 @@ from PIL import Image
 
 import src.llms.llm as llm_module
 from src.llms.claude_code import ClaudeCodeTarget
-from ptc_agent.agent.main_state import MainAgentState
-from ptc_agent.agent.middleware.compaction import middleware as compaction_module
-from ptc_agent.agent.middleware.compaction import utils as compaction_utils
-from ptc_agent.agent.middleware.compaction.compact import Summarizer
-from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-from ptc_agent.agent.middleware.compaction.notes import NotesOffMiddleware
-from ptc_agent.agent.middleware.file_operations.multimodal_strip import MultimodalStripMiddleware
+from harness.agent.main_state import MainAgentState
+from harness.agent.middleware.compaction import middleware as compaction_module
+from harness.agent.middleware.compaction import utils as compaction_utils
+from harness.agent.middleware.compaction.compact import Summarizer
+from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+from harness.agent.middleware.compaction.notes import NotesOffMiddleware
+from harness.agent.middleware.file_operations.multimodal_strip import MultimodalStripMiddleware
 from src.packs.finance.market_watch import MarketWatchMiddleware
 from tests.unit.packs.deployment import runs
-from ptc_agent.agent.middleware.model_resilience import ModelResilienceMiddleware
-from ptc_agent.agent.middleware.system_prompt_caching import SystemPromptCacheMiddleware
-from ptc_agent.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
-from ptc_agent.agent.middleware.runtime_context.baseline import BaselineContextMiddleware
-from ptc_agent.agent.middleware.runtime_context.frozen_prompt import (
+from harness.agent.middleware.model_resilience import ModelResilienceMiddleware
+from harness.agent.middleware.system_prompt_caching import SystemPromptCacheMiddleware
+from harness.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
+from harness.agent.middleware.runtime_context.baseline import BaselineContextMiddleware
+from harness.agent.middleware.runtime_context.frozen_prompt import (
     FrozenPromptMiddleware,
     SystemPinMiddleware,
 )
-from ptc_agent.agent.middleware.runtime_context.tail import RowCarrierMiddleware
-from ptc_agent.agent.middleware.runtime_context.turn import TurnContextMiddleware
-from ptc_agent.agent.middleware.skills import SkillsMiddleware
-from ptc_agent.agent.middleware.thinking_binding import binds_reasoning
-from ptc_agent.agent.middleware.skills.registry import SkillDefinition
-from ptc_agent.agent.middleware.tool.argument_parsing import ToolArgumentParsingMiddleware
-from ptc_agent.agent.middleware.tool.empty_call_retry import EmptyToolCallRetryMiddleware
-from ptc_agent.agent.middleware.tool_surface import ToolSurfaceMiddleware
-from ptc_agent.agent.prompts import resolve_prompt_guidance
+from harness.agent.middleware.runtime_context.tail import RowCarrierMiddleware
+from harness.agent.middleware.runtime_context.turn import TurnContextMiddleware
+from harness.agent.middleware.skills import SkillsMiddleware
+from harness.agent.middleware.thinking_binding import binds_reasoning
+from harness.agent.middleware.skills.registry import SkillDefinition
+from harness.agent.middleware.tool.argument_parsing import ToolArgumentParsingMiddleware
+from harness.agent.middleware.tool.empty_call_retry import EmptyToolCallRetryMiddleware
+from harness.agent.middleware.tool_surface import ToolSurfaceMiddleware
+from harness.agent.prompts import resolve_prompt_guidance
 from src.llms.endpoints import is_official_anthropic_endpoint
 from src.llms.input_transformations import INPUT_TRANSFORMATIONS
 from src.llms.llm import create_llm, create_llm_from_custom
@@ -501,9 +501,9 @@ def test_the_stack_keeps_the_main_agents_order():
     """The recorded render holds for the main agent only while ``_stack``
     keeps the order PTCAgent builds, scratchpad off and market watch on
     where finance runs."""
-    from ptc_agent.agent.agent import PTCAgent
-    from ptc_agent.config.agent import AgentConfig, LLMConfig
-    from ptc_agent.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
+    from harness.agent.agent import PTCAgent
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
 
     llm = GenericFakeChatModel(messages=iter([]))
     config = AgentConfig(
@@ -523,8 +523,8 @@ def test_the_stack_keeps_the_main_agents_order():
 
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=llm),
-        patch("ptc_agent.agent.middleware.compaction.compact.create_llm", return_value=llm),
-        patch("ptc_agent.agent.agent.create_agent", side_effect=capture),
+        patch("harness.agent.middleware.compaction.compact.create_llm", return_value=llm),
+        patch("harness.agent.agent.create_agent", side_effect=capture),
     ):
         PTCAgent(config).create_agent(llm=llm, thread_id="t-1", sandbox=MagicMock(), mcp_registry=MagicMock())
 
@@ -857,7 +857,7 @@ async def test_a_deploy_reaches_an_openai_thread_at_once(monkeypatch, target):
     """A reworded prompt whose sources changed, a deploy, goes out at the
     next call: OpenAI drops the reasoning it unbinds rather than refuse it, so
     the thread pays that once instead of waiting for a summary."""
-    from ptc_agent.agent.prompts import release
+    from harness.agent.prompts import release
 
     builds = iter(["build-a", "build-b", "build-b"])
     digest = {"now": "build-a"}

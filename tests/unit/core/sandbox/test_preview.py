@@ -13,7 +13,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -22,9 +22,9 @@ from ptc_agent.config.core import (
     SandboxConfig,
     SecurityConfig,
 )
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.sandbox.execution import app_command
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.paths import WorkspaceLayout
+from harness.core.sandbox.execution import app_command
+from harness.core.sandbox.runtime import (
     PreviewInfo,
     PreviewPortInUse,
     SessionCommandResult,
@@ -32,7 +32,7 @@ from ptc_agent.core.sandbox.runtime import (
     SandboxRuntime,
     SessionState,
 )
-from ptc_agent.core.sandbox.sessions import _preview_session_id
+from harness.core.sandbox.sessions import _preview_session_id
 
 
 # ---------------------------------------------------------------------------
@@ -54,10 +54,10 @@ def _make_config(**overrides) -> CoreConfig:
 
 def _make_sandbox(mock_provider, mock_runtime):
     """Create a ready PTCSandbox wired to mocks."""
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.ptc_sandbox.create_provider",
         return_value=mock_provider,
     ):
         sandbox = PTCSandbox(config=_make_config())

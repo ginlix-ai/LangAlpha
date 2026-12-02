@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from ptc_agent.core.sandbox.jobs import JobState
+from harness.core.sandbox.jobs import JobState
 from src.server.database.runs.command_runs import Outcome
 from src.server.services.commands import settle as s
 

@@ -95,8 +95,8 @@ from src.server.services.computer_errors import (
     NeedsComputer,
     UnknownResourceTier,
 )
-from ptc_agent.core.sandbox.providers.ssh_errors import connect_failure
-from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.providers.ssh_errors import connect_failure
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.models.workspace_refresh import WorkspaceRefreshResponse
 from src.server.services.turn_runtime import ensure_home

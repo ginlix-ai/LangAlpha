@@ -447,7 +447,7 @@ async def test_a_tokens_check_answers_once_the_plan_it_read_is_written(monkeypat
 
 @pytest.mark.asyncio
 async def test_a_machines_check_says_when_claude_answered(monkeypatch):
-    from ptc_agent.agent.claude_code import machine_token
+    from harness.agent.claude_code import machine_token
 
     class Plan:
         def __init__(self, *args, **kwargs):
@@ -478,7 +478,7 @@ async def test_a_machines_check_says_when_claude_answered(monkeypatch):
 async def test_a_check_claude_serves_drops_an_expiry_already_past(monkeypatch, works, expires_at, kept):
     """A token put there by hand since the sign-in that gave the expiry would
     otherwise read as expired, and be refused, however often Claude served it."""
-    from ptc_agent.agent.claude_code import machine_token
+    from harness.agent.claude_code import machine_token
 
     class Plan:
         def __init__(self, *args, **kwargs):
@@ -552,7 +552,7 @@ async def test_a_check_that_found_it_would_be_billed_once_held_gives_the_hold_ba
 
 @pytest.mark.asyncio
 async def test_a_tokens_and_a_machines_check_say_when_they_skip_one_that_would_be_billed(monkeypatch):
-    from ptc_agent.agent.claude_code import machine_token
+    from harness.agent.claude_code import machine_token
 
     async def yes(*_):
         return True
@@ -636,7 +636,7 @@ async def test_the_route_checks_through_the_cli_once_and_answers_held_with_how_l
     app = create_test_app(route.router)
     app.add_exception_handler(OAuthRefusal, lambda _, exc: JSONResponse({"detail": exc.detail, "error": exc.error}, exc.status_code))
     works = AsyncMock(return_value=True)
-    with serving(Cache()), patch("ptc_agent.agent.claude_code.runtime.token_works", works):
+    with serving(Cache()), patch("harness.agent.claude_code.runtime.token_works", works):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             ran = await client.post("/api/v1/claude-code/check")
             holds.held = True

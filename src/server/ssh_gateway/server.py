@@ -16,7 +16,7 @@ import asyncssh
 from asyncssh.kex import get_kex_algs
 from psycopg import AsyncConnection
 
-from ptc_agent.core.sandbox.providers._ssh_connect import (
+from harness.core.sandbox.providers._ssh_connect import (
     GATEWAY_DIALER,
     GATEWAY_NOT_CONNECTED,
     GATEWAY_PAIRED_ELSEWHERE,

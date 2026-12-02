@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.messages import ToolMessage
 
-from ptc_agent.agent.middleware.tool.code_validation import (
+from harness.agent.middleware.tool.code_validation import (
     CodeValidationMiddleware,
     _INTERNAL_PATH_PATTERNS,
 )

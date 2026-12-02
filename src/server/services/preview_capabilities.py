@@ -36,8 +36,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from ptc_agent.core.sandbox.preview_probe import is_loopback_url
-from ptc_agent.core.sandbox.runtime import PreviewInfo
+from harness.core.sandbox.preview_probe import is_loopback_url
+from harness.core.sandbox.runtime import PreviewInfo
 from src.server.services.preview_base import PreviewBase, preview_base
 from src.utils.cache.redis_cache import get_cache_client
 from src.server.services.shared_workspaces.access import verdict, workspace_access

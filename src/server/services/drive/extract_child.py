@@ -162,7 +162,7 @@ def pdf_text(data: bytes) -> str:
     ``TooLarge`` past their page cap; an error only when both fail. Their
     names are private to that module, which stays as it is until the memo
     store moves into the Drive and whose own tests patch them by name."""
-    from ptc_agent.agent.memo.pdf import (
+    from harness.agent.memo.pdf import (
         MemoPdfTooManyPagesError,
         _pdfplumber_extract,
         _pypdf_extract,

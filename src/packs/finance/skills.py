@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ptc_agent.agent.middleware.skills.registry import SkillDefinition
-from ptc_agent.agent.parts import PlacedSkill
+from harness.agent.middleware.skills.registry import SkillDefinition
+from harness.agent.parts import PlacedSkill
 
 SKILLS: tuple[PlacedSkill, ...] = (
     PlacedSkill(

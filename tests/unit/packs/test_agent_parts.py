@@ -11,28 +11,28 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
-from ptc_agent.agent import parts
+from harness.agent import parts
 from langchain.agents.middleware import AgentMiddleware
 
-from ptc_agent.agent.context_stack import build_context_middleware
-from ptc_agent.agent.graph import fetch_user_data_counts
-from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
+from harness.agent.context_stack import build_context_middleware
+from harness.agent.graph import fetch_user_data_counts
+from harness.agent.middleware.background_subagent.token_forwarder import (
     forwarded_artifacts,
 )
-from ptc_agent.agent.middleware.provenance import ProvenanceMiddleware
-from ptc_agent.agent.middleware.runtime_context import TurnContext, render_template
-from ptc_agent.agent.middleware.runtime_context.clock import turn_calendar
-from ptc_agent.agent.middleware.runtime_context.profile import (
+from harness.agent.middleware.provenance import ProvenanceMiddleware
+from harness.agent.middleware.runtime_context import TurnContext, render_template
+from harness.agent.middleware.runtime_context.clock import turn_calendar
+from harness.agent.middleware.runtime_context.profile import (
     ProfileSnapshot,
     render_user_profile,
     turn_keys,
 )
-from ptc_agent.agent.middleware.skills.registry import (
+from harness.agent.middleware.skills.registry import (
     SkillDefinition,
     builtin_skills,
     subagent_withheld_skills,
 )
-from ptc_agent.agent.parts import (
+from harness.agent.parts import (
     AFTER_PLAN,
     BEFORE_PLAN,
     LAST,
@@ -43,16 +43,16 @@ from ptc_agent.agent.parts import (
     PromptBuild,
     ToolSet,
 )
-from ptc_agent.agent.prompts import get_loader, part_prompt_vars
-from ptc_agent.agent.prompts.release import source_digest
-from ptc_agent.agent.subagents import SubagentRegistry, builtin_subagents
-from ptc_agent.agent.subagents.assembly import subagent_compiler
-from ptc_agent.agent.subagents.builtins import absent_subagents
-from ptc_agent.agent.subagents.compiler import subagent_template_vars
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.tool_sets import tool_set_order, tool_word_sets
-from ptc_agent.agent.tools.command_handoff import _published
-from ptc_agent.core.sandbox.jobs.protocol import Outbox
+from harness.agent.prompts import get_loader, part_prompt_vars
+from harness.agent.prompts.release import source_digest
+from harness.agent.subagents import SubagentRegistry, builtin_subagents
+from harness.agent.subagents.assembly import subagent_compiler
+from harness.agent.subagents.builtins import absent_subagents
+from harness.agent.subagents.compiler import subagent_template_vars
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.tool_sets import tool_set_order, tool_word_sets
+from harness.agent.tools.command_handoff import _published
+from harness.core.sandbox.jobs.protocol import Outbox
 from src.packs import TurnIds, agent_parts, turn_inputs
 from src.packs.finance.agent import AGENT as FINANCE
 from src.packs.finance.profile import TRADING_KEYS
@@ -479,8 +479,8 @@ def test_a_part_cannot_take_a_skill_name_or_name_no_skills_place(
 
 
 def _compiler_over(servers: dict[str, str | None]) -> Any:
-    from ptc_agent.agent.prompts import RegistryTools
-    from ptc_agent.agent.subagents.compiler import SubagentCompiler
+    from harness.agent.prompts import RegistryTools
+    from harness.agent.subagents.compiler import SubagentCompiler
 
     compiler = SubagentCompiler.__new__(SubagentCompiler)
     compiler.__dict__["_registry"] = RegistryTools(
@@ -544,11 +544,11 @@ def _build(*, role: str = "analyst", **config: Any) -> SimpleNamespace:
     main-only place has a neighbour after it."""
     from langchain_core.tools import tool
 
-    from ptc_agent.agent.agent import PTCAgent
-    from ptc_agent.agent.middleware.tool.asset_gate import AssetGateMiddleware
-    from ptc_agent.agent.subagents.compiler import SubagentCompiler
-    from ptc_agent.config.agent import AgentConfig, LLMConfig
-    from ptc_agent.config.core import (
+    from harness.agent.agent import PTCAgent
+    from harness.agent.middleware.tool.asset_gate import AssetGateMiddleware
+    from harness.agent.subagents.compiler import SubagentCompiler
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import (
         DaytonaConfig,
         FilesystemConfig,
         LoggingConfig,
@@ -596,10 +596,10 @@ def _build(*, role: str = "analyst", **config: Any) -> SimpleNamespace:
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=client),
         patch(
-            "ptc_agent.agent.middleware.compaction.compact.create_llm",
+            "harness.agent.middleware.compaction.compact.create_llm",
             return_value=GenericFakeChatModel(messages=iter([])),
         ),
-        patch("ptc_agent.agent.agent.create_agent", side_effect=capture),
+        patch("harness.agent.agent.create_agent", side_effect=capture),
         patch(
             "src.tools.messaging.build_messaging_tools", return_value=[send_message]
         ),
@@ -699,7 +699,7 @@ def test_two_parts_cannot_both_give_the_web_tools(installing):
 
 
 def test_with_no_web_part_the_config_runs_the_engine_it_names(installing):
-    from ptc_agent.config.utils import default_search_api
+    from harness.config.utils import default_search_api
 
     installing(())
 
@@ -712,10 +712,10 @@ def test_the_servers_main_only_tools_and_the_profiles_wakeup_line_go_together(
     installing, server
 ):
     """The agent alone sets no wakeup, so its profile does not point to one."""
-    from ptc_agent.agent.middleware.runtime_context.profile import ProfileSwitches
+    from harness.agent.middleware.runtime_context.profile import ProfileSwitches
 
     installing((RUNTIME,) if server else ())
-    with patch("ptc_agent.agent.agent.ProfileSwitches", wraps=ProfileSwitches) as switches:
+    with patch("harness.agent.agent.ProfileSwitches", wraps=ProfileSwitches) as switches:
         build = _build()
 
     own = ["send_message", "schedule_wakeup", "ThreadStatus"]
@@ -756,7 +756,7 @@ def _routes(*, bare: bool = False, **gate_kwargs: Any) -> list[tuple[str, str]]:
     have open, or with ``bare`` none."""
     from langgraph.store.memory import InMemoryStore
 
-    from ptc_agent.agent.filesystem_routes import (
+    from harness.agent.filesystem_routes import (
         IdentityGates,
         build_filesystem_backend,
         resolve_identity_gates,
@@ -1011,7 +1011,7 @@ def test_two_parts_cannot_both_take_a_jobs_outbox(installing):
 def _direct_tool(name: str, *, order: bool) -> Any:
     from langchain_core.tools import StructuredTool
 
-    from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
+    from harness.agent.middleware.direct_mcp import METADATA_KEY
 
     tool = StructuredTool.from_function(
         func=lambda symbol: "ok", name=f"mcp__broker__{name}", description="t"
@@ -1032,10 +1032,10 @@ def _direct_build(
 ) -> SimpleNamespace:
     """The main agent's middleware, and the skills its registry ends with,
     in a build that binds ``tools`` directly."""
-    from ptc_agent.agent.agent import PTCAgent
-    from ptc_agent.agent.middleware.skills.middleware import SkillsMiddleware
-    from ptc_agent.config.agent import AgentConfig, LLMConfig
-    from ptc_agent.config.core import (
+    from harness.agent.agent import PTCAgent
+    from harness.agent.middleware.skills.middleware import SkillsMiddleware
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import (
         DaytonaConfig,
         FilesystemConfig,
         LoggingConfig,
@@ -1063,10 +1063,10 @@ def _direct_build(
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=client),
         patch(
-            "ptc_agent.agent.middleware.compaction.compact.create_llm",
+            "harness.agent.middleware.compaction.compact.create_llm",
             return_value=GenericFakeChatModel(messages=iter([])),
         ),
-        patch("ptc_agent.agent.agent.create_agent", side_effect=capture),
+        patch("harness.agent.agent.create_agent", side_effect=capture),
     ):
         PTCAgent(config).create_agent(
             llm=client,
@@ -1154,11 +1154,11 @@ def test_the_order_guide_is_kept_exactly_where_a_direct_tool_places_an_order(
 
 @finance
 def test_a_claude_code_turn_holds_finances_order_calls_and_abandons_their_cards():
-    from tests.unit.ptc_agent.agent.claude_code.test_agent import _RUN, _built
+    from tests.unit.harness.agent.claude_code.test_agent import _RUN, _built
 
     seen: list[dict[str, Any]] = []
     with patch(
-        "ptc_agent.agent.claude_code.agent.build_claude_code_graph",
+        "harness.agent.claude_code.agent.build_claude_code_graph",
         side_effect=lambda node, **kw: seen.append(kw) or MagicMock(),
     ):
         graph = _built(
@@ -1192,7 +1192,7 @@ class _ProbeGuard(AgentMiddleware):
 async def test_a_claude_code_turn_holds_every_guards_tools_and_abandons_in_part_order(
     installing,
 ):
-    from tests.unit.ptc_agent.agent.claude_code.test_agent import _RUN, _built
+    from tests.unit.harness.agent.claude_code.test_agent import _RUN, _built
 
     log: list[str] = []
     installing(
@@ -1208,7 +1208,7 @@ async def test_a_claude_code_turn_holds_every_guards_tools_and_abandons_in_part_
     )
     seen: list[dict[str, Any]] = []
     with patch(
-        "ptc_agent.agent.claude_code.agent.build_claude_code_graph",
+        "harness.agent.claude_code.agent.build_claude_code_graph",
         side_effect=lambda node, **kw: seen.append(kw) or MagicMock(),
     ):
         graph = _built(direct_mcp=MagicMock(tools=[_QUOTE]))
@@ -1268,7 +1268,7 @@ def test_a_part_cannot_set_a_variable_the_agent_passes_its_own_prompt(installing
 
 
 def test_a_part_cannot_set_a_variable_the_compiler_passes_a_subagent(installing):
-    from ptc_agent.agent.subagents.compiler import subagent_template_vars
+    from harness.agent.subagents.compiler import subagent_template_vars
 
     installing((_prompt_part("probe", prompt_vars=lambda build: {"thread_id": 1}),))
 
@@ -1549,7 +1549,7 @@ SHIPPED_BUNDLES = {
 
 
 def test_with_no_pack_running_only_the_bases_bundles_load(deploy):
-    from ptc_agent.config.plugins import bundled_mcp_servers, bundled_skill_dirs, bundles
+    from harness.config.plugins import bundled_mcp_servers, bundled_skill_dirs, bundles
 
     deploy()
 
@@ -1563,7 +1563,7 @@ def test_with_no_pack_running_only_the_bases_bundles_load(deploy):
 
 
 def test_an_override_of_an_absent_packs_server_is_not_the_operators_own(deploy):
-    from ptc_agent.config.utils import create_mcp_config
+    from harness.config.utils import create_mcp_config
 
     data = {
         "tool_discovery_enabled": True,
@@ -1585,7 +1585,7 @@ def test_an_override_of_an_absent_packs_server_is_not_the_operators_own(deploy):
 def test_a_definition_named_after_an_absent_packs_subagent_is_left_out(deploy):
     from structlog.testing import capture_logs
 
-    from ptc_agent.config.agent import SubagentConfig
+    from harness.config.agent import SubagentConfig
 
     definitions = {"data-prep": SubagentConfig(model="m-deploy")}
 
@@ -1607,7 +1607,7 @@ def test_a_definition_named_after_an_absent_packs_subagent_is_left_out(deploy):
 def test_with_no_pack_running_no_finance_skill_reaches_a_computer_or_a_listing(
     deploy,
 ):
-    from ptc_agent.agent.middleware.skills.registry import skills_outside_sandbox
+    from harness.agent.middleware.skills.registry import skills_outside_sandbox
     from src.server.services.plugins.bundled import component_owners
 
     finance = {placed.skill.name for placed in FINANCE.skills()}
@@ -1638,7 +1638,7 @@ def test_an_absent_packs_bundles_and_skills_stay_reserved(deploy):
 
 
 def test_with_finance_running_every_bundle_loads(deploy):
-    from ptc_agent.config.plugins import bundles, bundles_on_disk
+    from harness.config.plugins import bundles, bundles_on_disk
 
     deploy("finance")
 
@@ -1679,7 +1679,7 @@ def test_a_bundle_no_bundle_on_disk_has_is_logged_and_the_process_starts(
     # An operator may remove a pack's bundle to go without its servers.
     probe = AgentPart(name="probe", bundles=lambda: ("no-such-bundle",))
 
-    with caplog.at_level("ERROR", logger="ptc_agent.agent.parts"):
+    with caplog.at_level("ERROR", logger="harness.agent.parts"):
         installing((probe,))
 
     assert parts.installed() == (probe,)
@@ -1687,7 +1687,7 @@ def test_a_bundle_no_bundle_on_disk_has_is_logged_and_the_process_starts(
 
 
 def test_every_bundle_a_pack_on_disk_names_is_under_plugins():
-    from ptc_agent.config.plugins import bundles_on_disk
+    from harness.config.plugins import bundles_on_disk
     from src.packs import available_packs
 
     on_disk = {bundle.package for bundle in bundles_on_disk()}

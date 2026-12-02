@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from src.server.agent_files.db_json_folder import DbJsonFolderRoute
 from src.server.agent_files.db_json_route import README_FILE
-from ptc_agent.core.paths import SandboxLayout
+from harness.core.paths import SandboxLayout
 from src.server.services.automations import file
 
 __all__ = ["README_FILE", "AutomationsBackend"]

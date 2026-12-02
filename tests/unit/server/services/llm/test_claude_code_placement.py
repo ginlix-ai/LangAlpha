@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.agent.claude_code.launcher import Credential
-from ptc_agent.core import claude_code_managed
-from ptc_agent.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
+from harness.agent.claude_code.launcher import Credential
+from harness.core import claude_code_managed
+from harness.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
 from src.server.services.claude_code import checks
 from src.server.services.claude_code.machine import ComputerToken, MachineAnswer, answer_key
 from src.server.services.claude_code.saved import token_check_key

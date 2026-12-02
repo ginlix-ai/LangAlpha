@@ -11,8 +11,8 @@ from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any
 
-from ptc_agent.agent.host import Host
-from ptc_agent.agent.provenance.trace import RelayBatch
+from harness.agent.host import Host
+from harness.agent.provenance.trace import RelayBatch
 
 
 class _CommandLedger:

@@ -19,8 +19,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import wsfiles_transfer_runtime as rt
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import wsfiles_transfer_runtime as rt
 from src.server.services.persistence import backup, repos, transfer
 from src.server.services.persistence.repos import hold_repos, repo_of
 from src.server.services.persistence.sync_result import SyncResult, UnsavedFile

@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
-from ptc_agent.core.sandbox import jobs
+from harness.core.sandbox import jobs
 
 from src.server.database.runs import command_runs as cr_db
 from src.server.database.ssh_tunnels import AWAY_GIVE_UP_DAYS
@@ -155,7 +155,7 @@ def _machine_away(e: BaseException) -> bool:
     """A failure that is the machine's silence: its tunnel down
     (``ComputerAway``), or a direct dial it did not answer. The tunnel
     gateway down is ours and fails the look as any other error does."""
-    from ptc_agent.core.sandbox.unreachable import unreachable_code
+    from harness.core.sandbox.unreachable import unreachable_code
 
     return isinstance(e, ComputerAway) or unreachable_code(e) is not None
 

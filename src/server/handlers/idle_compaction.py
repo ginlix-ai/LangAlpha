@@ -37,13 +37,13 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.middleware.compaction import IdleCompact, IdleSkipped
-from ptc_agent.agent.middleware.compaction.compact import NoOwnSummary
-from ptc_agent.agent.middleware.compaction.idle import FEATURE, IDLE_DEADLINE_MARGIN_S
-from ptc_agent.agent.middleware.compaction.measure import measured_tokens
-from ptc_agent.agent.middleware.compaction.rebuild import LAST_ANSWER_KEY, forced_under_threshold
-from ptc_agent.agent.middleware.runtime_context.state import as_dict
-from ptc_agent.core.sandbox.attach_only import SandboxNotRunning
+from harness.agent.middleware.compaction import IdleCompact, IdleSkipped
+from harness.agent.middleware.compaction.compact import NoOwnSummary
+from harness.agent.middleware.compaction.idle import FEATURE, IDLE_DEADLINE_MARGIN_S
+from harness.agent.middleware.compaction.measure import measured_tokens
+from harness.agent.middleware.compaction.rebuild import LAST_ANSWER_KEY, forced_under_threshold
+from harness.agent.middleware.runtime_context.state import as_dict
+from harness.core.sandbox.attach_only import SandboxNotRunning
 from src.llms.claude_code import SLOTS_FULL, ClaudeCodeTarget, ClaudeTurnFailed
 from src.server.services.computer_manager import attach_only
 from src.server.services.features import user_feature_enabled
@@ -51,9 +51,9 @@ from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.idle_compaction import Kind, can_use_computer, log_idle, starts_computer
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.launcher import Launcher
-    from ptc_agent.agent.transcript.pointer import ReachOnly
-    from ptc_agent.config.agent import CompactionConfig
+    from harness.agent.claude_code.launcher import Launcher
+    from harness.agent.transcript.pointer import ReachOnly
+    from harness.config.agent import CompactionConfig
     from src.server.handlers.thread_maintenance import SummaryWrite, ThreadAgent
 
 logger = logging.getLogger(__name__)
@@ -280,10 +280,10 @@ async def _detached_agent(row: dict[str, Any], thread: _Thread, config: Any, lau
     (``RuntimeSpec.detached``), by the rules the turn's build reads, and its
     summaries point at the transcript the workspace's computer serves, so the
     request sends the prefix the turn cached."""
-    from ptc_agent.agent.claude_code.agent import ClaudeCodeGraph
-    from ptc_agent.agent.claude_code.cli import RuntimeSpec
-    from ptc_agent.agent.claude_code.compaction import CompactionRules
-    from ptc_agent.agent.claude_code.runtime import BETWEEN_TURNS_NODE, ClaudeTurn, session_graph
+    from harness.agent.claude_code.agent import ClaudeCodeGraph
+    from harness.agent.claude_code.cli import RuntimeSpec
+    from harness.agent.claude_code.compaction import CompactionRules
+    from harness.agent.claude_code.runtime import BETWEEN_TURNS_NODE, ClaudeTurn, session_graph
     from src.server.handlers.thread_maintenance import ThreadAgent, _previous_run
     from src.server.services.shared_workspaces.turn import TurnIdentity
     from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer
@@ -323,8 +323,8 @@ async def _transcripts(thread_id: str, computer: dict[str, Any] | None) -> Reach
     """Where the thread's transcripts reach the tools of the workspace's
     computer (``computer``), as its turn's backend reaches them, a fork's
     naming the chats it borrows from; nowhere without a computer."""
-    from ptc_agent.agent.transcript.pointer import ReachOnly
-    from ptc_agent.core.sandbox.livefs_mount import TranscriptReach
+    from harness.agent.transcript.pointer import ReachOnly
+    from harness.core.sandbox.livefs_mount import TranscriptReach
     from src.server.database.conversation.threads_read import get_thread_metadata
     from src.server.services.forks.model import ForkLineage
     from src.server.services.forks.start import ThreadStart
@@ -385,9 +385,9 @@ async def _session_due(row: dict[str, Any], config: Any) -> None:
     both, and a choice changed since writes no checkpoint. Not with a call
     Claude Code deferred waiting on the user, which the compaction's CLI
     would hold for its whole budget."""
-    from ptc_agent.agent.claude_code.compaction import CompactionRules
-    from ptc_agent.agent.claude_code.runtime import session_graph
-    from ptc_agent.agent.claude_code.session import RULES_KEY, awaiting_user
+    from harness.agent.claude_code.compaction import CompactionRules
+    from harness.agent.claude_code.runtime import session_graph
+    from harness.agent.claude_code.session import RULES_KEY, awaiting_user
     from src.server.utils.checkpoint_helpers import build_checkpoint_config, get_checkpointer
 
     state = await asyncio.wait_for(

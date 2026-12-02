@@ -11,16 +11,16 @@ from types import SimpleNamespace
 
 import pytest
 
-import ptc_agent.core.mcp_registry as mcp_registry
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.mcp_registry import (
+import harness.core.mcp_registry as mcp_registry
+from harness.config.core import MCPServerConfig
+from harness.core.mcp_registry import (
     MCPRegistry,
     MCPServerConnector,
     get_global_registry,
     reconnect_builtin_remote,
     set_global_registry,
 )
-from ptc_agent.core.mcp_schema import MCPToolInfo
+from harness.core.mcp_schema import MCPToolInfo
 from src.server.app.utilities import health_check
 
 pytestmark = pytest.mark.asyncio

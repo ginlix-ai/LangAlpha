@@ -9,16 +9,16 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.agent.middleware.skills.content import (
+from harness.agent.middleware.skills.content import (
     SkillRequest,
     build_skill_content,
 )
-from ptc_agent.agent.middleware.skills.registry import (
+from harness.agent.middleware.skills.registry import (
     builtin_skills,
     list_skills,
 )
-from ptc_agent.agent.prompts import get_loader
-from tests.unit.ptc_agent.agent.prompts.test_lean_subset_invariant import (
+from harness.agent.prompts import get_loader
+from tests.unit.harness.agent.prompts.test_lean_subset_invariant import (
     SUBAGENTS,
     _render_pair,
 )
@@ -62,7 +62,7 @@ def test_subagent_prompts_never_mention_chart_layers(subagent):
 
 def test_loading_a_guidance_only_skill_lists_no_tools():
     with patch(
-        "ptc_agent.agent.middleware.skills.content.load_skill_content",
+        "harness.agent.middleware.skills.content.load_skill_content",
         return_value="GUIDE BODY",
     ):
         result = build_skill_content(

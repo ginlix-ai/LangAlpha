@@ -38,19 +38,19 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from ptc_agent.agent.context_stack import SubagentContext
-from ptc_agent.agent.middleware.runtime_context import BaselineSources, MemoryTierSource
-from ptc_agent.agent.prompts import (
+from harness.agent.context_stack import SubagentContext
+from harness.agent.middleware.runtime_context import BaselineSources, MemoryTierSource
+from harness.agent.prompts import (
     format_current_time,
     format_subagent_summary,
     guidance_template_vars,
     init_loader,
     resolve_prompt_guidance,
 )
-from ptc_agent.agent.prompts.formatter import workspace_path_vars
-from ptc_agent.agent.subagents import SubagentCompiler, SubagentRegistry
-from ptc_agent.agent.subagents.builtins import builtin_subagents
-from ptc_agent.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
+from harness.agent.prompts.formatter import workspace_path_vars
+from harness.agent.subagents import SubagentCompiler, SubagentRegistry
+from harness.agent.subagents.builtins import builtin_subagents
+from harness.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
 from src.server.database.workspace_names import HOME_FOLDER
 
 

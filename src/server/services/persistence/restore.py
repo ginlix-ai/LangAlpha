@@ -14,14 +14,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.middleware.skills.lock import (
+from harness.agent.middleware.skills.lock import (
     LOCK_FILENAME,
     is_shared_tier,
     parse_skills_lock,
 )
-from ptc_agent.core.paths import THREAD_DIR_NAME, WorkspaceLayout
-from ptc_agent.core.path_fold import SERVER_HELD_FOLDERS
-from ptc_agent.core.sandbox.assets import delivered_skill_names
+from harness.core.paths import THREAD_DIR_NAME, WorkspaceLayout
+from harness.core.path_fold import SERVER_HELD_FOLDERS
+from harness.core.sandbox.assets import delivered_skill_names
 from src.server.database.workspace_file import (
     SYNC_LOCK_WAIT,
     WorkspaceSyncBusy,

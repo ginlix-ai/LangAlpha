@@ -10,7 +10,7 @@ import type { BytesRead, MemoEntry } from '../utils/api';
 
 const CodeEditor = React.lazy(() => import('./viewers/CodeEditor'));
 
-// Mirror of ACCEPTED_MIME_TYPES in src/ptc_agent/agent/memo/schema.py.
+// Mirror of ACCEPTED_MIME_TYPES in src/harness/agent/memo/schema.py.
 const MEMO_EXT_TO_MIME: Record<string, string> = {
   md: 'text/markdown',
   txt: 'text/plain',

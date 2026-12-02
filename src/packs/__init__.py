@@ -28,7 +28,7 @@ from src.config.core import get_infrastructure_config
 if TYPE_CHECKING:
     from fastapi import APIRouter
 
-    from ptc_agent.agent.parts import AgentPart
+    from harness.agent.parts import AgentPart
     from src.server.database.runs.alerts import OutboxAlert
     from src.server.handlers.chat.pack_context import ChatTurnContext
     from src.server.services.artifacts.anchors import AnchorRenderer
@@ -416,7 +416,7 @@ def agent_parts() -> tuple[AgentPart, ...]:
     """What the loaded packs add to an agent, in pack order.
 
     A process that builds agents installs these where it starts
-    (``ptc_agent.agent.parts.install``); one that does not builds the agent
+    (``harness.agent.parts.install``); one that does not builds the agent
     with no product area in it.
     """
     return tuple(pack.agent for pack in load_packs() if pack.agent is not None)
@@ -426,7 +426,7 @@ def absent_agent_parts() -> tuple[AgentPart, ...]:
     """What the packs on disk this deployment does not run would add to an
     agent, which a process installs beside its own parts so the agent can
     tell a name one of them defines from a name nothing defines
-    (``ptc_agent.agent.parts.install``)."""
+    (``harness.agent.parts.install``)."""
     running = {pack.name for pack in load_packs()}
     return tuple(
         pack.agent

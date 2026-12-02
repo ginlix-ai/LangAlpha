@@ -4,7 +4,7 @@ sandbox did not answer."""
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from ptc_agent.core.sandbox.providers.ssh_errors import connect_failure
+from harness.core.sandbox.providers.ssh_errors import connect_failure
 
 
 def validation_error_text(e: ValidationError) -> str:

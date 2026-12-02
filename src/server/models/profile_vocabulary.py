@@ -13,7 +13,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ptc_agent.agent.middleware.runtime_context.agent_preferences import (
+from harness.agent.middleware.runtime_context.agent_preferences import (
     _LEGACY_DELIVERABLES,
     _LEGACY_FORMS,
     AGENT_PREFERENCE,

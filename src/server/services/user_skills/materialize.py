@@ -38,7 +38,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from ptc_agent.config.plugins import skills_needing_own_data
+from harness.config.plugins import skills_needing_own_data
 from src.server.database.account_disables import list_account_disables
 from src.server.database.home_workspace import acting_for
 from src.server.database.shared_workspaces import is_holder

@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from ptc_agent.agent.middleware.stream_heartbeat import StreamHeartbeatMiddleware
+from harness.agent.middleware.stream_heartbeat import StreamHeartbeatMiddleware
 from src.utils.stream_coalescing import HEARTBEAT_EVENT_TYPE
 
 

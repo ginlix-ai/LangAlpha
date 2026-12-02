@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 import src.packs as packs
-from ptc_agent.config.core import KindsInReach, kind_availability
+from harness.config.core import KindsInReach, kind_availability
 from src.server.database.deployment_settings import (
     add_deployment_setting,
     read_deployment_settings,
@@ -65,7 +65,7 @@ async def in_reach_of(rows: Mapping[str, str]) -> KindsInReach | None:
 
 
 def _platform_secrets_declared() -> bool:
-    from ptc_agent.config.file_utils import load_agent_config
+    from harness.config.file_utils import load_agent_config
 
     return bool((load_agent_config().get("sandbox") or {}).get("platform_secrets"))
 
@@ -109,8 +109,8 @@ async def _rebuild_config(config, rows: Mapping[str, str], changed: set[str]) ->
     refresh or none of it, and what was built before keeps its copy: the
     sessions open now, and the cached clients dropped below.
     """
-    from ptc_agent.config.file_utils import clear_config_cache, load_agent_config
-    from ptc_agent.config.utils import create_mcp_config, create_sandbox_config
+    from harness.config.file_utils import clear_config_cache, load_agent_config
+    from harness.config.utils import create_mcp_config, create_sandbox_config
     from src.server.agent_runtime.part import default_engine
     from src.server.services.egress.platform_accounts import (
         disable_unreachable_platform_servers,
@@ -133,7 +133,7 @@ async def _rebuild_config(config, rows: Mapping[str, str], changed: set[str]) ->
     config.sandbox, config.mcp, config.search_api = sandbox, mcp, search_api
     if mcp is not config_mcp_before:
         # Sessions borrow the registry frozen at boot, not this config.
-        from ptc_agent.core.mcp_registry import follow_config
+        from harness.core.mcp_registry import follow_config
 
         await follow_config(config.to_core_config())
 
@@ -171,7 +171,7 @@ async def load_at_boot() -> ConfigReading:
         async with _lock:
             rows = await _read_rows()
             if export(rows):
-                from ptc_agent.config.file_utils import clear_config_cache
+                from harness.config.file_utils import clear_config_cache
 
                 # Reading the rows loaded the config, expanding ``${VAR}``
                 # before these were in the environment.

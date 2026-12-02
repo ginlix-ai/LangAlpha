@@ -20,12 +20,12 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
-from ptc_agent.agent.backends import ReadOnlyStoreError
+from harness.agent.backends import ReadOnlyStoreError
 from src.server.agent_files import db_json_route
 from src.server.agent_files.automations import README_FILE, AutomationsBackend
 from src.server.agent_files.db_json_route import Plan, UserDataValidationError
-from ptc_agent.agent.middleware.background_subagent.context import current_background_agent_id
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.agent.middleware.background_subagent.context import current_background_agent_id
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.services.automations.file import (
     AutomationFile,

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.services.livefs import cache, outcomes
 from tests.unit.redis_mock_pipeline import attach_pipeline
 

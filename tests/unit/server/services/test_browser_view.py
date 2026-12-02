@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.runtime import PreviewInfo, RuntimeState
+from harness.core.sandbox.runtime import PreviewInfo, RuntimeState
 from src.server.services import browser_view as module
-from ptc_agent.core.sandbox.browser_runtime import protocol
+from harness.core.sandbox.browser_runtime import protocol
 from src.server.services.toolset import Answer
 from src.server.services.browser_view import (
     VIEW_LIFETIME_S,
@@ -348,8 +348,8 @@ async def test_a_browser_that_is_not_running_is_never_native():
 def test_whether_a_machine_sets_its_browser_up_is_its_providers():
     """The runtime a provider builds does not carry the flag, which left every
     machine of the person's own reading as one built before the browser."""
-    from ptc_agent.core.sandbox.providers import provider_class
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.providers import provider_class
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
     own = SimpleNamespace(provider=provider_class("ssh").__new__(provider_class("ssh")))
     cloud = SimpleNamespace(provider=provider_class("docker").__new__(provider_class("docker")))

@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.agent.roles import ALL_ROLES
-from ptc_agent.agent.subagents.merge import plugin_definition
+from harness.agent.roles import ALL_ROLES
+from harness.agent.subagents.merge import plugin_definition
 from src.server.services.plugins import ValidatedPackage, validate_package
 from src.server.services.plugins.agents import (
     AGENT_FILE_MAX_BYTES,

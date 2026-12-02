@@ -69,15 +69,15 @@ jobs:
               - libs/edgar-engine/**
             claude_code_scripts:
               - *workflow
-              - src/ptc_agent/agent/claude_code/**
-              - src/ptc_agent/core/claude_code_managed*
-              - src/ptc_agent/core/paths.py
+              - src/harness/agent/claude_code/**
+              - src/harness/core/claude_code_managed*
+              - src/harness/core/paths.py
               # The scripts the Mac runs come from these, _ssh_shell and
               # _ssh_bootstrap included.
-              - src/ptc_agent/core/sandbox/providers/_ssh_*.py
-              - src/ptc_agent/core/sandbox/providers/ssh.py
+              - src/harness/core/sandbox/providers/_ssh_*.py
+              - src/harness/core/sandbox/providers/ssh.py
               - src/llms/claude_code*
-              - tests/unit/ptc_agent/agent/claude_code/**
+              - tests/unit/harness/agent/claude_code/**
               - pyproject.toml
               - uv.lock
 
@@ -117,7 +117,7 @@ jobs:
         with:
           version: "latest"
       - run: uv sync --group dev --extra test --extra claude-code
-      - run: uv run pytest -v --tb=short -m macos_scripts tests/unit/ptc_agent/agent/claude_code
+      - run: uv run pytest -v --tb=short -m macos_scripts tests/unit/harness/agent/claude_code
 
   # libs/market-protocol installs as a package of its own, so its suite runs in
   # its own environment: inside the backend's, a dependency it forgot to

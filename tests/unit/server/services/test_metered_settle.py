@@ -959,7 +959,7 @@ async def test_mark_job_records_a_reported_total_and_keeps_the_estimate_otherwis
 def test_a_crawls_new_pages_share_what_its_held_pages_leave_of_the_total():
     """A poll's even split was kept only for its new pages, so a page held at
     1 from an earlier poll and one new at 2.5 showed 3.5 of a 5 credit job."""
-    from ptc_agent.agent.provenance.trace import RelayedSource
+    from harness.agent.provenance.trace import RelayedSource
     from src.server.database.relayed_sources import _share_rest
 
     batch = [RelayedSource("web_fetch", u, cost_credits=2.5) for u in ("a", "b")]

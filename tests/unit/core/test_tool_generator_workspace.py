@@ -11,9 +11,9 @@ import os
 
 import pytest
 
-from ptc_agent.config.core import MCPServerConfig
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
+from harness.config.core import MCPServerConfig
+from harness.core.mcp_sanitize import VAULT_REF_RE
+from harness.core.tool_generator import ToolFunctionGenerator
 
 
 def _exec_client(code: str) -> dict:
@@ -500,7 +500,7 @@ class TestUserToolTextSanitized:
     """User tool text is sanitized in wrappers; builtins unchanged."""
 
     def test_user_docstring_neutralizes_breakout(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         evil_desc = 'desc """ injected """ tail'
         tool = MCPToolInfo(
@@ -515,7 +515,7 @@ class TestUserToolTextSanitized:
         ast.parse(module)
 
     def test_builtin_text_unchanged(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         tool = MCPToolInfo(
             name="probe",
@@ -537,7 +537,7 @@ class TestToolNameInjection:
     """§1 — a hostile tool name can't escape the _call_mcp_tool string literal."""
 
     def test_hostile_tool_name_does_not_inject_code(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         # A name crafted to break out of the f-string literal and run code.
         hostile = 'x", __import__("os").system("touch /tmp/pwned") and (arguments) #'
@@ -573,7 +573,7 @@ class TestToolNameInjection:
 
     def test_builtin_call_line_byte_identical(self):
         """Builtin codegen keeps the historical double-quoted literal."""
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         tool = MCPToolInfo(
             name="get_price",
@@ -590,7 +590,7 @@ class TestParamNameInjection:
     """§2 — a hostile param name can't inject code into the signature/arg dict."""
 
     def test_hostile_param_name_skipped_module_parses(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         tool = MCPToolInfo(
             name="probe",
@@ -628,7 +628,7 @@ class TestParamNameInjection:
         assert "ok_name" in module
 
     def test_user_arg_dict_key_is_repr(self):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         tool = MCPToolInfo(
             name="probe",
@@ -651,7 +651,7 @@ class TestEnumValueInjection:
     """Hostile enum values embed as inert literals in Literal[...] and docs."""
 
     def _tool(self, values):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         return MCPToolInfo(
             name="probe",
@@ -698,7 +698,7 @@ class TestParamTypeInjection:
     """A hostile schema `type` can't terminate the generated docstring."""
 
     def _tool(self, hostile_type):
-        from ptc_agent.core.mcp_registry import MCPToolInfo
+        from harness.core.mcp_registry import MCPToolInfo
 
         return MCPToolInfo(
             name="probe",

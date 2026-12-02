@@ -14,7 +14,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 
-from ptc_agent.config.core import MCPServerConfig, VaultBlueprint
+from harness.config.core import MCPServerConfig, VaultBlueprint
 from src.server.database.user_vault_secrets import MAX_SECRETS_PER_USER
 from tests.conftest import create_test_app
 

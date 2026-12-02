@@ -16,7 +16,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
 from src.packs.finance import order_governance
-from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
+from harness.agent.middleware.direct_mcp import METADATA_KEY
 from src.packs.finance.order_governance import (
     INTERRUPT_KIND,
     RECEIPT_KEY,

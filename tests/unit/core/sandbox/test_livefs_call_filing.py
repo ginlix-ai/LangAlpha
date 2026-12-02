@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import pytest
 
-from ptc_agent.core.sandbox import livefs_mount
-from ptc_agent.core.sandbox.drive_mount import NO_DRIVE
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.core.sandbox import livefs_mount
+from harness.core.sandbox.drive_mount import NO_DRIVE
+from harness.core.sandbox.livefs_mount import CallContext
 
 CONTEXT = CallContext(workspace_id="ws-1", thread_id="th-1")
 

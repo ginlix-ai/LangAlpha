@@ -35,7 +35,7 @@ from src.utils.cache.redis_cache import get_cache_client
 from .checks import CHECK_CLEANUP_S, CHECK_S, MARGIN_S, Held, holds, require_works
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.launcher import Launcher
+    from harness.agent.claude_code.launcher import Launcher
 
 logger = logging.getLogger(__name__)
 

@@ -9,8 +9,8 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, HTTPException, Response
 from pydantic import BaseModel
 
-from ptc_agent.agent.backends import namespace_write_lock
-from ptc_agent.agent.backends.workflows import (
+from harness.agent.backends import namespace_write_lock
+from harness.agent.backends.workflows import (
     WORKFLOW_NAME_RE,
     MalformedWorkflowError,
     build_workflow_value,
@@ -20,12 +20,12 @@ from ptc_agent.agent.backends.workflows import (
     workflow_script_byte_cap,
     workflow_script_from_value,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.engine import (
+from harness.agent.middleware.background_subagent.workflow.engine import (
     WorkflowScriptError,
     acompile_check,
     compile_is_memoized,
 )
-from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
+from harness.agent.middleware.background_subagent.workflow.prebuilt import (
     get_prebuilt_workflows,
 )
 from src.config.settings import get_workflow_orchestration_config

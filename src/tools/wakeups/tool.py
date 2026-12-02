@@ -23,7 +23,7 @@ from langchain_core.tools import BaseTool, InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel
 
-from ptc_agent.agent.middleware.wakeups import TOOL_NAME
+from harness.agent.middleware.wakeups import TOOL_NAME
 from src.server.database.wakeups import arm as arm_db
 from src.server.database.wakeups import cancel as cancel_db
 from src.server.database.wakeups import read as read_db

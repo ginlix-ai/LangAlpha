@@ -30,25 +30,25 @@ from e2b import (
 )
 from e2b.api.client.models import TemplateBuildStatus
 
-from ptc_agent.config.core import E2BConfig, PlatformSecretDefinition, ResourceTier
-from ptc_agent.core.sandbox.platform_secrets import (
+from harness.config.core import E2BConfig, PlatformSecretDefinition, ResourceTier
+from harness.core.sandbox.platform_secrets import (
     PlatformSecretConfigurationError,
     ResolvedPlatformSecret,
 )
-from ptc_agent.core.sandbox.providers import _image_recipe
-from ptc_agent.core.sandbox.providers import e2b as e2b_module
-from ptc_agent.core.sandbox.providers._image_recipe import Copy, ImageName, Run, image_recipe
-from ptc_agent.core.sandbox.providers.e2b import E2BProvider
-from ptc_agent.core.sandbox.providers.e2b_runtime import (
+from harness.core.sandbox.providers import _image_recipe
+from harness.core.sandbox.providers import e2b as e2b_module
+from harness.core.sandbox.providers._image_recipe import Copy, ImageName, Run, image_recipe
+from harness.core.sandbox.providers.e2b import E2BProvider
+from harness.core.sandbox.providers.e2b_runtime import (
     E2BRuntime,
     _exit_status,
     _window,
 )
-from ptc_agent.core.sandbox.providers.e2b_secrets import (
+from harness.core.sandbox.providers.e2b_secrets import (
     E2BSecretReconciler,
     egress_rules,
 )
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.runtime import (
     RuntimeState,
     SandboxFailureKind,
     SandboxRateLimitedError,
@@ -239,7 +239,7 @@ class TestStopEndsJobs:
             return 2
 
         runtime = self._runtime(client, sandbox=MagicMock())
-        with patch("ptc_agent.core.sandbox.jobs.end_jobs", new=end_jobs):
+        with patch("harness.core.sandbox.jobs.end_jobs", new=end_jobs):
             await runtime.stop()
 
         assert order == ["end /home/workspace/.system/jobs", "pause"]
@@ -249,7 +249,7 @@ class TestStopEndsJobs:
         client = _client()
         runtime = self._runtime(client, sandbox=MagicMock())
         with patch(
-            "ptc_agent.core.sandbox.jobs.end_jobs", new=AsyncMock(side_effect=TimeoutError())
+            "harness.core.sandbox.jobs.end_jobs", new=AsyncMock(side_effect=TimeoutError())
         ):
             await runtime.stop()
         client.AsyncSandbox.pause.assert_awaited_once()
@@ -259,7 +259,7 @@ class TestStopEndsJobs:
         client = _client(_info("paused"))
         runtime = await _provider(client).get("sbx-1")
         end = AsyncMock()
-        with patch("ptc_agent.core.sandbox.jobs.end_jobs", new=end):
+        with patch("harness.core.sandbox.jobs.end_jobs", new=end):
             await runtime.stop()
         end.assert_not_awaited()
         client.AsyncSandbox.connect.assert_not_awaited()
@@ -353,7 +353,7 @@ class TestLifetimeAndTiers:
 
     def test_a_template_is_named_by_its_base_and_its_toolset(self, monkeypatch):
         """A new table moves only the tag; a new base moves the family."""
-        from ptc_agent.core.sandbox.toolset_runtime import units
+        from harness.core.sandbox.toolset_runtime import units
 
         provider = _provider()
         preset = ResourceTier(cpu=1, memory=1, disk=3)

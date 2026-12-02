@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
-from ptc_agent.core.session import Session, SessionManager
+from harness.core.session import Session, SessionManager
 
 from src.observability import (
     safe_add,

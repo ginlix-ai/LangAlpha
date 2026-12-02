@@ -6,12 +6,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ptc_agent.agent.backends import ReadOnlyStoreError
+from harness.agent.backends import ReadOnlyStoreError
 from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.agent_files.subagents import README_FILE, SubagentsBackend
-from ptc_agent.agent.subagents.definition import SubagentDefinition
-from ptc_agent.agent.subagents.merge import BaseSubagent
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.merge import BaseSubagent
+from harness.core.sandbox.livefs_mount import CallContext
 from tests.unit.server.services.subagents._fakes import THREAD, USER, install, views
 
 pytestmark = pytest.mark.asyncio

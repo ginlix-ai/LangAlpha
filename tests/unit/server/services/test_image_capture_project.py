@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.config.core import FilesystemConfig
-from ptc_agent.core.project_context import ProjectContext, current_project
-from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.config.core import FilesystemConfig
+from harness.core.project_context import ProjectContext, current_project
+from harness.core.sandbox.ptc_sandbox import PTCSandbox
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.services.persistence.image_capture import capture_images
 
@@ -48,8 +48,8 @@ async def test_capture_reads_the_project_folder_outside_the_run_context(monkeypa
     project = ProjectContext('ws-a', 'alpha-ab12')
     assert current_project() is None
     monkeypatch.setattr('src.server.services.persistence.image_capture.is_storage_enabled', lambda: True)
-    monkeypatch.setattr('ptc_agent.agent.middleware.image_capture.upload_bytes', lambda *args: True)
-    monkeypatch.setattr('ptc_agent.agent.middleware.image_capture.get_public_url', lambda key: 'https://images.example/'+key)
+    monkeypatch.setattr('harness.agent.middleware.image_capture.upload_bytes', lambda *args: True)
+    monkeypatch.setattr('harness.agent.middleware.image_capture.get_public_url', lambda key: 'https://images.example/'+key)
     placement = AsyncMock(return_value=SimpleNamespace(
         dir_name=project.dir_name, sibling_dir_names=(), layout_origin=None,
         previous_dir_names=(),

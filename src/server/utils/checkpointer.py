@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 # Message ids under DeltaChannel are stamped upstream by langgraph's
 # ``ensure_message_ids`` (>=1.2.2) at ``put_writes`` time, before the checkpointer
-# persists the raw delta write; the vendored reducer in ``ptc_agent.agent.state``
+# persists the raw delta write; the vendored reducer in ``harness.agent.state``
 # never mints. So id-less ``messages`` writes already carry stable ids by the time
 # they reach the savers below — no id-stamping shim is needed here.
 

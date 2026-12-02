@@ -19,8 +19,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox.livefs_runtime.drive_protocol import FEED_WAIT_S
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox.livefs_runtime.drive_protocol import FEED_WAIT_S
 from src.server.services.livefs import cache, outcomes
 
 logger = logging.getLogger(__name__)

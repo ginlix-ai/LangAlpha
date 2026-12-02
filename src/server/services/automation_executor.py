@@ -280,7 +280,7 @@ def _limit_message(e: BaseException) -> Optional[str]:
     """
     # Lazy: the middleware package imports the automation tools, which
     # import this module.
-    from ptc_agent.agent.middleware.credit_gate import DEFAULT_STOP_MESSAGE
+    from harness.agent.middleware.credit_gate import DEFAULT_STOP_MESSAGE
 
     if not (
         isinstance(e, HTTPException)
@@ -297,7 +297,7 @@ def _computer_unreachable(e: BaseException) -> bool:
     user's own asleep, offline or disconnected, which the firing is skipped
     for, not failed. One that answered and refused is the automation's, and
     the tunnel gateway down is ours (``unreachable_code``)."""
-    from ptc_agent.core.sandbox.unreachable import unreachable_code
+    from harness.core.sandbox.unreachable import unreachable_code
 
     return unreachable_code(e) is not None
 
@@ -312,7 +312,7 @@ def _our_failure(e: BaseException) -> bool:
     computer is its owner's doing, not the automation's. A usage limit is not
     here either: it is ``_limit_message``'s, and never a strike.
     """
-    from ptc_agent.core.sandbox.unreachable import unanswered_code
+    from harness.core.sandbox.unreachable import unanswered_code
     from src.server.database.workspace import WorkspaceMovingError
     from src.server.services.writer_guard import WriterGuardUnavailable
 

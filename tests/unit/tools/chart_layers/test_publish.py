@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.jobs import Outbox
+from harness.core.sandbox.jobs import Outbox
 from src.server.models.chart_layer import LayerRef
 from src.tools.chart_annotation import layers as publish
 # The layer contract's own samples, kept with chartkit's suite.

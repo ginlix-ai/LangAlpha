@@ -18,7 +18,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 # Dirs scanned for request-time constructor calls (relative to repo root).
 SCAN_ROOTS = (
     "src/packs",
-    "src/ptc_agent",
+    "src/harness",
     "src/tools",
     "src/server/services",
 )
@@ -77,17 +77,17 @@ CONSTRUCTOR_NAMES = BARE_CONSTRUCTORS | ATTR_CONSTRUCTORS | CHAT_MODEL_CLASSES
 # mismatch and forces a deliberate, justified bump here.
 ALLOWLIST: dict[tuple[str, str], int] = {
     # get_llm_client lazy factory — OSS standalone path, no server resolution ran.
-    ("src/ptc_agent/config/agent.py", "create_llm"): 1,
+    ("src/harness/config/agent.py", "create_llm"): 1,
     # market-insight research graph, Background model by name (no client
     # resolved: the platform path, or a user with no BYOK/OAuth for it).
     ("src/packs/finance/insight_graph.py", "create_llm"): 1,
     # fallback-model name path (build_fallback_pairs, OSS standalone — server
     # runs pre-resolve fallback_llm_clients via resolve_llm_config first).
-    ("src/ptc_agent/agent/middleware/model_resilience.py", "get_llm_by_type"): 1,
+    ("src/harness/agent/middleware/model_resilience.py", "get_llm_by_type"): 1,
     # compaction summarizer name path (Summarizer.for_agent, shared by the
     # middleware and manual /compact; reached only without a role client),
     # built at the summary level.
-    ("src/ptc_agent/agent/middleware/compaction/compact.py", "create_llm"): 1,
+    ("src/harness/agent/middleware/compaction/compact.py", "create_llm"): 1,
     # non-BYOK fetch name path (reached only for non-credentialed users).
     ("src/tools/web/fetch.py", "get_llm"): 1,
     # The resolution layer itself, the sanctioned constructor home. Entered
@@ -274,5 +274,5 @@ def test_scanner_detects_stray_constructor() -> None:
 def test_scanner_ignores_docstring_example() -> None:
     """AST scan must NOT flag a constructor name that appears only in a docstring."""
     snippet = '"""Example:\n\n    llm = ChatAnthropic(model="x")\n"""\n\nx = 1\n'
-    calls = find_constructor_calls(snippet, "src/ptc_agent/config/example.py")
+    calls = find_constructor_calls(snippet, "src/harness/config/example.py")
     assert not calls, f"docstring example was wrongly flagged: {calls}"

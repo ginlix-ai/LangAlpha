@@ -12,7 +12,7 @@ import json
 import logging
 from typing import Any, AsyncGenerator, Optional
 
-from ptc_agent.agent.middleware.background_subagent.redis_stream import (
+from harness.agent.middleware.background_subagent.redis_stream import (
     SUBAGENT_STREAM_END_EVENT,
     read_task_meta,
 )

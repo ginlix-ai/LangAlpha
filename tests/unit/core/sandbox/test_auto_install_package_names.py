@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.core.sandbox import mcp_setup
+from harness.core.sandbox import mcp_setup
 
 
 class TestMissingImport:

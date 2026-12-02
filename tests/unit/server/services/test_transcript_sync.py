@@ -23,8 +23,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.agent.transcript import TranscriptTarget, Window, load_manifest
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
+from harness.agent.transcript import TranscriptTarget, Window, load_manifest
+from harness.core.paths import SandboxLayout, WorkspaceLayout
 from src.server.database.conversation import ThreadPrefixes
 from src.server.database.thread_transcripts import (
     StaleCopy,

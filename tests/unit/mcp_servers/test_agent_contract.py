@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
+from harness.core.tool_generator import ToolFunctionGenerator
 
 # Server key → the module its bundle ships. Imported lazily in _all_tools() so a
 # broken server surfaces as a contained test failure, not a module-wide

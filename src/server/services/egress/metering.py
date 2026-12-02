@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import anyio
 from fastapi import HTTPException
 
-from ptc_agent.agent.provenance.trace import RelayedSource
+from harness.agent.provenance.trace import RelayedSource
 from src.server.database.metered_vendor_calls import mark_job, release, reserve
 from src.server.database.relayed_sources import stage
 from src.server.dependencies.principal import CALL_HEADER

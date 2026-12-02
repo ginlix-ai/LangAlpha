@@ -21,11 +21,11 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt import ToolNode
 
-from ptc_agent.agent.claude_code.runtime import ClaudeTurnFailed, build_claude_code_graph
-from ptc_agent.agent.claude_code.ssh_launcher import SSHLauncher
-from ptc_agent.core.sandbox.providers import _ssh_transport
-from tests.unit.ptc_agent.agent.claude_code.fake_api import TOKEN, FakeMessagesAPI
-from tests.unit.ptc_agent.agent.claude_code.harness import run_turn
+from harness.agent.claude_code.runtime import ClaudeTurnFailed, build_claude_code_graph
+from harness.agent.claude_code.ssh_launcher import SSHLauncher
+from harness.core.sandbox.providers import _ssh_transport
+from tests.unit.harness.agent.claude_code.fake_api import TOKEN, FakeMessagesAPI
+from tests.unit.harness.agent.claude_code.harness import run_turn
 
 from . import test_ssh_launcher
 from .test_ssh_launcher import CID, ROOT, SPEC, Machine, _launcher, write_machine_token

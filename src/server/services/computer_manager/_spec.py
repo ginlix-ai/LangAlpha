@@ -17,9 +17,9 @@ from typing import Any, AsyncIterator, Dict, Mapping, Optional
 
 from fastapi import HTTPException
 
-from ptc_agent.core.sandbox.providers import provider_class
-from ptc_agent.core.sandbox.runtime import SandboxGoneError
-from ptc_agent.core.session import Session, SessionManager
+from harness.core.sandbox.providers import provider_class
+from harness.core.sandbox.runtime import SandboxGoneError
+from harness.core.session import Session, SessionManager
 
 from src.server.database.computer import (
     clear_computer_disk,

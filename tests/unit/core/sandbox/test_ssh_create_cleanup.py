@@ -16,15 +16,15 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from ptc_agent.core.sandbox.providers._ssh_root import root_dir_script
-from ptc_agent.core.sandbox.providers._ssh_shell import (
+from harness.core.sandbox.providers._ssh_root import root_dir_script
+from harness.core.sandbox.providers._ssh_shell import (
     computer_dir,
     computers_dir,
     delete_script,
     layout_script,
 )
-from ptc_agent.core.sandbox.providers._ssh_transport import HostFacts, Link
-from ptc_agent.core.sandbox.providers.ssh_runtime import SSHRuntime
+from harness.core.sandbox.providers._ssh_transport import HostFacts, Link
+from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
 
 HOME = "/home/u"
 ID = "c1"
@@ -156,7 +156,7 @@ def test_the_create_probe_clears_only_a_removed_computers_mark(
 ):
     """A removal that never reached the machine left c1's folder and mark,
     which would refuse the folder to every new computer."""
-    from ptc_agent.core.sandbox.providers.ssh import _check_root
+    from harness.core.sandbox.providers.ssh import _check_root
 
     home = str(tmp_path.resolve())
     root = f"{home}/langalpha"
@@ -181,7 +181,7 @@ def test_the_create_probe_clears_only_a_removed_computers_mark(
 def test_a_take_over_of_a_folder_renamed_since_stops_nothing(tmp_path):
     """The take-over keeps the spelling the create's probe found, so a folder
     renamed since is refused before the computer marking it is stopped."""
-    from ptc_agent.core.sandbox.providers.ssh import _check_root
+    from harness.core.sandbox.providers.ssh import _check_root
 
     home = str(tmp_path.resolve())
 
@@ -230,7 +230,7 @@ def test_a_folder_typed_in_another_spelling_is_kept_as_the_disk_has_it(
     typed in other letter case or Unicode normalization is the folder there,
     kept as the disk spells it; one reached through a symbolic link is still
     refused."""
-    from ptc_agent.core.sandbox.providers.ssh import _check_root
+    from harness.core.sandbox.providers.ssh import _check_root
 
     home = str(tmp_path.resolve())
     (tmp_path / "Research").mkdir()

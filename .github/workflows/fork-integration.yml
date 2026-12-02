@@ -24,12 +24,12 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened]
     paths:
-      - src/ptc_agent/core/**
-      - src/ptc_agent/config/**
-      - src/ptc_agent/agent/backends/**
-      - src/ptc_agent/agent/filesystem_routes.py
+      - src/harness/core/**
+      - src/harness/config/**
+      - src/harness/agent/backends/**
+      - src/harness/agent/filesystem_routes.py
       - src/server/agent_files/**
-      - src/ptc_agent/agent/middleware/skills/**
+      - src/harness/agent/middleware/skills/**
       - src/server/app/computers*.py
       - src/server/app/workspace_files/**
       - src/server/app/workspace_sandbox.py

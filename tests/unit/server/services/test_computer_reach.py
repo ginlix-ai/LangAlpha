@@ -14,11 +14,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
-from ptc_agent.core.project_context import MachinePaths, ProjectContext, current_project, project_bound
-from ptc_agent.core.sandbox.asset_gate import AssetGate
-from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.agent.tools.computer_reach import ComputerTarget, ComputerUnreachable
+from harness.core.project_context import MachinePaths, ProjectContext, current_project, project_bound
+from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.services import computer_reach
 from src.server.services.computer_reach import (
     TurnComputers,
@@ -448,10 +448,10 @@ async def test_a_failed_wake_is_logged_once_and_the_next_call_tries_again(caplog
 
 # -- the login home and files a send attaches -----------------------------------
 
-from ptc_agent.core.paths import SandboxLayout  # noqa: E402
-from ptc_agent.core.sandbox import path_resolution as _paths  # noqa: E402
-from ptc_agent.core.sandbox.files import FileOverCap  # noqa: E402
-from ptc_agent.core.sandbox.providers import provider_class  # noqa: E402
+from harness.core.paths import SandboxLayout  # noqa: E402
+from harness.core.sandbox import path_resolution as _paths  # noqa: E402
+from harness.core.sandbox.files import FileOverCap  # noqa: E402
+from harness.core.sandbox.providers import provider_class  # noqa: E402
 
 MAC_ROOT = "/Users/studio/langalpha"
 SSH_ROWS = [

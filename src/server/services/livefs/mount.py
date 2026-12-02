@@ -35,11 +35,11 @@ from typing import Any
 
 from langchain_core.messages import AnyMessage
 
-from ptc_agent.agent.transcript import TranscriptTarget, Window
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox import livefs_mount
-from ptc_agent.core.sandbox.livefs_mount import CallContext, MountOutcome
-from ptc_agent.core.sandbox.livefs_runtime.protocol import GENERATIONS, MOUNT, MountError
+from harness.agent.transcript import TranscriptTarget, Window
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox import livefs_mount
+from harness.core.sandbox.livefs_mount import CallContext, MountOutcome
+from harness.core.sandbox.livefs_runtime.protocol import GENERATIONS, MOUNT, MountError
 from src.server.database import livefs_links as links_db
 from src.server.database import livefs_tokens as db
 from src.server.database.livefs_tokens import Served, TokenRow

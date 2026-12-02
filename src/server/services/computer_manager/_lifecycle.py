@@ -11,14 +11,14 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
-from ptc_agent.core.sandbox.migration import LayoutMigrationError
-from ptc_agent.core.sandbox.providers.ssh_errors import connect_failure
-from ptc_agent.core.sandbox.runtime import (
+from harness.core.sandbox.migration import LayoutMigrationError
+from harness.core.sandbox.providers.ssh_errors import connect_failure
+from harness.core.sandbox.runtime import (
     RuntimeState,
     SandboxGoneError,
     SandboxTransientError,
 )
-from ptc_agent.core.session import Session
+from harness.core.session import Session
 
 from src.server.services.runs.executor import LocalRunExecutor
 

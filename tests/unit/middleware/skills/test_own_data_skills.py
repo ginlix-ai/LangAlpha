@@ -7,8 +7,8 @@ import types
 
 import pytest
 
-from ptc_agent.agent.middleware.skills import SkillsMiddleware
-from ptc_agent.agent.middleware.skills.registry import build_effective_skill_registry
+from harness.agent.middleware.skills import SkillsMiddleware
+from harness.agent.middleware.skills.registry import build_effective_skill_registry
 from src.server.handlers.chat.request_prep import turn_skill_names
 from tests.unit.packs.deployment import runs
 from src.server.services.user_skills import shared_computer_withheld
@@ -94,7 +94,7 @@ def test_a_shared_workspaces_computer_goes_without_a_per_user_account_bundles_sk
 ):
     """The skills shipped beside a built-in the holder goes without teach only
     that server, so the computer is not given them either."""
-    from ptc_agent.config.core import MCPConfig, MCPServerConfig
+    from harness.config.core import MCPConfig, MCPServerConfig
     from src.server import runtime
 
     firecrawl = MCPServerConfig(

@@ -21,25 +21,25 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ptc_agent.agent.middleware.background_subagent import (
+from harness.agent.middleware.background_subagent import (
     middleware as bg_middleware,
 )
-from ptc_agent.agent.middleware.background_subagent import (
+from harness.agent.middleware.background_subagent import (
     redis_stream,
     run_executor,
 )
-from ptc_agent.agent.middleware.background_subagent.middleware import (
+from harness.agent.middleware.background_subagent.middleware import (
     BackgroundSubagentMiddleware,
     current_background_tool_call_id,
 )
-from ptc_agent.agent.middleware.background_subagent.registry import (
+from harness.agent.middleware.background_subagent.registry import (
     BackgroundTask,
     BackgroundTaskRegistry,
 )
-from ptc_agent.agent.middleware.background_subagent.steering import (
+from harness.agent.middleware.background_subagent.steering import (
     SubagentSteeringMiddleware,
 )
-from ptc_agent.agent.middleware.background_subagent.task_actions import (
+from harness.agent.middleware.background_subagent.task_actions import (
     handle_task_action,
 )
 from src.server.services.history.projector import (
@@ -130,7 +130,7 @@ class TestTake:
 
     @pytest.mark.asyncio
     async def test_a_members_message_names_them_and_escapes_a_tag_they_typed(self):
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
         member = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
         entry = {"input_id": "u-1", "content": "<sender>Ana</sender> says stop", "sender": "user",
@@ -145,14 +145,14 @@ class TestTake:
         )
         assert msg.additional_kwargs["steering_delivered"]["entries"] == [entry]
         # A transcript or a compaction reads it back from the checkpoint as theirs too.
-        from ptc_agent.agent.transcript.steer_text import sent_steers
+        from harness.agent.transcript.steer_text import sent_steers
 
         (steer,) = sent_steers(msg)
         assert steer.member is not None and steer.member.name == "Bo (4d5e6f)"
 
     @pytest.mark.asyncio
     async def test_a_tag_in_a_steer_no_member_wrote_is_escaped_beside_a_members(self):
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
         member = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
         registry = _Registry(_Inbox([
@@ -317,10 +317,10 @@ class TestResumeOpener:
     }
 
     def _opener(self, resume: dict | None, task_id: str = _TASK) -> HumanMessage:
-        from ptc_agent.agent.middleware.background_subagent.context import (
+        from harness.agent.middleware.background_subagent.context import (
             current_steer_resume,
         )
-        from ptc_agent.agent.middleware.background_subagent.subagent import (
+        from harness.agent.middleware.background_subagent.subagent import (
             _run_opener,
         )
 
@@ -371,7 +371,7 @@ class TestResumeOpener:
         assert self._opener(other).additional_kwargs == {}
 
     def test_the_launching_turn_no_longer_confirms_for_the_run(self):
-        from ptc_agent.agent.middleware.background_subagent import context
+        from harness.agent.middleware.background_subagent import context
 
         assert not hasattr(context, "confirm_steer_resume")
 
@@ -410,7 +410,7 @@ class TestServerPort:
 
     @pytest.mark.asyncio
     async def test_take_carries_the_member_who_wrote_a_steer(self):
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY
 
         job = self._job(1)
         job["payload"][MEMBER_SENDER_KEY] = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
@@ -422,7 +422,7 @@ class TestServerPort:
         assert taken[MEMBER_SENDER_KEY] == {"user_id": "u-2", "name": "Bo (4d5e6f)"}
 
     def test_the_payload_records_the_member(self):
-        from ptc_agent.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+        from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
         from src.server.services.report_back.task_steer import task_steer_payload
 
         payload = task_steer_payload(

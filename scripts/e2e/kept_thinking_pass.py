@@ -176,12 +176,12 @@ async def stack_phase(model_name: str, behavior: str, max_turns: int, threshold:
     from langchain_core.tools import tool
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.middleware.compaction.compact import Summarizer
-    from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-    from ptc_agent.agent.middleware.model_resilience import ModelResilienceMiddleware
-    from ptc_agent.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
+    from harness.agent.middleware.compaction.compact import Summarizer
+    from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+    from harness.agent.middleware.model_resilience import ModelResilienceMiddleware
+    from harness.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
     from src.llms.llm import create_llm
-    from tests.unit.ptc_agent.agent.prefix_stability import (
+    from tests.unit.harness.agent.prefix_stability import (
         Wire,
         is_compaction_request,
         kept_breaks,
@@ -307,7 +307,7 @@ def _recorder():
     import httpx
     from langchain_anthropic import ChatAnthropic
 
-    from tests.unit.ptc_agent.agent.prefix_stability import Wire
+    from tests.unit.harness.agent.prefix_stability import Wire
 
     sent = Wire()
     sent.answers = []
@@ -340,8 +340,8 @@ def _stamp_middleware():
     it has a new price, so the deploy phase sends the stamps as history."""
     from langchain.agents.middleware import AgentMiddleware
 
-    from ptc_agent.agent.middleware.runtime_context.durable import DurableUpdate, build_update_message
-    from ptc_agent.agent.middleware.runtime_context.turn import MARKET_WATCH_KEPT_SINCE
+    from harness.agent.middleware.runtime_context.durable import DurableUpdate, build_update_message
+    from harness.agent.middleware.runtime_context.turn import MARKET_WATCH_KEPT_SINCE
 
     class Stamp(AgentMiddleware):
         async def abefore_model(self, state, runtime):
@@ -356,7 +356,7 @@ def _stamp_middleware():
 def _attribute(sent) -> None:
     """Each block to the last request before the one that first sent it back
     that asked for an answer (see stack_phase)."""
-    from tests.unit.ptc_agent.agent.prefix_stability import is_compaction_request, thinking_prefixes
+    from tests.unit.harness.agent.prefix_stability import is_compaction_request, thinking_prefixes
 
     first_sent: dict[str, int] = {}
     for n, payload in enumerate(sent.payloads):
@@ -447,13 +447,13 @@ def _agent(model_name, behavior, saver, system, tools, *, pinned=True, stamped=F
     from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
-    from ptc_agent.agent.main_state import MainAgentState
-    from ptc_agent.agent.middleware.compaction.compact import Summarizer
-    from ptc_agent.agent.middleware.compaction.middleware import CompactionMiddleware
-    from ptc_agent.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
-    from ptc_agent.agent.middleware.runtime_context.frozen_prompt import SystemPinMiddleware
-    from ptc_agent.agent.middleware.runtime_context.tail import RowCarrierMiddleware
-    from ptc_agent.agent.middleware.tool_surface import ToolSurfaceMiddleware
+    from harness.agent.main_state import MainAgentState
+    from harness.agent.middleware.compaction.compact import Summarizer
+    from harness.agent.middleware.compaction.middleware import CompactionMiddleware
+    from harness.agent.middleware.reasoning_compat import ReasoningCompatibilityMiddleware
+    from harness.agent.middleware.runtime_context.frozen_prompt import SystemPinMiddleware
+    from harness.agent.middleware.runtime_context.tail import RowCarrierMiddleware
+    from harness.agent.middleware.tool_surface import ToolSurfaceMiddleware
     from src.llms.llm import create_llm
 
     model = create_llm(model_name, api_key=_key(), reasoning_effort=effort)
@@ -499,12 +499,12 @@ async def deploy_phase(model_name: str, behavior: str) -> bool:
     from langchain_core.messages import AIMessage, HumanMessage
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.middleware.thinking_binding import holds_bound_thinking
-    from tests.unit.ptc_agent.agent.prefix_stability import is_compaction_request, kept_breaks, thinking_count
+    from harness.agent.middleware.thinking_binding import holds_bound_thinking
+    from tests.unit.harness.agent.prefix_stability import is_compaction_request, kept_breaks, thinking_count
 
     sent = _recorder()
     if os.environ.get("KTP_TRACE"):
-        from ptc_agent.agent.middleware.compaction import middleware as _mw
+        from harness.agent.middleware.compaction import middleware as _mw
 
         _ct = _mw.context_tokens
 
@@ -616,8 +616,8 @@ async def rollout_phase(model_name: str) -> bool:
     from langchain_core.messages import AIMessage, HumanMessage
     from langgraph.checkpoint.memory import InMemorySaver
 
-    from ptc_agent.agent.middleware.thinking_binding import holds_bound_thinking
-    from tests.unit.ptc_agent.agent.prefix_stability import thinking_count
+    from harness.agent.middleware.thinking_binding import holds_bound_thinking
+    from tests.unit.harness.agent.prefix_stability import thinking_count
 
     lookup_a, lookup_b = _lookups()
     ok = True

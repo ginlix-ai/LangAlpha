@@ -28,25 +28,25 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt import ToolNode
 
-from ptc_agent.agent.claude_code.runtime import ClaudeTurnFailed, build_claude_code_graph, token_works
-from ptc_agent.agent.claude_code import ssh_launcher
-from ptc_agent.agent.claude_code.cli_install import CliMissing
-from ptc_agent.agent.claude_code.launcher import Credential
-from ptc_agent.agent.claude_code.machine_token import (
+from harness.agent.claude_code.runtime import ClaudeTurnFailed, build_claude_code_graph, token_works
+from harness.agent.claude_code import ssh_launcher
+from harness.agent.claude_code.cli_install import CliMissing
+from harness.agent.claude_code.launcher import Credential
+from harness.agent.claude_code.machine_token import (
     machine_state,
     promote_machine_token,
     remove_machine_token,
     stage_machine_token,
 )
-from ptc_agent.agent.claude_code.ssh_launcher import SSHLauncher
-from ptc_agent.core.claude_code_managed import claude_code_managed_sh, parse_managed
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox.providers import _ssh_transport
-from ptc_agent.core.sandbox.providers._ssh_connect import SSHTarget
-from ptc_agent.core.sandbox.providers._ssh_pool import pool
-from ptc_agent.core.sandbox.providers._ssh_transport import Link
-from tests.unit.ptc_agent.agent.claude_code.fake_api import TOKEN, FakeMessagesAPI
-from tests.unit.ptc_agent.agent.claude_code.harness import run_turn, spec
+from harness.agent.claude_code.ssh_launcher import SSHLauncher
+from harness.core.claude_code_managed import claude_code_managed_sh, parse_managed
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox.providers import _ssh_transport
+from harness.core.sandbox.providers._ssh_connect import SSHTarget
+from harness.core.sandbox.providers._ssh_pool import pool
+from harness.core.sandbox.providers._ssh_transport import Link
+from tests.unit.harness.agent.claude_code.fake_api import TOKEN, FakeMessagesAPI
+from tests.unit.harness.agent.claude_code.harness import run_turn, spec
 
 pytestmark = [pytest.mark.integration, pytest.mark.provider_docker, pytest.mark.enable_socket, pytest.mark.asyncio]
 

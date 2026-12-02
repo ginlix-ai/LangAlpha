@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ptc_agent.agent.parts import RouteBuild
-from ptc_agent.core.paths import SandboxLayout
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.agent.parts import RouteBuild
+from harness.core.paths import SandboxLayout
+from harness.core.sandbox.livefs_mount import CallContext
 from src.server.agent_files.automations import AutomationsBackend
 from src.server.agent_files.channels import ChannelsBackend
 from src.server.agent_files.db_json_route import DbJsonRoute

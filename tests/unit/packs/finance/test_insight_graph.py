@@ -2,8 +2,8 @@
 
 from unittest.mock import MagicMock, patch
 
-from ptc_agent.config import AgentConfig, LLMConfig
-from ptc_agent.config.core import (
+from harness.config import AgentConfig, LLMConfig
+from harness.config.core import (
     DaytonaConfig,
     FilesystemConfig,
     LoggingConfig,

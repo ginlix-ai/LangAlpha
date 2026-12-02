@@ -16,8 +16,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
-from ptc_agent.core.paths import SandboxLayout, WorkspaceLayout
-from ptc_agent.core.project_context import ProjectContext
+from harness.core.paths import SandboxLayout, WorkspaceLayout
+from harness.core.project_context import ProjectContext
 
 from src.server.database.workspace import get_workspace_dir_name
 from src.server.database.workspace_folders import (

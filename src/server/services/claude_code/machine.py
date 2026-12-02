@@ -31,10 +31,10 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
-from ptc_agent.core.sandbox.providers._ssh_transport import TRANSPORT_ERRORS, Link, Machine
-from ptc_agent.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
-from ptc_agent.core.sandbox.providers.ssh_errors import connect_failure
-from ptc_agent.core.sandbox.runtime import SandboxTransientError
+from harness.core.sandbox.providers._ssh_transport import TRANSPORT_ERRORS, Link, Machine
+from harness.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
+from harness.core.sandbox.providers.ssh_errors import connect_failure
+from harness.core.sandbox.runtime import SandboxTransientError
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn
 from src.server.database import claude_code_plan
@@ -53,9 +53,9 @@ from .plan import CheckReports, CredentialPlan, UserPlan, plan_views
 from .saved import refusal_stamp, refuse, stored_row, token_hash, token_state, usable
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.claude_code.launcher import Credential
-    from ptc_agent.agent.claude_code.plan import PlanLog
-    from ptc_agent.agent.claude_code.ssh_launcher import SSHLauncher
+    from harness.agent.claude_code.launcher import Credential
+    from harness.agent.claude_code.plan import PlanLog
+    from harness.agent.claude_code.ssh_launcher import SSHLauncher
 
 logger = logging.getLogger(__name__)
 
@@ -268,7 +268,7 @@ class ComputerToken:
         return last is None or last.checked_at <= self.built_at, last
 
     async def read(self) -> Credential | None:
-        from ptc_agent.agent.claude_code.launcher import Credential
+        from harness.agent.claude_code.launcher import Credential
 
         row = await stored_row(self.user_id) if await saved_token_runs(self.user_id) else None
         if row is None or not await usable(row):
@@ -332,7 +332,7 @@ def check_launcher(machine: Machine[Link], user_id: str, token_file: str, *, pla
     inside its hold. What it reports of the plan behind the token goes to
     ``plan``: the computer's own token's row, or for a staged one, its
     reports kept until it is placed (``CheckReports``)."""
-    from ptc_agent.agent.claude_code.ssh_launcher import START_TIMEOUT_S, SSHLauncher
+    from harness.agent.claude_code.ssh_launcher import START_TIMEOUT_S, SSHLauncher
 
     return SSHLauncher(
         machine, identity=user_id, token_file=token_file, install=False, slot_wait_s=START_TIMEOUT_S, plan=plan,
@@ -358,7 +358,7 @@ async def check_machine(
     and ``skipped`` that the check sent nothing, since it would be billed;
     ``plan`` keeps what the check reports of the plan, for a caller to wait on.
     """
-    from ptc_agent.agent.claude_code.machine_token import machine_state, token_name
+    from harness.agent.claude_code.machine_token import machine_state, token_name
 
     state = await machine_state(await machine.link(), computer_id)
     found = {"present": state.present, "folder": state.folder}
@@ -662,7 +662,7 @@ async def remove_for_removed_computer(link: Link, computer_id: str) -> bool:
     stop the removal: a save re-reads the computer before putting its token in
     place, and a token staged since is swept by the next write there.
     """
-    from ptc_agent.agent.claude_code.machine_token import remove_machine_token
+    from harness.agent.claude_code.machine_token import remove_machine_token
 
     async with changing(change_lock(computer_id), hold_s=MACHINE_IO_S, wait_s=REMOVAL_WAIT_S, required=False):
         try:
@@ -732,8 +732,8 @@ class MachineHome:
             ) from None
         if not install:
             return
-        from ptc_agent.agent.claude_code.machine_token import token_name
-        from ptc_agent.agent.claude_code.ssh_launcher import SSHLauncher
+        from harness.agent.claude_code.machine_token import token_name
+        from harness.agent.claude_code.ssh_launcher import SSHLauncher
 
         token = ComputerToken(self.user_id, self.computer_id)
         launcher = SSHLauncher(
@@ -756,7 +756,7 @@ class MachineHome:
         """Stage the token beside the computer's and yield a launcher on the
         staged file. Once the check passes, it is renamed over the computer's
         file; on anything else the staged file goes and the token in use stays."""
-        from ptc_agent.agent.claude_code.machine_token import promote_machine_token, stage_machine_token
+        from harness.agent.claude_code.machine_token import promote_machine_token, stage_machine_token
 
         if not await held():
             raise busy()
@@ -795,7 +795,7 @@ class MachineHome:
     async def _discard(self, staged: str) -> None:
         """Remove a staged token: always safe, since nothing else uses it.
         One left behind is swept by the next write there."""
-        from ptc_agent.agent.claude_code.machine_token import discard_staged_token
+        from harness.agent.claude_code.machine_token import discard_staged_token
 
         try:
             async with asyncio.timeout(MACHINE_IO_S):
@@ -838,7 +838,7 @@ class MachineHome:
         read asks the machine instead. The token's plan row is forgotten
         last, so a failed write still leaves the answer matching the
         machine."""
-        from ptc_agent.agent.claude_code.machine_token import machine_state, remove_machine_token
+        from harness.agent.claude_code.machine_token import machine_state, remove_machine_token
 
         try:
             async with asyncio.timeout(MACHINE_IO_S):

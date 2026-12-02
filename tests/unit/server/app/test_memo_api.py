@@ -19,7 +19,7 @@ import pytest
 from fastapi import HTTPException, UploadFile
 from langgraph.store.memory import InMemoryStore
 
-from ptc_agent.agent.backends import lock_for_namespace
+from harness.agent.backends import lock_for_namespace
 from src.server.app import memo as memo_mod
 from src.server import runtime
 from src.server.app.memo import (
@@ -258,7 +258,7 @@ async def test_upload_aborts_chunked_read_at_limit(store):
     already spooled by the form parser at this point; what the cap protects is
     memory, not disk.
     """
-    from ptc_agent.agent.memo.schema import MEMO_MAX_UPLOAD_BYTES
+    from harness.agent.memo.schema import MEMO_MAX_UPLOAD_BYTES
 
     # File contains 2x the cap — large enough that the chunked limit fires
     # before EOF.
@@ -391,7 +391,7 @@ async def test_upload_pdf_r2_failure_returns_502(store):
 
 @pytest.mark.asyncio
 async def test_upload_pdf_empty_extraction_returns_422(store):
-    from ptc_agent.agent.memo.pdf import MemoPdfExtractionError
+    from harness.agent.memo.pdf import MemoPdfExtractionError
 
     with patch.object(
         memo_mod,
@@ -755,7 +755,7 @@ async def test_memo_namespace_does_not_leak_memory_rows_under_postgres_semantics
 @pytest.mark.asyncio
 async def test_upload_rejects_oversized_raw_bytes(store):
     """Raw upload >5 MB → 413 before any extraction or store write."""
-    from ptc_agent.agent.memo.schema import MEMO_MAX_UPLOAD_BYTES
+    from harness.agent.memo.schema import MEMO_MAX_UPLOAD_BYTES
 
     oversized = b"x" * (MEMO_MAX_UPLOAD_BYTES + 1)
     with pytest.raises(HTTPException) as exc:
@@ -772,7 +772,7 @@ async def test_upload_rejects_oversized_raw_bytes(store):
 @pytest.mark.asyncio
 async def test_upload_rejects_extracted_content_too_large(store):
     """PDF extraction yields >1 MB of text → 413 with no store row."""
-    from ptc_agent.agent.memo.schema import MEMO_MAX_CONTENT_BYTES
+    from harness.agent.memo.schema import MEMO_MAX_CONTENT_BYTES
 
     huge_text = "a" * (MEMO_MAX_CONTENT_BYTES + 1)
     with patch.object(
@@ -792,7 +792,7 @@ async def test_upload_rejects_extracted_content_too_large(store):
 @pytest.mark.asyncio
 async def test_write_rejects_content_too_large(store):
     """write_user_memo content >1 MB → 413 and the existing row stays intact."""
-    from ptc_agent.agent.memo.schema import MEMO_MAX_CONTENT_BYTES
+    from harness.agent.memo.schema import MEMO_MAX_CONTENT_BYTES
 
     await _seed(store, "note.md", content="original")
     bigger = "y" * (MEMO_MAX_CONTENT_BYTES + 1)

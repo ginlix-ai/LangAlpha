@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from ptc_agent.agent.middleware.runtime_context.clock import (
+from harness.agent.middleware.runtime_context.clock import (
     elapsed_summary,
     format_elapsed,
 )

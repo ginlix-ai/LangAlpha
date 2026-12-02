@@ -37,8 +37,8 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
-from ptc_agent.agent.backends import lock_for_namespace, memo_namespace
-from ptc_agent.agent.memo import (
+from harness.agent.backends import lock_for_namespace, memo_namespace
+from harness.agent.memo import (
     ACCEPTED_MIME_TYPES,
     MAX_COLLISION_SUFFIX,
     MEMO_MAX_CONTENT_BYTES,
@@ -50,15 +50,15 @@ from ptc_agent.agent.memo import (
     random_collision_slug,
     slug_components,
 )
-from ptc_agent.agent.memo._time import now_iso
-from ptc_agent.agent.memo.cache_keys import (
+from harness.agent.memo._time import now_iso
+from harness.agent.memo.cache_keys import (
     memo_metadata_cancel_key,
     memo_metadata_inflight_key,
 )
-from ptc_agent.agent.memo.content_types import is_pdf, resolve_mime_type
-from ptc_agent.agent.memo.index import rebuild_memo_index
-from ptc_agent.agent.memo.metadata import generate_memo_metadata
-from ptc_agent.core.paths import MEMO_INDEX_FILENAME
+from harness.agent.memo.content_types import is_pdf, resolve_mime_type
+from harness.agent.memo.index import rebuild_memo_index
+from harness.agent.memo.metadata import generate_memo_metadata
+from harness.core.paths import MEMO_INDEX_FILENAME
 from src.config.settings import (
     get_redis_ttl_memo_metadata_cancel,
     get_redis_ttl_memo_metadata_inflight,

@@ -41,7 +41,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
-from ptc_agent.config.core import MCPServerConfig
+from harness.config.core import MCPServerConfig
 from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus
 from src.server.database.org_keys import org_key
 from src.server.database.shared_workspaces import is_holder
@@ -103,7 +103,7 @@ logger = logging.getLogger("src.server.handlers.chat_handler")
 
 # Vault-reference resolution (``${vault:NAME}``) happens in-sandbox in Phase 2,
 # not here — this module is the merge/convert chokepoint only. The canonical
-# pattern lives in ``ptc_agent.core.mcp_sanitize.VAULT_REF_RE`` (Lane A); the
+# pattern lives in ``harness.core.mcp_sanitize.VAULT_REF_RE`` (Lane A); the
 # Phase 2 secret-resolution codegen should import it from there.
 
 

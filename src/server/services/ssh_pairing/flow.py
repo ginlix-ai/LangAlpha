@@ -9,8 +9,8 @@ from __future__ import annotations
 import logging
 from typing import List, Optional, Sequence, Tuple
 
-from ptc_agent.config.core import SSHConfig
-from ptc_agent.core.sandbox.providers import ssh as ssh_provider
+from harness.config.core import SSHConfig
+from harness.core.sandbox.providers import ssh as ssh_provider
 from src.server.database.computer import get_computer, get_computers_for_user
 from src.server.database.ssh_tunnels import (
     MAX_TUNNELS_PER_USER,

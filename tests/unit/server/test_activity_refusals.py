@@ -265,7 +265,7 @@ async def test_a_computer_the_policy_keeps_work_off_is_recorded_when_reached(ins
         _manager,
         _reach_with_row,
     )
-    from ptc_agent.agent.tools.computer_reach import ComputerUnreachable
+    from harness.agent.tools.computer_reach import ComputerUnreachable
 
     manager = _manager()
     manager.reach_computer = AsyncMock(

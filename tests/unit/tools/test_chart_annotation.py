@@ -313,7 +313,7 @@ class TestManageChartLayers:
 
 class TestSkillRegistryVisibility:
     def test_chart_annotation_registered_as_a_listed_guide(self):
-        from ptc_agent.agent.middleware.skills.registry import builtin_skills
+        from harness.agent.middleware.skills.registry import builtin_skills
 
         skill = builtin_skills()["chart-annotation"]
         # The drawing guide, discoverable by the agent. The tools themselves
@@ -328,13 +328,13 @@ class TestSkillRegistryVisibility:
         SkillsMiddleware. The agent can only choose to load a skill it can see,
         so a discoverable skill must appear here.
         """
-        from ptc_agent.agent.middleware.skills.registry import list_skills
+        from harness.agent.middleware.skills.registry import list_skills
 
         assert "chart-annotation" in {s["name"] for s in list_skills()}
 
     def test_synced_to_sandbox(self):
         """SKILL.md is uploaded so the agent can self-load by reading it."""
-        from ptc_agent.agent.middleware.skills.registry import (
+        from harness.agent.middleware.skills.registry import (
             builtin_skills,
             skills_outside_sandbox,
         )
@@ -343,7 +343,7 @@ class TestSkillRegistryVisibility:
         assert "chart-annotation" not in skills_outside_sandbox()
 
     def test_reachable_by_name(self):
-        from ptc_agent.agent.middleware.skills.registry import get_skill
+        from harness.agent.middleware.skills.registry import get_skill
 
         skill = get_skill("chart-annotation")
         assert skill is not None

@@ -25,10 +25,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Mapping, Optional, Union
 
-from ptc_agent.agent.tools.utils import OOM_KILL_EXIT_CODE
-from ptc_agent.core.sandbox import jobs
-from ptc_agent.core.sandbox.jobs import JobState
-from ptc_agent.core.sandbox.runtime import SandboxRuntime
+from harness.agent.tools.utils import OOM_KILL_EXIT_CODE
+from harness.core.sandbox import jobs
+from harness.core.sandbox.jobs import JobState
+from harness.core.sandbox.runtime import SandboxRuntime
 
 from src.server.database.runs import command_runs as cr_db
 from src.server.database.runs.command_runs import Outcome

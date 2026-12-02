@@ -25,7 +25,7 @@ from src.server.services.runs.admission import (
 )
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.transcript.sender import MemberSender
+    from harness.agent.transcript.sender import MemberSender
     from src.server.handlers.chat.request_prep import HandOffSteered
     from src.server.models.chat import ChatRequest, ShownSend
     from src.server.services.runs.executor import LocalRunExecutor

@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from ptc_agent.config.agent import AgentConfig
+    from harness.config.agent import AgentConfig
     from src.server.services.llm.service import LLMService
     from src.server.services.plugins.bundled import ComponentOwners
 

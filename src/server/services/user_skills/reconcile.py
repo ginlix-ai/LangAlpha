@@ -36,11 +36,11 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.middleware.skills.lock import MANAGED_SOURCE_TYPE
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.project_context import ProjectContext, current_project
-from ptc_agent.core.sandbox import skill_sync
-from ptc_agent.core.sandbox.skill_sync import SkillSyncError
+from harness.agent.middleware.skills.lock import MANAGED_SOURCE_TYPE
+from harness.core.paths import WorkspaceLayout
+from harness.core.project_context import ProjectContext, current_project
+from harness.core.sandbox import skill_sync
+from harness.core.sandbox.skill_sync import SkillSyncError
 
 from src.server.services.workspace_layout import (
     WorkspaceLayoutUnavailable,
@@ -83,7 +83,7 @@ from src.server.services.user_skills.validate import (
 )
 
 if TYPE_CHECKING:
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.ptc_sandbox import PTCSandbox
 
 logger = logging.getLogger(__name__)
 

@@ -6,7 +6,7 @@ loader searches after the agent's own, by the path each definition names.
 
 from __future__ import annotations
 
-from ptc_agent.agent.subagents.definition import SubagentDefinition
+from harness.agent.subagents.definition import SubagentDefinition
 
 SUBAGENTS = (
     SubagentDefinition(

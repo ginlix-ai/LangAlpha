@@ -225,7 +225,7 @@ def test_the_registry_governs_as_finances_order_map_says(brokerage):
 
 
 def test_the_execution_grant_is_one_contextvar_from_every_import_path():
-    from ptc_agent.agent.middleware.direct_mcp import execution_token
+    from harness.agent.middleware.direct_mcp import execution_token
     from src.packs.finance.order_governance import execution_token as guards
     from src.server.services.egress import direct_tools
 

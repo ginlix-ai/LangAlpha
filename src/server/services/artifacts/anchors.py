@@ -19,7 +19,7 @@ from typing import Any
 
 import src.packs as packs
 from src.packs import PackError
-from ptc_agent.agent.wire import GuidancePart
+from harness.agent.wire import GuidancePart
 
 #: The kinds the base words: its own renderers' and the generic renderer's.
 BASE_KINDS = frozenset({"area", "cells", "region", "element", "text", "named", "block"})

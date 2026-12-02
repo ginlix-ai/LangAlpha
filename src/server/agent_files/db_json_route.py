@@ -36,18 +36,18 @@ from typing import Any, ClassVar, Literal, NamedTuple
 import psycopg
 import structlog
 
-from ptc_agent.agent.backends.langgraph_store import ReadOnlyStoreError, lock_for_namespace
-from ptc_agent.agent.backends.text_grep import compile_grep, grep_texts
-from ptc_agent.agent.backends.read_window import shows_whole_file
-from ptc_agent.agent.backends.results import (
+from harness.agent.backends.langgraph_store import ReadOnlyStoreError, lock_for_namespace
+from harness.agent.backends.text_grep import compile_grep, grep_texts
+from harness.agent.backends.read_window import shows_whole_file
+from harness.agent.backends.results import (
     EditTextResult,
     RouteRefused,
     RouteUnavailable,
     WriteTextResult,
 )
-from ptc_agent.agent.backends.sandbox import SandboxBackend
-from ptc_agent.core.paths import logged_path
-from ptc_agent.core.sandbox.livefs_mount import CallContext
+from harness.agent.backends.sandbox import SandboxBackend
+from harness.core.paths import logged_path
+from harness.core.sandbox.livefs_mount import CallContext
 from src.observability.private_errors import failure
 from src.server.database.pool import get_db_connection
 
@@ -512,7 +512,7 @@ class DbJsonRoute:
         """The calling agent's Reads: a background subagent's when the tool
         call is its own, else the main agent's."""
         # Imported here: the middleware package imports this module.
-        from ptc_agent.agent.middleware.background_subagent.context import current_background_agent_id
+        from harness.agent.middleware.background_subagent.context import current_background_agent_id
 
         return self._reads.setdefault(current_background_agent_id.get(), {})
 

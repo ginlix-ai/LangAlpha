@@ -23,8 +23,8 @@ import logging
 import time
 from typing import Optional
 
-from ptc_agent.core.paths import WorkspaceLayout
-from ptc_agent.core.session import Session
+from harness.core.paths import WorkspaceLayout
+from harness.core.session import Session
 
 from src.server.database.workspace import get_live_workspace_ids_for_computer
 from src.server.database.workspace_file import get_scan_marks_for_computer

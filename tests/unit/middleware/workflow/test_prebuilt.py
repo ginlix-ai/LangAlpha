@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
+from harness.agent.middleware.background_subagent.workflow.prebuilt import (
     PrebuiltWorkflowRegistry,
 )
 

@@ -18,8 +18,8 @@ from typing import Any
 import anyio
 from fastapi import HTTPException
 
-from ptc_agent.core.paths import TRANSIENT_ROOT_PREFIX
-from ptc_agent.core.sandbox.retry import RetryPolicy
+from harness.core.paths import TRANSIENT_ROOT_PREFIX
+from harness.core.sandbox.retry import RetryPolicy
 from src.config.settings import get_conversation_pool_max
 from src.server.database import workspace_file_uploads as db
 from src.server.database.workspace_file import WorkspaceSyncBusy, workspace_sync_lock

@@ -14,9 +14,9 @@ from collections.abc import Callable, Collection
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, NamedTuple, Optional
 
-from ptc_agent.core.sandbox.providers import SELF_STOPPING_KINDS, is_machine_kind
-from ptc_agent.core.sandbox.runtime import RuntimeState, SandboxTransientError
-from ptc_agent.core.session import Session
+from harness.core.sandbox.providers import SELF_STOPPING_KINDS, is_machine_kind
+from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
+from harness.core.session import Session
 
 from src.observability import safe_add, workspace_created
 from src.server.database.computer import (
@@ -379,7 +379,7 @@ class WorkspaceManager(ComputerManager):
         in thread dirs at the root, where no workspace's bring-up looks, so
         they are judged here against Home's threads. Never fails the reach.
         """
-        from ptc_agent.core.paths import SandboxLayout
+        from harness.core.paths import SandboxLayout
         from src.server.database.home_workspace import get_home_workspace_id
         from src.server.services.computer_manager import _thread_dirs
 

@@ -25,11 +25,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from ptc_agent.config.loaders import load_core_from_files  # noqa: E402
-from ptc_agent.core.sandbox.providers._image_recipe import (  # noqa: E402
+from harness.config.loaders import load_core_from_files  # noqa: E402
+from harness.core.sandbox.providers._image_recipe import (  # noqa: E402
     builtin_mcp_packages,
 )
-from ptc_agent.core.sandbox.providers.e2b import _IN_PROGRESS, E2BProvider  # noqa: E402
+from harness.core.sandbox.providers.e2b import _IN_PROGRESS, E2BProvider  # noqa: E402
 
 
 async def main() -> int:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ptc_agent.core.paths import (
+from harness.core.paths import (
     AGENT_SYSTEM_DIRS,
     ALWAYS_HIDDEN_BASENAMES as _SHARED_BASENAMES,
     ALWAYS_HIDDEN_DIR_NAMES,
@@ -23,7 +23,7 @@ from ptc_agent.core.paths import (
 )
 from src.server.utils.pg_sanitize import like_escape
 
-# Derived from shared constants (source of truth: ptc_agent.core.paths)
+# Derived from shared constants (source of truth: harness.core.paths)
 SYSTEM_DIR_PREFIXES = tuple(f"{d}/" for d in sorted(AGENT_SYSTEM_DIRS))
 _HIDDEN_DIR_PREFIXES = tuple(f"{d}/" for d in sorted(HIDDEN_DIR_NAMES))
 _ALWAYS_HIDDEN_SEGMENTS = ALWAYS_HIDDEN_PATH_SEGMENTS

@@ -36,7 +36,7 @@ import httpx2
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from ptc_agent.core.mcp_sanitize import VAULT_REF_RE, looks_like_secret
+from harness.core.mcp_sanitize import VAULT_REF_RE, looks_like_secret
 from src.server.database.user_vault_secrets import get_user_secrets_decrypted
 from src.server.models.mcp_server import (
     ProbeResult,
@@ -694,7 +694,7 @@ async def _probe(
     timeout_s: float,
     secrets: tuple[str, ...],
 ) -> ProbeOutcome:
-    from ptc_agent.core.mcp_schema import client_identity
+    from harness.core.mcp_schema import client_identity
     from src.server.services.mcp_discovery import sanitize_discovered_tools
 
     # The first attempt's failure, when it never connected and a second one

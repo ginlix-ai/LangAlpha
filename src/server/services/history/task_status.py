@@ -19,7 +19,7 @@ from src.server.contracts.run_times import epoch_ms
 from src.utils.error_text import sanitize_error_text
 
 if TYPE_CHECKING:
-    from ptc_agent.config.agent import RunModel
+    from harness.config.agent import RunModel
 
 logger = logging.getLogger(__name__)
 
@@ -222,7 +222,7 @@ async def _resolve_legacy_statuses(
     precision: a live task wrongly stamped terminal would stick until the
     next load, while a dead one stamped running self-corrects the same way).
     """
-    from ptc_agent.agent.middleware.background_subagent.redis_stream import (
+    from harness.agent.middleware.background_subagent.redis_stream import (
         read_task_meta,
     )
     from src.server.services.subagent_liveness import resolve_task_liveness

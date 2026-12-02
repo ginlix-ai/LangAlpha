@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from ptc_agent.agent.wire import (
+from harness.agent.wire import (
     CommandReportKind,
     Device,
     GuidancePart,

@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.asset_gate import AssetGate
 from src.server.models.computer import ComputerStatus
 
 from src.server.services.computer_manager import ComputerBinding, MachineTarget
@@ -281,11 +281,11 @@ class TestWarmCooldownNoQuery:
                 new=AsyncMock(return_value=RelayBind.APPLIED),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=MagicMock(),
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="NEW",
             ),
             _patch_identity(workspace),
@@ -349,8 +349,8 @@ class TestWarmSessionOnAMachineThatIsAway:
 
     @pytest.mark.asyncio
     async def test_a_tunnel_that_is_down_fails_the_acquire_as_a_dial_would(self):
-        from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
-        from ptc_agent.core.sandbox.unreachable import unreachable_computer_id
+        from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+        from harness.core.sandbox.unreachable import unreachable_computer_id
         from src.server.services.runs.stream_errors import unreachable_kind
 
         binding = self._mac()
@@ -436,11 +436,11 @@ class TestSessionCachesMcp:
                 new=AsyncMock(return_value=RelayBind.APPLIED),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=MagicMock(),
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="SUMMARY",
             ),
         ):
@@ -474,11 +474,11 @@ class TestSessionCachesMcp:
                 new=AsyncMock(),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 side_effect=registries,
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 side_effect=["A", "B"],
             ),
         ):
@@ -519,11 +519,11 @@ class TestSessionCachesMcp:
                 new=AsyncMock(return_value=RelayBind.APPLIED),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=composite,
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="SUMMARY",
             ),
         ):
@@ -637,11 +637,11 @@ class TestSessionCachesMcp:
                 new=AsyncMock(return_value=RelayBind.SUPERSEDED),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=composite,
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="SUMMARY",
             ),
         ):
@@ -685,11 +685,11 @@ class TestSessionCachesMcp:
                 new=AsyncMock(return_value=RelayBind.REFUSED),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=composite,
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="SUMMARY",
             ),
         ):
@@ -721,11 +721,11 @@ class TestSessionCachesMcp:
                 new=AsyncMock(side_effect=RuntimeError("relay down")),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=MagicMock(),
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="SUMMARY",
             ),
         ):
@@ -756,11 +756,11 @@ class TestSessionCachesMcp:
 
         with (
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 side_effect=fake_build,
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="S",
             ),
         ):
@@ -774,7 +774,7 @@ class TestSessionCachesMcp:
         outlive a disconnect/reconnect; the host-side user snapshot is purged
         and refreshed with the connection. The agent lane must serve the user
         tier — the same precedence the effective-list API already used."""
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.mcp_discovery import mcp_discovery_fingerprint
 
         wm = WorkspaceManager.get_instance(config=_make_config())
@@ -811,11 +811,11 @@ class TestSessionCachesMcp:
                 new=AsyncMock(return_value=[_row("fresh_host_side")]),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 side_effect=fake_build,
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="S",
             ),
         ):
@@ -832,7 +832,7 @@ class TestSessionCachesMcp:
         """A stdio server of Home's, seen first in a turn on Home's stand-in,
         is served from the snapshot Home's turns already wrote, and what the
         stand-in discovers is written where Home's turns read it."""
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.database.home_workspace import (
             get_home_stand_in_id,
             get_home_workspace_id,
@@ -871,9 +871,9 @@ class TestSessionCachesMcp:
                 "src.server.database.mcp_tool_schemas.get_user_tool_schemas",
                 new=AsyncMock(return_value=[]),
             ),
-            patch("ptc_agent.core.mcp_registry.build_composite_registry", side_effect=fake_build),
+            patch("harness.core.mcp_registry.build_composite_registry", side_effect=fake_build),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="S",
             ),
         ):
@@ -1092,7 +1092,7 @@ class TestVersionDeltaBackgroundDiscovery:
         """A server that legitimately advertises zero tools (or whose tools
         were all sanitized out) has an ok snapshot and must NOT re-probe on
         every acquire — its untrusted process would otherwise respawn forever."""
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.mcp_discovery import mcp_discovery_fingerprint
 
         wm = WorkspaceManager.get_instance(config=_make_config())
@@ -1121,11 +1121,11 @@ class TestVersionDeltaBackgroundDiscovery:
                 ),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=MagicMock(),
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="S",
             ),
         ):
@@ -1137,7 +1137,7 @@ class TestVersionDeltaBackgroundDiscovery:
     @pytest.mark.asyncio
     async def test_an_error_snapshot_still_needs_discovery(self):
         """Error rows are not settlement — the next acquire retries them."""
-        from ptc_agent.config.core import MCPServerConfig
+        from harness.config.core import MCPServerConfig
         from src.server.services.mcp_discovery import mcp_discovery_fingerprint
 
         wm = WorkspaceManager.get_instance(config=_make_config())
@@ -1166,11 +1166,11 @@ class TestVersionDeltaBackgroundDiscovery:
                 ),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=MagicMock(),
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="S",
             ),
         ):
@@ -1233,11 +1233,11 @@ class TestVersionDeltaBackgroundDiscovery:
                 new=AsyncMock(return_value=RelayBind.APPLIED),
             ),
             patch(
-                "ptc_agent.core.mcp_registry.build_composite_registry",
+                "harness.core.mcp_registry.build_composite_registry",
                 return_value=MagicMock(),
             ),
             patch(
-                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                "harness.agent.prompts.formatter.build_tool_summary_from_registry",
                 return_value="NEW",
             ),
             _patch_identity(workspace),
@@ -2048,7 +2048,7 @@ class TestVaultPushPublishesTheOwnersVault:
                 f"{_VAULT_DB}.get_user_vault_fingerprint",
                 AsyncMock(return_value="fp-1"),
             ),
-            patch("ptc_agent.core.sandbox.assets.publish_vault_secrets", publish),
+            patch("harness.core.sandbox.assets.publish_vault_secrets", publish),
         ):
             reached = await manager.push_user_vault("user-1", ["ws-a", "ws-b", "ws-c"])
 
@@ -2074,7 +2074,7 @@ class TestVaultPushPublishesTheOwnersVault:
                 AsyncMock(return_value={"sandbox_id": "sb"}),
             ),
             patch(f"{_VAULT_DB}.get_user_vault_snapshot", vault),
-            patch("ptc_agent.core.sandbox.assets.publish_vault_secrets", publish),
+            patch("harness.core.sandbox.assets.publish_vault_secrets", publish),
         ):
             reached = await manager.push_user_vault("user-1", ["ws-a", "ws-z"])
 
@@ -2086,7 +2086,7 @@ class TestVaultPushPublishesTheOwnersVault:
     async def test_an_older_decrypt_that_lands_last_is_replaced(self):
         """Two workers, each with its own lock, push to one sandbox: the one
         holding the retired value decrypts first and uploads last."""
-        from ptc_agent.core.sandbox.assets import _canonical_vault_json
+        from harness.core.sandbox.assets import _canonical_vault_json
         from src.server.services.computer_manager._mcp import McpSecretsMixin
 
         path, files = "/root/_internal/.vault_secrets.json", {}

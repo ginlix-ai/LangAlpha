@@ -110,7 +110,7 @@ class TestSkillsLockLifecycle:
                 f.write(_make_test_skill("test-plat", "Platform skill"))
 
             # Compute skills module (generates lock entries)
-            from ptc_agent.config.agent import SkillsConfig
+            from harness.config.agent import SkillsConfig
 
             sb._agent_config = type("Cfg", (), {
                 "skills": SkillsConfig(

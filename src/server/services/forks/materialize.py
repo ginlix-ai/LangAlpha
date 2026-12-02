@@ -20,7 +20,7 @@ from langgraph.checkpoint.serde.types import _DeltaSnapshot
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from ptc_agent.agent.transcript import Window
+from harness.agent.transcript import Window
 from src.server.database import thread_fork
 from src.server.services.forks.model import ForkHead, ForkRefused
 from src.server.utils.checkpoint_helpers import get_checkpointer, read_claude_session

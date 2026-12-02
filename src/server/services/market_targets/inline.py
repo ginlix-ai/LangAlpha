@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 
-from ptc_agent.agent.middleware.steering import SteeredReport
+from harness.agent.middleware.steering import SteeredReport
 from src.server.services.report_back.notify_turn import NotOwed, earlier_wake
 
 logger = logging.getLogger(__name__)

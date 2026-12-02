@@ -15,12 +15,12 @@ on:
   pull_request:
     branches: [main]
     paths: &daytona_paths
-      - src/ptc_agent/core/**
-      - src/ptc_agent/config/**
-      - src/ptc_agent/agent/backends/**
-      - src/ptc_agent/agent/filesystem_routes.py
+      - src/harness/core/**
+      - src/harness/config/**
+      - src/harness/agent/backends/**
+      - src/harness/agent/filesystem_routes.py
       - src/server/agent_files/**
-      - src/ptc_agent/agent/middleware/skills/**
+      - src/harness/agent/middleware/skills/**
       - src/server/app/computers*.py
       - src/server/app/workspace_files/**
       - src/server/app/workspace_sandbox.py
@@ -107,10 +107,10 @@ jobs:
               - Dockerfile.sandbox
               - libs/market-protocol/**
               - libs/chartkit/**
-              - src/ptc_agent/core/sandbox/providers/docker.py
-              - src/ptc_agent/core/sandbox/providers/_docker_image.py
-              - src/ptc_agent/core/sandbox/toolset_runtime/**
-              - src/ptc_agent/core/sandbox/providers/_chart_capture.py
+              - src/harness/core/sandbox/providers/docker.py
+              - src/harness/core/sandbox/providers/_docker_image.py
+              - src/harness/core/sandbox/toolset_runtime/**
+              - src/harness/core/sandbox/providers/_chart_capture.py
               - tests/integration/sandbox/providers/**
 
   # -----------------------------------------------------------------------

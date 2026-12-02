@@ -1,4 +1,4 @@
-"""Tests for ptc_agent.core.tool_generator module.
+"""Tests for harness.core.tool_generator module.
 
 Covers ToolFunctionGenerator: type mapping, function generation,
 docstring creation, and return type extraction.
@@ -6,8 +6,8 @@ docstring creation, and return type extraction.
 
 import ast
 
-from ptc_agent.core.mcp_registry import MCPToolInfo
-from ptc_agent.core.tool_generator import ToolFunctionGenerator
+from harness.core.mcp_registry import MCPToolInfo
+from harness.core.tool_generator import ToolFunctionGenerator
 
 
 def _make_tool(

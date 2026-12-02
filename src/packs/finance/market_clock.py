@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 from market_protocol import calendars as exchange_calendars
 from market_protocol import market_of, to_canonical
 from market_protocol.enums import MarketPhase
-from ptc_agent.agent.middleware.runtime_context.clock import as_instant, format_elapsed
+from harness.agent.middleware.runtime_context.clock import as_instant, format_elapsed
 from src.tools.market_data.utils import (
     US_AFTER_HOURS_CLOSE,
     US_MARKET_CLOSE,

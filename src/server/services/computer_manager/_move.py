@@ -28,8 +28,8 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Literal, Mappi
 
 from psycopg.errors import DeadlockDetected, SerializationFailure
 
-from ptc_agent.core.paths import workspace_root
-from ptc_agent.core.sandbox.providers import provider_class
+from harness.core.paths import workspace_root
+from harness.core.sandbox.providers import provider_class
 
 from src.server.database.computer import (
     DEFAULT_ROOT_DIR,

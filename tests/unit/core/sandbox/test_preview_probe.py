@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from ptc_agent.core.sandbox.preview_probe import app_answered, app_opens, head_preview
+from harness.core.sandbox.preview_probe import app_answered, app_opens, head_preview
 
 _HEADERS = {"e2b-traffic-access-token": "tok-1"}
 

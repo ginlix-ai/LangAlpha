@@ -11,7 +11,7 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from ptc_agent.agent.wire import AGENT_STOP_ERROR_TYPE
+from harness.agent.wire import AGENT_STOP_ERROR_TYPE
 from src.server.contracts.status import (
     Stopper,
     TaskStopOutcome,

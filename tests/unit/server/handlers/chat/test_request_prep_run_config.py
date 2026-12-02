@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.limits import UNBOUNDED_RECURSION_LIMIT
+from harness.agent.limits import UNBOUNDED_RECURSION_LIMIT
 
 PREP = "src.server.handlers.chat.request_prep"
 
@@ -159,7 +159,7 @@ class TestBuildGraphConfig:
     def test_a_packs_job_env_rides_configurable(self):
         """What the running packs add to the turn's job environment reaches its
         sandbox jobs from here, never the prompt."""
-        from ptc_agent.agent.tools.command_handoff import JOB_ENV_KEY
+        from harness.agent.tools.command_handoff import JOB_ENV_KEY
 
         config = self._build(job_env={"PACK_VIEW": "1"})
 
@@ -170,7 +170,7 @@ class TestBuildGraphConfig:
         """Never the prompt: the turn's sandbox jobs read them from here."""
         import json
 
-        from ptc_agent.agent.tools.command_handoff import JOB_ENV_KEY
+        from harness.agent.tools.command_handoff import JOB_ENV_KEY
         from chartkit.protocol import CHART_VIEWS_ENV
         from src.server.handlers.chat import pack_context
         from src.server.models.chat import ChatRequest
@@ -194,7 +194,7 @@ class TestBuildGraphConfig:
         assert json.loads(job_env[CHART_VIEWS_ENV]) == [view]
 
     def test_no_chart_views_no_key(self):
-        from ptc_agent.agent.tools.command_handoff import JOB_ENV_KEY
+        from harness.agent.tools.command_handoff import JOB_ENV_KEY
 
         assert JOB_ENV_KEY not in self._build()["configurable"]
 
@@ -252,7 +252,7 @@ class TestBuildGraphConfig:
     def test_a_command_report_back_names_its_command(self):
         """The call that reads the notice brings the command's data sources,
         read off its row by this id; the trace itself never rides the body."""
-        from ptc_agent.agent.middleware.provenance.command_trace import (
+        from harness.agent.middleware.provenance.command_trace import (
             REPORT_COMMAND_KEY,
         )
         from src.server.models.chat import CommandReport, TaskReport

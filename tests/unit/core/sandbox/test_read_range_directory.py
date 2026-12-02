@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ptc_agent.core.sandbox import files
+from harness.core.sandbox import files
 
 
 async def _exec(command: str, timeout: int = 60):

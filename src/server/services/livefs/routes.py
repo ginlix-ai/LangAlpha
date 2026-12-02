@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, NamedTuple, Protocol
 
-from ptc_agent.agent.backends import (
+from harness.agent.backends import (
     InvalidStoreKeyError,
     ReadOnlyStoreError,
     StoreBackend,
@@ -28,8 +28,8 @@ from ptc_agent.agent.backends import (
 )
 from src.server.agent_files.db_json_folder import DbJsonFolderRoute
 from src.server.agent_files.db_json_route import DbJsonRoute, UserDataValidationError
-from ptc_agent.agent.backends.langgraph_store import StoreListingIncomplete
-from ptc_agent.core.sandbox.livefs_runtime.protocol import INLINE_MAX_BYTES, Refusal
+from harness.agent.backends.langgraph_store import StoreListingIncomplete
+from harness.core.sandbox.livefs_runtime.protocol import INLINE_MAX_BYTES, Refusal
 
 logger = logging.getLogger(__name__)
 

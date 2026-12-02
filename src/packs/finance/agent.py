@@ -5,14 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ptc_agent.agent.parts import AgentPart, OutboxPublished, ToolSet
+from harness.agent.parts import AgentPart, OutboxPublished, ToolSet
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from collections.abc import Callable
 
-    from ptc_agent.agent.parts import (
+    from harness.agent.parts import (
         DirectToolBuild,
         PlacedSkill,
         ProfilePart,
@@ -23,8 +23,8 @@ if TYPE_CHECKING:
         ToolBuild,
         TurnCalendar,
     )
-    from ptc_agent.agent.subagents.definition import SubagentDefinition
-    from ptc_agent.core.sandbox.jobs.protocol import Outbox
+    from harness.agent.subagents.definition import SubagentDefinition
+    from harness.core.sandbox.jobs.protocol import Outbox
     from src.config.features import PlacedFeature
 
 

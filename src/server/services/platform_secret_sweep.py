@@ -153,7 +153,7 @@ class PlatformSecretSweeper:
 
     async def sweep_once(self) -> int:
         """One bounded pass; returns how many computers converged."""
-        from ptc_agent.core.sandbox.platform_secrets import (
+        from harness.core.sandbox.platform_secrets import (
             provider_credentials_configured,
         )
         from src.server.services.computer_manager import ComputerManager
@@ -222,7 +222,7 @@ class PlatformSecretSweeper:
         registered before, rows removed by hand, and a computer adopted onto
         a kind no boot registered. True when any kind was registered.
         """
-        from ptc_agent.core.sandbox.platform_secrets import (
+        from harness.core.sandbox.platform_secrets import (
             provider_credentials_configured,
         )
         from src.server.services.platform_secret_rollout import (
@@ -315,13 +315,13 @@ class PlatformSecretSweeper:
         rollout_set: Any,
         provider: Any,
     ) -> bool:
-        from ptc_agent.core.sandbox.platform_secrets import (
+        from harness.core.sandbox.platform_secrets import (
             PlatformSecretReplacementRequired,
             converge_sandbox_platform_secrets,
             remount_platform_secret_bindings,
             verify_runtime_platform_secrets,
         )
-        from ptc_agent.core.sandbox.providers import provider_class
+        from harness.core.sandbox.providers import provider_class
         from src.server.services.livefs.mount import restarted as livefs_restarted
         from src.server.services.platform_secret_rollout import (
             stamp_platform_secret_version,

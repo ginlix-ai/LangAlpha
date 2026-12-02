@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.config.core import MCPConfig, MCPServerConfig
+from harness.config.core import MCPConfig, MCPServerConfig
 from src.server.database.account_disables import AccountDisables
 from src.server.services.mcp_config import (
     Origin,

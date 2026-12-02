@@ -21,7 +21,7 @@ from typing import Any
 from fastapi import HTTPException
 from langgraph.types import Command
 
-from ptc_agent.core.project_context import ProjectContext, run_with_project
+from harness.core.project_context import ProjectContext, run_with_project
 from src.server import runtime
 from src.server.database.conversation.threads_read import (
     read_thread_subagents_allowed,
@@ -83,9 +83,9 @@ from src.server.utils.multimodal_context import (
 
 from src.server.services.agent_build import build_ptc_graph_with_session
 from src.server.services.home_placement import HomeTurnStart
-from ptc_agent.agent.middleware.compaction.brief import BRIEF_CONFIG_KEY
-from ptc_agent.agent.middleware.credit_gate import run_with_credit_gate
-from ptc_agent.agent.transcript.sender import escape_unrecorded
+from harness.agent.middleware.compaction.brief import BRIEF_CONFIG_KEY
+from harness.agent.middleware.credit_gate import run_with_credit_gate
+from harness.agent.transcript.sender import escape_unrecorded
 
 from .request_prep import (
     DISPATCH_STARTED_MARKER,

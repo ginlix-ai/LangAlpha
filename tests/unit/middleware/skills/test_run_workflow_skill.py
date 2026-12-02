@@ -11,10 +11,10 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
-import ptc_agent.agent.middleware.skills.middleware as middleware_module
-import ptc_agent.agent.middleware.skills.registry as registry
-from ptc_agent.agent.middleware.skills.middleware import SkillsMiddleware
-from ptc_agent.agent.middleware.skills.registry import (
+import harness.agent.middleware.skills.middleware as middleware_module
+import harness.agent.middleware.skills.registry as registry
+from harness.agent.middleware.skills.middleware import SkillsMiddleware
+from harness.agent.middleware.skills.registry import (
     builtin_skills,
     get_skill,
     get_skill_registry,

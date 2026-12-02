@@ -14,14 +14,14 @@ import pytest
 
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
-from ptc_agent.agent.claude_code.launcher import LocalLauncher
-from ptc_agent.agent.claude_code.sandbox_launcher import SandboxLink
-from ptc_agent.agent.claude_code.ssh_launcher import SSHLauncher
-from ptc_agent.core import claude_code_managed
-from ptc_agent.core.sandbox.asset_gate import AssetGate
-from ptc_agent.core.sandbox.providers.ssh import SSHProvider
-from ptc_agent.agent.claude_code.machine_token import token_name
-from ptc_agent.config.agent import Admitted
+from harness.agent.claude_code.launcher import LocalLauncher
+from harness.agent.claude_code.sandbox_launcher import SandboxLink
+from harness.agent.claude_code.ssh_launcher import SSHLauncher
+from harness.core import claude_code_managed
+from harness.core.sandbox.asset_gate import AssetGate
+from harness.core.sandbox.providers.ssh import SSHProvider
+from harness.agent.claude_code.machine_token import token_name
+from harness.config.agent import Admitted
 from src.server.services.claude_code import checks
 from src.server.services.claude_code.hosted import Hosted, OnCloud, OnOwn, Refused
 from src.server.services.claude_code.launchers import HostedCredential, turn_launcher
@@ -377,9 +377,9 @@ async def test_a_cloud_computers_cli_in_its_sandbox_holds_one_of_the_clis_that_c
     """Turns as well as subagents, so the computer's size bounds its turns too;
     one none frees for in time is refused before anything runs in the sandbox,
     as a refusal the user is told in words, never as this service's failure."""
-    from ptc_agent.agent.claude_code.ssh_launcher import CLI_SLOT_WAIT_S
-    from ptc_agent.core.claude_code_clis import CLIS_MAX
-    from ptc_agent.core.sandbox.providers._ssh_transport import SlotWaitTimeout
+    from harness.agent.claude_code.ssh_launcher import CLI_SLOT_WAIT_S
+    from harness.core.claude_code_clis import CLIS_MAX
+    from harness.core.sandbox.providers._ssh_transport import SlotWaitTimeout
     from src.server.services.claude_code import launchers
     from src.server.services.runs.stream_errors import failure_kind_metadata
 
@@ -658,7 +658,7 @@ async def test_a_cloud_computers_cli_in_its_sandbox_connects_only_once_the_works
         built.append(runtime)
         return real(runtime)
 
-    with patch("ptc_agent.agent.claude_code.sandbox_launcher.SandboxLink", _building):
+    with patch("harness.agent.claude_code.sandbox_launcher.SandboxLink", _building):
         link = await _held_until_released(sandbox, launcher.machine.link, lambda: bool(built))
 
     assert isinstance(link, SandboxLink) and link.runtime is sandbox.runtime
