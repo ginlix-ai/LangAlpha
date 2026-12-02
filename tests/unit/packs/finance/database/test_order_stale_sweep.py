@@ -14,7 +14,7 @@ from uuid import UUID
 
 import pytest
 
-from src.server.database.order_reconciliation import (
+from src.packs.finance.database.order_reconciliation import (
     fail_undispatched_attempts,
     list_stale_attempts,
 )
@@ -48,7 +48,7 @@ async def test_an_attempt_whose_event_no_tool_lists_is_never_picked():
         yield conn
 
     with patch(
-        "src.server.database.order_reconciliation.get_db_connection", _connection
+        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
     ):
         rows = await list_stale_attempts(
             submitting_grace_seconds=120,
@@ -85,7 +85,7 @@ async def test_a_row_read_within_the_poll_interval_is_not_taken_again():
         yield conn
 
     with patch(
-        "src.server.database.order_reconciliation.get_db_connection", _connection
+        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
     ):
         await list_stale_attempts(
             submitting_grace_seconds=120,
@@ -117,7 +117,7 @@ async def test_only_a_placement_no_frame_carried_is_failed_unread():
         yield conn
 
     with patch(
-        "src.server.database.order_reconciliation.get_db_connection", _connection
+        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
     ):
         await fail_undispatched_attempts(grace_seconds=120)
 
@@ -150,7 +150,7 @@ async def test_an_undispatched_row_is_left_to_the_undispatched_sweep():
         yield conn
 
     with patch(
-        "src.server.database.order_reconciliation.get_db_connection", _connection
+        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
     ):
         await list_stale_attempts(
             submitting_grace_seconds=90,

@@ -32,7 +32,7 @@ def _config(workspace_id: str | None = "ws_abc") -> dict:
 
 
 class FakeChartDB:
-    """In-memory stand-in for ``src.server.database.chart_annotation``: rows
+    """In-memory stand-in for ``src.packs.finance.database.chart_annotation``: rows
     keyed by ``(workspace_id, chart_id, layer id)``, insertion order kept per
     chart, upsert on a repeated id."""
 

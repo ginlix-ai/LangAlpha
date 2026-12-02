@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from src.server.database import order_attempts
+from src.packs.finance.database import order_attempts
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.dependencies.principal import (
     _CLI_CALL,

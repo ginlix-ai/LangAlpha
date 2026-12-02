@@ -74,7 +74,7 @@ async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
 
 
 async def _arm(thread, symbol: str, *, warn_in: timedelta, expires_in: timedelta) -> str:
-    from src.server.database.market_targets import arm_target
+    from src.packs.finance.database.market_targets import arm_target
 
     now = datetime.now(timezone.utc)
     row = await arm_target(
@@ -86,7 +86,7 @@ async def _arm(thread, symbol: str, *, warn_in: timedelta, expires_in: timedelta
 
 
 async def _job_id(db_conn, target_id: str, notice: str) -> str:
-    from src.server.database.market_targets import idempotency_key
+    from src.packs.finance.database.market_targets import idempotency_key
 
     cur = await db_conn.execute(
         "SELECT hook_outbox_id::text AS id FROM hook_outbox WHERE idempotency_key = %s",
@@ -96,7 +96,7 @@ async def _job_id(db_conn, target_id: str, notice: str) -> str:
 
 
 async def _hit(thread, db_conn, symbol: str) -> SimpleNamespace:
-    from src.server.database.market_targets import fire_targets
+    from src.packs.finance.database.market_targets import fire_targets
 
     target = await _arm(
         thread, symbol, warn_in=timedelta(hours=5), expires_in=timedelta(hours=6)
@@ -106,7 +106,7 @@ async def _hit(thread, db_conn, symbol: str) -> SimpleNamespace:
 
 
 async def _reminder(thread, db_conn, symbol: str) -> SimpleNamespace:
-    from src.server.database.market_targets import claim_due_warnings
+    from src.packs.finance.database.market_targets import claim_due_warnings
 
     target = await _arm(
         thread, symbol, warn_in=timedelta(minutes=-1), expires_in=timedelta(minutes=30)
@@ -406,7 +406,7 @@ async def test_a_held_alert_whose_wake_was_admitted_is_stamped_to_it_and_closed(
     run is the notice's own turn, so the live inbox stamps the notice to it
     and closes the job rather than offering it to every turn and leaving a
     waiting run to wait on it."""
-    from src.server.database.market_targets import get_target
+    from src.packs.finance.database.market_targets import get_target
     from src.server.database.runs import outbox
     from src.server.database.runs.lifecycle import start_run
     from src.server.services.market_targets.delivery import request_key
@@ -472,7 +472,7 @@ def _due(row) -> bool:
 async def test_the_revive_sweep_makes_an_owed_dead_alert_due_once_per_death(
     thread, db_conn
 ):
-    from src.server.database.market_targets import cancel_targets, mark_delivered
+    from src.packs.finance.database.market_targets import cancel_targets, mark_delivered
     from src.server.database.runs import outbox
 
     owed = await _hit(thread, db_conn, "AAA")
@@ -622,7 +622,7 @@ async def test_the_revive_scan_can_range_on_the_terminal_age_index(thread, db_co
 
 
 async def test_the_close_sweep_ends_held_alerts_no_turn_will_take_in(thread, db_conn):
-    from src.server.database.market_targets import cancel_targets, fire_targets
+    from src.packs.finance.database.market_targets import cancel_targets, fire_targets
     from src.server.database.runs import outbox
 
     still_owed = await _hit(thread, db_conn, "AAA")
@@ -706,7 +706,7 @@ async def test_a_merely_parked_alert_on_an_archived_thread_is_closed_too(
 ):
     """No turn comes on an archived thread to release one that is parked or
     run one that is due, and its executor would only drop it."""
-    from src.server.database.market_targets import fire_targets
+    from src.packs.finance.database.market_targets import fire_targets
     from src.server.database.runs import outbox
 
     archived = await _new_thread(thread.workspace)

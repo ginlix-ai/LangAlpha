@@ -19,7 +19,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 
-from src.server.database.order_attempts import PAGE_SIZE, get_attempt, list_attempts
+from src.packs.finance.database.order_attempts import PAGE_SIZE, get_attempt, list_attempts
 from src.server.models.orders import (
     OrderAttempt,
     OrderAttemptList,

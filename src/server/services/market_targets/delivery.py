@@ -117,7 +117,7 @@ async def _settle_wake(target_id: str, notice: str, thread_id: str, run_id: str)
     whose wake was admitted to that wake, as this does, rather than show it
     again.
     """
-    from src.server.database import market_targets as mt_db
+    from src.packs.finance.database import market_targets as mt_db
     from src.server.services.report_back.handoff import wake
     from src.utils.cache.redis_cache import get_cache_client
 
@@ -141,7 +141,7 @@ async def execute_market_target(job: dict) -> None:
     after it is fenced out.
     """
     from src.server.database import conversation as conv_db
-    from src.server.database import market_targets as mt_db
+    from src.packs.finance.database import market_targets as mt_db
     from src.server.database import workspace as ws_db
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
@@ -342,7 +342,7 @@ async def execute_market_target(job: dict) -> None:
 
 
 def register_outbox_executors() -> None:
-    from src.server.database.market_targets import HOOK_TYPE
+    from src.packs.finance.database.market_targets import HOOK_TYPE
     from src.server.services.hook_outbox import register_hook_executor
 
     register_hook_executor(HOOK_TYPE, execute_market_target)

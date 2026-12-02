@@ -1906,7 +1906,7 @@ async def test_a_first_message_edit_that_fails_in_start_writes_no_root(
 
     with (
         patch(
-            "src.server.database.order_attempts.refuse_attempts_on_fork",
+            "src.packs.finance.database.order_attempts.refuse_attempts_on_fork",
             AsyncMock(side_effect=RuntimeError("down")),
         ),
         pytest.raises(RuntimeError),

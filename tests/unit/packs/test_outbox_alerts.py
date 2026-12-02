@@ -74,7 +74,7 @@ def test_a_pack_that_does_not_run_keeps_its_lifecycle_and_is_never_offered(deplo
 
 
 def test_finance_keeps_its_alert_in_the_lifecycle_whether_or_not_it_runs(deploy, without_finance):
-    from src.server.database.market_targets import MARKET_TARGET_OWED_SQL
+    from src.packs.finance.database.market_targets import MARKET_TARGET_OWED_SQL
 
     off = alerts.table()
     assert off.types == ("market_target", "wakeup", "command_notice")

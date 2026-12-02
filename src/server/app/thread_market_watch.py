@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from src.server.database.market_targets import cancel_targets, list_thread_targets
+from src.packs.finance.database.market_targets import cancel_targets, list_thread_targets
 from src.server.dependencies.principal import ReadUserId
 from src.server.models.automation import MarketType
 from src.server.services.features import user_feature_enabled

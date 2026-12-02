@@ -38,7 +38,7 @@ class StagedLayers:
         return self.command_outbox.unsaved_report
 
     async def prepare(self) -> OutboxStore | None:
-        from src.server.database.chart_annotation import encode_layers, insert_layers
+        from src.packs.finance.database.chart_annotation import encode_layers, insert_layers
 
         rows = await encode_layers(self.command_outbox.rows) if self.command_outbox.rows else []
         if not rows:

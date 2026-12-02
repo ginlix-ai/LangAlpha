@@ -14,7 +14,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-from src.server.database import order_attempts as attempts_db
+from src.packs.finance.database import order_attempts as attempts_db
 from src.server.database.wakeups import arm as arm_db
 from src.server.database.wakeups.contract import as_datetime
 from src.server.services.brokerage_capabilities import OrderAction

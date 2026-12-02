@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from src.server.database.order_attempts import decode_cursor, encode_cursor
+from src.packs.finance.database.order_attempts import decode_cursor, encode_cursor
 from tests.conftest import create_test_app
 
 pytestmark = pytest.mark.asyncio

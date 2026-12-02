@@ -29,9 +29,9 @@ from src.server.agent_files import db_json_route
 from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.agent_files.user_data import UserDataBackend
 from harness.core.sandbox.livefs_mount import CallContext
-from src.server.database import portfolio as portfolio_db
+from src.packs.finance.database import portfolio as portfolio_db
 from src.server.database import user as user_db
-from src.server.database import watchlist as watchlist_db
+from src.packs.finance.database import watchlist as watchlist_db
 from src.packs.finance import profile_io as fio
 from src.packs.finance.profile_files import (
     PORTFOLIO_FILE,

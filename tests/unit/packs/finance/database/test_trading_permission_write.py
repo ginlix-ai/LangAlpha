@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from src.server.database import trading_permission as module
+from src.packs.finance.database import trading_permission as module
 from src.server.services.trading_permission import TradingPermission
 
 

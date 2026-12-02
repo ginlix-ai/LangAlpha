@@ -116,7 +116,7 @@ def test_the_boot_check_reads_the_routing_ruleset():
 
 def test_the_market_target_job_has_its_executor():
     """Without it a price alert's delivery fails every attempt until dead."""
-    from src.server.database.market_targets import HOOK_TYPE
+    from src.packs.finance.database.market_targets import HOOK_TYPE
     from src.server.services import hook_outbox
     from src.server.services.market_targets.delivery import execute_market_target
 

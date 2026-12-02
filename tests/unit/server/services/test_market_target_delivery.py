@@ -28,7 +28,7 @@ from src.server.services.market_targets.delivery import (
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache
 
-MT_DB = "src.server.database.market_targets"
+MT_DB = "src.packs.finance.database.market_targets"
 TL_DB = "src.server.database.runs.lifecycle"
 OUTBOX = "src.server.database.runs.outbox"
 CONV = "src.server.database.conversation"

@@ -12,7 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from src.server.database.trading_permission import (
+from src.packs.finance.database.trading_permission import (
     get_trading_permission_row,
     set_trading_permission,
 )

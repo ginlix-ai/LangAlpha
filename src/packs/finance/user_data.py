@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from src.server.database import portfolio as portfolio_db
-from src.server.database import watchlist as watchlist_db
+from src.packs.finance.database import portfolio as portfolio_db
+from src.packs.finance.database import watchlist as watchlist_db
 
 if TYPE_CHECKING:
     from src.server.agent_files.db_json_route import DbJsonFile

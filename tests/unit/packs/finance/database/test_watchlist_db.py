@@ -1,5 +1,5 @@
 """
-Tests for src/server/database/watchlist.py
+Tests for src/packs/finance/database/watchlist.py
 
 Verifies watchlist CRUD, watchlist item CRUD, default watchlist creation,
 and ownership/duplicate validation.
@@ -54,7 +54,7 @@ def wl_mock_db(mock_connection):
         yield mock_connection
 
     with patch(
-        "src.server.database.watchlist.get_db_connection",
+        "src.packs.finance.database.watchlist.get_db_connection",
         new=_fake,
     ):
         yield mock_connection
@@ -108,7 +108,7 @@ def _item_row(item_id=None, watchlist_id="wl-1", symbol="AAPL", **overrides):
 @pytest.mark.asyncio
 async def test_create_watchlist(wl_mock_db, mock_cursor):
     """create_watchlist inserts a new watchlist and returns it."""
-    from src.server.database.watchlist import create_watchlist
+    from src.packs.finance.database.watchlist import create_watchlist
 
     row = _watchlist_row(name="Tech Stocks")
     # First fetchone: duplicate check (None = no dup); second: INSERT RETURNING
@@ -126,7 +126,7 @@ async def test_create_watchlist(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_create_watchlist_duplicate_name(wl_mock_db, mock_cursor):
     """create_watchlist raises ValueError when name already exists."""
-    from src.server.database.watchlist import create_watchlist
+    from src.packs.finance.database.watchlist import create_watchlist
 
     mock_cursor.fetchone.return_value = {"watchlist_id": "existing-id"}
 
@@ -137,7 +137,7 @@ async def test_create_watchlist_duplicate_name(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_user_watchlists(wl_mock_db, mock_cursor):
     """get_user_watchlists returns sorted list of watchlists."""
-    from src.server.database.watchlist import get_user_watchlists
+    from src.packs.finance.database.watchlist import get_user_watchlists
 
     wl1 = _watchlist_row(name="Default", is_default=True)
     wl2 = _watchlist_row(name="Tech")
@@ -153,7 +153,7 @@ async def test_get_user_watchlists(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_watchlist_found(wl_mock_db, mock_cursor):
     """get_watchlist returns watchlist when found."""
-    from src.server.database.watchlist import get_watchlist
+    from src.packs.finance.database.watchlist import get_watchlist
 
     row = _watchlist_row(watchlist_id="wl-1")
     mock_cursor.fetchone.return_value = row
@@ -169,7 +169,7 @@ async def test_get_watchlist_found(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_watchlist_not_found(wl_mock_db, mock_cursor):
     """get_watchlist returns None when not found."""
-    from src.server.database.watchlist import get_watchlist
+    from src.packs.finance.database.watchlist import get_watchlist
 
     mock_cursor.fetchone.return_value = None
 
@@ -180,7 +180,7 @@ async def test_get_watchlist_not_found(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_delete_watchlist(wl_mock_db, mock_cursor):
     """delete_watchlist deletes row and returns True."""
-    from src.server.database.watchlist import delete_watchlist
+    from src.packs.finance.database.watchlist import delete_watchlist
 
     mock_cursor.rowcount = 1
 
@@ -196,7 +196,7 @@ async def test_delete_watchlist(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_delete_watchlist_not_found(wl_mock_db, mock_cursor):
     """delete_watchlist returns False when nothing deleted."""
-    from src.server.database.watchlist import delete_watchlist
+    from src.packs.finance.database.watchlist import delete_watchlist
 
     mock_cursor.rowcount = 0
 
@@ -207,7 +207,7 @@ async def test_delete_watchlist_not_found(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_or_create_default_watchlist_existing(wl_mock_db, mock_cursor):
     """get_or_create_default_watchlist returns existing default watchlist."""
-    from src.server.database.watchlist import get_or_create_default_watchlist
+    from src.packs.finance.database.watchlist import get_or_create_default_watchlist
 
     row = _watchlist_row(name="Default", is_default=True)
     mock_cursor.fetchone.return_value = row
@@ -223,7 +223,7 @@ async def test_get_or_create_default_watchlist_existing(wl_mock_db, mock_cursor)
 @pytest.mark.asyncio
 async def test_get_or_create_default_watchlist_creates(wl_mock_db, mock_cursor):
     """get_or_create_default_watchlist creates default when none exists."""
-    from src.server.database.watchlist import get_or_create_default_watchlist
+    from src.packs.finance.database.watchlist import get_or_create_default_watchlist
 
     created_row = _watchlist_row(name="Default", is_default=True)
     # First fetchone: SELECT returns None; second: INSERT RETURNING
@@ -245,7 +245,7 @@ async def test_get_or_create_default_watchlist_creates(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_create_watchlist_item(wl_mock_db, mock_cursor):
     """create_watchlist_item inserts item after ownership + duplicate checks."""
-    from src.server.database.watchlist import create_watchlist_item
+    from src.packs.finance.database.watchlist import create_watchlist_item
 
     item = _item_row(symbol="AAPL")
     # fetchone calls: 1) verify watchlist exists, 2) check duplicate, 3) INSERT RETURNING
@@ -270,7 +270,7 @@ async def test_create_watchlist_item(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_create_watchlist_item_watchlist_not_found(wl_mock_db, mock_cursor):
     """create_watchlist_item raises ValueError when watchlist not found."""
-    from src.server.database.watchlist import create_watchlist_item
+    from src.packs.finance.database.watchlist import create_watchlist_item
 
     mock_cursor.fetchone.return_value = None
 
@@ -286,7 +286,7 @@ async def test_create_watchlist_item_watchlist_not_found(wl_mock_db, mock_cursor
 @pytest.mark.asyncio
 async def test_create_watchlist_item_duplicate(wl_mock_db, mock_cursor):
     """create_watchlist_item raises ValueError for duplicate symbol+type."""
-    from src.server.database.watchlist import create_watchlist_item
+    from src.packs.finance.database.watchlist import create_watchlist_item
 
     mock_cursor.fetchone.side_effect = [
         {"watchlist_id": "wl-1"},           # watchlist exists
@@ -305,7 +305,7 @@ async def test_create_watchlist_item_duplicate(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_watchlist_items(wl_mock_db, mock_cursor):
     """get_watchlist_items returns items in the watchlist."""
-    from src.server.database.watchlist import get_watchlist_items
+    from src.packs.finance.database.watchlist import get_watchlist_items
 
     i1 = _item_row(symbol="AAPL")
     i2 = _item_row(symbol="MSFT")
@@ -321,7 +321,7 @@ async def test_get_watchlist_items(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_watchlist_item_found(wl_mock_db, mock_cursor):
     """get_watchlist_item returns item when found."""
-    from src.server.database.watchlist import get_watchlist_item
+    from src.packs.finance.database.watchlist import get_watchlist_item
 
     item = _item_row(item_id="wi-1")
     mock_cursor.fetchone.return_value = item
@@ -335,7 +335,7 @@ async def test_get_watchlist_item_found(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_watchlist_item_not_found(wl_mock_db, mock_cursor):
     """get_watchlist_item returns None when not found."""
-    from src.server.database.watchlist import get_watchlist_item
+    from src.packs.finance.database.watchlist import get_watchlist_item
 
     mock_cursor.fetchone.return_value = None
 
@@ -346,7 +346,7 @@ async def test_get_watchlist_item_not_found(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_delete_watchlist_item(wl_mock_db, mock_cursor):
     """delete_watchlist_item deletes row and returns True."""
-    from src.server.database.watchlist import delete_watchlist_item
+    from src.packs.finance.database.watchlist import delete_watchlist_item
 
     mock_cursor.rowcount = 1
 
@@ -360,7 +360,7 @@ async def test_delete_watchlist_item(wl_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_delete_watchlist_item_not_found(wl_mock_db, mock_cursor):
     """delete_watchlist_item returns False when nothing deleted."""
-    from src.server.database.watchlist import delete_watchlist_item
+    from src.packs.finance.database.watchlist import delete_watchlist_item
 
     mock_cursor.rowcount = 0
 
@@ -374,7 +374,7 @@ async def test_create_watchlist_item_insert_race_is_a_duplicate(wl_mock_db, mock
     backstop: a violation there must still read as "already exists", not a 500."""
     from psycopg.errors import UniqueViolation
 
-    from src.server.database.watchlist import create_watchlist_item
+    from src.packs.finance.database.watchlist import create_watchlist_item
 
     mock_cursor.fetchone.side_effect = [{"watchlist_id": "wl-1"}, None]
     # Profile lock, watchlist check, duplicate check, then the INSERT.

@@ -372,7 +372,7 @@ async def test_an_ended_jobs_layers_are_stored_by_its_finalize_then_streamed(wri
     after."""
     row = _row("bg-00000000000a")
     with _Harness(_computer(), {"bg-00000000000a": _state(exit_code=0)}) as h, patch(
-        "src.server.database.chart_annotation.add_layers", new=AsyncMock()
+        "src.packs.finance.database.chart_annotation.add_layers", new=AsyncMock()
     ) as add:
         writer.side_effect = lambda _: h.calls.event()
         h.outbox = Outbox((_layer_line(),))

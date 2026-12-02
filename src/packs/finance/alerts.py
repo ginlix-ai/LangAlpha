@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from src.server.database.market_targets import HOOK_TYPE, MARKET_TARGET_OWED_SQL, ordering_key
+from src.packs.finance.database.market_targets import HOOK_TYPE, MARKET_TARGET_OWED_SQL, ordering_key
 from src.server.database.runs.alerts import OutboxAlert
 
 

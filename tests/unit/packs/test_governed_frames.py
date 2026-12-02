@@ -179,7 +179,7 @@ async def _relay(grant: dict, tool: str, events: list, *, policy=ALLOW_ALL, send
             AsyncMock(return_value={"name": "srv", "enabled": True, "transport": "http",
                                     "url": grant["destination_url"]}),
         ),
-        patch("src.server.database.order_attempts.fetch_attempt_status", AsyncMock()) as fetched,
+        patch("src.packs.finance.database.order_attempts.fetch_attempt_status", AsyncMock()) as fetched,
         standing_under(policy) as asked,
     ):
         asked.side_effect = lambda *_a, **_k: events.append("policy") or asked.return_value

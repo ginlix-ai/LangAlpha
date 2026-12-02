@@ -14,8 +14,8 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from src.server.database import order_attempts as module
-from src.server.database.order_attempts import consume_attempt, refuse_unasked_attempts
+from src.packs.finance.database import order_attempts as module
+from src.packs.finance.database.order_attempts import consume_attempt, refuse_unasked_attempts
 from src.server.services.brokerage_orders import Failure
 from src.server.services.trading_permission import TRADING_AGREEMENT_VERSION
 

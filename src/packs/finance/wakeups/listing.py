@@ -9,7 +9,7 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional
 
-from src.server.database import market_targets as targets_db
+from src.packs.finance.database import market_targets as targets_db
 from src.server.database.wakeups.cancel import CancelOutcome
 from src.server.database.wakeups.contract import as_float
 from src.server.models.wakeup import WakeupOrderOut, WakeupOut, WakeupPriceOut

@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from src.config.env import EGRESS_RELAY_SECRET
 from src.config.settings import get_order_reconcile_config
-from src.server.database import order_attempts as attempts_db
+from src.packs.finance.database import order_attempts as attempts_db
 from src.server.database.wakeups.arm import WakeupSpec
 from src.server.services.brokerage_capabilities import OrderAction
 from src.server.services.brokerage_orders import BrokerOrder

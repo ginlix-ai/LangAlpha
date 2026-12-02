@@ -1,5 +1,5 @@
 """
-Tests for src/server/database/portfolio.py
+Tests for src/packs/finance/database/portfolio.py
 
 A holding written without a currency takes its listing's, and a write that
 names another currency than the holding it merges into is refused rather
@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.server.database.portfolio import (
+from src.packs.finance.database.portfolio import (
     HoldingCurrencyMismatch,
     canonical_holding_cost,
     default_holding_currency,
@@ -49,7 +49,7 @@ def portfolio_mock_db(mock_cursor):
     async def _fake():
         yield conn
 
-    with patch("src.server.database.portfolio.get_db_connection", new=_fake):
+    with patch("src.packs.finance.database.portfolio.get_db_connection", new=_fake):
         yield conn
 
 

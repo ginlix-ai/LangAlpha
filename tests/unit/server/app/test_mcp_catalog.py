@@ -2784,7 +2784,7 @@ async def _binding_patches(
         ),
         patch("src.server.app.mcp_catalog.get_db_connection", new=_connection),
         patch(
-            "src.server.database.order_attempts.refuse_unasked_attempts",
+            "src.packs.finance.database.order_attempts.refuse_unasked_attempts",
             new=refuse or AsyncMock(return_value=[]),
         ),
         patch(

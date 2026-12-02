@@ -19,7 +19,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from src.config.settings import get_config, get_langsmith_metadata
-from src.server.database import market_insight as insight_db
+from src.packs.finance.database import market_insight as insight_db
 
 logger = logging.getLogger(__name__)
 
@@ -573,9 +573,9 @@ class InsightService:
 
     async def _build_user_context(self, user_id: str) -> str:
         """Build symbols context from user's watchlists and portfolio, capped."""
-        from src.server.database.portfolio import get_user_portfolio
+        from src.packs.finance.database.portfolio import get_user_portfolio
         from src.packs.finance.activity import holding_position
-        from src.server.database.watchlist import (
+        from src.packs.finance.database.watchlist import (
             get_user_watchlists,
             get_watchlist_items,
         )

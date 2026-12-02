@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.database import chart_annotation
+from src.packs.finance.database import chart_annotation
 from src.server.models.chart_layer import ChartRef, make_chart_id
 from src.server.models.user import (
     PortfolioHoldingCreate,

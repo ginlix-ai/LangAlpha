@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.database.market_insight import SystemInsightClaim
+from src.packs.finance.database.market_insight import SystemInsightClaim
 from src.server.services.insight_service import (
     DEFAULT_MAX_SYMBOLS,
     ET,
@@ -602,9 +602,9 @@ class TestBuildUserContext:
         svc = InsightService()
         assert svc._max_symbols == DEFAULT_MAX_SYMBOLS  # 20
 
-        with patch("src.server.database.watchlist.get_user_watchlists", new_callable=AsyncMock, return_value=[watchlist]), \
-             patch("src.server.database.watchlist.get_watchlist_items", new_callable=AsyncMock, return_value=symbols), \
-             patch("src.server.database.portfolio.get_user_portfolio", new_callable=AsyncMock, return_value=[]):
+        with patch("src.packs.finance.database.watchlist.get_user_watchlists", new_callable=AsyncMock, return_value=[watchlist]), \
+             patch("src.packs.finance.database.watchlist.get_watchlist_items", new_callable=AsyncMock, return_value=symbols), \
+             patch("src.packs.finance.database.portfolio.get_user_portfolio", new_callable=AsyncMock, return_value=[]):
             result = await svc._build_user_context("user-big")
 
         lines = [line for line in result.strip().split("\n") if line.startswith("- ")]
@@ -619,9 +619,9 @@ class TestBuildUserContext:
 
         svc = InsightService()
 
-        with patch("src.server.database.watchlist.get_user_watchlists", new_callable=AsyncMock, return_value=[watchlist]), \
-             patch("src.server.database.watchlist.get_watchlist_items", new_callable=AsyncMock, return_value=wl_items), \
-             patch("src.server.database.portfolio.get_user_portfolio", new_callable=AsyncMock, return_value=holdings):
+        with patch("src.packs.finance.database.watchlist.get_user_watchlists", new_callable=AsyncMock, return_value=[watchlist]), \
+             patch("src.packs.finance.database.watchlist.get_watchlist_items", new_callable=AsyncMock, return_value=wl_items), \
+             patch("src.packs.finance.database.portfolio.get_user_portfolio", new_callable=AsyncMock, return_value=holdings):
             result = await svc._build_user_context("user-dup")
 
         lines = result.strip().split("\n")
@@ -645,8 +645,8 @@ class TestBuildUserContext:
              "average_cost": None, "currency": "USD"},
         ]
 
-        with patch("src.server.database.watchlist.get_user_watchlists", new_callable=AsyncMock, return_value=[]), \
-             patch("src.server.database.portfolio.get_user_portfolio", new_callable=AsyncMock, return_value=holdings):
+        with patch("src.packs.finance.database.watchlist.get_user_watchlists", new_callable=AsyncMock, return_value=[]), \
+             patch("src.packs.finance.database.portfolio.get_user_portfolio", new_callable=AsyncMock, return_value=holdings):
             result = await InsightService()._build_user_context("user-cny")
 
         assert result.split("\n") == [

@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from src.server.database.order_attempts import refuse_attempts_on_connection_change
+from src.packs.finance.database.order_attempts import refuse_attempts_on_connection_change
 from src.server.services.brokerage_orders import Failure
 
 ATTEMPT = "11111111-1111-4111-8111-111111111111"

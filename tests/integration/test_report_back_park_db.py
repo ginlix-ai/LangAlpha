@@ -266,7 +266,7 @@ async def test_a_capped_wait_on_an_idle_thread_waits_for_its_next_turn(
 
 
 async def _hit(thread, db_conn) -> str:
-    from src.server.database.market_targets import (
+    from src.packs.finance.database.market_targets import (
         arm_target,
         fire_targets,
         idempotency_key,

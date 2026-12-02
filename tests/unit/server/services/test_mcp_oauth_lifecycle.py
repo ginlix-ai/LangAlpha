@@ -662,7 +662,7 @@ class TestWinner:
             refused.append(args)
 
         monkeypatch.setattr(
-            "src.server.database.order_attempts.refuse_attempts_on_connection_change",
+            "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
             _refuse,
         )
         store.row = _row(expires_in=120, generation=3)
@@ -2304,7 +2304,7 @@ def disconnect_db(monkeypatch) -> FakeDisconnectDb:
         lifecycle, "revoke_grants_for_connection", fake.write("revoke_grants")
     )
     monkeypatch.setattr(
-        "src.server.database.order_attempts.refuse_attempts_on_connection_change",
+        "src.packs.finance.database.order_attempts.refuse_attempts_on_connection_change",
         fake.write("refuse_open_orders"),
     )
     monkeypatch.setattr(

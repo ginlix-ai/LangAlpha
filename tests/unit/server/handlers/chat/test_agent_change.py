@@ -35,7 +35,7 @@ def refused(monkeypatch) -> list[tuple[str, str, str]]:
         seen.append((user_id, message_id, tool_call_id))
 
     monkeypatch.setattr(
-        "src.server.database.order_reconciliation.refuse_cut_off_proposal", refuse
+        "src.packs.finance.database.order_reconciliation.refuse_cut_off_proposal", refuse
     )
     return seen
 

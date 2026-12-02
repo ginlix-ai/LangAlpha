@@ -1,5 +1,5 @@
 """
-Tests for src/server/database/market_insight.py
+Tests for src/packs/finance/database/market_insight.py
 
 Verifies insight lifecycle (create, complete, fail), lookups (by ID, today's
 insights, generating check, recent completed dedup). The system insight claim
@@ -52,7 +52,7 @@ def mi_mock_db(mock_connection):
         yield mock_connection
 
     with patch(
-        "src.server.database.market_insight.get_db_connection",
+        "src.packs.finance.database.market_insight.get_db_connection",
         new=_fake,
     ):
         yield mock_connection
@@ -137,7 +137,7 @@ def _card_row(
 @pytest.mark.asyncio
 async def test_complete_market_insight(mi_mock_db, mock_cursor):
     """complete_market_insight sets status, content, and completed_at."""
-    from src.server.database.market_insight import complete_market_insight
+    from src.packs.finance.database.market_insight import complete_market_insight
 
     await complete_market_insight(
         market_insight_id="ins-1",
@@ -169,7 +169,7 @@ async def test_complete_market_insight(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_fail_market_insight(mi_mock_db, mock_cursor):
     """fail_market_insight sets status='failed' and error_message."""
-    from src.server.database.market_insight import fail_market_insight
+    from src.packs.finance.database.market_insight import fail_market_insight
 
     await fail_market_insight("ins-1", "LLM timeout")
 
@@ -190,7 +190,7 @@ async def test_fail_market_insight(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_market_insight_found(mi_mock_db, mock_cursor):
     """get_market_insight returns all columns when row exists."""
-    from src.server.database.market_insight import get_market_insight
+    from src.packs.finance.database.market_insight import get_market_insight
 
     row = _insight_row(market_insight_id="ins-1")
     mock_cursor.fetchone.return_value = row
@@ -207,7 +207,7 @@ async def test_get_market_insight_found(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_market_insight_not_found(mi_mock_db, mock_cursor):
     """get_market_insight returns None for non-existent ID."""
-    from src.server.database.market_insight import get_market_insight
+    from src.packs.finance.database.market_insight import get_market_insight
 
     mock_cursor.fetchone.return_value = None
 
@@ -223,7 +223,7 @@ async def test_get_market_insight_not_found(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_todays_insights_system_only(mi_mock_db, mock_cursor):
     """get_todays_market_insights(user_id=None) returns system insights only."""
-    from src.server.database.market_insight import get_todays_market_insights
+    from src.packs.finance.database.market_insight import get_todays_market_insights
 
     now = datetime.now(timezone.utc)
     sys_row = _card_row(headline="System brief", created_at=now)
@@ -243,7 +243,7 @@ async def test_get_todays_insights_system_only(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_todays_insights_with_user(mi_mock_db, mock_cursor):
     """get_todays_market_insights(user_id='abc') returns system + user merged."""
-    from src.server.database.market_insight import get_todays_market_insights
+    from src.packs.finance.database.market_insight import get_todays_market_insights
 
     now = datetime.now(timezone.utc)
     sys_row = _card_row(headline="System brief", created_at=now - timedelta(hours=1))
@@ -265,7 +265,7 @@ async def test_get_todays_insights_with_user(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_todays_insights_fallback_yesterday(mi_mock_db, mock_cursor):
     """get_todays_market_insights falls back to yesterday when no insights today."""
-    from src.server.database.market_insight import get_todays_market_insights
+    from src.packs.finance.database.market_insight import get_todays_market_insights
 
     yesterday_row = _card_row(
         headline="Yesterday brief",
@@ -288,7 +288,7 @@ async def test_get_todays_insights_fallback_yesterday(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_todays_insights_fallback_no_yesterday(mi_mock_db, mock_cursor):
     """get_todays_market_insights returns empty when no today or yesterday."""
-    from src.server.database.market_insight import get_todays_market_insights
+    from src.packs.finance.database.market_insight import get_todays_market_insights
 
     mock_cursor.fetchall.return_value = []
     mock_cursor.fetchone.return_value = None  # no yesterday either
@@ -306,7 +306,7 @@ async def test_get_todays_insights_fallback_no_yesterday(mi_mock_db, mock_cursor
 @pytest.mark.asyncio
 async def test_get_user_generating_insight_found(mi_mock_db, mock_cursor):
     """get_user_generating_insight returns generating row when one exists."""
-    from src.server.database.market_insight import get_user_generating_insight
+    from src.packs.finance.database.market_insight import get_user_generating_insight
 
     row = _insight_row(user_id="user-1", status="generating")
     mock_cursor.fetchone.return_value = row
@@ -325,7 +325,7 @@ async def test_get_user_generating_insight_found(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_user_generating_insight_none(mi_mock_db, mock_cursor):
     """get_user_generating_insight returns None when no generating row."""
-    from src.server.database.market_insight import get_user_generating_insight
+    from src.packs.finance.database.market_insight import get_user_generating_insight
 
     mock_cursor.fetchone.return_value = None
 
@@ -341,7 +341,7 @@ async def test_get_user_generating_insight_none(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_user_recent_completed_within_window(mi_mock_db, mock_cursor):
     """get_user_recent_completed_insight returns row completed within window."""
-    from src.server.database.market_insight import get_user_recent_completed_insight
+    from src.packs.finance.database.market_insight import get_user_recent_completed_insight
 
     row = _insight_row(
         user_id="user-1",
@@ -365,7 +365,7 @@ async def test_get_user_recent_completed_within_window(mi_mock_db, mock_cursor):
 @pytest.mark.asyncio
 async def test_get_user_recent_completed_outside_window(mi_mock_db, mock_cursor):
     """get_user_recent_completed_insight returns None when outside window."""
-    from src.server.database.market_insight import get_user_recent_completed_insight
+    from src.packs.finance.database.market_insight import get_user_recent_completed_insight
 
     mock_cursor.fetchone.return_value = None
 

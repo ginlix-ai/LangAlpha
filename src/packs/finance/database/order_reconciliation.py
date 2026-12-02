@@ -26,7 +26,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from src.packs.finance.wakeups.fire import fire_order_wakeups
-from src.server.database.order_attempts import row_as_json
+from src.packs.finance.database.order_attempts import row_as_json
 from src.server.database.pool import get_db_connection
 from src.server.database.session_lock import try_session_lock
 from src.server.database.wakeups.contract import pending_sql

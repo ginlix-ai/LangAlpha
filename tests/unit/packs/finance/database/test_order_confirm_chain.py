@@ -16,7 +16,7 @@ from uuid import UUID
 
 import pytest
 
-from src.server.database.order_attempts import (
+from src.packs.finance.database.order_attempts import (
     CONFIRM_TOKEN_KEY,
     complete_attempt,
     latest_attempt_for_confirm_token,
@@ -55,7 +55,7 @@ def cursor():
     async def _db():
         yield _Conn()
 
-    with patch("src.server.database.order_attempts.get_db_connection", new=_db):
+    with patch("src.packs.finance.database.order_attempts.get_db_connection", new=_db):
         yield cur
 
 

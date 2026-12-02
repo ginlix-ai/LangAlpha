@@ -77,10 +77,10 @@ def _record_finance(monkeypatch, calls: list) -> None:
         ("thread_awaits_order", True),
     ):
         monkeypatch.setattr(
-            f"src.server.database.order_attempts.{name}", recorder(name, result)
+            f"src.packs.finance.database.order_attempts.{name}", recorder(name, result)
         )
     monkeypatch.setattr(
-        "src.server.database.order_reconciliation.refuse_cut_off_proposal",
+        "src.packs.finance.database.order_reconciliation.refuse_cut_off_proposal",
         recorder("refuse_cut_off_proposal"),
     )
 

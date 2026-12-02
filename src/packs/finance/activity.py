@@ -10,7 +10,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from src.server.database.portfolio import get_user_portfolio
+from src.packs.finance.database.portfolio import get_user_portfolio
 from src.tools.secretary.activity import one_line
 
 HOLDINGS = 20

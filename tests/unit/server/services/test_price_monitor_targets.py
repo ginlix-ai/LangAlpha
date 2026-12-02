@@ -14,7 +14,7 @@ from src.server.models.automation import MarketType, PriceConditionType
 from src.server.services.market_data_feed import MarketDataFeed
 from src.server.services.price_monitor import ConditionEvaluator, PriceMonitorService
 
-_DB = "src.server.database.market_targets"
+_DB = "src.packs.finance.database.market_targets"
 _NUDGE = "src.server.services.price_monitor._nudge_hook_drainer"
 _AAPL = ("AAPL", MarketType.STOCK)
 _SPX = ("SPX", MarketType.INDEX)

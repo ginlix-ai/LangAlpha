@@ -102,7 +102,7 @@ async def card(seed_workspace, test_db_pool, patched_get_db_connection):
 
 
 async def _sweep(db_conn, attempt_id):
-    from src.server.database.order_reconciliation import refuse_abandoned_proposals
+    from src.packs.finance.database.order_reconciliation import refuse_abandoned_proposals
 
     await refuse_abandoned_proposals(grace_seconds=600)
     cur = await db_conn.execute(

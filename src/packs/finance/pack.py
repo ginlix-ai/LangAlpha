@@ -435,18 +435,18 @@ class _OrdersInFlight:
     runs on the connection it is handed, so the server's rollback undoes it."""
 
     async def thread_deleted(self, thread_id: str, *, conn: Any) -> None:
-        from src.server.database.order_attempts import refuse_attempts_on_thread_delete
+        from src.packs.finance.database.order_attempts import refuse_attempts_on_thread_delete
 
         await refuse_attempts_on_thread_delete(thread_id, conn=conn)
 
     async def turns_cut(self, thread_id: str, from_turn: int, *, conn: Any) -> None:
-        from src.server.database.order_attempts import refuse_attempts_on_fork
+        from src.packs.finance.database.order_attempts import refuse_attempts_on_fork
 
         await refuse_attempts_on_fork(thread_id, from_turn, conn=conn)
 
     async def connection_changed(self, user_id: str, server: str, *, conn: Any) -> None:
         # Another brokerage login may now be behind the same row.
-        from src.server.database.order_attempts import (
+        from src.packs.finance.database.order_attempts import (
             refuse_attempts_on_connection_change,
         )
 
@@ -455,18 +455,18 @@ class _OrdersInFlight:
     async def approval_turned_on(
         self, user_id: str, modes: Sequence[str], *, server: str | None, conn: Any
     ) -> None:
-        from src.server.database.order_attempts import refuse_unasked_attempts
+        from src.packs.finance.database.order_attempts import refuse_unasked_attempts
 
         await refuse_unasked_attempts(user_id, modes, server=server, conn=conn)
 
     async def call_cut_off(self, user_id: str, message_id: str, tool_call_id: str) -> None:
-        from src.server.database.order_reconciliation import refuse_cut_off_proposal
+        from src.packs.finance.database.order_reconciliation import refuse_cut_off_proposal
 
         await refuse_cut_off_proposal(user_id, message_id, tool_call_id)
 
     async def awaits_app_answer(self, thread_id: str) -> bool:
         # An answer to a pending order decides it, so only a session gives one.
-        from src.server.database.order_attempts import thread_awaits_order
+        from src.packs.finance.database.order_attempts import thread_awaits_order
 
         return await thread_awaits_order(thread_id)
 

@@ -24,7 +24,7 @@ from src.server.database.runs.lifecycle import (
 )
 from src.server.database.runs.subagent_runs import TaskRunSlotBusyError
 
-OA_DB = "src.server.database.order_attempts"
+OA_DB = "src.packs.finance.database.order_attempts"
 QR_DB = "src.server.database.runs.lifecycle.qr_db"
 SR_DB = "src.server.database.runs.lifecycle.sr_db"
 TT_DB = "src.server.database.runs.lifecycle.tt_db"

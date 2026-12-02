@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from src.server.database.order_reconciliation import unanswered_attempts
+from src.packs.finance.database.order_reconciliation import unanswered_attempts
 
 ATTEMPT = "11111111-1111-4111-8111-111111111111"
 
@@ -43,7 +43,7 @@ async def test_every_placement_in_the_account_still_waiting_on_its_answer_compet
         yield conn
 
     with patch(
-        "src.server.database.order_reconciliation.get_db_connection", _connection
+        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
     ):
         rows = await unanswered_attempts("user-1", "moomoo", "1234567")
 

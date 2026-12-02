@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 
-from src.server.database.order_attempts import latest_attempt_for_vendor_order
+from src.packs.finance.database.order_attempts import latest_attempt_for_vendor_order
 
 PLACEMENT = "11111111-1111-4111-8111-111111111111"
 
@@ -38,7 +38,7 @@ async def test_a_cancel_after_a_replace_links_to_the_placement_not_the_replace()
     async def _connection():
         yield conn
 
-    with patch("src.server.database.order_attempts.get_db_connection", _connection):
+    with patch("src.packs.finance.database.order_attempts.get_db_connection", _connection):
         parent = await latest_attempt_for_vendor_order(
             "user-1", "moomoo", "900101", account_ref="1234567"
         )

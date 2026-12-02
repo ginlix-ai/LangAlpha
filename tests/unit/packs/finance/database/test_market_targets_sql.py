@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.server.database import market_targets
+from src.packs.finance.database import market_targets
 
 _THREAD = "00000000-0000-0000-0000-00000000000a"
 

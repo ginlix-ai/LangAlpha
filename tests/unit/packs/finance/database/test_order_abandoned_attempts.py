@@ -11,11 +11,11 @@ from unittest.mock import patch
 
 import pytest
 
-from src.server.database.order_attempts import (
+from src.packs.finance.database.order_attempts import (
     refuse_attempts_on_fork,
     refuse_attempts_on_thread_delete,
 )
-from src.server.database.order_reconciliation import refuse_abandoned_proposals
+from src.packs.finance.database.order_reconciliation import refuse_abandoned_proposals
 from src.server.services.brokerage_orders import Failure
 from src.server.services.egress.order_ledger import OrderAttemptLedger
 
@@ -88,7 +88,7 @@ async def test_a_proposal_is_refused_only_under_a_run_that_ended_without_asking(
         yield conn
 
     with patch(
-        "src.server.database.order_reconciliation.get_db_connection", _connection
+        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
     ):
         refused = await refuse_abandoned_proposals(grace_seconds=600)
 
@@ -113,7 +113,7 @@ async def test_a_card_a_later_run_cut_off_is_refused_only_while_it_is_still_prop
         yield conn
 
     with patch(
-        "src.server.database.order_reconciliation.get_db_connection", _connection
+        "src.packs.finance.database.order_reconciliation.get_db_connection", _connection
     ):
         await OrderAttemptLedger(user_id="u1").abandon("msg-1", "call-1")
 

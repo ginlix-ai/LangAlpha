@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 
 # Imported before the fixture patches each loaded module's connection.
-from src.server.database import order_reconciliation
+from src.packs.finance.database import order_reconciliation
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -769,7 +769,7 @@ async def test_placing_an_order_sets_the_wakeup_its_result_names(
 async def test_an_order_watched_twice_in_a_thread_is_one_row(thread):
     """A watch is keyed by the order, not by a call, and takes its thread's
     workspace, since no call names one."""
-    from src.server.database.order_attempts import insert_watch
+    from src.packs.finance.database.order_attempts import insert_watch
     from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
     async def watch():
@@ -798,8 +798,8 @@ async def test_an_order_watched_twice_in_a_thread_is_one_row(thread):
 
 async def test_a_watch_is_read_only_while_a_wakeup_waits_on_it(thread, db_conn):
     """A watch made no order: once nothing waits on it, the sweep leaves it."""
-    from src.server.database.order_attempts import insert_watch
-    from src.server.database.order_reconciliation import list_stale_attempts
+    from src.packs.finance.database.order_attempts import insert_watch
+    from src.packs.finance.database.order_reconciliation import list_stale_attempts
     from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
     watch = await insert_watch(
@@ -843,7 +843,7 @@ async def test_a_watch_is_read_only_while_a_wakeup_waits_on_it(thread, db_conn):
 async def test_a_watch_lookup_finds_its_account_under_a_shared_order_id(thread):
     """An id is unique within an account only: the newer row elsewhere must not
     hide the one at the named account."""
-    from src.server.database.order_attempts import find_open_thread_order, insert_watch
+    from src.packs.finance.database.order_attempts import find_open_thread_order, insert_watch
     from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
     async def watch(account):
@@ -874,7 +874,7 @@ async def test_a_watch_lookup_finds_its_account_under_a_shared_order_id(thread):
 
 async def test_a_watch_claims_its_order_from_when_it_began(thread):
     """A placement owns its id outright; a watch only from when it began."""
-    from src.server.database.order_attempts import insert_watch
+    from src.packs.finance.database.order_attempts import insert_watch
     from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
     row = await insert_watch(

@@ -19,8 +19,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.server.database.order_attempts import complete_attempt
-from src.server.database.order_reconciliation import Observation, record_observation
+from src.packs.finance.database.order_attempts import complete_attempt
+from src.packs.finance.database.order_reconciliation import Observation, record_observation
 from src.server.services.brokerage_orders import AttemptStatus, Money, OrderOutcome
 
 ATTEMPT = "11111111-1111-4111-8111-111111111111"
@@ -63,9 +63,9 @@ def cursor(request):
 
     module = getattr(request, "param", "order_reconciliation")
     with (
-        patch(f"src.server.database.{module}.get_db_connection", new=_db),
+        patch(f"src.packs.finance.database.{module}.get_db_connection", new=_db),
         patch(
-            "src.server.database.order_reconciliation.fire_order_wakeups",
+            "src.packs.finance.database.order_reconciliation.fire_order_wakeups",
             new=AsyncMock(return_value=[]),
         ),
     ):
