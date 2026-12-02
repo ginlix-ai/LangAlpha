@@ -1,12 +1,14 @@
-"""Statements and SQL fragments on ``hook_outbox`` that the outbox, its steers
-and its task steers all use.
+"""Statements and SQL fragments on ``hook_outbox`` that more than one of the
+outbox's modules use.
 
-The three import one way (task steers from steers, steers from the outbox), so
-what more than one of them reads sits beneath all three.
+Those modules import one way, down to the outbox (task steers from steers,
+steers from alerts and report holds), so what more than one of them reads sits
+beneath them all.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
+from src.server.database import pool
 from src.server.database.runs.alerts import REPORT_HOOK_TYPES
 from src.server.database.runs.alerts import sql_list as _sql_list
 
@@ -236,3 +238,33 @@ def _task_returned_entry(payload: Dict[str, Any]) -> Dict[str, Any]:
         "input_id": payload.get("input_id"),
         "reason": "run_ended",
     }
+
+
+async def _park_uncounted(
+    job_id: str, *, attempts: int, due: str, payload_add: str, params: Dict[str, Any]
+) -> bool:
+    """Make a CLAIMED job pending again, fenced to the caller's lease, without
+    counting the claim (``waited``); False when the fence was lost. ``due``
+    is its ``next_retry_at`` and ``payload_add`` what joins its payload, both
+    SQL over ``params``."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                f"""
+                UPDATE hook_outbox
+                SET status = 'pending',
+                    lease_expires_at = NULL,
+                    next_retry_at = {due},
+                    payload = (payload - 'steered_run_id' - 'due_at')
+                        || jsonb_build_object('waited', COALESCE((payload->>'waited')::int, 0) + 1)
+                        || {payload_add}
+                WHERE hook_outbox_id = %(job_id)s::uuid AND status = 'claimed'
+                  AND attempts = %(attempts)s
+                """,
+                {**params, "job_id": job_id, "attempts": attempts},
+            )
+            return cur.rowcount == 1
+
+
+def _hook_types(hook_type: str | Sequence[str]) -> List[str]:
+    return [hook_type] if isinstance(hook_type, str) else list(hook_type)

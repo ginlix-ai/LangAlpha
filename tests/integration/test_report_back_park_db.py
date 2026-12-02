@@ -172,10 +172,10 @@ async def _parked(db_conn, job_id: str) -> bool:
 async def _report(thread, db_conn, run_id: str) -> str:
     """A task report-back owed to the thread, as the task run's terminal CAS
     enqueues it. No ``task_run_id``, so it is owed without a ledger read."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     key = f"{run_id}:task:abc123:{uuid.uuid4()}:report_back"
-    await outbox.enqueue_compensation_job(
+    await notification_parking.enqueue_compensation_job(
         run_id=run_id,
         thread_id=thread.id,
         hook_type="task_report_back",

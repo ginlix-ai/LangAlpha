@@ -1293,6 +1293,7 @@ async def test_a_released_steer_is_due_to_this_build_alone_through_nack_and_park
     thread, db_conn
 ):
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "x")
@@ -1320,7 +1321,7 @@ async def test_a_released_steer_is_due_to_this_build_alone_through_nack_and_park
 
     # Parked again by its executor: no due_at, so only the safety net (the
     # thread's latest run completed) makes it due.
-    assert await outbox.defer_claimed_job(job_id, attempts=2) == "pending"
+    assert await notification_parking.defer_claimed_job(job_id, attempts=2) == "pending"
     parked = await _row(db_conn, job_id)
     assert parked["status"] == "pending" and parked["parked"]
     await _assert_hidden_from_main(db_conn, thread)
@@ -1334,14 +1335,14 @@ async def test_a_released_steer_is_due_to_this_build_alone_through_nack_and_park
 async def test_a_steer_waiting_for_room_is_due_by_its_own_clock(thread, db_conn):
     """Its thread's latest run completed, so a plain park would be due to the
     safety net on its next scan."""
-    from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "x")
     await _end(thread, run_id, "completed")
     assert job_id in await _claimed_ids()
 
-    assert await outbox.defer_claimed_job(job_id, attempts=1, wait_s=60) == "pending"
+    assert await notification_parking.defer_claimed_job(job_id, attempts=1, wait_s=60) == "pending"
     waiting = await _row(db_conn, job_id)
     assert waiting["status"] == "pending" and waiting["infinity"]
     assert "due_at" in waiting["payload"] and not waiting["due"]
@@ -1608,9 +1609,10 @@ async def test_a_hand_off_moves_all_the_steers_or_none(thread, db_conn):
 async def test_a_nacked_report_back_still_backs_off_in_next_retry_at(thread, db_conn):
     """Only steers moved their due time into the payload."""
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     run_id = await _run(thread)
-    await outbox.enqueue_compensation_job(
+    await notification_parking.enqueue_compensation_job(
         run_id=run_id,
         thread_id=thread.id,
         hook_type="task_report_back",
@@ -1663,12 +1665,13 @@ async def _claim_at_ceiling(db_conn, job_id: str, *, expired: bool = False) -> i
 
 async def _exhaust(db_conn, job_id: str, path: str):
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     attempts = await _claim_at_ceiling(db_conn, job_id, expired=path == "park")
     if path == "nack":
         return await outbox.nack_outbox_job(job_id, attempts=attempts)
     if path == "defer":
-        return await outbox.defer_claimed_job(job_id, attempts=attempts)
+        return await notification_parking.defer_claimed_job(job_id, attempts=attempts)
     parked = await outbox.park_exhausted_jobs()
     return {str(r["hook_outbox_id"]): r["status"] for r in parked}.get(job_id)
 
@@ -1754,10 +1757,10 @@ async def test_a_task_steer_out_of_attempts_closes_as_its_stop_would(
 
 @pytest.mark.parametrize("path", _PATHS)
 async def test_a_report_back_out_of_attempts_still_goes_dead(thread, db_conn, path):
-    from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
 
     run_id = await _run(thread)
-    await outbox.enqueue_compensation_job(
+    await notification_parking.enqueue_compensation_job(
         run_id=run_id,
         thread_id=thread.id,
         hook_type="task_report_back",
@@ -2088,6 +2091,7 @@ async def test_a_steer_that_waited_for_room_keeps_its_own_clock_and_its_tries(th
     # given up and a nack still backs off by its due_at, never by a
     # next_retry_at a build that cannot run steers would claim.
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
 
     run_id = await _run(thread)
     job_id = await _accepted(thread, run_id, "hello")
@@ -2105,7 +2109,7 @@ async def test_a_steer_that_waited_for_room_keeps_its_own_clock_and_its_tries(th
 
     attempts = await claim()
     for _ in range(5):
-        assert await outbox.wait_for_room(job_id, attempts=attempts, wait_s=60)
+        assert await outbox_alerts.wait_for_room(job_id, attempts=attempts, wait_s=60)
         row = await _row(db_conn, job_id)
         assert (row["status"], row["infinity"], row["due"], "due_at" in row["payload"]) == ("pending", True, False, True)
         attempts = await claim()

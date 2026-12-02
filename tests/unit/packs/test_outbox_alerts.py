@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from src.packs import Pack, PackError, ServerPart
-from src.server.database.runs import alerts, outbox
+from src.server.database.runs import alerts, outbox_alerts, report_holds
 
 _OWED = "EXISTS (SELECT 1 FROM tides t WHERE t.tide_id = o.payload->>'tide_id')"
 
@@ -32,7 +32,7 @@ def test_a_packs_alert_reaches_the_table_ahead_of_the_base(deploy):
     assert table.silent_types_sql == "('command_notice')"
     assert table.revived_types_sql == "('tide', 'wakeup', 'command_report_back')"
     assert f"WHEN 'tide' THEN {_OWED}" in table.owed_sql
-    assert outbox.alert_ordering_keys("t-1") == ["tide:t-1", "wakeup:t-1", "command_notice:t-1"]
+    assert outbox_alerts.alert_ordering_keys("t-1") == ["tide:t-1", "wakeup:t-1", "command_notice:t-1"]
 
 
 def test_packs_are_read_by_name_not_by_the_order_they_run_in(deploy):
@@ -134,7 +134,7 @@ def test_an_alert_on_the_threads_own_chain_is_refused(deploy):
 @pytest.mark.asyncio
 async def test_the_listing_reads_only_the_running_alerts(deploy, mock_db_connection, mock_cursor):
     deploy(on_disk=[_declaring("pack_tide")])
-    await outbox.list_steerable_report_jobs("t-1")
+    await report_holds.list_steerable_report_jobs("t-1")
     sql, params = mock_cursor.execute.call_args.args
     assert "AND hook_type IN ('wakeup', 'command_notice'))" in sql
     assert params[1] == ["wakeup:t-1", "command_notice:t-1"]

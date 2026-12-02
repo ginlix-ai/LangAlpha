@@ -505,11 +505,11 @@ async def _enqueue_report_back_job(conn, row: Dict[str, Any], report: Report) ->
     launching turn may be gone (an edit drops it, and the outbox's foreign
     key would fail the finalize), and the command is owed to its thread
     either way."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
 
     thread_id = str(row["conversation_thread_id"])
     next_turn = report == "next_turn"
-    await outbox_db.enqueue_compensation_job(
+    await parking_db.enqueue_compensation_job(
         run_id=None,
         thread_id=thread_id,
         hook_type=NOTICE_HOOK_TYPE if next_turn else HOOK_TYPE,
@@ -694,11 +694,11 @@ async def read_notice(command_id: str) -> Optional[Dict[str, Any]]:
     row is gone (its thread went with it).
 
     ``owed``: ``COMMAND_OWED_SQL``. ``no_turn``: no turn will come to its
-    thread (``outbox.NO_TURN_SQL``). ``thread_workspace_id``: the workspace
+    thread (``outbox_alerts.NO_TURN_SQL``). ``thread_workspace_id``: the workspace
     its thread is in now, which a notice turn posts to. ``outbox_report``:
     what the job's outbox came to, which the notice carries, and
     ``outbox_layers`` the layers it stored, which its caption draws."""
-    from src.server.database.runs.outbox import NO_TURN_SQL
+    from src.server.database.runs.outbox_alerts import NO_TURN_SQL
 
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:

@@ -278,6 +278,7 @@ async def _deliver(wake: _Wake) -> _Exit:
     from src.server.database import workspace as ws_db
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import outbox_alerts as outbox_alerts_db
     from src.server.database.wakeups import fire as fire_db
     from src.server.database.wakeups import riders as riders_db
     from src.server.services.features import user_feature_enabled
@@ -380,7 +381,7 @@ async def _deliver(wake: _Wake) -> _Exit:
     # A hold for the Claude plan's reset that came due ends here: the wake
     # gets the retries any fresh one does, and parks as any other.
     plan_held = "plan_hold" in wake.payload
-    if plan_held and not await outbox_db.end_plan_hold(job_id, attempts=attempts):
+    if plan_held and not await outbox_alerts_db.end_plan_hold(job_id, attempts=attempts):
         return "fence_lost"
     # Out of retries: this claim is the one more look a held job's release
     # bought it, or the last of its backoff, so a refusal holds it again
@@ -478,7 +479,7 @@ async def _deliver(wake: _Wake) -> _Exit:
             # so a reinstated account wakes as it would have.
             await _release_riders(wake)
             wait_s = TURN_ROOM_WAIT_S if outcome == "full" else SUSPENDED_WAIT_S
-            if await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=wait_s):
+            if await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=wait_s):
                 return "parked"
             return "fence_lost"
         if outcome == "plan_limited":
@@ -486,7 +487,7 @@ async def _deliver(wake: _Wake) -> _Exit:
                 return "settled"
             # Held until the plan resets, then woken, rather than for the
             # thread's next turn, which may not come for days.
-            if await outbox_db.hold_alert_for_plan(job_id, attempts=attempts, plan_hold=plan_hold):
+            if await outbox_alerts_db.hold_alert_for_plan(job_id, attempts=attempts, plan_hold=plan_hold):
                 logger.info(
                     f"{_LOG} Wake for {subject} on thread {thread_id} held with "
                     f"{len(wake.riders)} rider(s) until the Claude plan resets at "
@@ -508,7 +509,7 @@ async def _deliver(wake: _Wake) -> _Exit:
                 return "settled"
             # No wake will be admitted, but the notices are still owed: the
             # thread's next turn takes them in, the riders with the head.
-            if await outbox_db.exhaust_alert(job_id, attempts=attempts):
+            if await outbox_alerts_db.exhaust_alert(job_id, attempts=attempts):
                 logger.warning(
                     f"{_LOG} Wake for {subject} on thread {thread_id} not "
                     f"admitted ({outcome}); holding it and {len(wake.riders)} "

@@ -463,7 +463,7 @@ async def _enqueue_report_back_job(conn, run_row: Dict[str, Any]) -> None:
     parent_run_id = run_row.get("parent_run_id")
     if not parent_run_id:
         return
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
 
     task_id = str(run_row["task_id"])
     task_run_id = str(run_row["task_run_id"])
@@ -481,7 +481,7 @@ async def _enqueue_report_back_job(conn, run_row: Dict[str, Any]) -> None:
             (run_row["thread_id"], task_id),
         )
         task_row = dict(await cur.fetchone() or {})
-    await outbox_db.enqueue_compensation_job(
+    await parking_db.enqueue_compensation_job(
         run_id=str(parent_run_id),
         thread_id=str(run_row["thread_id"]),
         hook_type="task_report_back",

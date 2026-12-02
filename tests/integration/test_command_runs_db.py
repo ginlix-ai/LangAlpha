@@ -20,6 +20,9 @@ from psycopg.rows import dict_row
 
 from src.server.database.runs import command_runs as cr
 from src.server.database.runs import outbox as ob
+from src.server.database.runs import notification_parking as parking_db
+from src.server.database.runs import outbox_alerts as outbox_alerts_db
+from src.server.database.runs import report_holds as report_holds_db
 from src.server.database.runs.alerts import table as alert_table
 from src.server.database.runs.command_runs import Outcome
 
@@ -201,17 +204,17 @@ async def test_a_next_turn_notice_is_never_claimed_or_made_due(thread, test_db_p
 
     # A live turn may take it in; a turn that held it and died leaves it
     # parked for the next one, never due.
-    steerable = {j["payload"]["command_id"] for j in await ob.list_steerable_report_jobs(thread.id)}
+    steerable = {j["payload"]["command_id"] for j in await report_holds_db.list_steerable_report_jobs(thread.id)}
     assert later_id in steerable
     run_id = str(uuid.uuid4())
     await ob.merge_job_payload(str(later["hook_outbox_id"]), {"steered_run_id": run_id})
     async with test_db_pool.connection() as conn:
-        await ob.release_deferred_notifications(conn, thread.id)
+        await parking_db.release_deferred_notifications(conn, thread.id)
     after = {j["payload"]["command_id"]: j for j in await _jobs(test_db_pool, thread.id)}[later_id]
     assert after["waiting"] and "steered_run_id" not in after["payload"]
     assert later_id not in {
         j["payload"]["command_id"]
-        for j in await ob.list_open_notification_jobs(thread.id, ("task_report_back", "command_report_back"))
+        for j in await parking_db.list_open_notification_jobs(thread.id, ("task_report_back", "command_report_back"))
     }
 
 
@@ -456,11 +459,11 @@ async def test_a_notice_a_turn_holds_is_stamped_delivered_by_its_confirm(thread,
             (run_id, job_id),
         )
 
-    held = await ob.held_notice_jobs([job_id], run_id)
+    held = await report_holds_db.held_notice_jobs([job_id], run_id)
     assert [(str(j["hook_outbox_id"]), j["hook_type"]) for j in held] == [
         (job_id, "command_report_back")
     ]
-    assert await ob.held_notice_jobs([job_id], str(uuid.uuid4())) == []
+    assert await report_holds_db.held_notice_jobs([job_id], str(uuid.uuid4())) == []
 
     await steer._stamp_held_notices([job_id], run_id)
     assert (await cr.get_command(command_id))["result_delivered_at"] is not None
@@ -528,7 +531,7 @@ async def test_a_next_turn_notice_on_an_archived_thread_is_closed_by_the_sweep(
     )
 
     # Live thread: nothing closes.
-    closed = {str(j["hook_outbox_id"]) for j in await ob.close_unowed_waiting_alerts()}
+    closed = {str(j["hook_outbox_id"]) for j in await outbox_alerts_db.close_unowed_waiting_alerts()}
     assert not closed & {str(j["hook_outbox_id"]) for j in jobs.values()}
 
     async with test_db_pool.connection() as conn:
@@ -536,7 +539,7 @@ async def test_a_next_turn_notice_on_an_archived_thread_is_closed_by_the_sweep(
             "UPDATE conversation_threads SET archived_at = NOW() WHERE conversation_thread_id = %s",
             (thread.id,),
         )
-    closed = {str(j["hook_outbox_id"]) for j in await ob.close_unowed_waiting_alerts()}
+    closed = {str(j["hook_outbox_id"]) for j in await outbox_alerts_db.close_unowed_waiting_alerts()}
     assert str(jobs[parked_id]["hook_outbox_id"]) in closed
     assert str(jobs[held_id]["hook_outbox_id"]) not in closed
     after = {j["payload"]["command_id"]: j for j in await _jobs(test_db_pool, thread.id)}
@@ -662,7 +665,7 @@ async def test_a_report_an_older_build_dead_lettered_is_made_due_again_while_owe
 
     revived = {
         r["payload"]["command_id"]
-        for r in await ob.revive_dead_alerts()
+        for r in await outbox_alerts_db.revive_dead_alerts()
         if str(r["conversation_thread_id"]) == thread.id
     }
 
@@ -685,7 +688,7 @@ async def test_a_command_notice_a_week_old_is_closed(thread, test_db_pool):
 
     closed = {
         r["payload"]["command_id"]
-        for r in await ob.close_unowed_waiting_alerts()
+        for r in await outbox_alerts_db.close_unowed_waiting_alerts()
         if str(r["conversation_thread_id"]) == thread.id
     }
 

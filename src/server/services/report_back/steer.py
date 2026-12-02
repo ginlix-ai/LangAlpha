@@ -130,9 +130,9 @@ class SteeredReportInbox:
     ) -> set[str]:
         """Which of ``senders`` have a notice parked for the thread's live
         turn, each named by the alert type it stands for."""
-        from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import report_holds as report_holds_db
 
-        return set(await outbox_db.steerable_alert_senders(thread_id, senders))
+        return set(await report_holds_db.steerable_alert_senders(thread_id, senders))
 
     def render_group(self, kind: str, contents: list[str]) -> str:
         """The one block the reports of ``kind`` one model call takes in read as."""
@@ -181,12 +181,12 @@ class SteeredReportInbox:
             return False
 
     async def _take_reports(self, thread_id: str, run_id: str) -> list[SteeredReport]:
-        from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import report_holds as report_holds_db
 
         # A second early, for the server's clock against the database's.
         began = datetime.now(UTC) - timedelta(seconds=1)
         try:
-            jobs = await outbox_db.list_steerable_report_jobs(
+            jobs = await report_holds_db.list_steerable_report_jobs(
                 thread_id, limit=_REPORTS_PER_READ
             )
         except Exception:
@@ -220,7 +220,7 @@ class SteeredReportInbox:
         held: set[str] = set()
         try:
             held = set(
-                await outbox_db.hold_steered_report_jobs(
+                await report_holds_db.hold_steered_report_jobs(
                     [r.job_id for r in offers], run_id=run_id
                 )
             )
@@ -237,7 +237,7 @@ class SteeredReportInbox:
         )
         closed: list[str] = []
         try:
-            closed = await outbox_db.close_unowed_report_jobs(unowed)
+            closed = await report_holds_db.close_unowed_report_jobs(unowed)
         except Exception:
             logger.warning(
                 f"[REPORT_STEER] Closing reports owed nothing on {thread_id} failed",
@@ -503,7 +503,7 @@ async def _overtaken_since_read(held: list[dict], run_id: str) -> set[str]:
     starts after delivery. A read that fails leaves the report to its
     executor, as ``_decide`` does; a failed release leaves it held for no
     message, which the run's finalize releases."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import report_holds as report_holds_db
     from src.server.services.report_back.handoff.executor import overtaking_run
 
     async def overtaken(job: dict) -> bool:
@@ -525,7 +525,7 @@ async def _overtaken_since_read(held: list[dict], run_id: str) -> set[str]:
     ]
     if given_back:
         try:
-            await outbox_db.release_steered_report_jobs(given_back, run_id=run_id)
+            await report_holds_db.release_steered_report_jobs(given_back, run_id=run_id)
         except Exception:
             logger.warning(
                 f"[REPORT_STEER] Releasing overtaken reports {given_back} failed",
@@ -541,14 +541,14 @@ async def _alerts_settled_since_read(held: list[dict], run_id: str) -> set[str]:
     delete). A cancel the user makes is decided against the hold itself
     (the notice is too late once held), so it never reaches here. A failed
     read leaves them held, to be shown as read."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import report_holds as report_holds_db
 
     types = alert_table().alerts
     alerts = [str(job["hook_outbox_id"]) for job in held if job["hook_type"] in types]
     if not alerts:
         return set()
     try:
-        closed = set(await outbox_db.close_unowed_held_alerts(alerts, run_id))
+        closed = set(await report_holds_db.close_unowed_held_alerts(alerts, run_id))
     except Exception:
         logger.warning(
             f"[REPORT_STEER] Re-reading held alerts {alerts} failed",
@@ -568,10 +568,10 @@ async def _stamp_held_notices(job_ids: list[str], run_id: str) -> None:
     the confirm that closes them, each by its own type: the alerts, and the
     background commands' ends. Raises when the read fails, or a stamp its
     type will not close without."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import report_holds as report_holds_db
 
     by_type: dict[str, list[dict]] = {}
-    for job in await outbox_db.held_notice_jobs(job_ids, run_id):
+    for job in await report_holds_db.held_notice_jobs(job_ids, run_id):
         if _notice_stamp(job["hook_type"]) is not None:
             by_type.setdefault(job["hook_type"], []).append(job)
     for hook_type, jobs in by_type.items():

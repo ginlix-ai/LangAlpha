@@ -26,9 +26,9 @@ def _env(statuses, *, parked="pending"):
             "src.server.services.report_back.notify_turn._card_waits",
             new=AsyncMock(return_value=False),
         ),
-        patch("src.server.database.runs.outbox.defer_claimed_job", new=defer),
+        patch("src.server.database.runs.notification_parking.defer_claimed_job", new=defer),
         patch(
-            "src.server.database.runs.outbox.release_deferred_notifications",
+            "src.server.database.runs.notification_parking.release_deferred_notifications",
             new=release,
         ),
         patch("src.server.database.pool.get_db_connection"),
@@ -201,7 +201,7 @@ async def _park_for_computer(away, *, workspace_id="ws-1", parked=True):
     park = AsyncMock(return_value=parked)
     with (
         patch("src.server.services.ssh_computers.computer_away", new=look),
-        patch("src.server.database.runs.outbox.park_for_computer", new=park),
+        patch("src.server.database.runs.notification_parking.park_for_computer", new=park),
         patch(
             "src.server.database.conversation.get_thread_by_id",
             new=AsyncMock(return_value={"workspace_id": "ws-from-thread"}),

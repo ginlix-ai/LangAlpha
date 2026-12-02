@@ -41,7 +41,7 @@ def _seed(cache: _FakeCache, dispatcher: str, members: list[str], run_pointers: 
 def _no_open_jobs():
     """No report_back job queued beyond the ones the pointers name."""
     return patch(
-        "src.server.database.runs.outbox.list_open_notification_jobs",
+        "src.server.database.runs.notification_parking.list_open_notification_jobs",
         AsyncMock(return_value=[]),
     )
 
@@ -50,7 +50,7 @@ def _no_drained_task_runs():
     """The thread's own subagents drained nothing, so the merged slice is the
     watch set's alone; an unread recents list would make it unknown."""
     return patch(
-        "src.server.database.runs.outbox.get_recent_notification_run_ids",
+        "src.server.database.runs.report_holds.get_recent_notification_run_ids",
         AsyncMock(return_value=[]),
     )
 
@@ -543,7 +543,7 @@ async def _read(cache: _FakeCache, dispatcher: str, run_statuses, open_jobs=()):
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
         patch("src.server.database.runs.lifecycle.get_run_statuses", run_statuses),
         patch(
-            "src.server.database.runs.outbox.list_open_notification_jobs",
+            "src.server.database.runs.notification_parking.list_open_notification_jobs",
             AsyncMock(return_value=list(open_jobs)),
         ),
     ):

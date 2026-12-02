@@ -14,7 +14,7 @@ from harness.agent.middleware.steering import SteeredReport
 from src.server.services.report_back import steer
 from src.server.services.report_back.notify_turn import NotOwed
 
-_OUTBOX = "src.server.database.runs.outbox"
+_REPORT_HOLDS = "src.server.database.runs.report_holds"
 _STEERS = "src.server.database.runs.steers"
 _BY_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"
 _WAKE = "src.server.services.report_back.subagent.publish_cleared_wake"
@@ -54,9 +54,9 @@ async def _take(jobs, decisions, held, *, closed=(), hold=None, close=None):
     close = close or AsyncMock(return_value=list(closed))
     wake = AsyncMock()
     with (
-        patch(f"{_OUTBOX}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
-        patch(f"{_OUTBOX}.hold_steered_report_jobs", new=hold),
-        patch(f"{_OUTBOX}.close_unowed_report_jobs", new=close),
+        patch(f"{_REPORT_HOLDS}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
+        patch(f"{_REPORT_HOLDS}.hold_steered_report_jobs", new=hold),
+        patch(f"{_REPORT_HOLDS}.close_unowed_report_jobs", new=close),
         patch.object(steer, "_task_offer", new=AsyncMock(side_effect=decisions)),
         patch.object(steer, "_analyst_offer", new=AsyncMock(side_effect=decisions)),
         patch(_WAKE, new=wake),
@@ -114,14 +114,14 @@ async def test_jobs_are_decided_concurrently():
 
     with (
         patch(
-            f"{_OUTBOX}.list_steerable_report_jobs",
+            f"{_REPORT_HOLDS}.list_steerable_report_jobs",
             new=AsyncMock(return_value=[_job(1), _job(2)]),
         ),
         patch(
-            f"{_OUTBOX}.hold_steered_report_jobs",
+            f"{_REPORT_HOLDS}.hold_steered_report_jobs",
             new=AsyncMock(return_value=["job-1", "job-2"]),
         ),
-        patch(f"{_OUTBOX}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
+        patch(f"{_REPORT_HOLDS}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
         patch.object(steer, "_task_offer", new=_offer),
         patch(_WAKE, new=AsyncMock()),
     ):
@@ -144,7 +144,7 @@ async def test_a_job_whose_read_fails_is_left_to_its_executor():
 @pytest.mark.asyncio
 async def test_listing_failure_takes_nothing():
     with patch(
-        f"{_OUTBOX}.list_steerable_report_jobs",
+        f"{_REPORT_HOLDS}.list_steerable_report_jobs",
         new=AsyncMock(side_effect=RuntimeError("db down")),
     ):
         assert await steer.SteeredReportInbox().take("t-1", "run-A", kinds=("report",)) == []
@@ -205,7 +205,7 @@ async def test_a_report_a_newer_run_took_over_after_the_read_is_given_back(
     )
     with (
         patch(_OVERTAKING, new=overtaking),
-        patch(f"{_OUTBOX}.release_steered_report_jobs", new=release),
+        patch(f"{_REPORT_HOLDS}.release_steered_report_jobs", new=release),
     ):
         reports, *_ = await _take(
             jobs, [_report(1), _report(2)], held=["job-1", "job-2"]
@@ -221,7 +221,7 @@ async def test_a_held_report_whose_thread_cannot_be_read_again_is_given_back():
     release = AsyncMock(return_value=["job-1"])
     with (
         patch(_OVERTAKING, new=AsyncMock(side_effect=RuntimeError("db"))),
-        patch(f"{_OUTBOX}.release_steered_report_jobs", new=release),
+        patch(f"{_REPORT_HOLDS}.release_steered_report_jobs", new=release),
     ):
         reports, *_ = await _take(
             [_held_analyst(1, "run-old")], [_report(1)], held=["job-1"]
@@ -234,7 +234,7 @@ async def test_a_held_report_whose_thread_cannot_be_read_again_is_given_back():
 @pytest.mark.asyncio
 async def test_confirm_closes_the_runs_held_reports_and_never_raises():
     # No alert among them: nothing to stamp ahead of the close.
-    no_alerts = patch(f"{_OUTBOX}.held_notice_jobs", new=AsyncMock(return_value=[]))
+    no_alerts = patch(f"{_REPORT_HOLDS}.held_notice_jobs", new=AsyncMock(return_value=[]))
     confirm = AsyncMock(return_value=["job-1"])
     with no_alerts, patch(f"{_STEERS}.confirm_jobs", new=confirm):
         await steer.SteeredReportInbox().confirm("run-A", ["job-1"])
@@ -532,9 +532,9 @@ async def test_a_full_page_counts_the_reports_past_it_as_new(listed, kept_all, p
     inbox = steer.SteeredReportInbox()
     arrived = AsyncMock(return_value=True)
     with (
-        patch(f"{_OUTBOX}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
-        patch(f"{_OUTBOX}.hold_steered_report_jobs", new=AsyncMock(return_value=[])),
-        patch(f"{_OUTBOX}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
+        patch(f"{_REPORT_HOLDS}.list_steerable_report_jobs", new=AsyncMock(return_value=jobs)),
+        patch(f"{_REPORT_HOLDS}.hold_steered_report_jobs", new=AsyncMock(return_value=[])),
+        patch(f"{_REPORT_HOLDS}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
         patch.object(
             steer, "_task_offer",
             new=AsyncMock(return_value=None if kept_all else NotOwed("delivered")),

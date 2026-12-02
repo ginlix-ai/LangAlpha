@@ -26,7 +26,7 @@ from harness.agent.transcript.classify import (
 )
 from src.server.services.report_back.steer import SteeredReportInbox
 
-_OUTBOX = "src.server.database.runs.outbox"
+_REPORT_HOLDS = "src.server.database.runs.report_holds"
 _STEERS = "src.server.database.runs.steers"
 
 _NOTICE = {"target_id": "tg-1", "notice": "hit", "symbol": "AAPL"}
@@ -109,7 +109,7 @@ async def _senders(*, steers: list[str], alert: bool, market_alerts: bool):
     has_alert = _waiting(alert)
     with (
         patch(f"{_STEERS}.pending_steer_senders", new=AsyncMock(return_value=steers)),
-        patch(f"{_OUTBOX}.steerable_alert_senders", new=has_alert),
+        patch(f"{_REPORT_HOLDS}.steerable_alert_senders", new=has_alert),
     ):
         checker = await utils.build_message_checker(
             SteeredReportInbox(),
@@ -148,7 +148,7 @@ async def test_a_failing_alert_check_counts_as_nothing_waiting():
     with (
         patch(f"{_STEERS}.pending_steer_senders", new=AsyncMock(return_value=[])),
         patch(
-            f"{_OUTBOX}.steerable_alert_senders",
+            f"{_REPORT_HOLDS}.steerable_alert_senders",
             new=AsyncMock(side_effect=RuntimeError("db down")),
         ),
     ):
@@ -178,7 +178,7 @@ def _orchestrator(
 async def _reinvoke(orch, *, steers: list[str], alert: bool) -> bool:
     with (
         patch(f"{_STEERS}.pending_steer_senders", new=AsyncMock(return_value=steers)),
-        patch(f"{_OUTBOX}.steerable_alert_senders", new=_waiting(alert)),
+        patch(f"{_REPORT_HOLDS}.steerable_alert_senders", new=_waiting(alert)),
     ):
         return await orch._reinvoke_for_steering(_config(), iteration=1)
 

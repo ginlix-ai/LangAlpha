@@ -13,6 +13,8 @@ import re
 import pytest
 
 from src.server.database.runs import outbox
+from src.server.database.runs import notification_parking
+from src.server.database.runs import outbox_alerts
 from src.server.database.runs.alerts import table as alert_table
 from src.server.database.wakeups.contract import owed_sql
 
@@ -37,7 +39,7 @@ async def test_a_claim_out_of_attempts_is_held_not_dead(
 ):
     # The steer settle finds nothing; the alert hold takes the row.
     mock_cursor.fetchall.side_effect = [[], [_HELD]]
-    fn = outbox.nack_outbox_job if call == "nack" else outbox.defer_claimed_job
+    fn = outbox.nack_outbox_job if call == "nack" else notification_parking.defer_claimed_job
 
     assert await fn(_JOB, attempts=5, max_attempts=5) == "exhausted"
 
@@ -74,7 +76,7 @@ async def test_the_executors_hold_is_fenced_to_its_lease(
 ):
     mock_cursor.fetchall.return_value = []
 
-    assert await outbox.exhaust_alert(_JOB, attempts=2) is False
+    assert await outbox_alerts.exhaust_alert(_JOB, attempts=2) is False
 
     sql = _statements(mock_cursor)[-1]
     assert (
@@ -119,7 +121,7 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_a_bounded_number_of
 ):
     """Due, so this build's executor tries the wake an older build never
     did; not held, which would wait on a turn an idle thread never gets."""
-    await outbox.revive_dead_alerts()
+    await outbox_alerts.revive_dead_alerts()
 
     sql = _statements(mock_cursor)[-1]
     head, where = sql.split(" WHERE ", 1)
@@ -129,7 +131,7 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_a_bounded_number_of
     # Neither held nor marked spent: ``exhausted`` survives only if set.
     assert "infinity" not in head
     assert "'exhausted'" not in head
-    assert f"jsonb_build_object('revived', {_flat(outbox._ALERT_REVIVALS_SQL)} + 1)" in head
+    assert f"jsonb_build_object('revived', {_flat(outbox_alerts._ALERT_REVIVALS_SQL)} + 1)" in head
     # The fence token survives revival.
     assert "attempts" not in head
 
@@ -139,7 +141,7 @@ async def test_the_revive_sweep_makes_an_owed_dead_alert_due_a_bounded_number_of
     assert "'wakeup'" in revived and "'command_report_back'" in revived
     assert "'command_notice'" not in revived
     assert where.startswith(f"o.status = 'dead' AND o.hook_type IN {revived}")
-    assert f"{_flat(outbox._ALERT_REVIVALS_SQL)} < %(max)s" in where
+    assert f"{_flat(outbox_alerts._ALERT_REVIVALS_SQL)} < %(max)s" in where
     assert _flat(alert_table().revived_owed_sql) in where
     assert mock_cursor.execute.call_args.args[1] == {
         "cooldown": 600,
@@ -161,7 +163,7 @@ async def test_the_revive_scan_ranges_on_the_terminal_age_index(
 ):
     """``idx_hook_outbox_terminal_age`` indexes this exact expression over
     done and dead rows; dead for the cool-down, within the window."""
-    await outbox.revive_dead_alerts()
+    await outbox_alerts.revive_dead_alerts()
 
     sql = _statements(mock_cursor)[-1]
     assert (
@@ -175,7 +177,7 @@ async def test_the_revive_scan_ranges_on_the_terminal_age_index(
 
 
 def test_a_revival_count_of_any_other_type_reads_as_none():
-    count = _flat(outbox._ALERT_REVIVALS_SQL)
+    count = _flat(outbox_alerts._ALERT_REVIVALS_SQL)
     assert "jsonb_typeof(o.payload->'revived') = 'number'" in count
     assert "ELSE 0" in count
 
@@ -184,7 +186,7 @@ def test_a_revival_count_of_any_other_type_reads_as_none():
 async def test_the_close_sweep_ends_unheld_alerts_no_turn_will_take(
     mock_db_connection, mock_cursor
 ):
-    await outbox.close_unowed_waiting_alerts()
+    await outbox_alerts.close_unowed_waiting_alerts()
 
     sql = _statements(mock_cursor)[-1]
     assert "SET status = 'done'" in sql
@@ -204,7 +206,7 @@ async def test_the_close_sweep_ends_unheld_alerts_no_turn_will_take(
     assert f"(o.hook_type <> 'wakeup' OR NOT {_flat(alert_table().owed_sql)})" in sql
     due = _statements(mock_cursor)[-2]
     assert "SET next_retry_at = NOW()" in due
-    assert f"AND {_flat(outbox.NO_TURN_SQL)} AND {_flat(owed_sql())}" in due
+    assert f"AND {_flat(outbox_alerts.NO_TURN_SQL)} AND {_flat(owed_sql())}" in due
     assert "ORDER BY (o.payload ? 'rides'), o.hook_outbox_id FOR UPDATE SKIP LOCKED" in due
 
 
@@ -225,7 +227,7 @@ async def test_a_hold_for_the_claude_plan_is_fenced_and_lasts_until_a_minute_pas
     mock_cursor.fetchall.return_value = []
     hold = {"reset_at": "2026-11-08T02:43:31+00:00", "window": "five_hour"}
 
-    assert await outbox.hold_alert_for_plan(_JOB, attempts=2, plan_hold=hold) is False
+    assert await outbox_alerts.hold_alert_for_plan(_JOB, attempts=2, plan_hold=hold) is False
 
     call = mock_cursor.execute.call_args_list[-1]
     sql, params = _flat(call.args[0]), call.args[1]

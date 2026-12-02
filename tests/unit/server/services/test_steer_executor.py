@@ -17,6 +17,8 @@ from src.server.services.report_back import steer_executor
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 
 _OUTBOX = "src.server.database.runs.outbox"
+_PARKING = "src.server.database.runs.notification_parking"
+_OUTBOX_ALERTS = "src.server.database.runs.outbox_alerts"
 _STEERS = "src.server.database.runs.steers"
 _RUNS = "src.server.database.runs.lifecycle"
 _NOTIFY = "src.server.services.report_back.notify_turn"
@@ -72,7 +74,7 @@ async def _execute(
         enter = stack.enter_context
         enter(patch(f"{_STEERS}.get_steer_job", AsyncMock(return_value=_row(payload))))
         enter(patch(f"{_STEERS}.finish_claimed_steer", mocks["finish"]))
-        enter(patch(f"{_OUTBOX}.defer_claimed_job", mocks["defer"]))
+        enter(patch(f"{_PARKING}.defer_claimed_job", mocks["defer"]))
         enter(patch(f"{_OUTBOX}.extend_job_lease", AsyncMock(return_value=True)))
         enter(
             patch(
@@ -178,7 +180,7 @@ async def test_no_room_for_another_claude_code_turn_asks_again_by_the_clock():
     would hand it straight back and spend its attempts."""
     room = AsyncMock(return_value=True)
     post = AsyncMock(return_value=("full", None))
-    with patch(f"{_OUTBOX}.wait_for_room", room):
+    with patch(f"{_OUTBOX_ALERTS}.wait_for_room", room):
         mocks = await _execute(_payload(), post=post)
 
     assert post.await_args.kwargs["room_fails_fast"]

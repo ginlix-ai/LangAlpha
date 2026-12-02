@@ -31,6 +31,7 @@ from src.observability import automation_executions, safe_add
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database.pool import get_db_connection
+from src.server.database.runs import notification_parking as parking_db
 from src.server.database.runs import outbox as outbox_db
 from src.server.models.automation import FailureReason, SkipReason
 from src.server.services import automation_delivery
@@ -374,7 +375,7 @@ async def _leave_finish(
         return False
     try:
         async with conn.transaction():
-            await outbox_db.enqueue_compensation_job(
+            await parking_db.enqueue_compensation_job(
                 run_id=run_id,
                 thread_id=thread_id,
                 hook_type=FINISH_HOOK,

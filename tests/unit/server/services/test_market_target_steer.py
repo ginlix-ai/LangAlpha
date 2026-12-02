@@ -19,7 +19,7 @@ from src.server.services.report_back.notify_turn import NotOwed
 pytestmark = pytest.mark.pack("finance")
 
 _MT_DB = "src.packs.finance.database.market_targets"
-_OUTBOX = "src.server.database.runs.outbox"
+_REPORT_HOLDS = "src.server.database.runs.report_holds"
 _STEERS = "src.server.database.runs.steers"
 _BY_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"
 
@@ -200,15 +200,15 @@ async def test_take_routes_alert_jobs_to_the_market_offer():
     task_offer = AsyncMock()
     with (
         patch(
-            f"{_OUTBOX}.list_steerable_report_jobs",
+            f"{_REPORT_HOLDS}.list_steerable_report_jobs",
             new=AsyncMock(return_value=[_job()]),
         ),
         patch(
-            f"{_OUTBOX}.hold_steered_report_jobs",
+            f"{_REPORT_HOLDS}.hold_steered_report_jobs",
             new=AsyncMock(return_value=["job-1"]),
         ),
-        patch(f"{_OUTBOX}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
-        patch(f"{_OUTBOX}.close_unowed_held_alerts", new=AsyncMock(return_value=[])),
+        patch(f"{_REPORT_HOLDS}.close_unowed_report_jobs", new=AsyncMock(return_value=[])),
+        patch(f"{_REPORT_HOLDS}.close_unowed_held_alerts", new=AsyncMock(return_value=[])),
         patch.object(inline, "market_alert_offer", new=market_offer),
         patch.object(steer, "_task_offer", new=task_offer),
         patch.object(steer, "_analyst_offer", new=task_offer),
@@ -232,7 +232,7 @@ async def test_confirm_stamps_held_alerts_before_closing_their_jobs():
     close = AsyncMock(side_effect=lambda *a, **k: order.append("close") or a[0])
     held = [_held("job-1", "tg-1", "hit"), _held("job-2", "tg-2", "expiring")]
     with (
-        patch(f"{_OUTBOX}.held_notice_jobs", new=AsyncMock(return_value=held)) as read,
+        patch(f"{_REPORT_HOLDS}.held_notice_jobs", new=AsyncMock(return_value=held)) as read,
         patch(f"{_MT_DB}.mark_delivered", new=mark),
         patch(f"{_STEERS}.confirm_jobs", new=close),
     ):
@@ -252,7 +252,7 @@ async def test_a_failed_stamp_still_closes_the_job():
     mark = AsyncMock(side_effect=[RuntimeError("db down"), True])
     close = AsyncMock(return_value=["job-1", "job-2"])
     with (
-        patch(f"{_OUTBOX}.held_notice_jobs", new=AsyncMock(return_value=held)),
+        patch(f"{_REPORT_HOLDS}.held_notice_jobs", new=AsyncMock(return_value=held)),
         patch(f"{_MT_DB}.mark_delivered", new=mark),
         patch(f"{_STEERS}.confirm_jobs", new=close),
     ):
@@ -272,7 +272,7 @@ async def _confirm_found(owner: tuple[str, str]):
             "harness.agent.middleware.steering.checkpointed_holds",
             return_value={"job-1"},
         ),
-        patch(f"{_OUTBOX}.held_notice_jobs", new=read),
+        patch(f"{_REPORT_HOLDS}.held_notice_jobs", new=read),
         patch(f"{_MT_DB}.mark_delivered", new=mark),
         patch(f"{_STEERS}.confirm_jobs", new=close),
     ):

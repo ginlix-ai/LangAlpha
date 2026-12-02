@@ -77,7 +77,9 @@ async def execute_steer(job: dict) -> None:
     """Execute one ``steer`` outbox job. Raising nacks, returning acks; the
     ack is fenced, so a row closed or taken here already is left as is."""
     from src.server.database.runs import lifecycle as tl_db
+    from src.server.database.runs import notification_parking as parking_db
     from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import outbox_alerts as outbox_alerts_db
     from src.server.database.runs import steers as steers_db
     from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.report_back.notify_turn import (
@@ -102,7 +104,7 @@ async def execute_steer(job: dict) -> None:
             logger.info(f"{_LOG} Steer {job_id} on thread {thread_id}: {outcome}")
 
     async def repark() -> None:
-        status = await outbox_db.defer_claimed_job(
+        status = await parking_db.defer_claimed_job(
             job_id, attempts=attempts, max_attempts=MAX_ATTEMPTS
         )
         logger.info(f"{_LOG} Re-parked {subject} on {thread_id} (status={status})")
@@ -188,7 +190,7 @@ async def execute_steer(job: dict) -> None:
     if outcome in ("lost", "superseded", "taken"):
         return
     if outcome == "full":
-        await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
+        await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
         return
     if outcome == "cap":
         await repark()

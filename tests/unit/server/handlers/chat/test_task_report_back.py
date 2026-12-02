@@ -92,7 +92,7 @@ async def test_settled_wake_publishes_when_no_open_job():
     wake = AsyncMock()
     with (
         patch(
-            "src.server.database.runs.outbox.list_open_notification_jobs",
+            "src.server.database.runs.notification_parking.list_open_notification_jobs",
             new=AsyncMock(return_value=[]),
         ),
         patch(f"{WAKE_MOD}.publish_wake", new=wake),
@@ -111,7 +111,7 @@ async def test_settled_wake_skipped_while_a_job_is_open():
     wake = AsyncMock()
     with (
         patch(
-            "src.server.database.runs.outbox.list_open_notification_jobs",
+            "src.server.database.runs.notification_parking.list_open_notification_jobs",
             new=AsyncMock(return_value=[{"hook_outbox_id": "j1"}]),
         ),
         patch(f"{WAKE_MOD}.publish_wake", new=wake),
@@ -198,11 +198,11 @@ def _arb_env(
             new=AsyncMock(return_value=True),
         ),
         patch(
-            "src.server.database.runs.outbox.defer_claimed_job",
+            "src.server.database.runs.notification_parking.defer_claimed_job",
             new=defer or AsyncMock(return_value="pending"),
         ),
         patch(
-            "src.server.database.runs.outbox.release_deferred_notifications",
+            "src.server.database.runs.notification_parking.release_deferred_notifications",
             new=release or AsyncMock(return_value=1),
         ),
         patch(
@@ -452,7 +452,7 @@ def _slice_env(recents):
     """Patches for read_task_report_back_status with a stubbed recents read."""
     return (
         patch(
-            "src.server.database.runs.outbox.list_open_notification_jobs",
+            "src.server.database.runs.notification_parking.list_open_notification_jobs",
             new=AsyncMock(return_value=[]),
         ),
         patch(
@@ -460,7 +460,7 @@ def _slice_env(recents):
             new=AsyncMock(return_value=[]),
         ),
         patch(
-            "src.server.database.runs.outbox.get_recent_notification_run_ids",
+            "src.server.database.runs.report_holds.get_recent_notification_run_ids",
             new=recents,
         ),
         patch(
@@ -548,7 +548,7 @@ def _open_job_env(recents, statuses, jobs=None):
     jobs = jobs if jobs is not None else [_open_job("run-x")]
     return (
         patch(
-            "src.server.database.runs.outbox.list_open_notification_jobs",
+            "src.server.database.runs.notification_parking.list_open_notification_jobs",
             new=AsyncMock(return_value=jobs),
         ),
         patch(
@@ -556,7 +556,7 @@ def _open_job_env(recents, statuses, jobs=None):
             new=AsyncMock(return_value=[]),
         ),
         patch(
-            "src.server.database.runs.outbox.get_recent_notification_run_ids",
+            "src.server.database.runs.report_holds.get_recent_notification_run_ids",
             new=AsyncMock(return_value=recents),
         ),
         patch("src.server.database.runs.lifecycle.get_run_statuses", new=statuses),
@@ -646,7 +646,7 @@ async def test_the_slice_names_whose_reports_are_owed():
     assert out["owed_report_kinds"] == ["command"]
 
     failing = patch(
-        "src.server.database.runs.outbox.list_open_notification_jobs",
+        "src.server.database.runs.notification_parking.list_open_notification_jobs",
         new=AsyncMock(side_effect=RuntimeError("db down")),
     )
     p1, p2, p3, p4 = _open_job_env([], statuses, jobs)

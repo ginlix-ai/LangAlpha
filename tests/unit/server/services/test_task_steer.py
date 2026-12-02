@@ -22,6 +22,8 @@ from src.server.services.report_back import task_steer
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 
 _OUTBOX = "src.server.database.runs.outbox"
+_PARKING = "src.server.database.runs.notification_parking"
+_OUTBOX_ALERTS = "src.server.database.runs.outbox_alerts"
 _STEERS = "src.server.database.runs.steers"
 _TASK_STEERS = "src.server.database.runs.task_steers"
 _ACTIVE = "src.server.database.runs.subagent_runs.get_active_task_run"
@@ -256,7 +258,7 @@ async def test_a_repark_at_the_ceiling_refreshes_the_launching_turn():
     refresh = AsyncMock()
     with (
         patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
-        patch(f"{_OUTBOX}.defer_claimed_job", new=AsyncMock(return_value="exhausted")),
+        patch(f"{_PARKING}.defer_claimed_job", new=AsyncMock(return_value="exhausted")),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "refresh_exhausted", new=refresh),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=AsyncMock(return_value=False)),
@@ -279,8 +281,8 @@ async def test_no_room_for_another_claude_code_turn_asks_again_by_the_clock():
     post = AsyncMock(return_value=("full", None))
     with (
         patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
-        patch(f"{_OUTBOX}.defer_claimed_job", new=defer),
-        patch(f"{_OUTBOX}.wait_for_room", new=room),
+        patch(f"{_PARKING}.defer_claimed_job", new=defer),
+        patch(f"{_OUTBOX_ALERTS}.wait_for_room", new=room),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=AsyncMock(return_value=False)),
         patch(f"{_NOTIFY}.post_notification_turn", new=post),
@@ -303,7 +305,7 @@ async def test_a_steer_waits_for_room_without_posting_a_turn_or_spending_one():
     merge = AsyncMock()
     with (
         patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
-        patch(f"{_OUTBOX}.defer_claimed_job", new=defer),
+        patch(f"{_PARKING}.defer_claimed_job", new=defer),
         patch(f"{_OUTBOX}.merge_job_payload", new=merge),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_computer_full", new=AsyncMock(return_value=True)),
@@ -328,7 +330,7 @@ async def test_the_wait_for_a_full_computer_doubles_on_tries_spent_not_on_claims
     defer = AsyncMock(return_value="pending")
     with (
         patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
-        patch(f"{_OUTBOX}.defer_claimed_job", new=defer),
+        patch(f"{_PARKING}.defer_claimed_job", new=defer),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_computer_full", new=AsyncMock(return_value=True)),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=AsyncMock(return_value=False)),

@@ -1046,6 +1046,7 @@ class TestDrainerQuotas:
         import asyncio
 
         from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import outbox_alerts as outbox_alerts_db
 
         due = [_job(hook_type="market_target") for _ in range(12)]
         due += [_job(hook_type="steer") for _ in range(4)]
@@ -1071,9 +1072,9 @@ class TestDrainerQuotas:
         ), patch.object(
             outbox_db, "revive_dead_cleanup_jobs", AsyncMock(return_value=[])
         ), patch.object(
-            outbox_db, "revive_dead_alerts", AsyncMock(return_value=[])
+            outbox_alerts_db, "revive_dead_alerts", AsyncMock(return_value=[])
         ), patch.object(
-            outbox_db, "close_unowed_waiting_alerts", AsyncMock(return_value=[])
+            outbox_alerts_db, "close_unowed_waiting_alerts", AsyncMock(return_value=[])
         ), patch.object(
             outbox_db, "purge_terminal_jobs", AsyncMock(return_value=0)
         ), patch.object(
@@ -1097,8 +1098,16 @@ class TestAlertSweeps:
 
     @staticmethod
     def _sweeps(**overrides):
+        from src.server.database.runs import notification_parking as parking_db
         from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import outbox_alerts as outbox_alerts_db
 
+        homes = {
+            "revive_dead_alerts": outbox_alerts_db,
+            "close_unowed_waiting_alerts": outbox_alerts_db,
+            "release_for_reachable_computers": parking_db,
+            "close_for_lost_computers": parking_db,
+        }
         mocks = {
             "park_exhausted_jobs": AsyncMock(return_value=[]),
             "revive_dead_cleanup_jobs": AsyncMock(return_value=[]),
@@ -1112,7 +1121,10 @@ class TestAlertSweeps:
         }
         purge_sources = AsyncMock(return_value=0)
         return mocks, [
-            *(patch.object(outbox_db, name, m) for name, m in mocks.items()),
+            *(
+                patch.object(homes.get(name, outbox_db), name, m)
+                for name, m in mocks.items()
+            ),
             patch("src.server.database.relayed_sources.purge_expired", purge_sources),
         ]
 

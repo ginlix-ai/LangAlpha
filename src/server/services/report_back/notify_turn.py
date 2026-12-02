@@ -241,7 +241,9 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
     of dropping it: the thread's next dead-turn finalize releases it.
     """
     from src.server.database.runs import lifecycle as tl_db
+    from src.server.database.runs import notification_parking as parking_db
     from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import outbox_alerts as outbox_alerts_db
     from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.report_back.handoff import wake
     from src.server.services.report_back.subagent import publish_cleared_wake
@@ -265,7 +267,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
         return await outbox_db.extend_job_lease(job_id, LEASE_SECONDS, attempts=attempts)
 
     async def _repark() -> str | None:
-        status = await outbox_db.defer_claimed_job(
+        status = await parking_db.defer_claimed_job(
             job_id, attempts=attempts, max_attempts=MAX_ATTEMPTS
         )
         logger.info(
@@ -284,7 +286,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
                 f"{log} Asking again in {verdict.wait_s}s for {subject} on thread "
                 f"{thread_id}: {verdict.reason}"
             )
-            await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=verdict.wait_s)
+            await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=verdict.wait_s)
             return None
         if p.owner is not None and not isinstance(verdict, NotOwed):
             verdict = await p.owner(job, verdict)
@@ -339,13 +341,13 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
         if outcome == "lost":
             return None  # reclaimed: the live owner resumes; no teardown
         if outcome == "full":
-            await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
+            await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
             return None
         if outcome == "superseded":
             await publish_cleared_wake(thread_id)
             return NotOwed("a newer turn took its place", wake=False)
         if outcome == "cap" and not p.parks:
-            await outbox_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
+            await outbox_alerts_db.wait_for_room(job_id, attempts=attempts, wait_s=TURN_ROOM_WAIT_S)
             return None
         if outcome == "cap":
             # Busy thread. Not a failure: park until the next dead-turn
@@ -487,13 +489,13 @@ async def park_while_thread_busy(
     stopping a few sends before answering must not run it dead.
     """
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
     from src.server.ports.outbox import MAX_ATTEMPTS
 
     latest = await tl_db.get_latest_attempt(thread_id)
     if not await holds_notifications(thread_id, latest):
         return False
-    parked = await outbox_db.defer_claimed_job(
+    parked = await parking_db.defer_claimed_job(
         job_id,
         attempts=attempts,
         max_attempts=MAX_ATTEMPTS,
@@ -529,9 +531,9 @@ async def park_while_computer_away(
     wakeup's notice stays unread, so the slots its series reaches meanwhile
     are skipped and the machine's return brings one wake, not a burst. The
     drainer releases it once the computer's tunnel is live again
-    (``outbox.release_for_reachable_computers``).
+    (``notification_parking.release_for_reachable_computers``).
     """
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
     from src.server.services.ssh_computers import computer_away
 
     if not workspace_id:
@@ -544,7 +546,7 @@ async def park_while_computer_away(
     away = await computer_away(str(workspace_id))
     if away is None:
         return False
-    parked = await outbox_db.park_for_computer(
+    parked = await parking_db.park_for_computer(
         job_id, attempts=attempts, computer_id=str(away["computer_id"])
     )
     logger.info(
@@ -560,11 +562,11 @@ async def release_parked_notifications(thread_id: str) -> None:
     finalize of a turn that ended would have, for a caller that held one
     while that finalize ran and so was skipped by its release."""
     from src.server.database.pool import get_db_connection
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
     from src.server.ports.outbox import nudge
 
     async with get_db_connection() as conn:
-        await outbox_db.release_deferred_notifications(conn, thread_id)
+        await parking_db.release_deferred_notifications(conn, thread_id)
     try:
         nudge()
     except Exception:
@@ -673,7 +675,7 @@ async def post_notification_turn(
     returns ``"plan_limited"``, for a caller that holds its message until then.
     ``room_fails_fast`` returns ``"full"`` on the first refusal for the
     user's Claude Code turns at once (``too_many_turns``), for a caller that
-    asks again by the clock (``outbox.wait_for_room``) rather than waiting
+    asks again by the clock (``outbox_alerts.wait_for_room``) rather than waiting
     here for turns on other threads to end.
     ``subject`` is a short label for log lines (e.g. the source PTC thread
     or task id). ``route`` is the thread route posted to: ``messages``, or

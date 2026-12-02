@@ -177,9 +177,9 @@ async def _read_watch(thread_id: str) -> _Watch:
     # (a continuation, a subagent's report) queues another job
     # behind the one its pointer names. Each job is owed until
     # the summary it dispatched ends, as on the task slice.
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import notification_parking as parking_db
 
-    jobs = await outbox_db.list_open_notification_jobs(thread_id, "report_back")
+    jobs = await parking_db.list_open_notification_jobs(thread_id, "report_back")
     payloads = [job.get("payload") or {} for job in jobs]
     ended = await ended_run_ids(
         [

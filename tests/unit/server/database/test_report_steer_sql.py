@@ -9,6 +9,8 @@ import re
 import pytest
 
 from src.server.database.runs import outbox
+from src.server.database.runs import notification_parking
+from src.server.database.runs import report_holds
 from src.server.database.runs.alerts import table as alert_table
 
 _RUN = "00000000-0000-0000-0000-00000000000a"
@@ -34,7 +36,7 @@ async def test_the_hold_takes_effect_only_while_its_run_is_in_progress(
     terminal row and takes nothing."""
     mock_cursor.fetchall.return_value = []
 
-    assert await outbox.hold_steered_report_jobs([_JOB], run_id=_RUN) == []
+    assert await report_holds.hold_steered_report_jobs([_JOB], run_id=_RUN) == []
 
     sql = _sql(mock_cursor)
     assert (
@@ -52,18 +54,18 @@ async def test_hold_and_list_share_one_steerable_predicate(
 ):
     predicate = re.sub(r"\s+", " ", alert_table().steerable_report_sql)
 
-    await outbox.list_steerable_report_jobs("t-1")
+    await report_holds.list_steerable_report_jobs("t-1")
     assert predicate in _sql(mock_cursor)
-    await outbox.hold_steered_report_jobs([_JOB], run_id=_RUN)
+    await report_holds.hold_steered_report_jobs([_JOB], run_id=_RUN)
     assert predicate in _sql(mock_cursor)
 
 
 @pytest.mark.asyncio
 async def test_an_empty_hold_or_close_touches_nothing(mock_db_connection, mock_cursor):
-    assert await outbox.hold_steered_report_jobs([], run_id=_RUN) == []
-    assert await outbox.confirm_steered_report_jobs([], run_id=_RUN) == []
-    assert await outbox.close_unowed_report_jobs([]) == []
-    assert await outbox.release_steered_report_jobs([], run_id=_RUN) == []
+    assert await report_holds.hold_steered_report_jobs([], run_id=_RUN) == []
+    assert await report_holds.confirm_steered_report_jobs([], run_id=_RUN) == []
+    assert await report_holds.close_unowed_report_jobs([]) == []
+    assert await report_holds.release_steered_report_jobs([], run_id=_RUN) == []
     mock_cursor.execute.assert_not_awaited()
 
 
@@ -71,7 +73,7 @@ async def test_an_empty_hold_or_close_touches_nothing(mock_db_connection, mock_c
 async def test_a_release_drops_the_hold_with_the_park(mock_db_connection, mock_cursor):
     """Held exactly when stamped: a released report is takeable by the next
     live turn at once, not after its executor's claim and defer."""
-    await outbox.release_deferred_notifications(mock_db_connection, "t-1")
+    await notification_parking.release_deferred_notifications(mock_db_connection, "t-1")
 
     sql = _sql(mock_cursor)
     silent = alert_table().silent_types_sql
@@ -90,7 +92,7 @@ async def test_a_release_never_makes_a_next_turn_command_notice_due(
     """A command's notice held for the next turn has no executor that may post
     it: a turn's ending drops only a hold it left on one, and touches no
     other."""
-    await outbox.release_deferred_notifications(mock_db_connection, "t-1")
+    await notification_parking.release_deferred_notifications(mock_db_connection, "t-1")
 
     sql = _sql(mock_cursor)
     silent = alert_table().silent_types_sql
@@ -115,7 +117,7 @@ async def test_a_live_turn_lists_command_notices_on_both_their_keys(
 ):
     """A command's notice due now sits on the thread's chain; one held for the
     next turn on a key of its own, which no claim ever makes a head of."""
-    await outbox.list_steerable_report_jobs("t-1")
+    await report_holds.list_steerable_report_jobs("t-1")
 
     sql = _sql(mock_cursor)
     assert "hook_type IN ('task_report_back', 'report_back', 'command_report_back')" in sql
@@ -132,7 +134,7 @@ async def test_a_turn_gives_back_only_what_it_holds_and_leaves_it_parked(
     thread's other parked reports, to an executor that drops it as superseded."""
     mock_cursor.fetchall.return_value = [(_JOB,)]
 
-    assert await outbox.release_steered_report_jobs([_JOB], run_id=_RUN) == [_JOB]
+    assert await report_holds.release_steered_report_jobs([_JOB], run_id=_RUN) == [_JOB]
 
     sql = _sql(mock_cursor)
     assert "SET payload = payload - 'steered_run_id'" in sql
@@ -147,7 +149,7 @@ async def test_confirm_closes_only_what_its_own_run_holds(
 ):
     mock_cursor.fetchall.return_value = [(_JOB,)]
 
-    assert await outbox.confirm_steered_report_jobs([_JOB], run_id=_RUN) == [_JOB]
+    assert await report_holds.confirm_steered_report_jobs([_JOB], run_id=_RUN) == [_JOB]
 
     sql = _sql(mock_cursor)
     assert "status = 'pending' AND payload->>'steered_run_id' = %s::text" in sql
@@ -162,7 +164,7 @@ async def test_confirm_closes_only_what_its_own_run_holds(
 async def test_an_unowed_close_takes_only_an_unheld_row_and_stamps_nothing(
     mock_db_connection, mock_cursor
 ):
-    await outbox.close_unowed_report_jobs([_JOB])
+    await report_holds.close_unowed_report_jobs([_JOB])
 
     sql = _sql(mock_cursor)
     assert re.sub(r"\s+", " ", alert_table().steerable_report_sql) in sql

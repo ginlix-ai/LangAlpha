@@ -22,7 +22,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, Iterable, Optional
 
+from src.server.database.runs import notification_parking as parking_db
 from src.server.database.runs import outbox as outbox_db
+from src.server.database.runs import outbox_alerts as outbox_alerts_db
 from src.server.database.ssh_tunnels import AWAY_GIVE_UP_DAYS
 from src.server.ports.outbox import (
     _CLOSE_FOLLOWUPS,
@@ -85,7 +87,7 @@ PURGE_INTERVAL = 3600.0
 PURGE_BATCH = 5000
 # How often the drainer closes alerts (a price target's or a wakeup's notice)
 # no turn will take in, and how often it revives dead ones. Neither is urgent; a revive waits out a
-# cool-down anyway (``outbox.revive_dead_alerts``), and reads terminal rows.
+# cool-down anyway (``outbox_alerts.revive_dead_alerts``), and reads terminal rows.
 ALERT_CLOSE_INTERVAL = 60.0
 ALERT_REVIVE_INTERVAL = 600.0
 # How often the drainer gives up the notifications parked for a computer that
@@ -262,17 +264,17 @@ class HookOutboxDrainer:
             # deleted) is closed rather than left pending for good.
             _Sweep(
                 "alert revive", ALERT_REVIVE_INTERVAL,
-                lambda: outbox_db.revive_dead_alerts(),
+                lambda: outbox_alerts_db.revive_dead_alerts(),
                 _log_revived_alert,
             ),
             _Sweep(
                 "alert close", ALERT_CLOSE_INTERVAL,
-                lambda: outbox_db.close_unowed_waiting_alerts(),
+                lambda: outbox_alerts_db.close_unowed_waiting_alerts(),
                 _log_closed_alert,
             ),
             _Sweep(
                 "lost computer", LOST_COMPUTER_INTERVAL,
-                lambda: outbox_db.close_for_lost_computers(),
+                lambda: parking_db.close_for_lost_computers(),
                 self._gave_up_for_lost_computer,
             ),
             # A notification parked while its computer was away is due again
@@ -281,7 +283,7 @@ class HookOutboxDrainer:
             # claim after the sweeps takes what it releases on the same pass.
             _Sweep(
                 "computer release", COMPUTER_RELEASE_INTERVAL,
-                lambda: outbox_db.release_for_reachable_computers(),
+                lambda: parking_db.release_for_reachable_computers(),
                 _log_released_for_computer,
             ),
             # Retention: purge terminal rows past every read-back window so

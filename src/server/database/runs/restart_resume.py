@@ -21,7 +21,8 @@ from src.server.database.runs.hook_jobs import (
     restart_held_jobs,
     restart_resume_job,
 )
-from src.server.database.runs.outbox import enqueue_hooks, release_deferred_notifications
+from src.server.database.runs.notification_parking import release_deferred_notifications
+from src.server.database.runs.outbox import enqueue_hooks
 
 
 async def read_resume_state(thread_id: str, run_id: str) -> Optional[Dict[str, Any]]:

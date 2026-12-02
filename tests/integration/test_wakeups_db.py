@@ -259,6 +259,7 @@ async def test_a_wake_post_with_no_answer_keeps_its_notices_past_recall(
     # The head's wake POST may yet be admitted carrying both notices, after a
     # refusal held the head and its rider, so a cancel cannot call them back.
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
     from src.server.database.wakeups.cancel import cancel_wakeups
     from src.server.database.wakeups.fire import fire_due_slots
     from src.server.database.wakeups.riders import gather_wakeup_riders
@@ -275,7 +276,7 @@ async def test_a_wake_post_with_no_answer_keeps_its_notices_past_recall(
     assert len(await gather_wakeup_riders(head_id, attempts=head["attempts"])) == 1
     if unanswered:
         await outbox.merge_job_payload(head_id, {"unanswered": True})
-    assert await outbox.exhaust_alert(head_id, attempts=head["attempts"])
+    assert await outbox_alerts.exhaust_alert(head_id, attempts=head["attempts"])
 
     outcomes = await cancel_wakeups(thread.id, None, by="user")
 
@@ -297,6 +298,7 @@ async def test_the_close_sweep_leaves_an_owed_wakeup_notice_to_its_executor(
     # commit; when that fails the notice's executor is the one left to end
     # the wakeup, so the sweep makes a waiting one due rather than close it.
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
     from src.server.database.wakeups.cancel import cancel_open
     from src.server.database.wakeups.fire import fire_due_slots, mark_delivered
 
@@ -310,7 +312,7 @@ async def test_the_close_sweep_leaves_an_owed_wakeup_notice_to_its_executor(
             for r in await outbox.claim_outbox_jobs(limit=50, max_attempts=5)
             if str(r["conversation_thread_id"]) == thread.id
         ]
-        assert await outbox.exhaust_alert(str(job["hook_outbox_id"]), attempts=job["attempts"])
+        assert await outbox_alerts.exhaust_alert(str(job["hook_outbox_id"]), attempts=job["attempts"])
         jobs[job["payload"]["wakeup_id"]] = job
     assert await mark_delivered(str(delivered["wakeup_id"]), "fire", 1, None)
     if gone == "archive":
@@ -325,7 +327,7 @@ async def test_the_close_sweep_leaves_an_owed_wakeup_notice_to_its_executor(
             (thread.workspace_id,),
         )
 
-    closed = await outbox.close_unowed_waiting_alerts()
+    closed = await outbox_alerts.close_unowed_waiting_alerts()
 
     assert [c["hook_outbox_id"] for c in closed if str(c["conversation_thread_id"]) == thread.id] == [
         jobs[str(delivered["wakeup_id"])]["hook_outbox_id"]
@@ -348,6 +350,9 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
     # hold: no turn's ending makes it due before then, a live turn may still
     # take it in, and the listing reads when the plan resets.
     from src.server.database.runs import outbox
+    from src.server.database.runs import notification_parking
+    from src.server.database.runs import outbox_alerts
+    from src.server.database.runs import report_holds
     from src.server.database.wakeups.fire import fire_due_slots
     from src.server.database.wakeups.read import list_thread_wakeups
     from src.server.database.wakeups.riders import gather_wakeup_riders
@@ -365,8 +370,8 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
     reset = (datetime.now(timezone.utc) + timedelta(hours=2)).replace(microsecond=0)
     hold = {"reset_at": reset.isoformat(), "window": "five_hour"}
 
-    assert not await outbox.hold_alert_for_plan(head_id, attempts=attempts + 1, plan_hold=hold)
-    assert await outbox.hold_alert_for_plan(head_id, attempts=attempts, plan_hold=hold)
+    assert not await outbox_alerts.hold_alert_for_plan(head_id, attempts=attempts + 1, plan_hold=hold)
+    assert await outbox_alerts.hold_alert_for_plan(head_id, attempts=attempts, plan_hold=hold)
 
     async def jobs():
         cur = await db_conn.execute(
@@ -384,9 +389,9 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
         for r in await outbox.claim_outbox_jobs(limit=50, max_attempts=5)
         if str(r["conversation_thread_id"]) == thread.id
     ]
-    await outbox.release_deferred_notifications(db_conn, thread.id)
+    await notification_parking.release_deferred_notifications(db_conn, thread.id)
     assert [j["next_retry_at"] for j in await jobs()] == [reset + timedelta(minutes=1)] * 2
-    steerable = await outbox.list_steerable_report_jobs(thread.id)
+    steerable = await report_holds.list_steerable_report_jobs(thread.id)
     assert {str(j["hook_outbox_id"]) for j in steerable} == {str(j["hook_outbox_id"]) for j in held}
     listed = await list_thread_wakeups(thread.id, ended_since=datetime.now(timezone.utc) - timedelta(days=1))
     assert [(w["notice_waiting"], w["notice_plan_hold"]) for w in listed] == [(True, hold)] * 2
@@ -405,8 +410,8 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
     assert due["payload"]["plan_hold"] == hold
     # The claim ends the hold: an ordinary job from here, the hold kept for
     # the wake to name, and the listing no longer says it waits.
-    assert not await outbox.end_plan_hold(head_id, attempts=due["attempts"] + 1)
-    assert await outbox.end_plan_hold(head_id, attempts=due["attempts"])
+    assert not await outbox_alerts.end_plan_hold(head_id, attempts=due["attempts"] + 1)
+    assert await outbox_alerts.end_plan_hold(head_id, attempts=due["attempts"])
     [ended] = [j for j in await jobs() if str(j["hook_outbox_id"]) == head_id]
     assert ("plan_hold" in ended["payload"], "exhausted" in ended["payload"], ended["payload"]["plan_waited"]) == (
         False, False, hold,
@@ -420,6 +425,7 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
 
 async def test_a_wake_with_no_room_for_a_claude_code_turn_asks_again_by_the_clock_unspent(thread, db_conn):
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
     from src.server.database.wakeups.fire import fire_due_slots
 
     await _arm(thread, kind="at", timezone="UTC", schedule=_slots(1))
@@ -434,8 +440,8 @@ async def test_a_wake_with_no_room_for_a_claude_code_turn_asks_again_by_the_cloc
         return str(job["hook_outbox_id"]), job["attempts"]
 
     head_id, attempts = await claim()
-    assert not await outbox.wait_for_room(head_id, attempts=attempts + 1, wait_s=60)
-    assert await outbox.wait_for_room(head_id, attempts=attempts, wait_s=60)
+    assert not await outbox_alerts.wait_for_room(head_id, attempts=attempts + 1, wait_s=60)
+    assert await outbox_alerts.wait_for_room(head_id, attempts=attempts, wait_s=60)
     cur = await db_conn.execute(
         "SELECT status, next_retry_at - NOW() AS wait, payload FROM hook_outbox WHERE hook_outbox_id = %s",
         (head_id,),
@@ -456,6 +462,7 @@ async def test_a_wake_with_no_room_for_a_claude_code_turn_asks_again_by_the_cloc
 async def test_the_close_sweep_makes_a_wake_held_for_the_plan_due_on_an_archived_thread(thread, db_conn):
     # Its executor ends the wakeup now, rather than at a reset days away.
     from src.server.database.runs import outbox
+    from src.server.database.runs import outbox_alerts
     from src.server.database.wakeups.fire import fire_due_slots
 
     await _arm(thread, kind="at", timezone="UTC", schedule=_slots(1))
@@ -467,13 +474,13 @@ async def test_the_close_sweep_makes_a_wake_held_for_the_plan_due_on_an_archived
     ]
     reset = datetime.now(timezone.utc) + timedelta(days=3)
     hold = {"reset_at": reset.isoformat(), "window": "seven_day", "known": True}
-    assert await outbox.hold_alert_for_plan(str(head["hook_outbox_id"]), attempts=head["attempts"], plan_hold=hold)
+    assert await outbox_alerts.hold_alert_for_plan(str(head["hook_outbox_id"]), attempts=head["attempts"], plan_hold=hold)
     await db_conn.execute(
         "UPDATE conversation_threads SET archived_at = NOW() WHERE conversation_thread_id = %s",
         (thread.id,),
     )
 
-    await outbox.close_unowed_waiting_alerts()
+    await outbox_alerts.close_unowed_waiting_alerts()
 
     [due] = [
         r
