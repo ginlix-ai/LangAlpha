@@ -12,13 +12,14 @@ from typing import Any, Iterable, List, Optional, Sequence, Tuple
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers import ssh as ssh_provider
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
+from src.config.product import get_product
 from src.server.models.computer import (
     ComputerSSHPairingError,
     ComputerSSHPairingReport,
     is_login_name,
 )
 from src.server.services.ssh_computers import is_public_key, probe
-from src.server.services.ssh_pairing.state import PRODUCT, ReportedMachine
+from src.server.services.ssh_pairing.state import ReportedMachine
 from src.server.services.ssh_tunnels import gateway_public_address, tunnels_enabled
 
 # A report is the machine's word about itself, so each list is capped: a dial
@@ -287,7 +288,7 @@ def no_tunnel_note(machine: ReportedMachine) -> str:
     if not machine.can_tunnel:
         return (
             " Or install the OpenSSH client (ssh and ssh-keygen) and run the "
-            f"command again, and the machine will connect out to {PRODUCT} instead."
+            f"command again, and the machine will connect out to {get_product().name} instead."
         )
     return ""
 
@@ -332,7 +333,7 @@ def diagnosis(
         return ComputerSSHPairingError(
             code="not_connected",
             message=(
-                f"This machine's tunnel did not connect to {PRODUCT}. Check that "
+                f"This machine's tunnel did not connect to {get_product().name}. Check that "
                 f"the machine can reach{where}, then run the command again."
             ),
         )

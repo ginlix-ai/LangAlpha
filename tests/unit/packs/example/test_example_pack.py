@@ -18,10 +18,12 @@ from src.packs.example.user_data import READING_LIST_FILE
 from src.server import runtime
 from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.services.profile_files import profile_files
+from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
 from tests.unit.packs.test_agent_parts import DEFAULT_TOOLS, _build
 
 USER = "test-user-123"
+GONE, THEIRS = "1" * 32, "2" * 32
 
 
 @pytest.fixture
@@ -74,14 +76,30 @@ async def test_the_list_is_read_newest_first(store):
 @pytest.mark.pack("example")
 @pytest.mark.asyncio
 async def test_an_item_is_deleted_once_and_then_is_not_found(store):
-    await _put(store, "gone", "2026-01-01T00:00:00+00:00")
+    await _put(store, GONE, "2026-01-01T00:00:00+00:00")
 
     async with _client() as client:
-        first = await client.delete("/api/v1/example/reading-list/gone")
-        second = await client.delete("/api/v1/example/reading-list/gone")
+        first = await client.delete(f"/api/v1/example/reading-list/{GONE}")
+        second = await client.delete(f"/api/v1/example/reading-list/{GONE}")
 
     assert (first.status_code, second.status_code) == (204, 404)
     assert await reading_list.list_items(USER) == []
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_one_user_neither_reads_nor_deletes_anothers_item(store):
+    await _put(store, THEIRS, "2026-01-01T00:00:00+00:00")
+    app = create_test_app(router)
+    app.dependency_overrides[get_current_user_id] = lambda: "another-user"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        listed = await client.get("/api/v1/example/reading-list")
+        deleted = await client.delete(f"/api/v1/example/reading-list/{THEIRS}")
+
+    assert listed.json() == {"items": []}
+    assert deleted.status_code == 404
+    assert [item.id for item in await reading_list.list_items(USER)] == [THEIRS]
 
 
 @pytest.mark.pack("example")

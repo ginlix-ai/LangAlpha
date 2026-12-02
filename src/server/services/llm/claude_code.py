@@ -48,7 +48,8 @@ from .availability import drop_models, model_resolves
 
 logger = logging.getLogger(__name__)
 
-#: Why a Claude Code row cannot run this turn, as the user is told it.
+#: Why a Claude Code row cannot run this turn, as the user is told it, filled
+#: by ``claude_code_off_message``: ``{product}`` is the product's name.
 CLAUDE_CODE_OFF = {
     "server": "This server does not run Claude Code models. Pick another model.",
     "account": "Claude Code is off for your account. Turn it on in Settings under Model access, or pick another model.",
@@ -132,7 +133,7 @@ SUBAGENT_PLAN_REFUSAL_NO_RESET = (
 _PLATFORM_OFF = {
     "needs_bigger_computer": (
         "Claude Code runs on Medium or larger cloud computers, and {where} is smaller. Change its spec or upgrade "
-        f"your {get_product().name} plan, or choose to run Claude Code on your own computers in Settings under "
+        "your {product} plan, or choose to run Claude Code on your own computers in Settings under "
         "Model access."
     ),
 }
@@ -153,7 +154,7 @@ def claude_code_off_message(reason: str, **fields: Any) -> str:
     words = (_PLATFORM_OFF.get(reason) if HOST_MODE == "platform" else None) or CLAUDE_CODE_OFF[reason]
     if reason == "needs_bigger_computer" and home and HOST_MODE != "platform":
         words = _HOME_TOO_SMALL
-    return words.format(**fields, where=_TOO_SMALL_WHERE[home])
+    return words.format(**fields, where=_TOO_SMALL_WHERE[home], product=get_product().name)
 
 
 def raise_claude_code_off(model_name: str, reason: str, *, message: str | None = None, **fields: Any) -> NoReturn:

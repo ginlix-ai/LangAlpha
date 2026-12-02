@@ -116,14 +116,19 @@ def bundle_folders() -> list[Path]:
     return folders
 
 
+class BundleError(RuntimeError):
+    """Two bundle folders hold a bundle of one name."""
+
+
 def _bundle_dirs() -> list[Path]:
     """Bundle directories, name-ordered. The one place that decides what counts.
 
     A missing ``plugins/`` is a loud nothing rather than a quiet one: the
-    servers that used to be a list in agent_config.yaml now live there, so a
-    build that forgot to ship them starts clean and answers every question
-    with no tools. A name already found in an earlier folder is dropped, since
-    a bundle is known by its directory's name.
+    built-in servers are declared there and nowhere else, so a build that
+    forgot to ship them starts clean and answers every question with no
+    tools. A bundle is known by its directory's name, so a name in two
+    folders stops the load rather than leave which one runs to the order of
+    the roots.
     """
     if not BUNDLES_DIR.is_dir():
         logger.warning(
@@ -148,11 +153,12 @@ def _bundle_dirs() -> list[Path]:
             if not path.is_dir() or path.name.startswith((".", "_")):
                 continue
             if (first := found.get(path.name)) is not None:
-                logger.error(
-                    "bundled plugin %s is at %s and at %s; dropping the second",
-                    path.name, first, path,
+                from src.config.pack_roots import shown
+
+                raise BundleError(
+                    f"the plugin bundle {path.name!r} is in two folders: "
+                    f"{shown(first)} and {shown(path)}"
                 )
-                continue
             found[path.name] = path
     return [found[name] for name in sorted(found)]
 
@@ -196,32 +202,48 @@ class Bundle:
         name = self.manifest.get("name")
         return name if isinstance(name, str) and name else None
 
+    @property
+    def pack(self) -> str | None:
+        """The pack whose own ``plugins/`` folder holds the bundle, by the
+        name of its folder, which is the pack's and its agent part's; None
+        for a bundle under ``plugins/``."""
+        folder = self.path.parent
+        return None if folder == BUNDLES_DIR else folder.parent.name
 
-def absent_bundles() -> frozenset[str]:
-    """The bundles the packs this process does not run would ship, by
-    manifest name."""
+
+def _off(on_disk: list[Bundle]) -> list[Bundle]:
+    """The bundles of ``on_disk`` the packs this process does not run would
+    ship: those an absent agent part names, and those in the own folder of a
+    pack no installed part is named after."""
     # Lazy: the agent package imports this module while it loads.
-    from harness.agent.parts import absent
+    from harness.agent.parts import absent, installed
 
-    return frozenset(
-        name for part in absent() if part.bundles is not None for name in part.bundles()
-    )
+    named = {name for part in absent() if part.bundles is not None for name in part.bundles()}
+    running = {part.name for part in installed()}
+    return [
+        bundle
+        for bundle in on_disk
+        if bundle.package in named or (bundle.pack is not None and bundle.pack not in running)
+    ]
 
 
 def bundles() -> list[Bundle]:
     """The bundles this deployment loads, name-ordered: every one on disk
-    but those an absent pack ships. Never raises.
+    but those an absent pack ships. Raises ``BundleError`` as
+    ``bundles_on_disk`` does, and nothing else.
 
     Every reader of servers, skills and listings comes through here, so an
     absent pack's bundle reaches none of them.
     """
-    absent = absent_bundles()
-    return [bundle for bundle in bundles_on_disk() if bundle.package not in absent]
+    on_disk = bundles_on_disk()
+    off = {id(bundle) for bundle in _off(on_disk)}
+    return [bundle for bundle in on_disk if id(bundle) not in off]
 
 
 def bundles_on_disk() -> list[Bundle]:
-    """Every bundle under ``plugins/``, name-ordered, whichever pack ships
-    it. Never raises.
+    """Every bundle under ``plugins/`` and the packs' own folders,
+    name-ordered, whichever pack ships it. Raises ``BundleError`` where two
+    folders hold a bundle of one name, and nothing else.
 
     What a name stays reserved against, so a pack turned on later cannot
     collide with something a user made meanwhile.
@@ -334,8 +356,9 @@ def _staged_entrypoint(server: MCPServerConfig) -> str | None:
 def bundled_mcp_servers() -> list[MCPServerConfig]:
     """Every server the bundles declare, in bundle then declaration order.
 
-    Never raises: a bundle whose manifests are unreadable is skipped with a
-    log line rather than taking the process down at startup.
+    A bundle whose manifests are unreadable is skipped with a log line
+    rather than taking the process down at startup; only two bundles of one
+    name stop it (``BundleError``).
     """
     servers: list[MCPServerConfig] = []
     staged: dict[str, str] = {}
@@ -403,11 +426,9 @@ def absent_server_names() -> frozenset[str]:
     left in place for one of these would otherwise be read as a server of
     the operator's own, built from the override's keys alone.
     """
-    absent = absent_bundles()
     return frozenset(
         key
-        for bundle in bundles_on_disk()
-        if bundle.package in absent
+        for bundle in _off(bundles_on_disk())
         for key in bundle.servers
         if isinstance(key, str)
     )
@@ -434,17 +455,19 @@ def skills_needing_own_data() -> frozenset[str]:
 
     A turn that may not use that data, as in a shared workspace, cannot do
     what these skills are for, so it is not offered them. Read once per set
-    of absent parts, which decides the bundles: ``plugins/`` is not written
-    while the server runs, and every turn asks.
+    of parts, which decides the bundles: ``plugins/`` is not written while
+    the server runs, and every turn asks.
     """
-    from harness.agent.parts import absent
+    from harness.agent.parts import absent, installed
 
-    return _skills_needing_own_data(absent())
+    return _skills_needing_own_data(installed(), absent())
 
 
 @functools.lru_cache(maxsize=8)
-def _skills_needing_own_data(absent: tuple[Any, ...]) -> frozenset[str]:
-    # Keyed on the absent parts, which decide what ``bundles`` reads.
+def _skills_needing_own_data(
+    installed: tuple[Any, ...], absent: tuple[Any, ...]
+) -> frozenset[str]:
+    # Keyed on the parts, which decide what ``bundles`` reads.
     names: set[str] = set()
     for bundle in bundles():
         declared = bundle.namespace.get("skills")

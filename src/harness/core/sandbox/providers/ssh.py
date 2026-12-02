@@ -127,8 +127,9 @@ _REQUIRED_TOOLS_DARWIN = (
     "install",
     "mktemp",
 )
+#: With ``{product}`` for the product's name (``musl_unsupported``).
 MUSL_UNSUPPORTED = (
-    f"This computer runs musl (for example Alpine Linux), which {get_product().name}'s runtime doesn't support yet."
+    "This computer runs musl (for example Alpine Linux), which {product}'s runtime doesn't support yet."
 )
 #: Defines is_musl, whether this Linux runs on musl: the probe and the Claude
 #: Code CLI's installer both tell it this way.
@@ -136,6 +137,12 @@ IS_MUSL_SH = (
     "is_musl() { ! getconf GNU_LIBC_VERSION >/dev/null 2>&1 && "
     "{ ls /lib/ld-musl-* >/dev/null 2>&1 || ldd --version 2>&1 | grep -qi musl; }; }\n"
 )
+
+
+def musl_unsupported() -> str:
+    return MUSL_UNSUPPORTED.format(product=get_product().name)
+
+
 # The installed runtime takes about this much of the home's filesystem.
 _DISK_NEEDED_BYTES = 3 * 1024**3
 # The oldest Node the computer's `langalpha` CLI runs on (cli/package.json's
@@ -732,7 +739,7 @@ def _probe_result(
             blocking.append("bash is not installed, and every command runs in it.")
         elif facts.get("libc") == "musl":
             # The runtime's packages publish no musl wheels.
-            blocking.append(MUSL_UNSUPPORTED)
+            blocking.append(musl_unsupported())
         else:
             if facts.get("fetch") != "1":
                 blocking.append(

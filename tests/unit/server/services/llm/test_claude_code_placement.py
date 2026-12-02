@@ -11,12 +11,17 @@ from fastapi import HTTPException
 
 from harness.agent.claude_code.launcher import Credential
 from harness.core import claude_code_managed
-from harness.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
+from harness.core.sandbox.providers.ssh import musl_unsupported
 from src.server.services.claude_code import checks
 from src.server.services.claude_code.machine import ComputerToken, MachineAnswer, answer_key
 from src.server.services.claude_code.saved import token_check_key
 from src.llms.claude_code import ClaudeTurnFailed
-from src.server.services.llm.claude_code import CLAUDE_CODE_OFF, claude_code_refusal, require_runnable
+from src.server.services.llm.claude_code import (
+    CLAUDE_CODE_OFF,
+    claude_code_off_message,
+    claude_code_refusal,
+    require_runnable,
+)
 from tests.unit.server.services.claude_code.fakes import Cache, serving
 
 SERVICE = "src.server.services.llm.claude_code"
@@ -95,7 +100,7 @@ async def test_an_own_computer_with_any_organizations_policy_installed_is_refuse
     with pytest.raises(HTTPException) as refused:
         await _admit(OWN, backend=True, cache=_Cache(kept), saved="sk-ant-oat01-saved")
     assert _reason(refused) == "policy_blocked"
-    assert refused.value.detail["message"] == CLAUDE_CODE_OFF["policy_blocked"] == (
+    assert refused.value.detail["message"] == claude_code_off_message("policy_blocked") == (
         "Your organization's Claude Code policy is installed on this computer, so LangAlpha can't run Claude Code here."
     )
     stale = {answer_key("c-1"): _answer("policy", present=present, age=checks.SHORT_TTL_S + 1)}
@@ -128,7 +133,7 @@ def test_a_turn_failing_for_what_admission_refuses_for_ends_with_admissions_refu
     failed = RuntimeError("the turn failed")
     failed.__cause__ = ClaudeTurnFailed(kind, "the CLI said so")
     assert claude_code_refusal(failed, CODE) == {
-        "message": CLAUDE_CODE_OFF[reason], "type": "claude_code_off", "model": CODE, "reason": reason,
+        "message": claude_code_off_message(reason), "type": "claude_code_off", "model": CODE, "reason": reason,
     }
 
 
@@ -184,7 +189,7 @@ async def test_a_machine_on_musl_is_refused_as_unsupported_even_where_the_saved_
     with pytest.raises(HTTPException) as refused:
         await _admit(OWN, backend=True, cache=_Cache({answer_key("c-1"): _answer("unsupported")}), saved="sk-ant-oat01-saved")
     assert _reason(refused) == "computer_unsupported"
-    assert refused.value.detail["message"] == MUSL_UNSUPPORTED
+    assert refused.value.detail["message"] == musl_unsupported()
 
 
 @pytest.mark.asyncio

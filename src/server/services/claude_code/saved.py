@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .hosted import TurnsNotStopped, saved_token_runs, stop_stored_turns
 from harness.core.claude_code_managed import local_managed
+from src.config.product import get_product
 from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn
 from src.server.database import claude_code_plan
 from src.server.database.claude_code_plan import SAVED
@@ -337,7 +338,9 @@ class SavedHome:
         if not install:
             return
         if await local_managed():
-            raise OAuthRefusal(400, "policy_blocked", POLICY_BLOCKED, retryable=False)
+            raise OAuthRefusal(
+                400, "policy_blocked", POLICY_BLOCKED.format(product=get_product().name), retryable=False,
+            )
         from harness.agent.claude_code import cli_install
 
         try:

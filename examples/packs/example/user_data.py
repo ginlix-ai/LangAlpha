@@ -11,7 +11,7 @@ from dataclasses import asdict
 from types import MappingProxyType
 from typing import Any
 
-from harness.core.sandbox.livefs_mount import CallContext
+from harness.agent.parts import CallContext
 from src.packs.example import reading_list
 from src.server.agent_files.db_json_route import (
     DbJsonFile,
@@ -49,7 +49,7 @@ class ReadingListFile(ProfileFile[Items, None, None]):
     async def fetch(self, user_id: str, conn: Any = None) -> Items:
         try:
             return await reading_list.list_items(user_id)
-        except reading_list.StoreMissing as e:
+        except (reading_list.StoreMissing, reading_list.StoreSlow) as e:
             raise ReadUnavailable(str(e)) from e
 
     def render(self, rows: Items) -> tuple[str, str]:
@@ -80,7 +80,7 @@ class ExampleUserData:
     async def holds_any(self, user_id: str) -> bool:
         try:
             return bool(await reading_list.list_items(user_id))
-        except reading_list.StoreMissing:
+        except (reading_list.StoreMissing, reading_list.StoreSlow):
             return False
 
     async def activity(self, user_id: str) -> str:

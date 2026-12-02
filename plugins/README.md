@@ -26,7 +26,9 @@ A bundle belongs to the base unless a pack's agent part names it
 none of its bundles and none of its skills, wherever their folders sit, so no
 server, skill or Plugins page row of it appears. A pack may also keep its
 bundles in a `plugins/` folder of its own, read beside this one
-(`examples/packs/example/plugins/` is the sample's).
+(`examples/packs/example/plugins/` is the sample's). Every bundle there is
+the pack's, and its agent part names each one. No two folders hold a bundle
+of one name.
 
 ## What goes where
 

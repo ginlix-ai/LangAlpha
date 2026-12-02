@@ -110,17 +110,24 @@ async def _as_read(cur, user_id: str, rows: list[dict[str, Any]]) -> list[dict[s
     """``rows`` of ``_CATALOG_SELECT`` as every reader hands them back, with
     what the running packs add to each (``ServerPart.mcp_row_fields``).
 
-    Read on the select's own cursor, so a pack's read runs in the caller's
-    transaction, and once for all the rows: every catalog select is one
-    user's.
+    Read on the select's own cursor, once for all the rows: every catalog
+    select is one user's. Inside a caller's transaction the pack's read sees
+    what the select saw; a reader outside one (autocommit) runs it as a
+    statement of its own, just after.
     """
     if not rows:
         return []
+    base = _catalog_row_to_dict(rows[0], {})
     added: dict[str, Any] = {}
     given_by: dict[str, str] = {}
     for pack_name, read in packs.declared("mcp_row_fields").running:
         for key, value in (await read(cur, user_id)).items():
-            # The later pack's value would silently replace the first's.
+            # Either value would silently replace the other.
+            if key in base:
+                raise PackError(
+                    f"the pack {pack_name!r} adds the MCP catalog field {key!r}, "
+                    f"which every catalog row already has"
+                )
             if key in given_by:
                 raise PackError(
                     f"the packs {given_by[key]!r} and {pack_name!r} both add "

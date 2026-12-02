@@ -52,10 +52,11 @@ MINT_S = 30
 #: The longest a dial, a write to or a removal from a machine may take, and a
 #: removal of the saved token.
 MACHINE_IO_S = 30
-#: Why Claude Code is refused where an organization's managed Claude Code settings are installed.
+#: Why Claude Code is refused where an organization's managed Claude Code
+#: settings are installed, with ``{product}`` for the product's name.
 POLICY_BLOCKED = (
     "Your organization's Claude Code policy is installed on this computer, so "
-    f"{get_product().name} can't run Claude Code here."
+    "{product} can't run Claude Code here."
 )
 
 

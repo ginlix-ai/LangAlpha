@@ -46,7 +46,7 @@ import httpx
 
 from harness.core.paths import SandboxLayout
 from harness.core.sandbox.providers._ssh_bootstrap import LOCK_SH
-from harness.core.sandbox.providers.ssh import IS_MUSL_SH, MUSL_UNSUPPORTED
+from harness.core.sandbox.providers.ssh import IS_MUSL_SH, musl_unsupported
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.shell_link import ShellLink
@@ -151,7 +151,7 @@ async def _run(link: ShellLink, script: str) -> _Outcome:
     except TimeoutError as e:
         raise CliInstallError("Installing Claude Code on this computer took too long.") from e
     if result.exit_code == _MUSL_EXIT:
-        raise CliUnsupported(MUSL_UNSUPPORTED)
+        raise CliUnsupported(musl_unsupported())
     out = result.stdout.decode(errors="replace").splitlines()
     err = result.stderr.decode(errors="replace").strip()
     found = {key: value for key, _, value in (line.partition(" ") for line in out)}

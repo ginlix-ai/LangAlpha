@@ -1627,6 +1627,7 @@ def test_with_no_pack_running_no_finance_skill_reaches_a_computer_or_a_listing(
 
 
 def test_an_absent_packs_bundles_and_skills_stay_reserved(deploy):
+    from harness.config.plugins import bundles_on_disk
     from src.server.services.plugins.bundled import bundled_names
     from src.server.services.user_skills.validate import (
         _reserved_skill_names,
@@ -1635,7 +1636,9 @@ def test_an_absent_packs_bundles_and_skills_stay_reserved(deploy):
 
     deploy()
 
-    assert bundled_names() == SHIPPED_BUNDLES
+    # And every bundle in a pack's own folder, which are all absent here.
+    own_folders = {b.package for b in bundles_on_disk() if b.pack is not None}
+    assert bundled_names() == SHIPPED_BUNDLES | own_folders
     reserved = _reserved_skill_names(None)
     for placed in FINANCE.skills():
         assert placed.skill.name in reserved
@@ -1644,12 +1647,14 @@ def test_an_absent_packs_bundles_and_skills_stay_reserved(deploy):
             assert placed.skill.command in reserved
 
 
-def test_with_finance_running_every_bundle_loads(deploy):
+def test_with_finance_running_every_bundle_but_another_packs_own_loads(deploy):
     from harness.config.plugins import bundles, bundles_on_disk
 
     deploy("finance")
 
-    assert [b.name for b in bundles()] == [b.name for b in bundles_on_disk()]
+    assert [b.name for b in bundles()] == [
+        b.name for b in bundles_on_disk() if b.pack in (None, "finance")
+    ]
 
 
 def test_the_web_app_skill_needs_the_dashboard_skill_only_with_finance(installing):

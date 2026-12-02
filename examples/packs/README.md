@@ -1,0 +1,47 @@
+# Sample pack
+
+`example/` is a pack kept outside `src/packs` to copy from: a reading list the
+agent adds pages to and the user reads. It shows each place a pack reaches:
+
+- `pack.py`: the pack, with its routes, what it keeps of a user and its file
+  in the profile folder.
+- `agent.py`: the tool, a line of prompt guidance in a slot
+  (`prompts/slots/`), the agent's focus, and the plugin bundle it ships.
+- `plugins/example_reading/`: that bundle, a skill. A bundle in a pack's own
+  `plugins/` folder is the pack's, and the pack's agent part names it.
+- `reading_list.py`: rows in the server's LangGraph store, so the pack needs
+  no table or migration.
+
+A pack imports the harness only through its public modules (`PUBLIC_MODULES`
+in `src/harness/__init__.py`) and no other pack; `tests/unit/test_layer_boundaries.py`
+holds this sample to that.
+
+The web side of the sample is `web/examples/packs/example/`.
+
+## Running it
+
+The server finds the pack where `config.yaml` names its root and runs it where
+the pack list names it:
+
+```yaml
+pack_roots:
+  - examples/packs
+packs:
+  - example
+```
+
+The web build takes the same two as `VITE_PACK_ROOTS`, folders under `web/`
+(`src/packs,examples/packs`), and `VITE_PACKS` (`example`).
+`cd web && pnpm build:example` builds the app with the sample pack alone, into
+`web/dist-example/`.
+
+A root must be inside the backend image to be found there: the image copies
+`src/`, `plugins/` and the folders `deploy/Dockerfile.backend` lists, so a
+deployment with a root of its own adds it to the image.
+
+Its tests run with the root and the pack named:
+
+```bash
+LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example \
+  uv run pytest tests/unit/packs/example
+```

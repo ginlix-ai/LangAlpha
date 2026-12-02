@@ -230,10 +230,12 @@ class ServerPart:
     two packs on disk one name.
 
     ``mcp_row_fields`` reads what the pack adds to each of a user's MCP
-    catalog rows, on the catalog read's own cursor and inside its
-    transaction (``src.server.database.mcp_servers``): one read per catalog
-    read, whose keys every row of it carries. No two running packs may give
-    one key.
+    catalog rows, on the catalog read's own cursor
+    (``src.server.database.mcp_servers``): one read per catalog read, whose
+    keys every row of it carries. It shares the read's transaction where the
+    reader holds one; a reader on autocommit runs it as a statement of its
+    own, after the rows. No two running packs may give one key, nor a key
+    the row already has.
 
     ``home_fold`` returns what the pack's tables do when a former Home folds
     into Home (``src.server.database.home_fold``): what runs before anything
@@ -297,6 +299,12 @@ def _load_pack(name: str, folder: Path) -> Pack:
         raise PackError(
             f"{where} names its agent part {pack.agent.name!r}; "
             f"a pack's agent part carries the pack's name"
+        )
+    # A pack's own bundles load only beside its agent part, which names them.
+    if pack.agent is None and (folder / "plugins").is_dir():
+        raise PackError(
+            f"{roots.shown(folder)}/plugins holds the pack's bundles, and "
+            f"{where} has no agent part to ship them"
         )
     return pack
 

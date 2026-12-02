@@ -39,7 +39,7 @@ module stays user-agnostic so the agent library can consult defaults.
 from __future__ import annotations
 
 import functools
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, Mapping, NamedTuple
@@ -133,7 +133,8 @@ class PlacedFeature:
 
 
 # The catalog's own features. Read through ``feature_catalog``, which places
-# the loaded packs' among them.
+# the loaded packs' among them and fills ``{product}`` in each description
+# with the product's name.
 _OWN: dict[str, FeatureSpec] = {
     "agent_plan": FeatureSpec(
         key="agent_plan",
@@ -399,7 +400,7 @@ _OWN: dict[str, FeatureSpec] = {
         label="Claude Code mode",
         description=(
             "Runs your Claude threads through Claude Code on your own Claude "
-            f"plan. It signs in with a setup token made for {get_product().name}. Claude "
+            "plan. It signs in with a setup token made for {product}. Claude "
             "Code runs on your own computers, and where this "
             "server offers it, also on cloud computers, with your setup token. "
             "Choose where it runs in Settings under Model access."
@@ -418,7 +419,7 @@ _OWN: dict[str, FeatureSpec] = {
         label="Claude sign-in (legacy)",
         description=(
             "Uses a Claude Pro or Max plan through a sign-in to your Claude "
-            f"account, with {get_product().name} calling Claude directly. Claude Code mode "
+            "account, with {product} calling Claude directly. Claude Code mode "
             "replaces it."
         ),
         enabled=True,
@@ -533,7 +534,14 @@ def _catalogs(installed: tuple[AgentPart, ...], absent: tuple[AgentPart, ...]) -
         ((name, {f.spec.key: f for f in placed}) for name, placed in (*running, *away)),
         taken=dict.fromkeys(_OWN, "the catalog"),
     )
-    specs = {**_OWN, **{f.spec.key: f.spec for _, placed in running for f in placed}}
+    product = get_product().name
+    own = {
+        key: replace(spec, description=spec.description.format(product=product))
+        if "{product}" in spec.description
+        else spec
+        for key, spec in _OWN.items()
+    }
+    specs = {**own, **{f.spec.key: f.spec for _, placed in running for f in placed}}
     order = place_by_anchor(
         "feature",
         list(_OWN),

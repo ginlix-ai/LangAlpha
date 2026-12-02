@@ -27,7 +27,7 @@ from src.server.services.claude_code.hosted import Hosted, OnCloud, OnOwn, Refus
 from src.server.services.claude_code.launchers import HostedCredential, turn_launcher
 from src.server.services.claude_code.machine import ComputerToken, MachineAnswer, answer_key, computer_state
 from src.llms.claude_code import ClaudeTurnFailed
-from src.server.services.llm.claude_code import CLAUDE_CODE_OFF, claude_code_refusal
+from src.server.services.llm.claude_code import CLAUDE_CODE_OFF, claude_code_off_message, claude_code_refusal
 from src.server.services.thread_agent import AgentInputs
 from tests.unit.server.services.claude_code.fakes import Cache, serving
 
@@ -150,7 +150,8 @@ async def test_a_turn_first_to_find_claude_code_cannot_run_there_is_refused_as_a
     with serving(cache), pytest.raises(ClaudeTurnFailed) as refused:
         await launcher.prepare("t-1", None, [], identity="user-1", system_prompt="s")
     assert claude_code_refusal(refused.value, "claude-haiku-5-5-code") == {
-        "message": CLAUDE_CODE_OFF[reason], "type": "claude_code_off", "model": "claude-haiku-5-5-code", "reason": reason,
+        "message": claude_code_off_message(reason), "type": "claude_code_off", "model": "claude-haiku-5-5-code",
+        "reason": reason,
     }
     answer = MachineAnswer(**cache.values[answer_key(CID)])
     assert (answer.file, answer.names_file, computer_state(answer, None)) == (file, True, reason)
@@ -289,7 +290,7 @@ async def test_a_backend_turn_where_an_organizations_policy_is_installed_never_s
             with pytest.raises(ClaudeTurnFailed) as refused:
                 await start()
             assert claude_code_refusal(refused.value, "claude-haiku-5-5-code") == {
-                "message": CLAUDE_CODE_OFF["policy_blocked"], "type": "claude_code_off",
+                "message": claude_code_off_message("policy_blocked"), "type": "claude_code_off",
                 "model": "claude-haiku-5-5-code", "reason": "policy_blocked",
             }
     laid_out.assert_not_called()

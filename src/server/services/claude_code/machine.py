@@ -92,7 +92,8 @@ _UNRUNNABLE: dict[str, ComputerState] = {
 #: The answers naming no token file there, unless ``present`` says one is (``_UNRUNNABLE``).
 _NO_FILE: tuple[FileState, ...] = ("none", "policy", "no_perl", "unsupported")
 #: How a sign-in or a paste is refused where the launcher found Claude Code
-#: cannot run, by its ``ClaudeTurnFailed`` kind: the message, and whether trying again can help.
+#: cannot run, by its ``ClaudeTurnFailed`` kind: the message, with ``{product}``
+#: for the product's name, and whether trying again can help.
 _NOT_RUNNABLE: dict[str, tuple[str, bool]] = {
     "policy_blocked": (POLICY_BLOCKED, False), "needs_perl": (NEEDS_PERL, True),
     "computer_unsupported": (MUSL_UNSUPPORTED, False),
@@ -745,7 +746,8 @@ class MachineHome:
             await launcher.ready()
         except Exception as e:
             if isinstance(e, ClaudeTurnFailed) and e.kind in _NOT_RUNNABLE:
-                message, retryable = _NOT_RUNNABLE[e.kind]
+                words, retryable = _NOT_RUNNABLE[e.kind]
+                message = words.format(product=get_product().name)
                 raise OAuthRefusal(400, e.kind, message, retryable=retryable) from None
             logger.warning(f"[claude_code] Claude Code could not be readied on computer_id={self.computer_id}: {type(e).__name__}")
             raise OAuthRefusal(

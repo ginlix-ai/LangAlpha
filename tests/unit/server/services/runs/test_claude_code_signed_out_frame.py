@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.llms.claude_code import ClaudeTurnFailed
-from src.server.services.llm.claude_code import CLAUDE_CODE_OFF
+from src.server.services.llm.claude_code import CLAUDE_CODE_OFF, claude_code_off_message
 from src.server.services.runs.stream_errors import error_event_data, failure_kind_metadata
 
 
@@ -59,6 +59,6 @@ def test_a_turn_the_machines_claude_code_stopped_is_shown_in_its_own_words():
 def test_a_computer_claude_code_cannot_run_on_is_framed_with_the_admission_refusal_and_no_kind(kind):
     exc = _raised(ClaudeTurnFailed(kind, "found as the turn readied the computer"))
     frame = error_event_data("t-1", str(exc), exc=exc, model="claude-haiku-5-5-code")
-    assert (frame["error"], frame["reason"], frame["type"]) == (CLAUDE_CODE_OFF[kind], kind, "claude_code_off")
+    assert (frame["error"], frame["reason"], frame["type"]) == (claude_code_off_message(kind), kind, "claude_code_off")
     assert "error_kind" not in frame and failure_kind_metadata(exc) == {}
 

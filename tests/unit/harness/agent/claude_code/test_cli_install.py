@@ -24,7 +24,7 @@ import pytest
 from harness.agent.claude_code import cli_install
 from tests.unit.harness.agent.claude_code.test_cli_pins import PLATFORMS, backend_platform
 from harness.agent.claude_code.cli_install import CliInstallError, CliMissing, CliPin, CliUnsupported, PlatformPin, ensure_cli
-from harness.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
+from harness.core.sandbox.providers.ssh import musl_unsupported
 from harness.core.sandbox.providers import _ssh_transport
 from harness.core.sandbox.providers._ssh_transport import Link
 from tests.unit.harness.agent.claude_code.bsd_userland import bsd_path, on_linux
@@ -298,7 +298,7 @@ async def test_a_linux_on_musl_is_refused_before_anything_is_fetched(env, instal
     link = env.link(f"{tools}:{env.path}")
     with pytest.raises(CliUnsupported) as refused:
         await ensure_cli(link, env.root, install=install, pin=pin, base_url=env.url, cache_dir=env.cache)
-    assert str(refused.value) == MUSL_UNSUPPORTED
+    assert str(refused.value) == musl_unsupported()
     assert env.downloads() == 0 and not os.path.exists(f"{env.root}/_internal/claude-code")
 
 

@@ -34,7 +34,7 @@ from harness.core import claude_code_managed
 from harness.core.claude_code_managed import local_managed
 from harness.core.paths import CLAUDE_CODE_TOKEN_DIR
 from harness.core.sandbox.providers._ssh_transport import Machine
-from harness.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
+from harness.core.sandbox.providers.ssh import musl_unsupported
 from src.llms.claude_code import ClaudeTurnFailed
 from tests.unit.harness.agent.claude_code.bsd_userland import bsd_path, on_linux
 from tests.unit.harness.agent.claude_code.local_link import local_link
@@ -264,7 +264,7 @@ async def test_a_machine_on_musl_is_told_so_before_whether_it_has_perl(tmp_path,
     )
     with pytest.raises(ClaudeTurnFailed) as refused:
         await launcher.ready()
-    assert (refused.value.kind, refused.value.detail) == ("computer_unsupported", MUSL_UNSUPPORTED)
+    assert (refused.value.kind, refused.value.detail) == ("computer_unsupported", musl_unsupported())
     on_unsupported.assert_awaited_once_with(True)
     assert not on_no_perl.await_count and not ensure.await_count
 

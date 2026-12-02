@@ -4,6 +4,7 @@ install when they clash."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -65,9 +66,13 @@ def test_finance_places_its_flags_where_the_catalog_listed_them(deploy):
     deploy("finance")
     catalog = feature_catalog()
     assert tuple(catalog) == WITH_FINANCE
-    by_key = {**features._OWN, **{p.spec.key: p.spec for p in finance_features()}}
+    own = {
+        key: replace(spec, description=spec.description.format(product="LangAlpha"))
+        for key, spec in features._OWN.items()
+    }
+    by_key = {**own, **{p.spec.key: p.spec for p in finance_features()}}
     assert list(catalog.values()) == [by_key[key] for key in WITH_FINANCE]
-    assert all(catalog[key] is spec for key, spec in by_key.items())
+    assert all(catalog[p.spec.key] is p.spec for p in finance_features())
 
 
 @pytest.mark.usefixtures("without_finance")

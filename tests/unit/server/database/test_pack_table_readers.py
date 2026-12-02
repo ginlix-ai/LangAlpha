@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from src.packs import Pack, PackError, ServerPart
 from src.server.database import home_fold, mcp_servers
 from src.server.database.wakeups import cancel, contract, read
 
@@ -148,6 +149,18 @@ async def test_a_catalog_read_names_no_finance_table_where_finance_does_not_run(
 
     assert conn.naming_finance() == []
     assert "trading_level" not in row
+
+
+@pytest.mark.asyncio
+async def test_a_pack_adding_a_field_the_catalog_row_has_is_refused(db, deploy):
+    async def _fields(cur, user_id):
+        return {"name": "shadowed"}
+
+    deploy("probe", on_disk=[Pack(name="probe", server=ServerPart(mcp_row_fields=_fields))])
+    db(_catalog_answer)
+
+    with pytest.raises(PackError, match="'probe' adds the MCP catalog field 'name'"):
+        await mcp_servers.list_catalog_servers("u1")
 
 
 # ---------------------------------------------------------------------------

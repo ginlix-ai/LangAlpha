@@ -153,6 +153,11 @@ FINANCE_PATHS = (
     "tools/wakeups/price.py",
 )
 
+#: Pack roots this repository carries outside ``src``. A pack there is imported
+#: as ``src.packs.<name>`` like any other, and is held to what a pack copied
+#: from it may rely on: the harness's public modules, and no other pack.
+OUTSIDE_PACK_ROOTS = (REPO_ROOT / "examples" / "packs",)
+
 #: generic file -> imports of finance modules.
 FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/app/artifacts/records.py": 1,
@@ -218,6 +223,21 @@ def _imports_in(source: str, rel: str) -> tuple[frozenset[str], ...]:
     Every import statement counts wherever it sits (under ``TYPE_CHECKING``,
     in a function, in a ``try``), since each is a dependency a reader takes on.
     """
+    statements = []
+    for names in _imported(source, rel):
+        reached = frozenset(
+            target
+            for target in map(_resolve, names)
+            if target is not None and target != rel
+        )
+        if reached:
+            statements.append(reached)
+    return tuple(statements)
+
+
+def _imported(source: str, rel: str) -> list[list[str]]:
+    """Per import statement in ``source``, read as the file ``rel`` under
+    ``src``, the dotted names it imports."""
     tree = ast.parse(source, filename=rel)
     package = rel.split("/")[:-1]
     statements = []
@@ -238,14 +258,8 @@ def _imports_in(source: str, rel: str) -> tuple[frozenset[str], ...]:
             ]
         else:
             continue
-        reached = frozenset(
-            target
-            for target in map(_resolve, names)
-            if target is not None and target != rel
-        )
-        if reached:
-            statements.append(reached)
-    return tuple(statements)
+        statements.append(names)
+    return statements
 
 
 def _compare(found: Counter, allowed: Counter, table: str, new_hint: str) -> None:
@@ -366,4 +380,34 @@ def test_nothing_outside_finance_imports_finance():
         "generic code names no product area; let the finance code register "
         "itself with the generic code, or move the file into FINANCE_PATHS if "
         "it is finance",
+    )
+
+
+def test_a_pack_outside_src_reaches_the_harness_only_through_its_public_modules():
+    from harness import PUBLIC_MODULES
+
+    packs = {
+        path.parent.name
+        for root in (SRC / "packs", *OUTSIDE_PACK_ROOTS)
+        for path in root.glob("*/pack.py")
+    }
+    scanned, found = 0, []
+    for root in OUTSIDE_PACK_ROOTS:
+        for path in sorted(root.rglob("*.py")):
+            rel = path.relative_to(root).as_posix()
+            own = rel.split("/")[0]
+            scanned += 1
+            for names in _imported(path.read_text(), f"packs/{rel}"):
+                for dotted in names:
+                    parts = dotted.removeprefix("src.").split(".")
+                    if parts[0] == AGENT_PACKAGE:
+                        target = _resolve(".".join(parts))
+                        if target is None or _module_of(target) not in PUBLIC_MODULES:
+                            found.append(f"{rel}: {dotted}")
+                    elif parts[0] == "packs" and len(parts) > 1 and parts[1] in packs - {own}:
+                        found.append(f"{rel}: {dotted}")
+    assert scanned, f"no pack source under {OUTSIDE_PACK_ROOTS}"
+    assert not found, (
+        "A pack imports the harness's public modules (PUBLIC_MODULES) and no "
+        f"other pack: {found}"
     )

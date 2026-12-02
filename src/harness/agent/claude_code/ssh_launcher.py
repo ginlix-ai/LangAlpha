@@ -82,7 +82,7 @@ from harness.agent.claude_code.session import CheckpointSessionStore, Reach
 from harness.agent.claude_code.shell_link import ShellLink, ShellProcess
 from harness.core.claude_code_clis import CLIS_MAX
 from harness.core.sandbox.providers._ssh_transport import TRANSPORT_ERRORS, CliHold, Link, Machine, SlotWaitTimeout
-from harness.core.sandbox.providers.ssh import IS_MUSL_SH, MUSL_UNSUPPORTED
+from harness.core.sandbox.providers.ssh import IS_MUSL_SH, musl_unsupported
 from src.llms.claude_code import COMPUTER_LOST, ClaudeTurnFailed, is_token_text
 
 logger = logging.getLogger(__name__)
@@ -285,7 +285,7 @@ class SSHLauncher:
         if sources:
             raise ClaudeTurnFailed("policy_blocked", f"the computer holds managed Claude Code settings {list(sources)}")
         if runs == "musl":
-            raise ClaudeTurnFailed("computer_unsupported", MUSL_UNSUPPORTED)
+            raise ClaudeTurnFailed("computer_unsupported", musl_unsupported())
         raise ClaudeTurnFailed("needs_perl", f"Claude Code did not start on {link.host}: {NO_PERL}")
 
     async def _lay_out(self, link: ShellLink, thread_key: str | None) -> Prepared:

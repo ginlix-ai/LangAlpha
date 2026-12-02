@@ -11,6 +11,7 @@ from typing import List, Optional, Sequence, Tuple
 
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers import ssh as ssh_provider
+from src.config.product import get_product
 from src.server.database.computer import get_computer, get_computers_for_user
 from src.server.database.ssh_tunnels import (
     MAX_TUNNELS_PER_USER,
@@ -41,8 +42,6 @@ from src.server.services.ssh_pairing import dial, state
 from src.server.services.ssh_pairing.dial import Candidate, Missed, Reached
 from src.server.services.ssh_pairing.script import TUNNEL_CUE
 from src.server.services.ssh_pairing.state import (
-    EXPIRED,
-    PRODUCT,
     SCRIPT_FAILED,
     PairingNotFound,
     PairingResult,
@@ -63,8 +62,8 @@ logger = logging.getLogger(__name__)
 # The second line of the report's 202, after TUNNEL_CUE: what the script
 # prints first.
 _TUNNEL_REASON = (
-    f"This machine cannot be reached from the internet, so it will connect out "
-    f"to {PRODUCT} instead."
+    "This machine cannot be reached from the internet, so it will connect out "
+    "to {product} instead."
 )
 # The sentence a stopped script printed is capped like any field it sends.
 _MAX_MESSAGE = 500
@@ -78,29 +77,34 @@ _TAKING_OFF = (
 # pairing must not reach.
 _ANOTHER_LOGIN = (
     "This command was already run as another account or on another machine. "
-    f"To add this one, copy a new command from {PRODUCT} and run it here."
+    "To add this one, copy a new command from {product} and run it here."
 )
 _ANOTHER_TUNNEL_KEY = (
     "This command already set up a tunnel with another key. Run the command again."
 )
 _TUNNEL_TAKEN = (
-    f"This machine's tunnel belongs to another {PRODUCT} account, whose "
+    "This machine's tunnel belongs to another {product} account, whose "
     "computers on this machine use it. To connect this account instead, run "
     f"sh ~/{TUNNEL_PARENT}/{{name}}/{UNINSTALL_SCRIPT}, which disconnects them, "
     "then run the command again."
 )
 _TOO_MANY_TUNNELS = (
     f"This account already has {MAX_TUNNELS_PER_USER} machines connecting out to "
-    f"{PRODUCT}. Remove the computers you no longer use, then run the command "
+    "{product}. Remove the computers you no longer use, then run the command "
     "again."
 )
 _NO_HOST_KEY = (
-    f"{PRODUCT} could not read this machine's SSH host keys, so it cannot tell "
+    "{product} could not read this machine's SSH host keys, so it cannot tell "
     "the machine apart from anything else answering at its address. Check that "
     "sshd is running, then run the command again. Or enter the machine's "
-    f"address in {PRODUCT}, and check that the host key it shows is this "
+    "address in {product}, and check that the host key it shows is this "
     "machine's before adding it."
 )
+
+
+def _named(words: str, **fields: str) -> str:
+    """``words`` with the product's name and ``fields`` filled in."""
+    return words.format(product=get_product().name, **fields)
 
 
 async def report(
@@ -127,7 +131,7 @@ async def report(
     """
     pairing = await state.load(token)
     if pairing is None:
-        return 404, EXPIRED
+        return 404, state.expired()
     if form.failed is not None:
         return await _script_failed(pairing, form.failed, run=form.run.strip()[:64])
     refused = await _bound_not_repairable(pairing)
@@ -142,11 +146,11 @@ async def report(
         return await _refuse(pairing, 422, str(e))
     binding = await state.bind(pairing, machine)
     if binding is None:
-        return 404, EXPIRED
+        return 404, state.expired()
     if not binding.admits(machine):
         # Left standing: the bound run may be the owner's, and this one not.
         logger.info("SSH pairing %s: refused a report from another login", token[:6])
-        return 409, _ANOTHER_LOGIN
+        return 409, _named(_ANOTHER_LOGIN)
     machine = binding.held(machine)
     if not machine.host_keys:
         return await _unpinned(pairing, machine)
@@ -179,7 +183,7 @@ async def report(
     fresh = tunnel_id is not None and tunnel_id == pairing.tunnel_id
     pairing = await state.check_in(pairing, machine, tunneling=fresh)
     if pairing is None:
-        return 404, EXPIRED
+        return 404, state.expired()
 
     if tunnel_id is not None:
         logger.info(
@@ -227,17 +231,17 @@ async def report(
 
     result = await _settle(pairing, machine, reached, missed, tunnel_id=tunnel_id)
     if result is None:
-        return 404, EXPIRED
+        return 404, state.expired()
     if reached is None:
         return 422, result.error.message
     name = machine.hostname or reached.host
     if not reached.found.supported:
         return 422, (
-            f"{PRODUCT} reached {name}, but it cannot host a computer: "
+            f"{get_product().name} reached {name}, but it cannot host a computer: "
             + " ".join(reached.found.problems)
         )
     then = "reconnect" if pairing.computer_id else "add"
-    return 200, f"Connected. Go back to {PRODUCT} to {then} {name}."
+    return 200, f"Connected. Go back to {get_product().name} to {then} {name}."
 
 
 async def _unpinned(pairing: PairingState, machine: ReportedMachine) -> Tuple[int, str]:
@@ -249,15 +253,15 @@ async def _unpinned(pairing: PairingState, machine: ReportedMachine) -> Tuple[in
     """
     pairing = await state.check_in(pairing, machine, tunneling=False)
     if pairing is None:
-        return 404, EXPIRED
+        return 404, state.expired()
     logger.info("SSH pairing %s: checked in with no host keys", pairing.token[:6])
     result = PairingResult(
         status="failed",
-        error=ComputerSSHPairingError(code="no_host_key", message=_NO_HOST_KEY),
+        error=ComputerSSHPairingError(code="no_host_key", message=_named(_NO_HOST_KEY)),
     )
     if not await state.settle(pairing, result):
-        return 404, EXPIRED
-    return 422, _NO_HOST_KEY
+        return 404, state.expired()
+    return 422, _named(_NO_HOST_KEY)
 
 
 async def _refuse(pairing: PairingState, status: int, message: str) -> Tuple[int, str]:
@@ -267,14 +271,14 @@ async def _refuse(pairing: PairingState, status: int, message: str) -> Tuple[int
     so the dialog hears it here or keeps waiting until the command expires.
     """
     if not await state.stop(pairing, message):
-        return 404, EXPIRED
+        return 404, state.expired()
     return status, message
 
 
 async def _tunnel_taken() -> str:
     """Names the uninstall of this deployment's tunnel, the one the machine
     reported or set up: another deployment's beside it is no obstacle."""
-    return _TUNNEL_TAKEN.format(name=await deployment_tunnel_name())
+    return _named(_TUNNEL_TAKEN, name=await deployment_tunnel_name())
 
 
 async def _settle(
@@ -369,7 +373,7 @@ async def _ask_to_connect_out(pairing: PairingState) -> Tuple[int, str]:
     """
     current = await state.load(pairing.token)
     if current is None:
-        return 404, EXPIRED
+        return 404, state.expired()
     if current.attempt != pairing.attempt:
         return 409, _SUPERSEDED
     standing = current.resolved()
@@ -377,8 +381,8 @@ async def _ask_to_connect_out(pairing: PairingState) -> Tuple[int, str]:
     if error is not None and error.code == SCRIPT_FAILED:
         return 409, error.message
     if not await state.settle(pairing, PairingResult(status="tunneling")):
-        return 404, EXPIRED
-    return 202, f"{TUNNEL_CUE}\n{_TUNNEL_REASON}"
+        return 404, state.expired()
+    return 202, f"{TUNNEL_CUE}\n{_named(_TUNNEL_REASON)}"
 
 
 async def _script_failed(
@@ -407,7 +411,7 @@ async def _script_failed(
         logger.info("SSH pairing %s: a run it no longer follows stopped", pairing.token[:6])
         return 200, message
     if not await state.stop(pairing, message):
-        return 404, EXPIRED
+        return 404, state.expired()
     logger.info("SSH pairing %s: the script stopped: %s", pairing.token[:6], message)
     return 200, message
 
@@ -423,7 +427,7 @@ async def issue_tunnel(token: str, form: ComputerSSHTunnelRequest) -> Tuple[int,
     """
     pairing = await state.load(token)
     if pairing is None:
-        return 404, EXPIRED
+        return 404, state.expired()
     if not tunnels_enabled():
         return 503, _NO_TUNNEL
     standing = pairing.resolved()
@@ -442,7 +446,7 @@ async def issue_tunnel(token: str, form: ComputerSSHTunnelRequest) -> Tuple[int,
     fingerprint = ssh_provider.public_key_fingerprint(public_key)
     claimed = await state.claim_tunnel(pairing, fingerprint)
     if claimed is None:
-        return 404, EXPIRED
+        return 404, state.expired()
     if claimed != fingerprint:
         return 409, _ANOTHER_TUNNEL_KEY
     try:
@@ -455,12 +459,12 @@ async def issue_tunnel(token: str, form: ComputerSSHTunnelRequest) -> Tuple[int,
     except TunnelKeyTaken:
         return 409, await _tunnel_taken()
     except TooManyTunnels:
-        return 409, _TOO_MANY_TUNNELS
+        return 409, _named(_TOO_MANY_TUNNELS)
     if row is None:
         return 409, _TAKING_OFF
     host_key, _ = await gateway_host_key()
     if not await state.hand_out_tunnel(pairing, row["tunnel_id"]):
-        return 404, EXPIRED
+        return 404, state.expired()
     logger.info("SSH pairing %s: handed out tunnel %s", token[:6], row["tunnel_id"][:8])
     return 200, "\n".join(
         [

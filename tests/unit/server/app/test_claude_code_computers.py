@@ -23,7 +23,7 @@ from harness.agent.claude_code.cli_install import CliMissing, CliUnsupported
 from harness.agent.claude_code.machine_token import MachineState
 from harness.agent.claude_code.ssh_launcher import START_TIMEOUT_S, SSHLauncher
 from harness.core.sandbox.providers._ssh_transport import Machine
-from harness.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
+from harness.core.sandbox.providers.ssh import musl_unsupported
 from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.app import claude_code_computers as route
 from src.server.services import claude_oauth
@@ -568,14 +568,14 @@ async def test_a_cli_that_cannot_be_placed_leaves_the_sign_in_unspent(client, wo
 @pytest.mark.parametrize("path", ["paste", "sign-in"])
 async def test_a_machine_on_musl_is_told_so_before_anything_is_spent(client, world, path):
     _flow(world.cache)
-    world.machine.fail["install"] = CliUnsupported(MUSL_UNSUPPORTED)
+    world.machine.fail["install"] = CliUnsupported(musl_unsupported())
     with patch.object(claude_oauth, "mint_setup_token", AsyncMock(return_value=MINTED)) as mint:
         if path == "paste":
             response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
         else:
             response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert response.status_code == 400
-    assert response.json()["error"] == {"code": "computer_unsupported", "message": MUSL_UNSUPPORTED, "retryable": False}
+    assert response.json()["error"] == {"code": "computer_unsupported", "message": musl_unsupported(), "retryable": False}
     mint.assert_not_awaited()
     assert world.machine.calls == ["facts", "install"]
 
@@ -615,7 +615,7 @@ async def test_a_machine_found_on_musl_as_it_is_readied_reads_so_from_then_on(cl
         else:
             response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert response.status_code == 400
-    assert response.json()["error"] == {"code": "computer_unsupported", "message": MUSL_UNSUPPORTED, "retryable": False}
+    assert response.json()["error"] == {"code": "computer_unsupported", "message": musl_unsupported(), "retryable": False}
     mint.assert_not_awaited()
     assert world.machine.calls == ["facts"]
     assert await _read(client) == _entry("computer_unsupported", "machine" if token else None), "Settings says so from then on"
@@ -650,10 +650,14 @@ async def test_a_machine_with_an_organizations_policy_installed_is_told_so_befor
         else:
             response = await client.post(f"{BASE}/sign-in/code", json={"code": "code#state-1"})
     assert response.status_code == 400
-    assert response.json()["error"] == {"code": "policy_blocked", "message": machines.POLICY_BLOCKED, "retryable": False}
-    assert machines.POLICY_BLOCKED == (
-        "Your organization's Claude Code policy is installed on this computer, so LangAlpha can't run Claude Code here."
-    )
+    assert response.json()["error"] == {
+        "code": "policy_blocked",
+        "message": (
+            "Your organization's Claude Code policy is installed on this computer, so LangAlpha can't run Claude Code "
+            "here."
+        ),
+        "retryable": False,
+    }
     mint.assert_not_awaited()
     assert world.machine.calls == ["facts"], "the CLI never installed"
     assert await _read(client) == _entry("policy_blocked"), "and the computer reads so from then on"

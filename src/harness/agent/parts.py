@@ -474,11 +474,13 @@ class AgentPart:
 
     ``bundles`` returns the manifest names of the plugin bundles under
     ``plugins/``, or its pack's own ``plugins/`` folder, that the part ships
-    whole. A bundle no part names is the
-    base's. While the part is absent its bundles are not loaded: no server,
+    whole. A bundle under ``plugins/`` no part names is the base's; every
+    bundle in the pack's own folder is the pack's, and its part names each
+    one. While the part is absent its bundles are not loaded: no server,
     skill or listing of theirs reaches the deployment, though their names
-    stay reserved. A bundle two parts name is refused; one no bundle on disk
-    has is logged, and the process starts without it.
+    stay reserved. A bundle two parts name, or one in another pack's folder,
+    is refused; one no bundle on disk has is logged, and the process starts
+    without it.
 
     ``features`` returns the part's feature flags, each placed among the
     catalog's own (``src.config.features``), so Experiments lists them and
@@ -522,6 +524,18 @@ class AgentPart:
 
 
 V = TypeVar("V")
+
+
+def __getattr__(name: str) -> Any:
+    # ``CallContext`` is part of this contract (``RouteBuild.call``, and the
+    # call a pack's profile file is saved for), so a part imports it from
+    # here; importing it at load would bring the sandbox into every reader
+    # of the parts.
+    if name == "CallContext":
+        from harness.core.sandbox.livefs_mount import CallContext
+
+        return CallContext
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def merge_by_part(
@@ -655,12 +669,15 @@ def _put_together() -> None:
 
 def _check_bundles() -> None:
     """Refuse a bundle two parts name, whether either runs: turning a pack
-    on or off would otherwise decide who owns it.
+    on or off would otherwise decide who owns it. A bundle in a pack's own
+    ``plugins/`` folder is that pack's, so a part naming another pack's, or
+    an installed part leaving one of its own folder's out, is refused too.
 
     A name no bundle on disk has is logged and the process starts: an
     operator may have removed a bundle to go without its servers, which a
     process has always started without."""
     from harness.config.plugins import bundles_on_disk
+    from src.config.pack_roots import shown
 
     named = [
         (part.name, tuple(part.bundles()))
@@ -670,7 +687,28 @@ def _check_bundles() -> None:
     merge_by_part(
         "plugin bundle", ((part, dict.fromkeys(names)) for part, names in named)
     )
-    on_disk = {bundle.package for bundle in bundles_on_disk()}
+    found = bundles_on_disk()
+    folder_of = {b.package: b for b in found if b.pack is not None and b.package}
+    for part, names in named:
+        for name in names:
+            bundle = folder_of.get(name)
+            if bundle is not None and bundle.pack != part:
+                raise ValueError(
+                    f"the {part!r} agent part ships the plugin bundle {name!r}, "
+                    f"which is in the {bundle.pack!r} pack's own folder ({shown(bundle.path)})"
+                )
+    shipped = {part: set(names) for part, names in named}
+    for part in _installed:
+        for bundle in found:
+            if bundle.pack != part.name or not bundle.package:
+                continue
+            if bundle.package not in shipped.get(part.name, ()):
+                raise ValueError(
+                    f"{shown(bundle.path)} is in the {part.name!r} pack's own plugins "
+                    f"folder, and its agent part does not ship it: name "
+                    f"{bundle.package!r} in the part's bundles"
+                )
+    on_disk = {bundle.package for bundle in found}
     # A missing plugins/ or a bundle with no readable name is logged where it
     # is read, and a process starts without it; either could be the one named.
     if not on_disk or None in on_disk:

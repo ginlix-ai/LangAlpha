@@ -34,7 +34,7 @@ def make_add_reading_item(user_id: str | None) -> Any:
             return "Not added: the title is empty."
         try:
             item = await reading_list.add_item(user_id, url, title)
-        except reading_list.StoreMissing as e:
+        except (reading_list.StoreMissing, reading_list.StoreSlow) as e:
             return f"Not added: {e}."
         return f"Added {item.title!r} to the reading list."
 

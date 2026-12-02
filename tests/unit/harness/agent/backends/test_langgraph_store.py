@@ -19,11 +19,11 @@ from harness.agent.backends.langgraph_store import (
     StoreContentTooLargeError,
     StoreBackend,
     memo_namespace,
-    store_label,
     user_memory_namespace,
     workspace_memory_namespace,
 )
 from harness.agent.backends.workflows import workflow_namespace
+from harness.agent.wire import store_label
 
 USER_PREFIX = "/home/workspace/.agents/user/memory/"
 

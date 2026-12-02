@@ -14,6 +14,7 @@ from typing import Dict, Optional
 
 from harness.config.core import SSHConfig
 from harness.core.sandbox.providers._ssh_authorized_key import authorized_key_line
+from src.config.product import get_product
 from src.server.services.ssh_computers import ensure_client_key
 from src.server.services.ssh_pairing import state
 from src.server.services.ssh_tunnels import (
@@ -40,11 +41,6 @@ def _part(name: str) -> str:
 _HEAD, _BODY, _END = _part("head.sh"), _part("body.sh"), _part("end.sh")
 _DIRECT = _HEAD + _part("head_direct.sh") + _BODY + _part("report.sh") + _END
 _TUNNELED = _HEAD + _part("head_tunnel.sh") + _BODY + _part("tunnel.sh") + _END
-
-_EXPIRED_SCRIPT = f"""#!/bin/sh
-echo "{state.EXPIRED}" >&2
-exit 1
-"""
 
 
 def _fill(template: str, values: Dict[str, str]) -> str:
@@ -80,11 +76,12 @@ async def render_script(token: str, settings: SSHConfig) -> str:
     """
     pairing = await state.load(token)
     if pairing is None:
-        return _EXPIRED_SCRIPT
+        return f'#!/bin/sh\necho "{state.expired()}" >&2\nexit 1\n'
     key = await _key_line(pairing.user_id, settings)
     pairing_url = state.script_url(token, pairing.base).removesuffix("/script")
     values = {
-        "PRODUCT": state.PRODUCT,
+        # Unquoted: src/config/product.py refuses a name with a quote, backslash, $ or backtick.
+        "PRODUCT": get_product().name,
         "KEY": shlex.quote(key),
         "REPORT": shlex.quote(state.curl_url_line(f"{pairing_url}/report")),
     }

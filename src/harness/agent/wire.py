@@ -32,6 +32,20 @@ def _format_rejection_message(user_feedback: Optional[str]) -> str:
     return REJECTED_WITHOUT_FEEDBACK
 
 
+def store_label(value: str) -> str:
+    """``value`` as a namespace label the store accepts.
+
+    The store joins labels with ``.`` and, since langgraph-checkpoint 4.3,
+    refuses a label holding one on reads as well as writes, so an id that
+    carries a dot (an email set as ``AUTH_USER_ID``) has it escaped. Only the
+    dot is: a write under a dotted label always failed, so no row moves, and
+    every other id keeps the label its rows were written under. An id spelling
+    ``%2E`` would share its dotted twin's label, and no deployment holds both:
+    ids are UUIDs or the one configured ``AUTH_USER_ID``.
+    """
+    return value.replace(".", "%2E")
+
+
 def rejection_feedback(message: Optional[str]) -> str:
     """What the user wrote when rejecting, from a message the resume path
     reworded, for a tool that words its own result: quoting the reworded

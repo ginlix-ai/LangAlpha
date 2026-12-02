@@ -324,7 +324,7 @@ async def ssh_pairing_key(token: str):
     with _ssh_errors():
         line = await ssh_pairing.pairing_key(token, settings)
     if line is None:
-        raise HTTPException(status_code=404, detail=ssh_pairing.EXPIRED)
+        raise HTTPException(status_code=404, detail=ssh_pairing.expired())
     return PlainTextResponse(f"{line}\n", headers={"Cache-Control": "no-store"})
 
 

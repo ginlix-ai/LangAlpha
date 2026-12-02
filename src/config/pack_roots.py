@@ -68,7 +68,7 @@ def _ordered(extra: Any) -> tuple[Path, ...]:
 
 def shown(path: Path) -> str:
     """``path`` as an error names it: relative to the repository where it is
-    inside it, as ``src/packs/finance`` always was."""
+    inside it (``src/packs/finance``), and whole where it is not."""
     try:
         return path.relative_to(REPOSITORY).as_posix()
     except ValueError:

@@ -23,10 +23,10 @@ from harness.agent.backends.langgraph_store import (
     ReadOnlyStoreError,
     StoreBackend,
     StoreContentTooLargeError,
-    store_label,
 )
 from harness.agent.backends.results import EditTextResult
 from harness.agent.backends.sandbox import SandboxBackend
+from harness.agent.wire import store_label
 from harness.core.sandbox.grep_render import GrepLine
 
 logger = structlog.get_logger(__name__)

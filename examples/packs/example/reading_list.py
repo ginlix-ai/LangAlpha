@@ -8,22 +8,29 @@ here.
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
+from collections.abc import Awaitable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from harness.agent.backends.langgraph_store import store_label
+from harness.agent.wire import store_label
 from src.server import runtime
 
-#: The most a list reads back.
+#: The most a list reads back, and how long a store call may take, as the
+#: base's store routes bound theirs (``src/server/app/_store_helpers.py``).
 MAX_ITEMS = 500
-#: A slow store fails the call rather than holding it.
 TIMEOUT_S = 2.0
 
 
 class StoreMissing(RuntimeError):
     """The server runs with no long-term store, so there is no list."""
+
+
+class StoreSlow(RuntimeError):
+    """The store did not answer within ``TIMEOUT_S``: a slow store fails the
+    call rather than holding it."""
 
 
 @dataclass(frozen=True)
@@ -47,6 +54,13 @@ def _store() -> Any:
     return runtime.store
 
 
+async def _bounded[T](call: Awaitable[T]) -> T:
+    try:
+        return await asyncio.wait_for(call, TIMEOUT_S)
+    except TimeoutError as e:
+        raise StoreSlow("the store did not answer in time") from e
+
+
 def _item(key: str, value: Any) -> ReadingItem | None:
     if not isinstance(value, dict):
         return None
@@ -54,6 +68,11 @@ def _item(key: str, value: Any) -> ReadingItem | None:
     if not all(isinstance(v, str) for v in (url, title, added_at)):
         return None
     return ReadingItem(id=key, url=url, title=title, added_at=added_at)
+
+
+def is_item_id(value: str) -> bool:
+    """Whether ``value`` is an id ``add_item`` could have made."""
+    return re.fullmatch(r"[0-9a-f]{32}", value) is not None
 
 
 async def add_item(user_id: str, url: str, title: str) -> ReadingItem:
@@ -64,15 +83,13 @@ async def add_item(user_id: str, url: str, title: str) -> ReadingItem:
         added_at=datetime.now(UTC).isoformat(),
     )
     value = {k: v for k, v in asdict(item).items() if k != "id"}
-    await asyncio.wait_for(_store().aput(namespace(user_id), item.id, value), TIMEOUT_S)
+    await _bounded(_store().aput(namespace(user_id), item.id, value))
     return item
 
 
 async def list_items(user_id: str) -> list[ReadingItem]:
     """The user's list, newest first."""
-    found = await asyncio.wait_for(
-        _store().asearch(namespace(user_id), limit=MAX_ITEMS), TIMEOUT_S
-    )
+    found = await _bounded(_store().asearch(namespace(user_id), limit=MAX_ITEMS))
     items = [item for row in found if (item := _item(row.key, row.value)) is not None]
     return sorted(items, key=lambda item: item.added_at, reverse=True)
 
@@ -80,7 +97,7 @@ async def list_items(user_id: str) -> list[ReadingItem]:
 async def delete_item(user_id: str, item_id: str) -> bool:
     """Whether there was such an item to delete."""
     store = _store()
-    if await asyncio.wait_for(store.aget(namespace(user_id), item_id), TIMEOUT_S) is None:
+    if await _bounded(store.aget(namespace(user_id), item_id)) is None:
         return False
-    await asyncio.wait_for(store.adelete(namespace(user_id), item_id), TIMEOUT_S)
+    await _bounded(store.adelete(namespace(user_id), item_id))
     return True

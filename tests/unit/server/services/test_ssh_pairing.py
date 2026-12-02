@@ -830,9 +830,9 @@ async def test_an_earlier_runs_dial_does_not_undo_a_later_runs_result(
 @pytest.mark.parametrize(
     "other,refused",
     [
-        ({"user": "intruder"}, (409, flow._ANOTHER_LOGIN)),
+        ({"user": "intruder"}, (409, flow._named(flow._ANOTHER_LOGIN))),
         # The bound account's name, on a machine that is not the one bound.
-        ({"host_keys": _SECOND_KEY}, (409, flow._ANOTHER_LOGIN)),
+        ({"host_keys": _SECOND_KEY}, (409, flow._named(flow._ANOTHER_LOGIN))),
         # No run of the bound login reports an account SSH cannot log in as.
         (
             {"user": "-oProxyCommand=x"},
@@ -1002,7 +1002,7 @@ async def test_a_pairing_that_lapsed_during_the_dial_says_so_not_connected(
         "abc", _report(**_CHECKED_IN), sources=[], settings=_ANYWHERE
     )
 
-    assert answer == (404, state.EXPIRED)
+    assert answer == (404, state.expired())
     # The result's write made the key anew, already expired.
     assert redis.hashes == {}
 
