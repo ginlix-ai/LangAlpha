@@ -703,7 +703,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
           <TurnErrorCard err={failure} />
           {reportThreadId && isReportable(failure) && (
             <div className="mt-1.5 flex">
-              <ReportFailure error={failure} threadId={reportThreadId} />
+              <ReportFailure error={failure} threadId={reportThreadId} unloaded={unloaded} />
             </div>
           )}
         </div>
