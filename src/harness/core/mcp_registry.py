@@ -811,7 +811,7 @@ class MCPRegistry:
 
 
 # Process-global frozen registry installed at server lifespan startup
-# (see src/server/app/setup.py). Sessions borrow this snapshot; when None,
+# (see src/server/app/lifespan.py). Sessions borrow this snapshot; when None,
 # Session falls back to creating a per-instance registry (tests, standalone).
 # A background reconnect replaces it with a successor; a snapshot already
 # handed out never changes.

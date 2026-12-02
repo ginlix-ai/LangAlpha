@@ -146,7 +146,7 @@ def create_test_app(*routers) -> FastAPI:
     """
     Create a minimal FastAPI app with given routers, no lifespan.
 
-    - No real DB/Redis/Daytona init (avoids setup.py lifespan)
+    - No real DB/Redis/Daytona init (avoids the app's lifespan)
     - Auth bypassed: get_current_user_id returns "test-user-123"
     - Rate limits bypassed: ComputerLimitCheck passthrough, and every turn
       admitted (``pin_chat_limit``)

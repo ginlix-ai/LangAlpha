@@ -487,7 +487,7 @@ def _cost_app() -> FastAPI:
     from src.server.services.account import require_policy
 
     app = FastAPI()
-    # As the app installs it (``app/setup.py``).
+    # As the app installs it (``app/middleware.py``).
     app.add_middleware(MembershipReadScope)
 
     @app.get("/reads-nothing")

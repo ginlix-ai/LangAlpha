@@ -1,4 +1,4 @@
-"""Tests for MalformedIdDiagnosticMiddleware (src/server/app/setup.py).
+"""Tests for MalformedIdDiagnosticMiddleware (src/server/app/middleware.py).
 
 TEMP diagnostic (malformed-id-diag). These guard the prod-logging contract: if the
 middleware silently logged nothing, the next real occurrence would teach us
@@ -11,7 +11,7 @@ import logging
 
 import pytest
 
-from src.server.app.setup import MalformedIdDiagnosticMiddleware
+from src.server.app.middleware import MalformedIdDiagnosticMiddleware
 
 MALFORMED_WS = "/api/v1/workspaces/my_notes.md"
 VALID_WS = "/api/v1/workspaces/12345678-1234-5678-1234-567812345678"
@@ -98,7 +98,7 @@ async def test_detector_error_never_breaks_request(monkeypatch):
     def _boom(*_args, **_kwargs):
         raise RuntimeError("detector exploded")
 
-    monkeypatch.setattr("src.server.app.setup.find_malformed_route_ids", _boom)
+    monkeypatch.setattr("src.server.app.middleware.find_malformed_route_ids", _boom)
     app, state = _downstream()
     mw = MalformedIdDiagnosticMiddleware(app)
 

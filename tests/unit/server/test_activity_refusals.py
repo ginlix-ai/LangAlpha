@@ -9,7 +9,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.server.app.setup import RequestIDMiddleware, _policy_denied_handler
+from src.server.app.errors import _policy_denied_handler
+from src.server.app.middleware import RequestIDMiddleware
 from src.server.database import activity_events
 from src.server.services import activity
 from src.server.services.account_contract import Account, Org

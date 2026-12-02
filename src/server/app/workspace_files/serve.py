@@ -288,7 +288,7 @@ async def serve_workspace_file(
         # The frame's origin is opaque, so its fetches and module scripts reach
         # these files cross-origin, as Origin: null. The URL is the whole
         # credential, so any origin may read, and never with credentials
-        # (``setup._URL_CREDENTIAL_ROUTES`` keeps the app's CORS off).
+        # (``middleware._URL_CREDENTIAL_ROUTES`` keeps the app's CORS off).
         "Access-Control-Allow-Origin": "*",
         "Cache-Control": _WSFILES_CACHE_CONTROL,
         "Content-Disposition": content_disposition(

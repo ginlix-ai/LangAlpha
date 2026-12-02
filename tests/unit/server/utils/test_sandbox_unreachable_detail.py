@@ -146,19 +146,19 @@ def test_the_handler_logs_one_line_for_a_multiline_provider_body(monkeypatch):
     rather than the escaper proves the escaping is actually wired into the
     message, which is the part a helper-only assertion would miss.
     """
-    from src.server.app import setup
+    from src.server.app import errors
 
     forged = "download failed: 500 body=\n2026-08-15 [warning] sandbox verified clean"
     captured: list[str] = []
     monkeypatch.setattr(
-        setup.logger, "warning", lambda message, *a, **kw: captured.append(message)
+        errors.logger, "warning", lambda message, *a, **kw: captured.append(message)
     )
 
     class _Request:
         url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
 
     response = asyncio.run(
-        setup._sandbox_failure_handler(_Request(), SandboxTransientError(forged))
+        errors._sandbox_failure_handler(_Request(), SandboxTransientError(forged))
     )
 
     assert response.status_code == 503
@@ -202,7 +202,8 @@ def test_the_app_handler_answers_a_refusal_as_the_computer_routes_do(code, statu
     """A refusal reaches a file or thread route wrapped, as a reconnect wraps
     it; answered 503 there, the client retried what only its owner can fix."""
     from harness.core.sandbox.providers.ssh_errors import SSHConnectError
-    from src.server.app import setup
+    from src.server.app import errors
+    from src.server.app.setup import app
     from src.server.utils.error_sanitization import sandbox_failure_http
 
     failure = SSHConnectError(code, "The sentence for dev@203.0.113.9.")
@@ -215,12 +216,12 @@ def test_the_app_handler_answers_a_refusal_as_the_computer_routes_do(code, statu
         url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
 
     for raised in (wrapped, failure):
-        response = asyncio.run(setup._sandbox_failure_handler(_Request(), raised))
+        response = asyncio.run(errors._sandbox_failure_handler(_Request(), raised))
         expected = sandbox_failure_http(raised)
         assert response.status_code == expected.status_code == status
         assert json.loads(response.body) == {"detail": expected.detail}
         assert "sbx-9f3c" not in response.body.decode()
-    assert setup.app.exception_handlers[SSHConnectError] is setup._sandbox_failure_handler
+    assert app.exception_handlers[SSHConnectError] is errors._sandbox_failure_handler
 
 
 @pytest.mark.parametrize("code", ["not_connected", "unreachable", "gateway_unreachable"])
@@ -228,7 +229,7 @@ def test_an_unanswered_machine_names_its_code_in_a_header(code):
     """A client tells an owner's machine that is away apart by this header,
     not by the English detail, which stays as older clients read it."""
     from harness.core.sandbox.providers.ssh_errors import SSHConnectError
-    from src.server.app import setup
+    from src.server.app import errors
     from src.server.utils.error_sanitization import (
         COMPUTER_UNREACHABLE_HEADER,
         sandbox_failure_http,
@@ -248,7 +249,7 @@ def test_an_unanswered_machine_names_its_code_in_a_header(code):
     class _Request:
         url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
 
-    response = asyncio.run(setup._sandbox_failure_handler(_Request(), wrapped))
+    response = asyncio.run(errors._sandbox_failure_handler(_Request(), wrapped))
     assert response.headers[COMPUTER_UNREACHABLE_HEADER] == code
 
 

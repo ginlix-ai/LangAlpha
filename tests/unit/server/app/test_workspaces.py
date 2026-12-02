@@ -221,7 +221,7 @@ async def test_create_without_a_computer_asks_for_none(client):
 async def test_a_user_with_no_computer_for_home_is_answered_once_by_the_app(refusal):
     """The route lets the refusal through its catch-all, and the app's one
     handler answers 409 with the body the client reads."""
-    from src.server.app.setup import _needs_computer_handler
+    from src.server.app.errors import _needs_computer_handler
     from src.server.app.workspaces import router
     from src.server.contracts.computer_errors import NeedsComputer
 

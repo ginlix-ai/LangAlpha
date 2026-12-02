@@ -1,6 +1,6 @@
 """The handles one server process shares.
 
-The lifespan in ``app/setup.py`` sets each at boot and everything else reads
+The lifespan in ``app/lifespan.py`` sets each at boot and everything else reads
 them here, so a module that needs the loaded config or the checkpointer does
 not import the application to get it. Each is ``None`` until then, and stays
 ``None`` in a process that runs no lifespan (a script, a test) unless that

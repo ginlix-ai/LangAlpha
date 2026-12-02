@@ -364,7 +364,7 @@ def _build_app(*, gzip: bool = False):
 
     app = create_test_app(router)
     if gzip:
-        # Mirrors setup.py: GZipMiddleware(minimum_size=1000) wraps the relay too.
+        # Mirrors middleware.py: GZipMiddleware(minimum_size=1000) wraps the relay too.
         app.add_middleware(GZipMiddleware, minimum_size=1000)
     return app
 
@@ -1639,7 +1639,7 @@ class TestStreaming:
     async def test_a_large_json_answer_survives_the_apps_gzip_middleware(
         self, env, gzip_client
     ):
-        # setup.py wraps every route in GZipMiddleware(minimum_size=1000). The
+        # middleware.py wraps every route in GZipMiddleware(minimum_size=1000). The
         # relay forwards no vendor Content-Length, so a compressed re-encode
         # must not truncate or mismatch the frame the sandbox parses.
         payload = {"jsonrpc": "2.0", "id": 7, "result": {"rows": ["x" * 64] * 64}}

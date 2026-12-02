@@ -33,7 +33,7 @@ from src.config import logging_config
 from src.observability.private_query import drop_span_query
 from src.server.app import livefs as livefs_app
 from src.server import runtime
-from src.server.app import setup as setup_mod
+from src.server.app import middleware as middleware_mod
 from src.server.database import user as user_db
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.services.automations.file import AutomationFile, Document, FilePlan
@@ -116,7 +116,7 @@ async def through_gzip(client):
     """The endpoint behind the app's GZip, asked as a CDN in front of it asks:
     for gzip, whatever its own client asked. Shares ``client``'s store."""
     app = create_test_app(livefs_app.router)
-    app.add_middleware(setup_mod._SelectiveGZip, minimum_size=1000)
+    app.add_middleware(middleware_mod._SelectiveGZip, minimum_size=1000)
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
@@ -269,7 +269,7 @@ async def test_a_read_leaves_gzip_and_any_cdn_its_body_and_strong_etag(client, t
     ],
 )
 def test_gzip_leaves_the_file_mount_and_downloads_alone(path, exempt):
-    assert setup_mod._gzip_exempt(path) is exempt
+    assert middleware_mod._gzip_exempt(path) is exempt
 
 
 # -- what a request's URL leaves in logs and spans ------------------------------------
