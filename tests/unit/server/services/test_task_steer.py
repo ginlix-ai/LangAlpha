@@ -22,6 +22,8 @@ from src.server.services.report_back import task_steer
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 
 _OUTBOX = "src.server.database.runs.outbox"
+_STEERS = "src.server.database.runs.steers"
+_TASK_STEERS = "src.server.database.runs.task_steers"
 _ACTIVE = "src.server.database.runs.subagent_runs.get_active_task_run"
 _FENCE = ("claimed", 2)
 
@@ -50,9 +52,9 @@ class _Outbox:
 
     def patches(self):
         return (
-            patch(f"{_OUTBOX}.retarget_task_steers", new=self.retarget),
-            patch(f"{_OUTBOX}.fenced_task_steers", new=self.fenced),
-            patch(f"{_OUTBOX}.settle_task_steers", new=self.settle),
+            patch(f"{_TASK_STEERS}.retarget_task_steers", new=self.retarget),
+            patch(f"{_TASK_STEERS}.fenced_task_steers", new=self.fenced),
+            patch(f"{_TASK_STEERS}.settle_task_steers", new=self.settle),
         )
 
     def run_ids(self) -> list[str]:
@@ -179,7 +181,7 @@ async def test_the_executor_lets_the_raise_through_to_nack():
     row = {"status": "claimed", "attempts": 2, "payload": {"task_id": "k7Xm2p"}}
     divert = AsyncMock(side_effect=RuntimeError("kept ending"))
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch.object(task_steer, "_divert", new=divert),
     ):
         with pytest.raises(RuntimeError):
@@ -193,8 +195,8 @@ async def test_a_live_turn_leaves_the_rows_parked_for_its_next_take():
     jobs = [_job(1)]
     hold = AsyncMock(return_value=["j-1"])
     with (
-        patch(f"{_OUTBOX}.list_resumable_task_steers", new=AsyncMock(return_value=jobs)),
-        patch(f"{_OUTBOX}.hold_jobs", new=hold),
+        patch(f"{_TASK_STEERS}.list_resumable_task_steers", new=AsyncMock(return_value=jobs)),
+        patch(f"{_STEERS}.hold_jobs", new=hold),
         patch.object(
             task_steer, "_divert", new=AsyncMock(side_effect=RuntimeError("kept ending"))
         ),
@@ -237,7 +239,7 @@ async def test_the_claim_before_the_ceiling_is_still_tried():
     busy = AsyncMock(return_value=True)
     settle = AsyncMock()
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_settle", new=settle),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=busy),
@@ -253,7 +255,7 @@ async def test_a_repark_at_the_ceiling_refreshes_the_launching_turn():
     job, row = _claimed_job(5)
     refresh = AsyncMock()
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch(f"{_OUTBOX}.defer_claimed_job", new=AsyncMock(return_value="exhausted")),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "refresh_exhausted", new=refresh),
@@ -276,7 +278,7 @@ async def test_no_room_for_another_claude_code_turn_asks_again_by_the_clock():
     room = AsyncMock(return_value=True)
     post = AsyncMock(return_value=("full", None))
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch(f"{_OUTBOX}.defer_claimed_job", new=defer),
         patch(f"{_OUTBOX}.wait_for_room", new=room),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
@@ -300,7 +302,7 @@ async def test_a_steer_waits_for_room_without_posting_a_turn_or_spending_one():
     defer = AsyncMock(return_value="pending")
     merge = AsyncMock()
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch(f"{_OUTBOX}.defer_claimed_job", new=defer),
         patch(f"{_OUTBOX}.merge_job_payload", new=merge),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
@@ -325,7 +327,7 @@ async def test_the_wait_for_a_full_computer_doubles_on_tries_spent_not_on_claims
     row = {**row, "payload": {**row["payload"], "waited": 5}}
     defer = AsyncMock(return_value="pending")
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch(f"{_OUTBOX}.defer_claimed_job", new=defer),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_computer_full", new=AsyncMock(return_value=True)),
@@ -491,7 +493,7 @@ async def test_a_resume_is_held_for_room_where_its_cli_would_run_now():
 @pytest.mark.asyncio
 async def test_the_hand_off_moves_the_rows_onto_the_resumed_run():
     hand_off = AsyncMock(return_value=["j-1"])
-    with patch(f"{_OUTBOX}.hand_off_task_resumes", new=hand_off):
+    with patch(f"{_TASK_STEERS}.hand_off_task_resumes", new=hand_off):
         moved = await task_steer.hand_off_resumes(
             "t-1", "run-A", "k7Xm2p", "tr-2", ["j-1"]
         )
@@ -545,10 +547,10 @@ async def _resume_through_the_inbox(
 
     release = AsyncMock(return_value=(["j-1"], []))
     with (
-        patch(f"{_OUTBOX}.hand_off_task_resumes", new=hand_off),
-        patch(f"{_OUTBOX}.list_steer_jobs", new=AsyncMock(return_value=[_job(1)])),
-        patch(f"{_OUTBOX}.release_task_resumes", new=release),
-        patch(f"{_OUTBOX}.confirm_jobs", new=AsyncMock()) as confirm,
+        patch(f"{_TASK_STEERS}.hand_off_task_resumes", new=hand_off),
+        patch(f"{_TASK_STEERS}.list_steer_jobs", new=AsyncMock(return_value=[_job(1)])),
+        patch(f"{_TASK_STEERS}.release_task_resumes", new=release),
+        patch(f"{_STEERS}.confirm_jobs", new=AsyncMock()) as confirm,
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_settle", new=settle or AsyncMock()),
     ):
@@ -632,7 +634,7 @@ async def test_a_resume_waits_for_its_machine_instead_of_posting_into_it_asleep(
     post = AsyncMock(return_value=("dispatched", "run-1"))
     away = AsyncMock(return_value=True)
     with (
-        patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=row)),
+        patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=row)),
         patch.object(task_steer, "_divert", new=AsyncMock(return_value=False)),
         patch.object(task_steer, "_computer_full", new=AsyncMock(return_value=False)),
         patch(f"{_NOTIFY}.park_while_thread_busy", new=AsyncMock(return_value=False)),

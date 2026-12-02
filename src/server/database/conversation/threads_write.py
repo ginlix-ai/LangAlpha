@@ -605,7 +605,7 @@ async def delete_unused_thread(conversation_thread_id: str, *, request_key: str)
     run or steer, since that copy carries what the refused one claimed.
     """
     from src.server.database.runs.lifecycle import request_key_has_run
-    from src.server.database.runs.outbox import steer_key_taken
+    from src.server.database.runs.steers import steer_key_taken
 
     async with pool.get_db_connection() as conn:
         async with conn.transaction():

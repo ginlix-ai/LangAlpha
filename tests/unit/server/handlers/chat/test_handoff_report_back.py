@@ -95,7 +95,7 @@ class _ExecHarness:
             patch("src.server.database.runs.outbox.fenced_job_guard", self.fenced_guard),
             # No hand-off waits on the analyst's thread.
             patch(
-                "src.server.database.runs.outbox.has_live_hand_off",
+                "src.server.database.runs.steers.has_live_hand_off",
                 AsyncMock(return_value=False),
             ),
             # The run admitted only the generation its report carries.

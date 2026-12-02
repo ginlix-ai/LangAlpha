@@ -240,10 +240,10 @@ async def assemble_finalize_artifacts(
 async def _delivered_steering_inputs(key: tuple) -> list[str]:
     """The steers this run read, oldest first. Empty on a read fault: the
     archive is a record, and the run must still settle."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     try:
-        rows = await outbox_db.list_delivered_steers(key[1])
+        rows = await steers_db.list_delivered_steers(key[1])
     except Exception:
         logger.warning(
             f"[Finalize] delivered steers unreadable for run {key[1]}",

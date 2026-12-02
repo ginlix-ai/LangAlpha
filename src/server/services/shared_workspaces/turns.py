@@ -17,7 +17,7 @@ from src.server.database.conversation import senders
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.database.runs.command_runs import request_former_member_stops
-from src.server.database.runs.outbox import drop_former_member_steers
+from src.server.database.runs.steers import drop_former_member_steers
 from src.server.database import shared_workspaces as db
 from src.server.database import workspace as workspace_db
 from src.server.database.shared_workspaces import (

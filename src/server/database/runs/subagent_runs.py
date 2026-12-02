@@ -597,10 +597,11 @@ async def _settle_steers(
     The stamp leaves the rows the run holds for its ending, which confirms
     the ones its checkpoint read, and stamps ``held_steers`` on ``run_row``
     with how many of the user's those are."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
+    from src.server.database.runs import task_steers as task_steers_db
 
     task_run_id = str(run_row["task_run_id"])
-    returned = await outbox_db.settle_task_run_steers(
+    returned = await task_steers_db.settle_task_run_steers(
         conn,
         thread_id=str(run_row["thread_id"]),
         task_id=str(run_row["task_id"]),
@@ -614,9 +615,9 @@ async def _settle_steers(
         spare_held_by=task_run_id if at_stamp else None,
     )
     if at_stamp:
-        run_row["held_steers"] = await outbox_db.count_held_user_steers(
+        run_row["held_steers"] = await steers_db.count_held_user_steers(
             conn,
-            ordering_key=outbox_db.steer_ordering_key(
+            ordering_key=steers_db.steer_ordering_key(
                 str(run_row["thread_id"]), str(run_row["task_id"])
             ),
             owner_id=task_run_id,

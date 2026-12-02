@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.server.database.runs import outbox
+from src.server.database.runs import steers
 from src.server.services.artifacts import comments
 
 _SHOWN = {"note": "my note", "reading": "chat", "comments": [{"comment_id": "c1"}]}
@@ -30,7 +30,7 @@ def _steer(**over):
 
 
 def test_a_returned_steer_reads_as_the_note_its_sender_typed():
-    entry = outbox._returned_entry(_steer())
+    entry = steers._returned_entry(_steer())
 
     assert entry["content"] == "my note"
     assert entry["artifact_comments"] == _SHOWN
@@ -38,14 +38,14 @@ def test_a_returned_steer_reads_as_the_note_its_sender_typed():
 
 def test_a_returned_steer_with_no_note_reads_as_its_comments_alone():
     shown = {**_SHOWN, "note": ""}
-    entry = outbox._returned_entry(_steer(artifact_comments=shown))
+    entry = steers._returned_entry(_steer(artifact_comments=shown))
 
     assert entry["content"] == ""
     assert entry["artifact_comments"] == shown
 
 
 def test_a_plain_steer_reads_as_it_was_sent():
-    entry = outbox._returned_entry({"payload": {"content": "hello", "request_key": "k"}})
+    entry = steers._returned_entry({"payload": {"content": "hello", "request_key": "k"}})
 
     assert entry == {"content": "hello", "request_key": "k", "timestamp": None}
 
@@ -84,7 +84,7 @@ async def test_a_stop_gives_back_the_comments_of_the_steers_it_returns(monkeypat
     plain = {"payload": {"content": "hello", "request_key": "plain"}}
     conn = _Conn("u")
 
-    await outbox._give_back_comments(conn, [_steer(), plain], "t1")
+    await steers._give_back_comments(conn, [_steer(), plain], "t1")
 
     release.assert_awaited_once_with(conn, user_id="u", request_keys=["k"])
 
@@ -99,7 +99,7 @@ async def test_a_shared_threads_steer_gives_back_the_holders_comments(monkeypatc
     monkeypatch.setattr(delivery, "release_unread", release)
     conn = _Conn("shared-1234")
 
-    await outbox._give_back_comments(conn, [_steer(user_id="member-b")], "t1")
+    await steers._give_back_comments(conn, [_steer(user_id="member-b")], "t1")
 
     release.assert_awaited_once_with(conn, user_id="shared-1234", request_keys=["k"])
 
@@ -111,7 +111,7 @@ async def test_steers_carrying_no_comments_touch_no_comment(monkeypatch):
     release = AsyncMock()
     monkeypatch.setattr(delivery, "release_unread", release)
 
-    await outbox._give_back_comments(_Conn("u"), [{"payload": {"content": "hello"}}], "t1")
+    await steers._give_back_comments(_Conn("u"), [{"payload": {"content": "hello"}}], "t1")
 
     release.assert_not_awaited()
 

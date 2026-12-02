@@ -690,7 +690,7 @@ class TestTheStopBillsWhateverTheTeardownMeets:
                  AsyncMock(return_value={"state": "already_terminal"}),
              ), \
              patch(
-                 "src.server.database.runs.outbox.list_returned_steers",
+                 "src.server.database.runs.steers.list_returned_steers",
                  AsyncMock(return_value=[]),
              ), \
              patch(

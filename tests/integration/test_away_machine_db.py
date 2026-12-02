@@ -30,6 +30,7 @@ from src.server.database import automation_executions as ex
 from src.server.database import ssh_tunnels as tunnels_db
 from src.server.database.runs import command_runs as cr
 from src.server.database.runs import outbox as ob
+from src.server.database.runs import steers as steers_db
 from src.server.database.runs import restart_resume as rr_db
 from src.server.database.runs.hook_jobs import RESTART_RESUME_HOOK
 
@@ -236,7 +237,7 @@ async def test_a_machine_gone_a_week_has_its_agents_steers_dropped(machine, test
     await machine.seen(timedelta(days=8))
     job = await _parked(
         test_db_pool, machine, "steer", payload=_AGENT_STEER,
-        ordering_key=ob.steer_ordering_key(machine.thread_id),
+        ordering_key=steers_db.steer_ordering_key(machine.thread_id),
     )
 
     closed = await ob.close_for_lost_computers()
@@ -264,7 +265,7 @@ async def test_the_steer_safety_net_leaves_a_steer_parked_for_its_computer(
         )
     job = await _parked(
         test_db_pool, machine, "steer", payload=_AGENT_STEER,
-        ordering_key=ob.steer_ordering_key(machine.thread_id),
+        ordering_key=steers_db.steer_ordering_key(machine.thread_id),
     )
 
     claimed = await ob.claim_outbox_jobs(limit=500)
@@ -312,7 +313,7 @@ async def test_a_job_whose_workspace_moved_off_its_computer_is_released(
     report = await _parked(test_db_pool, machine, "task_report_back")
     steer = await _parked(
         test_db_pool, machine, "steer", payload=_AGENT_STEER,
-        ordering_key=ob.steer_ordering_key(machine.thread_id),
+        ordering_key=steers_db.steer_ordering_key(machine.thread_id),
     )
     try:
         released = {str(r["hook_outbox_id"]) for r in await ob.release_for_reachable_computers()}

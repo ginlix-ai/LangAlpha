@@ -463,10 +463,10 @@ async def _taken_hand_offs(
     to this report; the report goes all the same."""
     if not run_ids:
         return None
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     try:
-        return await outbox_db.list_taken_hand_offs(ptc_thread_id, run_ids)
+        return await steers_db.list_taken_hand_offs(ptc_thread_id, run_ids)
     except Exception:
         logger.debug(
             f"[HANDOFF_REPORT_BACK] Could not read the hand-offs {run_ids} took in",
@@ -597,11 +597,11 @@ async def _wait_for_hand_off(
     taken this report over, as nothing is left to wait for, and past the cap
     it goes anyway: the later run's report then finds the pair cleared. False
     when the lease is lost."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + leases.RB_BUSY_WAIT_CAP
-    while await outbox_db.has_live_hand_off(ptc_thread_id, dispatcher_thread_id):
+    while await steers_db.has_live_hand_off(ptc_thread_id, dispatcher_thread_id):
         if not await still_due():
             return True
         if loop.time() >= deadline:

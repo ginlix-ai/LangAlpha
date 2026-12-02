@@ -27,6 +27,7 @@ from harness.agent.transcript.classify import (
 from src.server.services.report_back.steer import SteeredReportInbox
 
 _OUTBOX = "src.server.database.runs.outbox"
+_STEERS = "src.server.database.runs.steers"
 
 _NOTICE = {"target_id": "tg-1", "notice": "hit", "symbol": "AAPL"}
 _ALERT = SteeredReport(
@@ -107,7 +108,7 @@ _MARKET = frozenset({utils.MARKET_ALERT_SENDER})
 async def _senders(*, steers: list[str], alert: bool, market_alerts: bool):
     has_alert = _waiting(alert)
     with (
-        patch(f"{_OUTBOX}.pending_steer_senders", new=AsyncMock(return_value=steers)),
+        patch(f"{_STEERS}.pending_steer_senders", new=AsyncMock(return_value=steers)),
         patch(f"{_OUTBOX}.steerable_alert_senders", new=has_alert),
     ):
         checker = await utils.build_message_checker(
@@ -145,7 +146,7 @@ async def test_a_run_that_takes_no_reports_does_not_count_alerts():
 @pytest.mark.asyncio
 async def test_a_failing_alert_check_counts_as_nothing_waiting():
     with (
-        patch(f"{_OUTBOX}.pending_steer_senders", new=AsyncMock(return_value=[])),
+        patch(f"{_STEERS}.pending_steer_senders", new=AsyncMock(return_value=[])),
         patch(
             f"{_OUTBOX}.steerable_alert_senders",
             new=AsyncMock(side_effect=RuntimeError("db down")),
@@ -176,7 +177,7 @@ def _orchestrator(
 
 async def _reinvoke(orch, *, steers: list[str], alert: bool) -> bool:
     with (
-        patch(f"{_OUTBOX}.pending_steer_senders", new=AsyncMock(return_value=steers)),
+        patch(f"{_STEERS}.pending_steer_senders", new=AsyncMock(return_value=steers)),
         patch(f"{_OUTBOX}.steerable_alert_senders", new=_waiting(alert)),
     ):
         return await orch._reinvoke_for_steering(_config(), iteration=1)

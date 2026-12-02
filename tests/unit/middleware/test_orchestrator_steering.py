@@ -359,7 +359,7 @@ class TestBuildMessageChecker:
     takeable predicate): counting another would wake task waits and
     re-invoke the agent for a message that cannot arrive."""
 
-    _PENDING = "src.server.database.runs.outbox.pending_steer_senders"
+    _PENDING = "src.server.database.runs.steers.pending_steer_senders"
 
     @pytest.mark.asyncio
     async def test_asks_for_this_runs_steers(self):

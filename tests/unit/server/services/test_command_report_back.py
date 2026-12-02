@@ -376,7 +376,7 @@ async def test_a_steered_notice_stamps_the_end_before_its_job_closes():
                 "src.server.database.runs.outbox.held_notice_jobs",
                 new=AsyncMock(return_value=held),
             ), patch(_STAMP, new=stamp), patch(
-                "src.server.database.runs.outbox.confirm_jobs", new=close
+                "src.server.database.runs.steers.confirm_jobs", new=close
             ):
                 await steer.SteeredReportInbox().confirm("run-A", ["job-1"])
             stamp.assert_awaited_once_with([_ID])

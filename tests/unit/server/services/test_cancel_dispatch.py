@@ -102,7 +102,7 @@ def _patch_common(
             new=request_run_cancel,
         ),
         patch(
-            "src.server.database.runs.outbox.list_returned_steers",
+            "src.server.database.runs.steers.list_returned_steers",
             AsyncMock(return_value=[]),
         ),
     ]
@@ -611,16 +611,16 @@ async def _cancel_with_steers(
         for p in patches:
             stack.enter_context(p)
         stack.enter_context(
-            patch("src.server.database.runs.outbox.list_returned_steers", listed)
+            patch("src.server.database.runs.steers.list_returned_steers", listed)
         )
         stack.enter_context(
             patch(
-                "src.server.database.runs.outbox.keep_unanswered_steers",
+                "src.server.database.runs.steers.keep_unanswered_steers",
                 keep if keep is not None else AsyncMock(),
             )
         )
         stack.enter_context(
-            patch("src.server.database.runs.outbox.stop_hand_off_steers", stop_hand_offs)
+            patch("src.server.database.runs.steers.stop_hand_off_steers", stop_hand_offs)
         )
         stack.enter_context(
             patch("src.server.services.runs.cancel.publish_cancel_nudge", AsyncMock())
@@ -1002,7 +1002,7 @@ async def test_task_cancel_waits_for_the_run_holding_the_users_messages(held, wa
         )
         stack.enter_context(
             patch(
-                "src.server.database.runs.outbox.count_held_user_steers",
+                "src.server.database.runs.steers.count_held_user_steers",
                 AsyncMock(return_value=held),
             )
         )
@@ -1010,7 +1010,7 @@ async def test_task_cancel_waits_for_the_run_holding_the_users_messages(held, wa
             patch("src.server.services.runs.settled.wait_run_settled", wait)
         )
         stack.enter_context(
-            patch("src.server.database.runs.outbox.list_returned_task_steers", listed)
+            patch("src.server.database.runs.task_steers.list_returned_task_steers", listed)
         )
         result = await cancel_subagent_task("t-1", "abc123")
 

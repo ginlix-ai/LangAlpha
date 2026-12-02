@@ -539,7 +539,7 @@ async def test_a_refused_resend_of_a_steered_send_reconnects_to_its_turn(
     }
     with (
         patch(
-            "src.server.database.runs.outbox.get_steer_job",
+            "src.server.database.runs.steers.get_steer_job",
             AsyncMock(return_value=job),
             create=True,
         ),

@@ -1273,7 +1273,7 @@ async def get_thread_status(
 
         return await read_report_back_slice(thread_id, user_id=meta["user_id"])
 
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
     from src.server.services.thread_status import read_thread_runtime_status
 
     status = await read_thread_runtime_status(
@@ -1286,10 +1286,10 @@ async def get_thread_status(
     # until it does.
     if is_holder(meta["user_id"]):
         status["pending_steers"] = await name_steer_senders(
-            await outbox_db.list_pending_steers(thread_id, with_sender=True)
+            await steers_db.list_pending_steers(thread_id, with_sender=True)
         )
     else:
-        status["pending_steers"] = await outbox_db.list_pending_steers(thread_id)
+        status["pending_steers"] = await steers_db.list_pending_steers(thread_id)
     return status
 
 

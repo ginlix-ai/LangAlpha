@@ -78,6 +78,7 @@ async def execute_steer(job: dict) -> None:
     ack is fenced, so a row closed or taken here already is left as is."""
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
     from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.report_back.notify_turn import (
         TURN_ROOM_WAIT_S,
@@ -87,7 +88,7 @@ async def execute_steer(job: dict) -> None:
 
     job_id = str(job["hook_outbox_id"])
     attempts = job["attempts"]
-    row = await outbox_db.get_steer_job(job["idempotency_key"])
+    row = await steers_db.get_steer_job(job["idempotency_key"])
     if not _ours(row, attempts):
         return
     payload = row["payload"] or {}
@@ -95,7 +96,7 @@ async def execute_steer(job: dict) -> None:
     subject = f"steer {job_id}"
 
     async def finish(outcome: str, patch: dict | None = None) -> None:
-        if await outbox_db.finish_claimed_steer(
+        if await steers_db.finish_claimed_steer(
             job_id, attempts=attempts, outcome=outcome, patch=patch
         ):
             logger.info(f"{_LOG} Steer {job_id} on thread {thread_id}: {outcome}")
@@ -171,7 +172,7 @@ async def execute_steer(job: dict) -> None:
         )
 
     async def still_due() -> bool:
-        return _ours(await outbox_db.get_steer_job(job["idempotency_key"]), attempts)
+        return _ours(await steers_db.get_steer_job(job["idempotency_key"]), attempts)
 
     outcome, run_id = await post_notification_turn(
         thread_id=thread_id,
@@ -226,14 +227,14 @@ async def _settle_dispatched(job: dict, attempts: int, run_id, fence, finish) ->
     existed under this key) read it all the same, so the row is closed as
     that run's input."""
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     deadline = asyncio.get_running_loop().time() + _START_WAIT_CAP
     while True:
         if not await fence():
             return  # START claimed the row, or a live turn took it
         if run_id:
-            row = await outbox_db.get_steer_job(job["idempotency_key"])
+            row = await steers_db.get_steer_job(job["idempotency_key"])
             if not _ours(row, attempts):
                 return
             if await tl_db.get_run(run_id) is not None:

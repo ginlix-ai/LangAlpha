@@ -47,7 +47,7 @@ async def _resend(thread_owner, steered=True, **ended):
             AsyncMock(return_value=None if steered else turn),
         ),
         patch(
-            "src.server.database.runs.outbox.get_steer_job",
+            "src.server.database.runs.steers.get_steer_job",
             AsyncMock(return_value=job if steered else None),
             create=True,
         ),

@@ -17,6 +17,7 @@ from src.server.services.report_back import steer_executor
 from src.server.services.report_back.notify_turn import TURN_ROOM_WAIT_S
 
 _OUTBOX = "src.server.database.runs.outbox"
+_STEERS = "src.server.database.runs.steers"
 _RUNS = "src.server.database.runs.lifecycle"
 _NOTIFY = "src.server.services.report_back.notify_turn"
 
@@ -69,8 +70,8 @@ async def _execute(
     }
     with ExitStack() as stack:
         enter = stack.enter_context
-        enter(patch(f"{_OUTBOX}.get_steer_job", AsyncMock(return_value=_row(payload))))
-        enter(patch(f"{_OUTBOX}.finish_claimed_steer", mocks["finish"]))
+        enter(patch(f"{_STEERS}.get_steer_job", AsyncMock(return_value=_row(payload))))
+        enter(patch(f"{_STEERS}.finish_claimed_steer", mocks["finish"]))
         enter(patch(f"{_OUTBOX}.defer_claimed_job", mocks["defer"]))
         enter(patch(f"{_OUTBOX}.extend_job_lease", AsyncMock(return_value=True)))
         enter(

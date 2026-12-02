@@ -48,7 +48,8 @@ from src.server.services.history.projector import (
 )
 from src.server.services.report_back.steer import SteeredReportInbox
 
-_OUTBOX = "src.server.database.runs.outbox"
+_STEERS = "src.server.database.runs.steers"
+_TASK_STEERS = "src.server.database.runs.task_steers"
 _CALL = "call-1"
 _RUN = "run-A"
 _TASK = "k7Xm2p"
@@ -394,8 +395,8 @@ class TestServerPort:
         # j-2 was taken by someone else between the read and the hold.
         hold = AsyncMock(return_value=["j-1", "j-3"])
         with (
-            patch(f"{_OUTBOX}.list_takeable_jobs", new=listing),
-            patch(f"{_OUTBOX}.hold_jobs", new=hold),
+            patch(f"{_STEERS}.list_takeable_jobs", new=listing),
+            patch(f"{_STEERS}.hold_jobs", new=hold),
         ):
             taken = await SteeredReportInbox().take_task("t-1", _TASK, _RUN)
 
@@ -415,8 +416,8 @@ class TestServerPort:
         job = self._job(1)
         job["payload"][MEMBER_SENDER_KEY] = {"user_id": "u-2", "name": "Bo (4d5e6f)"}
         with (
-            patch(f"{_OUTBOX}.list_takeable_jobs", new=AsyncMock(return_value=[job])),
-            patch(f"{_OUTBOX}.hold_jobs", new=AsyncMock(return_value=["j-1"])),
+            patch(f"{_STEERS}.list_takeable_jobs", new=AsyncMock(return_value=[job])),
+            patch(f"{_STEERS}.hold_jobs", new=AsyncMock(return_value=["j-1"])),
         ):
             (taken,) = await SteeredReportInbox().take_task("t-1", _TASK, _RUN)
         assert taken[MEMBER_SENDER_KEY] == {"user_id": "u-2", "name": "Bo (4d5e6f)"}
@@ -436,7 +437,7 @@ class TestServerPort:
     @pytest.mark.asyncio
     async def test_a_failed_take_takes_nothing(self):
         with patch(
-            f"{_OUTBOX}.list_takeable_jobs",
+            f"{_STEERS}.list_takeable_jobs",
             new=AsyncMock(side_effect=RuntimeError("db down")),
         ):
             assert await SteeredReportInbox().take_task("t-1", _TASK, _RUN) == []
@@ -444,7 +445,7 @@ class TestServerPort:
     @pytest.mark.asyncio
     async def test_confirm_closes_under_the_runs_hold(self):
         confirm = AsyncMock(return_value=["j-1"])
-        with patch(f"{_OUTBOX}.confirm_jobs", new=confirm):
+        with patch(f"{_STEERS}.confirm_jobs", new=confirm):
             await SteeredReportInbox().confirm_task(_RUN, ["j-1"])
 
         confirm.assert_awaited_once_with(["j-1"], owner=("task", _RUN))
@@ -513,8 +514,8 @@ class TestUpdateProducer:
         mw, task = _producer()
         admit = _admit({"state": "accepted", "job_id": "j-1", "position": 1})
         with (
-            patch(f"{_OUTBOX}.admit_task_steer", new=admit),
-            patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock()) as lookup,
+            patch(f"{_STEERS}.admit_task_steer", new=admit),
+            patch(f"{_STEERS}.get_steer_job", new=AsyncMock()) as lookup,
         ):
             msg = await _update(mw)
 
@@ -549,8 +550,8 @@ class TestUpdateProducer:
             mw, _ = _producer()
             admit = _admit({"state": "accepted", "job_id": "j-1", "position": 1})
             with (
-                patch(f"{_OUTBOX}.admit_task_steer", new=admit),
-                patch(f"{_OUTBOX}.get_steer_job", new=AsyncMock(return_value=None)),
+                patch(f"{_STEERS}.admit_task_steer", new=admit),
+                patch(f"{_STEERS}.get_steer_job", new=AsyncMock(return_value=None)),
             ):
                 await _update(mw, messages=messages)
             keys.append(admit.await_args.kwargs["idempotency_key"])
@@ -563,10 +564,10 @@ class TestUpdateProducer:
         job = {"id": "j-0", "payload": {"input_id": "orig-1"}}
         with (
             patch(
-                f"{_OUTBOX}.admit_task_steer",
+                f"{_STEERS}.admit_task_steer",
                 new=_admit({"state": "duplicate", "job": job}),
             ),
-            patch(f"{_OUTBOX}.task_steer_position", new=AsyncMock(return_value=1)),
+            patch(f"{_TASK_STEERS}.task_steer_position", new=AsyncMock(return_value=1)),
         ):
             assert await mw._admit_followup(task, "again") == ("accepted", "orig-1")
 
@@ -585,7 +586,7 @@ class TestUpdateProducer:
     ):
         mw, task = _producer(ledger_status)
         with patch(
-            f"{_OUTBOX}.admit_task_steer", new=_admit({"state": "not_running"})
+            f"{_STEERS}.admit_task_steer", new=_admit({"state": "not_running"})
         ):
             assert await mw._admit_followup(task, "late") == ("not_running", reported)
             msg = await _update(mw)
@@ -598,7 +599,7 @@ class TestUpdateProducer:
     async def test_a_refusal_with_no_ledger_status_reads_as_undelivered(self):
         mw, task = _producer(ledger=False)
         with patch(
-            f"{_OUTBOX}.admit_task_steer", new=_admit({"state": "not_running"})
+            f"{_STEERS}.admit_task_steer", new=_admit({"state": "not_running"})
         ):
             assert await mw._admit_followup(task, "late") == ("not_running", None)
             msg = await _update(mw)
@@ -610,7 +611,7 @@ class TestUpdateProducer:
     async def test_an_outbox_failure_is_unavailable(self):
         mw, task = _producer()
         with patch(
-            f"{_OUTBOX}.admit_task_steer",
+            f"{_STEERS}.admit_task_steer",
             new=AsyncMock(side_effect=RuntimeError("db down")),
         ):
             assert await mw._admit_followup(task, "x") == ("unavailable", None)
@@ -623,7 +624,7 @@ class TestUpdateProducer:
     async def test_a_task_with_no_run_id_is_never_admitted(self):
         mw, _ = _producer()
         admit = AsyncMock()
-        with patch(f"{_OUTBOX}.admit_task_steer", new=admit):
+        with patch(f"{_STEERS}.admit_task_steer", new=admit):
             assert await mw._admit_followup(_task(None), "x") == ("unavailable", None)
 
         admit.assert_not_awaited()

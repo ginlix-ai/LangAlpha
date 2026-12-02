@@ -210,7 +210,7 @@ async def test_finalizing_a_task_run_never_stamps_it_billed(
     )
 
     with _pool_of(mock_connection), patch(
-        "src.server.database.runs.outbox.settle_task_run_steers",
+        "src.server.database.runs.task_steers.settle_task_run_steers",
         AsyncMock(return_value=[]),
     ):
         await subagent_runs.finalize_task_run(

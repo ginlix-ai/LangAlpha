@@ -20,6 +20,7 @@ pytestmark = pytest.mark.pack("finance")
 
 _MT_DB = "src.packs.finance.database.market_targets"
 _OUTBOX = "src.server.database.runs.outbox"
+_STEERS = "src.server.database.runs.steers"
 _BY_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"
 
 
@@ -233,7 +234,7 @@ async def test_confirm_stamps_held_alerts_before_closing_their_jobs():
     with (
         patch(f"{_OUTBOX}.held_notice_jobs", new=AsyncMock(return_value=held)) as read,
         patch(f"{_MT_DB}.mark_delivered", new=mark),
-        patch(f"{_OUTBOX}.confirm_jobs", new=close),
+        patch(f"{_STEERS}.confirm_jobs", new=close),
     ):
         await steer.SteeredReportInbox().confirm("run-A", ["job-1", "job-2", "job-3"])
 
@@ -253,7 +254,7 @@ async def test_a_failed_stamp_still_closes_the_job():
     with (
         patch(f"{_OUTBOX}.held_notice_jobs", new=AsyncMock(return_value=held)),
         patch(f"{_MT_DB}.mark_delivered", new=mark),
-        patch(f"{_OUTBOX}.confirm_jobs", new=close),
+        patch(f"{_STEERS}.confirm_jobs", new=close),
     ):
         await steer.SteeredReportInbox().confirm("run-A", ["job-1", "job-2"])
 
@@ -273,7 +274,7 @@ async def _confirm_found(owner: tuple[str, str]):
         ),
         patch(f"{_OUTBOX}.held_notice_jobs", new=read),
         patch(f"{_MT_DB}.mark_delivered", new=mark),
-        patch(f"{_OUTBOX}.confirm_jobs", new=close),
+        patch(f"{_STEERS}.confirm_jobs", new=close),
     ):
         closed = await steer._confirm_found(
             ["job-1", "job-2"], SimpleNamespace(values={"messages": []}), owner

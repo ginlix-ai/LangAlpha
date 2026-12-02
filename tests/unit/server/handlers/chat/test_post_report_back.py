@@ -369,7 +369,7 @@ async def test_the_summary_turn_is_told_how_the_run_ended(final_status, says, ne
 
 
 _CONTINUED_RUNS = "src.server.database.runs.lifecycle.get_continued_runs"
-_TAKEN_HAND_OFFS = "src.server.database.runs.outbox.list_taken_hand_offs"
+_TAKEN_HAND_OFFS = "src.server.database.runs.steers.list_taken_hand_offs"
 
 
 @pytest.fixture(autouse=True)

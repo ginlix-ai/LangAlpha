@@ -15,6 +15,7 @@ from src.server.services.report_back import steer
 from src.server.services.report_back.notify_turn import NotOwed
 
 _OUTBOX = "src.server.database.runs.outbox"
+_STEERS = "src.server.database.runs.steers"
 _BY_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"
 _WAKE = "src.server.services.report_back.subagent.publish_cleared_wake"
 
@@ -28,7 +29,7 @@ def _no_admitted_turn():
 @pytest.fixture(autouse=True)
 def _no_live_hand_off():
     with patch(
-        "src.server.database.runs.outbox.has_live_hand_off",
+        "src.server.database.runs.steers.has_live_hand_off",
         new=AsyncMock(return_value=False),
     ) as live:
         yield live
@@ -235,12 +236,12 @@ async def test_confirm_closes_the_runs_held_reports_and_never_raises():
     # No alert among them: nothing to stamp ahead of the close.
     no_alerts = patch(f"{_OUTBOX}.held_notice_jobs", new=AsyncMock(return_value=[]))
     confirm = AsyncMock(return_value=["job-1"])
-    with no_alerts, patch(f"{_OUTBOX}.confirm_jobs", new=confirm):
+    with no_alerts, patch(f"{_STEERS}.confirm_jobs", new=confirm):
         await steer.SteeredReportInbox().confirm("run-A", ["job-1"])
     confirm.assert_awaited_once_with(["job-1"], owner=("run", "run-A"))
 
     with no_alerts, patch(
-        f"{_OUTBOX}.confirm_jobs",
+        f"{_STEERS}.confirm_jobs",
         new=AsyncMock(side_effect=RuntimeError("db down")),
     ):
         await steer.SteeredReportInbox().confirm("run-A", ["job-1"])
@@ -408,7 +409,7 @@ async def test_analyst_offer_labels_the_run_it_reports():
             new=AsyncMock(return_value=["run-0", "run-1"]),
         ),
         patch(
-            f"{_OUTBOX}.list_taken_hand_offs",
+            f"{_STEERS}.list_taken_hand_offs",
             # Taken in by one of the runs the report names, on its thread.
             new=AsyncMock(
                 side_effect=lambda thread, runs: (
@@ -538,7 +539,7 @@ async def test_a_full_page_counts_the_reports_past_it_as_new(listed, kept_all, p
             steer, "_task_offer",
             new=AsyncMock(return_value=None if kept_all else NotOwed("delivered")),
         ),
-        patch(f"{_OUTBOX}.run_inbox_arrived", new=arrived),
+        patch(f"{_STEERS}.run_inbox_arrived", new=arrived),
     ):
         await inbox.take("t-1", "run-A", kinds=("report",))
         await inbox.arrived("t-1", "run-A", kinds=("report",))
@@ -556,7 +557,7 @@ async def test_a_task_steer_to_resume_counts_before_any_report_read():
     """The next model call resumes a task a steer waits on, so a wait ends
     for one even in a run that has read no reports."""
     arrived = AsyncMock(return_value=True)
-    with patch(f"{_OUTBOX}.run_inbox_arrived", new=arrived):
+    with patch(f"{_STEERS}.run_inbox_arrived", new=arrived):
         assert await steer.SteeredReportInbox().arrived("t-1", "run-A", kinds=("resume",))
     assert arrived.await_args.kwargs["resumes"] is True
     assert arrived.await_args.kwargs["reports_since"] is None

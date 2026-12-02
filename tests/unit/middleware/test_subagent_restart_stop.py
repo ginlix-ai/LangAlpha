@@ -140,6 +140,6 @@ async def test_a_restart_stop_keeps_its_steers_for_the_resume(failure, returned)
         "cancel_requested_at": datetime.now(timezone.utc),
         "failure": failure,
     }
-    with patch("src.server.database.runs.outbox.settle_task_run_steers", settle):
+    with patch("src.server.database.runs.task_steers.settle_task_run_steers", settle):
         await subagent_runs._settle_steers(MagicMock(), run)
     assert settle.await_args.kwargs["cancelled"] is returned

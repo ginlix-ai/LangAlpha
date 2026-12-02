@@ -22,7 +22,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
-from src.server.database.runs.outbox import MAX_RESUME_REFUSALS
+from src.server.database.runs.task_steers import MAX_RESUME_REFUSALS
 
 if TYPE_CHECKING:
     from harness.agent.middleware.steering import TaskResume
@@ -61,10 +61,10 @@ async def send_task_message_now(
 ) -> bool:
     """Mark the user's own queued message to a task Send now; false once the
     task read or settled it."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
-    return await outbox_db.send_steer_now(
-        ordering_key=outbox_db.steer_ordering_key(thread_id, task_id),
+    return await steers_db.send_steer_now(
+        ordering_key=steers_db.steer_ordering_key(thread_id, task_id),
         idempotency_key=task_steer_key(thread_id, task_id, input_id),
         user_id=user_id,
     )
@@ -124,10 +124,10 @@ async def admit_task_message(
     ``{"state": "not_running"}``. A resend of an accepted ``input_id`` gets
     the original acceptance whatever the task did since, so it is checked
     before the run is."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     if input_id:
-        existing = await outbox_db.get_steer_job(
+        existing = await steers_db.get_steer_job(
             task_steer_key(thread_id, task_id, input_id)
         )
         if existing is not None:
@@ -135,7 +135,7 @@ async def admit_task_message(
     if not task_run_id:
         return {"state": "not_running"}
     input_id = input_id or uuid.uuid4().hex
-    result = await outbox_db.admit_task_steer(
+    result = await steers_db.admit_task_steer(
         thread_id=thread_id,
         task_id=task_id,
         task_run_id=task_run_id,
@@ -165,12 +165,12 @@ async def admit_task_message(
 
 
 async def _duplicate(job: dict, input_id: str) -> dict[str, Any]:
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import task_steers as task_steers_db
 
     return {
         "state": "duplicate",
         "input_id": (job.get("payload") or {}).get("input_id") or input_id,
-        "position": await outbox_db.task_steer_position(job["id"]),
+        "position": await task_steers_db.task_steer_position(job["id"]),
     }
 
 
@@ -214,9 +214,9 @@ async def steers_cannot_resume(thread_id: str, task_id: str) -> str | None:
 async def _settle(jobs: list[dict], *, fence: tuple[str, Any]) -> list[dict]:
     """Close steers that cannot reach their task, then re-project the turns
     that launched the runs whose replay facts gained a return."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import task_steers as task_steers_db
 
-    returned = await outbox_db.settle_task_steers(
+    returned = await task_steers_db.settle_task_steers(
         [str(j["hook_outbox_id"]) for j in jobs], fence=fence
     )
     if returned:
@@ -262,7 +262,7 @@ async def _divert(
     has them now). A hand-off the live run's ending beat is read again, so
     a steer still under ``fence`` is never left without an outcome; raises
     when the task keeps restarting under it, for the caller to try later."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import task_steers as task_steers_db
 
     for _ in range(_DIVERT_LAPS):
         live = await live_task_run(thread_id, task_id)
@@ -270,7 +270,7 @@ async def _divert(
             break
         ids = [str(j["hook_outbox_id"]) for j in jobs]
         moved = set(
-            await outbox_db.retarget_task_steers(
+            await task_steers_db.retarget_task_steers(
                 ids,
                 thread_id=thread_id,
                 task_id=task_id,
@@ -282,7 +282,7 @@ async def _divert(
             logger.info(
                 f"{_LOG} Steers {sorted(moved)} handed to Task-{task_id}'s live run"
             )
-        ours = set(await outbox_db.fenced_task_steers(
+        ours = set(await task_steers_db.fenced_task_steers(
             [i for i in ids if i not in moved], fence=fence
         ))
         if not ours:
@@ -311,10 +311,11 @@ async def take_resumes(thread_id: str, run_id: str) -> list["TaskResume"]:
     per task. Steers for a task that is running again go to that run, and
     those for one that cannot resume go back."""
     from harness.agent.middleware.steering import TaskResume
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
+    from src.server.database.runs import task_steers as task_steers_db
     from src.server.database.runs import subagent_runs as sr_db
 
-    jobs = await outbox_db.list_resumable_task_steers(thread_id, run_id)
+    jobs = await task_steers_db.list_resumable_task_steers(thread_id, run_id)
     by_task: dict[str, list[dict]] = {}
     for job in jobs:
         task_id = (job.get("payload") or {}).get("task_id")
@@ -331,7 +332,7 @@ async def take_resumes(thread_id: str, run_id: str) -> list["TaskResume"]:
             logger.warning(f"{_LOG} Task-{task_id} hand-off failed", exc_info=True)
             continue
         held = set(
-            await outbox_db.hold_jobs(
+            await steers_db.hold_jobs(
                 [str(r["hook_outbox_id"]) for r in rows], owner=("run", run_id)
             )
         )
@@ -366,9 +367,9 @@ async def hand_off_resumes(
     run the resume admitted, which confirms them at its first model call.
     Until then a worker lost before that run checkpoints them cannot take
     them with it: its ending settles them like any steer it holds."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import task_steers as task_steers_db
 
-    moved = await outbox_db.hand_off_task_resumes(
+    moved = await task_steers_db.hand_off_task_resumes(
         job_ids,
         run_id=run_id,
         thread_id=thread_id,
@@ -386,9 +387,9 @@ async def hand_off_resumes(
 async def confirm_resumes(run_id: str, job_ids: list[str]) -> list[str]:
     """Close the steers ``run_id`` resumed a task with when no ledger run took
     them over (``hand_off_resumes``)."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
-    return await outbox_db.confirm_jobs(
+    return await steers_db.confirm_jobs(
         job_ids, owner=("run", run_id), outcome="resumed"
     )
 
@@ -408,9 +409,9 @@ async def release_resumes(
     tries again. One that lifts by itself (the computer was busy,
     ``counted`` False) is not counted, so a full computer never uses up
     the refusals the steers get."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import task_steers as task_steers_db
 
-    jobs = await outbox_db.list_steer_jobs(job_ids)
+    jobs = await task_steers_db.list_steer_jobs(job_ids)
     if not jobs:
         return
     try:
@@ -424,7 +425,7 @@ async def release_resumes(
         await _settle(jobs, fence=("held", run_id))
         logger.info(f"{_LOG} Run {run_id} could not resume Task-{task_id}: closed its steers")
         return
-    released, returned = await outbox_db.release_task_resumes(
+    released, returned = await task_steers_db.release_task_resumes(
         job_ids, run_id=run_id, max_refusals=MAX_RESUME_REFUSALS, counted=counted
     )
     if returned:
@@ -519,6 +520,8 @@ async def execute_task_steer(job: dict) -> None:
     live turn took meanwhile is left to it."""
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
+    from src.server.database.runs import task_steers as task_steers_db
     from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.report_back.notify_turn import (
         TURN_ROOM_WAIT_S,
@@ -529,7 +532,7 @@ async def execute_task_steer(job: dict) -> None:
 
     job_id = str(job["hook_outbox_id"])
     attempts = job["attempts"]
-    row = await outbox_db.get_steer_job(job["idempotency_key"])
+    row = await steers_db.get_steer_job(job["idempotency_key"])
     if not _ours(row, attempts):
         return
     payload = row["payload"] or {}
@@ -561,7 +564,7 @@ async def execute_task_steer(job: dict) -> None:
         if run is None or run.get("cancel_requested_at") is not None:
             await settle("its run was stopped or is gone")
         else:
-            await outbox_db.rekey_task_steers([job_id], fence=claimed)
+            await task_steers_db.rekey_task_steers([job_id], fence=claimed)
         return
 
     if await _divert(thread_id, task_id, jobs, fence=claimed):
@@ -590,7 +593,7 @@ async def execute_task_steer(job: dict) -> None:
         )
 
     async def still_due() -> bool:
-        return _ours(await outbox_db.get_steer_job(job["idempotency_key"]), attempts)
+        return _ours(await steers_db.get_steer_job(job["idempotency_key"]), attempts)
 
     outcome, run_id = await post_notification_turn(
         thread_id=thread_id,

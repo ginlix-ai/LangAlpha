@@ -121,9 +121,9 @@ class SteeredReportInbox:
         self, thread_id: str, run_id: str | None
     ) -> list[str]:
         """Who sent the thread steers waiting that ``run_id`` would take in."""
-        from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import steers as steers_db
 
-        return await outbox_db.pending_steer_senders(thread_id, run_id)
+        return await steers_db.pending_steer_senders(thread_id, run_id)
 
     async def steerable_alert_senders(
         self, thread_id: str, senders: Mapping[str, str]
@@ -152,7 +152,7 @@ class SteeredReportInbox:
         left; a run that has read none here watches its steers (and task
         steers to resume) alone. With ``now_only``, only a steer sent with
         Send now counts. A failed read is nothing."""
-        from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import steers as steers_db
 
         read_at, read_id = (
             self._reports_read_at.get(run_id, (None, None))
@@ -163,7 +163,7 @@ class SteeredReportInbox:
         if "steer" not in kinds and not resumes and read_at is None:
             return False
         try:
-            return await outbox_db.run_inbox_arrived(
+            return await steers_db.run_inbox_arrived(
                 thread_id,
                 run_id,
                 steers="steer" in kinds,
@@ -268,7 +268,7 @@ class SteeredReportInbox:
         report as its own turn), never loses it. So does a failed delivery
         stamp: the rows stay held, for the turn's ending to stamp and confirm
         against its checkpoint."""
-        from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import steers as steers_db
 
         try:
             await _stamp_held_notices(job_ids, run_id)
@@ -280,7 +280,7 @@ class SteeredReportInbox:
             )
             return
         try:
-            closed = await outbox_db.confirm_jobs(job_ids, owner=("run", run_id))
+            closed = await steers_db.confirm_jobs(job_ids, owner=("run", run_id))
         except Exception:
             logger.warning(
                 f"[REPORT_STEER] Confirming rows {job_ids} for run {run_id} failed",
@@ -310,16 +310,16 @@ class SteeredReportInbox:
         """Hold the steers waiting for ``task_run_id``, oldest first:
         ``[{job_id, content, input_id, sender}]``, with the member who wrote
         one in a shared workspace (``MEMBER_SENDER_KEY``)."""
-        from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import steers as steers_db
 
         try:
-            jobs = await outbox_db.list_takeable_jobs(
+            jobs = await steers_db.list_takeable_jobs(
                 thread_id, ["steer"], target="task", task_id=task_id
             )
             if not jobs:
                 return []
             held = set(
-                await outbox_db.hold_jobs(
+                await steers_db.hold_jobs(
                     [str(job["hook_outbox_id"]) for job in jobs],
                     owner=("task", task_run_id),
                 )
@@ -337,10 +337,10 @@ class SteeredReportInbox:
     ) -> bool:
         """Whether a steer ``take_task`` would hold for ``task_run_id`` waits,
         with ``now_only`` one sent with Send now. A failed read is nothing."""
-        from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import steers as steers_db
 
         try:
-            return await outbox_db.task_steer_arrived(
+            return await steers_db.task_steer_arrived(
                 thread_id, task_id, task_run_id, now_only=now_only
             )
         except Exception:
@@ -351,10 +351,10 @@ class SteeredReportInbox:
             return False
 
     async def confirm_task(self, task_run_id: str, job_ids: list[str]) -> None:
-        from src.server.database.runs import outbox as outbox_db
+        from src.server.database.runs import steers as steers_db
 
         try:
-            await outbox_db.confirm_jobs(job_ids, owner=("task", task_run_id))
+            await steers_db.confirm_jobs(job_ids, owner=("task", task_run_id))
         except Exception:
             logger.warning(
                 f"[TASK_STEER] Confirming {job_ids} for task run {task_run_id} "
@@ -445,12 +445,12 @@ async def _take_steers(
 ) -> list[SteeredReport]:
     """Hold the thread steers no live agent holds, oldest first. A failed
     read or hold leaves them parked for the next call or the run's end."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     try:
         # Unbounded ahead of the input: a steer past a page would otherwise
         # be read after the newer input it was sent before.
-        jobs = await outbox_db.list_takeable_jobs(
+        jobs = await steers_db.list_takeable_jobs(
             thread_id, ["steer"], run_id=run_id, limit=None if ahead_only else 50
         )
         if ahead_only:
@@ -458,7 +458,7 @@ async def _take_steers(
         if not jobs:
             return []
         held = set(
-            await outbox_db.hold_jobs(
+            await steers_db.hold_jobs(
                 [str(job["hook_outbox_id"]) for job in jobs], owner=("run", run_id)
             )
         )
@@ -680,9 +680,9 @@ async def _analyst_offer(job: dict, thread_id: str) -> SteeredReport | None:
         return None
     # A hand-off from this thread still waits on the analyst's: the run that
     # reads it reports back instead (the executor waits it out).
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
-    if await outbox_db.has_live_hand_off(owed.ptc_thread_id, owed.dispatcher_thread_id):
+    if await steers_db.has_live_hand_off(owed.ptc_thread_id, owed.dispatcher_thread_id):
         return None
     content, report_source = await report_message(owed, steered=True)
     return SteeredReport(
@@ -705,10 +705,10 @@ async def confirm_checkpointed_holds(thread_id: str, run_id: str) -> list[str]:
     """Close as delivered the rows ``run_id`` holds whose steering message
     reached its checkpoint, ahead of its finalize settling the rest. Never
     raises: a row left held is settled as unread, as before."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     try:
-        held = await outbox_db.list_held_jobs(thread_id, owner=("run", run_id))
+        held = await steers_db.list_held_jobs(thread_id, owner=("run", run_id))
         if not held:
             return []
         from src.server.services.history.reader import CheckpointHistoryReader
@@ -730,10 +730,10 @@ async def confirm_checkpointed_task_holds(
 ) -> list[str]:
     """``confirm_checkpointed_holds`` for a task run, read from its task's
     checkpoint namespace."""
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     try:
-        held = await outbox_db.list_held_jobs(
+        held = await steers_db.list_held_jobs(
             thread_id, owner=("task", task_run_id), task_id=task_id
         )
         if not held:
@@ -755,7 +755,7 @@ async def confirm_checkpointed_task_holds(
 
 async def _confirm_found(held: list[str], state, owner: tuple[str, str]) -> list[str]:
     from harness.agent.middleware.steering import checkpointed_holds
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
 
     messages = ((getattr(state, "values", None) or {}) if state else {}).get(
         "messages"
@@ -766,7 +766,7 @@ async def _confirm_found(held: list[str], state, owner: tuple[str, str]) -> list
         return []
     if owner[0] == "run":
         await _stamp_held_notices(ids, owner[1])
-    closed = await outbox_db.confirm_jobs(ids, owner=owner)
+    closed = await steers_db.confirm_jobs(ids, owner=owner)
     if closed:
         logger.info(
             f"[REPORT_STEER] {owner[0]} {owner[1]} ended holding "

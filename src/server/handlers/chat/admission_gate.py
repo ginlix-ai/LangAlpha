@@ -279,7 +279,7 @@ async def wait_or_steer(
       steer landed sends admission round again.
     """
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.database.runs import outbox as outbox_db
+    from src.server.database.runs import steers as steers_db
     from src.server.handlers.chat.steering import steer_payload
 
     for _lap in range(_STEER_ADMISSION_LAPS):
@@ -343,7 +343,7 @@ async def wait_or_steer(
             idempotency_key = steer_idempotency_key(request_key)
         else:
             idempotency_key = f"steer:{uuid4()}"
-        result = await outbox_db.admit_steer(
+        result = await steers_db.admit_steer(
             thread_id=thread_id,
             run_id=active_run_id,
             payload=payload,
