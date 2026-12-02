@@ -237,3 +237,32 @@ class ComputerRepairRefused(RuntimeError):
 
     def detail(self) -> dict[str, str]:
         return {"code": self.code, "message": str(self), **self.extra}
+
+
+class WorkspaceNotOnComputer(ValueError):
+    """Nothing below the edge resolve has a second addressing mode to fall back to.
+
+    Reachable for a Home that was never bound, and for a row that
+    disappeared between two reads."""
+
+    def __init__(self, workspace_id: str):
+        self.workspace_id = workspace_id
+        super().__init__(
+            f"Workspace {workspace_id} is not on a computer, so it has no "
+            "sandbox lifecycle"
+        )
+
+
+class WorkspaceNotFound(ValueError):
+    """The workspace is deleted, or is not on the computer the caller named.
+
+    A ValueError, as a route answers any not found, and a type of its own so
+    a caller that expects another request to have deleted it can tell that
+    from every other refusal a delete raises as a ValueError."""
+
+    def __init__(self, workspace_id: str, *, computer_id: Optional[str] = None):
+        self.workspace_id = workspace_id
+        super().__init__(
+            f"Workspace {workspace_id} not found"
+            + (f" on computer {computer_id}" if computer_id else "")
+        )

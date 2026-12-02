@@ -20,7 +20,7 @@ from harness.config.core import (
 from src.server.database.computer import create_computer, get_computer
 from src.server.database.computer_spec_change import claim_computer_spec_change
 from src.server.database.sql_fences import SPEC_CHANGE_STALE_SECONDS
-from src.server.services.computer_errors import ComputerBusyError, SpecChangeLostError
+from src.server.contracts.computer_errors import ComputerBusyError, SpecChangeLostError
 from src.server.services.computer_manager import ComputerManager
 from src.server.services.spec_change import SPEC_CHANGE_IN_PROGRESS
 

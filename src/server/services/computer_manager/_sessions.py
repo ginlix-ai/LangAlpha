@@ -30,14 +30,16 @@ from src.server.database.workspace import (
     get_workspace_identity as db_get_workspace_identity,
 )
 
-from src.server.services.computer_errors import MachineLockTimeout
+from src.server.contracts.computer_errors import (
+    MachineLockTimeout,
+    WorkspaceNotOnComputer,
+)
 from src.server.services.computer_manager._providers import HostOutageClock
 from src.server.services.computer_manager._types import (
     ComputerBinding,
     MachineState,
     MachineTarget,
     SessionMetadata,
-    WorkspaceNotOnComputer,
     WorkspaceToolView,
     _WORKSPACE_TOOL_VIEWS_CAP,
     row_facts,

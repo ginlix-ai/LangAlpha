@@ -14,7 +14,7 @@ from harness.core.sandbox.providers import provider_class
 from src.server.database import workspace_move as db
 from src.server.database.workspace_move import MoveRefused
 from src.server.models.workspace_move import WorkspaceMoveError, WorkspaceMoveOut
-from src.server.services.computer_errors import ComputerBusyError
+from src.server.contracts.computer_errors import ComputerBusyError
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services.spec_change import unsaved_files_out
 

@@ -15,7 +15,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from tests.conftest import create_test_app
 
 USER = "test-user-123"

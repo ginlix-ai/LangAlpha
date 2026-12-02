@@ -233,7 +233,7 @@ def test_the_console_deletes_as_the_admin(client, db, recorded):
     ],
 )
 def test_a_delete_its_computer_refuses_is_409_and_deletes_nothing(client, db, recorded, moving, working, sentence):
-    from src.server.services.computer_errors import ComputerRemovalRefused, Retirement
+    from src.server.contracts.computer_errors import ComputerRemovalRefused, Retirement
 
     manager = MagicMock()
     manager.remove_computer_with_workspaces = AsyncMock(side_effect=ComputerRemovalRefused(Retirement.BUSY))

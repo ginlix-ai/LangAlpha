@@ -5,7 +5,7 @@ from fastapi import HTTPException
 
 from harness.core.sandbox.runtime import SandboxHostUnavailableError
 from src.server.handlers.chat.computer_acquire import StoppedAwaitingComputer, computer_unavailable
-from src.server.services.computer_errors import ComputerUnavailableError, MachineLockTimeout
+from src.server.contracts.computer_errors import ComputerUnavailableError, MachineLockTimeout
 
 SHARED, PERSONAL = True, False
 

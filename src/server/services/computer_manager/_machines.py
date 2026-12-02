@@ -65,10 +65,11 @@ from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_usage.events import note_start_path
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     NeedsComputer,
     ProviderNotOffered,
     UnknownResourceTier,
+    WorkspaceNotOnComputer,
 )
 from src.server.services.user_skills import sandbox_skill_sync_params
 from src.server.ports.workspace_status_pubsub import (
@@ -81,7 +82,6 @@ from src.server.services.computer_manager._sync_turn import sync_turn
 from src.server.services.computer_manager._types import (
     _MACHINE_DECISION_LOCK_TIMEOUT_MS,
     ComputerBinding,
-    WorkspaceNotOnComputer,
 )
 from src.server.database.shared_workspaces import is_holder
 

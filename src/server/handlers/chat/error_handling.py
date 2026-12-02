@@ -25,7 +25,7 @@ from harness.core.sandbox.runtime import (
 )
 
 from src.config.settings import get_max_workflow_retries
-from src.server.services.computer_errors import ComputerUnavailableError
+from src.server.contracts.computer_errors import ComputerUnavailableError
 from src.server.database import conversation as qr_db
 from src.server.services.runs.stream_errors import unreachable_failure, unreachable_kind
 from src.server.services.runs.pending_input import (

@@ -50,7 +50,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from harness.core.sandbox.livefs_runtime.protocol import PREFIX as LIVEFS_PREFIX
 from harness.core.sandbox.platform_secrets import PlatformSecretError
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
-from src.server.services.computer_errors import NeedsComputer
+from src.server.contracts.computer_errors import NeedsComputer
 from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.packs import HttpPart, ServerPart, load_packs
 from src.server import runtime

@@ -25,7 +25,7 @@ from harness.core.sandbox.runtime import (
 )
 from src.server.database.workspace_folders import WorkspaceFolderMoving
 from src.server.models.computer import ComputerStatus
-from src.server.services.computer_errors import SpecChangeLostError, UnknownResourceTier
+from src.server.contracts.computer_errors import SpecChangeLostError, UnknownResourceTier
 from src.server.services.computer_manager._types import ComputerBinding, MachineTarget
 
 # Imported for its side effect: this module binds ``platform_secrets_active`` by
@@ -729,7 +729,7 @@ class TestCreateWorkspaceOnAChosenComputer:
     async def test_a_computer_the_user_cannot_place_on_reads_as_not_found(
         self, computer
     ):
-        from src.server.services.computer_errors import ComputerNotFoundError
+        from src.server.contracts.computer_errors import ComputerNotFoundError
 
         row = None if computer is None else self._chosen(**computer)
         wm = WorkspaceManager(_make_config())
@@ -753,7 +753,7 @@ class TestCreateWorkspaceOnAChosenComputer:
 
     @pytest.mark.asyncio
     async def test_a_computer_deleted_mid_create_reads_as_not_found(self):
-        from src.server.services.computer_errors import ComputerNotFoundError
+        from src.server.contracts.computer_errors import ComputerNotFoundError
 
         wm = WorkspaceManager(_make_config())
         with (
@@ -984,7 +984,7 @@ class TestIdentityIsStale:
         computer yet has no machine, so resolving its binding refuses it
         before any session is looked up.
         """
-        from src.server.services.computer_manager._types import (
+        from src.server.contracts.computer_errors import (
             WorkspaceNotOnComputer,
         )
 
@@ -2251,7 +2251,7 @@ class TestRemoveComputerWithWorkspaces:
     @pytest.mark.parametrize("on", [None, _STUB_COMPUTER_ID], ids=["deleted", "moved"])
     async def test_a_workspace_gone_from_it_meanwhile_is_passed_over(self, on):
         """Moved off, it still exists, so the client must not forget it."""
-        from src.server.services.computer_manager._types import WorkspaceNotFound
+        from src.server.contracts.computer_errors import WorkspaceNotFound
 
         self.wm.delete_workspace.side_effect = [
             WorkspaceNotFound("ws-a", computer_id=on),
@@ -2267,7 +2267,7 @@ class TestRemoveComputerWithWorkspaces:
     async def test_a_refusal_once_some_went_names_them(self):
         """A workspace that landed on it meanwhile keeps the computer; the
         ones already deleted stay so, and the client is told which."""
-        from src.server.services.computer_errors import ComputerRemovalRefused
+        from src.server.contracts.computer_errors import ComputerRemovalRefused
 
         self.wm.remove_computer.side_effect = ComputerRemovalRefused("has_workspaces")
 
@@ -2300,7 +2300,7 @@ class TestRemoveComputerWithWorkspaces:
         ids=["one-not-named", "primary", "one-moving", "one-working"],
     )
     async def test_a_refusal_deletes_nothing(self, kwargs, code):
-        from src.server.services.computer_errors import ComputerRemovalRefused
+        from src.server.contracts.computer_errors import ComputerRemovalRefused
 
         with pytest.raises(ComputerRemovalRefused) as refused:
             await self._remove(**kwargs)
@@ -2319,7 +2319,7 @@ class TestRemoveComputerWithWorkspaces:
         while their own computer was away is nowhere else until handed back,
         so that refuses before anything is deleted."""
         from src.server.database.home_stand_in import StandIn
-        from src.server.services.computer_errors import ComputerRemovalRefused
+        from src.server.contracts.computer_errors import ComputerRemovalRefused
 
         stand_in = StandIn(
             row={}, computer={}, kept=True, runs=True, owed=owed, left=False

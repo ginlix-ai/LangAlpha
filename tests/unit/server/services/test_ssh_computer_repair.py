@@ -21,7 +21,7 @@ from src.server.models.computer import (
     ComputerSSHReconnectTarget,
 )
 from src.server.services import ssh_computer_repair as repair
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.computer_manager import _repair as manager_repair
 
 COMPUTER_ID = "11111111-1111-4111-8111-111111111111"

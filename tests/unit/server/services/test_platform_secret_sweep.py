@@ -550,7 +550,7 @@ async def test_an_e2b_sandbox_holding_plaintext_is_rebuilt(version):
 @pytest.mark.asyncio
 async def test_a_rebuild_waits_out_a_turn_and_backs_off_after_a_failure(monkeypatch):
     from src.server.services import platform_secret_sweep
-    from src.server.services.computer_errors import MachineBusyError
+    from src.server.contracts.computer_errors import MachineBusyError
     from src.server.services.computer_manager import ComputerManager
 
     sweeper = PlatformSecretSweeper()

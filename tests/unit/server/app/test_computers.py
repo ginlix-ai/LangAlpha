@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from src.server.services.computer_errors import ProviderNotOffered, UnknownResourceTier
+from src.server.contracts.computer_errors import ProviderNotOffered, UnknownResourceTier
 from tests.conftest import create_test_app
 
 USER = "test-user-123"
@@ -2478,7 +2478,7 @@ async def test_a_refused_remove_is_409_with_the_code_the_client_words(
 ):
     """Read before the user is asked, so an approval is never spent on a
     removal the manager would refuse."""
-    from src.server.services.computer_errors import ComputerRemovalRefused
+    from src.server.contracts.computer_errors import ComputerRemovalRefused
 
     get_row, get_manager = _removing(computer, mock_computer_manager)
     mock_computer_manager.removal_refusal = AsyncMock(return_value=code)
@@ -2503,7 +2503,7 @@ async def test_a_remove_refused_after_the_gate_is_409_too(
 ):
     """The manager reads it again, decisively, and a change in between still
     answers as a refusal."""
-    from src.server.services.computer_errors import ComputerRemovalRefused
+    from src.server.contracts.computer_errors import ComputerRemovalRefused
 
     refusal = ComputerRemovalRefused(code)
     mock_computer_manager.remove_computer_with_workspaces.side_effect = refusal
@@ -2540,7 +2540,7 @@ async def test_a_remove_reaches_the_gate_before_the_manager_removes(
 async def test_a_remove_refused_partway_names_the_workspaces_already_deleted(
     client, computer, mock_computer_manager
 ):
-    from src.server.services.computer_errors import ComputerRemovalRefused
+    from src.server.contracts.computer_errors import ComputerRemovalRefused
 
     mock_computer_manager.remove_computer_with_workspaces.side_effect = (
         ComputerRemovalRefused("has_workspaces", deleted=["ws-a"])
@@ -2843,7 +2843,7 @@ async def test_a_stale_change_does_not_block_a_new_one(
 async def test_set_spec_refuses_before_accepting_in_the_outcome_shape(
     client, computer, mock_computer_manager, raised, code
 ):
-    from src.server.services.computer_errors import (
+    from src.server.contracts.computer_errors import (
         ComputerBusyError,
         MachineBusyError,
     )

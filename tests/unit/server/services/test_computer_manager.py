@@ -22,10 +22,11 @@ from harness.config.core import DaytonaConfig, FilesystemConfig
 from harness.core.sandbox.asset_gate import AssetGate
 from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
 from src.server.database.workspace_folders import WorkspaceFolderMoving
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     NeedsComputer,
     ProviderNotOffered,
     UnknownResourceTier,
+    WorkspaceNotOnComputer,
 )
 from src.server.services.computer_manager import (
     ComputerBinding,
@@ -34,7 +35,6 @@ from src.server.services.computer_manager import (
     SessionMetadata,
     attach_only,
 )
-from src.server.services.computer_manager._types import WorkspaceNotOnComputer
 from src.server.services.workspace_manager import WorkspaceManager
 from tests.computer_manager_patch import cm_patch
 
@@ -605,7 +605,7 @@ class TestMintingAComputer(_Base):
     ):
         """Nothing is built for a user who chose their own machine, or where
         the deployment builds none: they are told to add one."""
-        from src.server.services.computer_errors import NeedsComputer
+        from src.server.contracts.computer_errors import NeedsComputer
 
         manager = _make_manager()
         manager.config.sandbox.creatable_providers = lambda: kinds
@@ -1756,7 +1756,7 @@ class TestRemovingAComputer(_Base):
 
     @staticmethod
     async def _refused(manager, code):
-        from src.server.services.computer_errors import ComputerRemovalRefused
+        from src.server.contracts.computer_errors import ComputerRemovalRefused
 
         with pytest.raises(ComputerRemovalRefused) as refused:
             await manager.remove_computer("comp-1")

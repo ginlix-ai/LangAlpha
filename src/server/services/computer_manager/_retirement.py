@@ -28,7 +28,7 @@ from src.server.database.home_stand_in import (
 from src.server.database.workspace import get_live_workspace_ids_for_computer
 from src.server.database.workspace_move import primary_candidate
 from src.server.models.computer import ComputerStatus
-from src.server.services.computer_errors import ComputerRemovalRefused, Retirement
+from src.server.contracts.computer_errors import ComputerRemovalRefused, Retirement
 from src.server.services.spec_change import spec_change_from_row
 
 logger = logging.getLogger(__name__)

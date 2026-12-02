@@ -15,7 +15,7 @@ from src.server.database.computer import clear_computer_start_failure, get_compu
 from src.server.database.computer_root import move_computer_root, repoint_computer_machine
 from src.server.database.workspace_folders import workspace_folders_lock
 from src.server.models.computer import ComputerSSHReconnectTarget
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.ssh_computer_repair import (
     check_new_root,
     check_repairable,

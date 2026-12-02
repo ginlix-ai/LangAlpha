@@ -707,7 +707,7 @@ async def test_a_suspended_account_ends_the_turn_with_its_own_frame(coordinator)
 
 
 def _unavailable(cause: Exception, *, starting: bool):
-    from src.server.services.computer_errors import ComputerUnavailableError
+    from src.server.contracts.computer_errors import ComputerUnavailableError
 
     try:
         raise ComputerUnavailableError(starting=starting) from cause
@@ -733,7 +733,7 @@ async def _finalized_text(coordinator, err, attempt_no=1):
 async def test_a_computer_still_starting_is_kept_in_plain_words(coordinator, attempt_no):
     # A shared workspace's second turn waiting on the first one's start:
     # retried as the lock timeout always was, kept as the person reads it.
-    from src.server.services.computer_errors import MachineLockTimeout
+    from src.server.contracts.computer_errors import MachineLockTimeout
 
     err = _unavailable(MachineLockTimeout("Timeout acquiring lock for computer c-1 after 60.0s"), starting=True)
     frames, text = await _finalized_text(coordinator, err, attempt_no)

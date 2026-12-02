@@ -71,7 +71,7 @@ from src.server.database.workspace_move import (
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.models.computer import ComputerStatus
 from src.server.services.computer_usage.causes import computer_cause
-from src.server.services.computer_errors import ComputerBusyError
+from src.server.contracts.computer_errors import ComputerBusyError
 from src.server.services.computer_manager._folders import _run_folder_script
 from src.server.services.persistence.transfer import SYNC_MARKER_NAME
 from src.server.services.background_starts import schedule_start

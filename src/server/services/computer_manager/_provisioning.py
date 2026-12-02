@@ -66,9 +66,9 @@ from src.server.services.user_skills import sandbox_skill_sync_params
 
 from src.server.services.computer_manager._attach_only import refuse_start
 from src.server.services.computer_manager._sync_turn import sync_turn
+from src.server.contracts.computer_errors import WorkspaceNotFound
 from src.server.services.computer_manager._types import (
     ComputerBinding,
-    WorkspaceNotFound,
     _PROJECTS_ATTACHED_CAP,
     _SEEDED_AGENT_MD,
 )

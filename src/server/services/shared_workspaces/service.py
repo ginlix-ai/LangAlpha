@@ -40,7 +40,7 @@ from src.server.models.shared_workspace import (
 )
 from src.server.services import account, activity, platform_client, workspace_manager
 from src.server.services.activity import Action
-from src.server.services.computer_errors import ComputerRemovalRefused
+from src.server.contracts.computer_errors import ComputerRemovalRefused
 from src.server.services.policy import SHARED_WORKSPACES_CREATE
 from src.server.services.account import require_policy
 from src.server.services.shared_workspaces import member_context, share_out, teams

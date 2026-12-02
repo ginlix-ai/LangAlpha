@@ -58,20 +58,18 @@ from src.server.database.workspace_names import checked_workspace_name
 from src.server.models.computer import ComputerRemoveResponse, ComputerStatus
 from src.server.services.computer_usage.events import note_start_failure
 from src.server.services.path_lock_coordination import STOP_HEARTBEAT_UNAVAILABLE_RECOVERY_S
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerNotFoundError,
     ComputerPreparingError,
     ComputerRemovalRefused,
     Retirement,
+    WorkspaceNotFound,
+    WorkspaceNotOnComputer,
 )
 from src.server.services.computer_manager import ComputerManager
 from src.server.services.computer_manager._sync_turn import wait_for_sync
 from src.server.services.account import refuse_machine_use
-from src.server.services.computer_manager._types import (
-    MachineTarget,
-    WorkspaceNotFound,
-    WorkspaceNotOnComputer,
-)
+from src.server.services.computer_manager._types import MachineTarget
 from src.server.services.idle_policy import spared_by_idle_sweep
 from src.server.services.persistence.file import FilePersistenceService
 

@@ -28,7 +28,7 @@ from src.server.models.computer import (
     ComputerSSHPinnedTarget,
     normal_root_dir,
 )
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.persistence.transfer import DEFERRED_MARKER, SYNC_MARKER_NAME
 from src.server.services.spec_change import SPEC_CHANGE_IN_PROGRESS, spec_change_from_row
 from src.server.services.ssh_computers import (

@@ -34,7 +34,7 @@ def computer_unavailable(exc: Exception, shared: bool) -> Exception | None:
     HTTP answer), and any failure past the computer."""
     from harness.core.sandbox.runtime import SandboxHostUnavailableError
     from src.server.database.workspace import WorkspaceMovingError
-    from src.server.services.computer_errors import (
+    from src.server.contracts.computer_errors import (
         ComputerUnavailableError,
         MachineLockTimeout,
     )

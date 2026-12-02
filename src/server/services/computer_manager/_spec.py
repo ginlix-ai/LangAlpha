@@ -42,7 +42,7 @@ from src.server.database.workspace import (
 from src.server.database.workspace_file import get_live_project_sizes_for_computer
 from src.server.models.computer import ComputerStatus
 from src.server.services.computer_usage.causes import computer_cause
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerBusyError,
     DiskTooSmallError,
     MachineBusyError,

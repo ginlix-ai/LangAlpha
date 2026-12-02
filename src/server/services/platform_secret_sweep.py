@@ -426,7 +426,7 @@ class PlatformSecretSweeper:
         projects defers it like a busy scrub, and any other failure waits
         ``REBUILD_RETRY_S`` on this worker, the sandbox kept as it was.
         """
-        from src.server.services.computer_errors import MachineBusyError
+        from src.server.contracts.computer_errors import MachineBusyError
         from src.server.services.computer_manager import ComputerManager
         from src.server.services.computer_usage.causes import computer_cause
 

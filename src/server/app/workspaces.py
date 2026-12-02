@@ -89,7 +89,7 @@ from src.server.models.computer import CLAIMABLE_FOR_START
 from src.server.models.workspace_move import WorkspaceMoveOut, WorkspaceMoveRequest
 from src.server.app.computers import accept_workspace_move
 from src.server.services.workspace_move import move_error_detail, move_from_row
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerNotFoundError,
     ComputerPreparingError,
     NeedsComputer,

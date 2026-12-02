@@ -101,7 +101,7 @@ from src.server.services.computer_start_failure import (
     record_start_failure,
     start_failure_from_row,
 )
-from src.server.services.computer_errors import (
+from src.server.contracts.computer_errors import (
     ComputerBusyError,
     ComputerRemovalRefused,
     ComputerRepairRefused,

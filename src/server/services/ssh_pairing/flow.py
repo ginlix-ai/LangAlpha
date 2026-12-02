@@ -29,7 +29,7 @@ from src.server.models.computer import (
     ComputerSSHPairingTarget,
     ComputerSSHTunnelRequest,
 )
-from src.server.services.computer_errors import ComputerRepairRefused
+from src.server.contracts.computer_errors import ComputerRepairRefused
 from src.server.services.ssh_computer_repair import check_repairable
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded, spend_dials
 from src.server.services.ssh_computers import (
