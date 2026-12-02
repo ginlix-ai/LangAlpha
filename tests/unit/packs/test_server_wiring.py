@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from src.packs import Pack, ServerPart
 from src.server.app import lifespan
+from src.server.builtin import server_parts
 from src.server.services.runs import restart_drain
 
 
@@ -34,7 +35,8 @@ async def test_services_start_in_order_and_stop_in_reverse():
         ServerPart(services=(_service("c", log),)),
     )
 
-    services = await lifespan._enter_pack_services(parts)
+    services = AsyncExitStack()
+    await lifespan._enter_services(parts, services)
     assert log == ["start a", "start b", "start c"]
 
     await services.aclose()
@@ -54,7 +56,8 @@ async def test_a_service_that_will_not_stop_does_not_keep_the_rest_running():
         ),
     )
 
-    services = await lifespan._enter_pack_services(parts)
+    services = AsyncExitStack()
+    await lifespan._enter_services(parts, services)
     with pytest.raises(RuntimeError, match="b would not stop"):
         await services.aclose()
 
@@ -71,7 +74,7 @@ def test_every_pack_registers_its_outbox_executors():
         ServerPart(outbox_executors=(lambda: calls.append("c"),)),
     )
 
-    lifespan._register_pack_executors(parts)
+    lifespan._register_executors(parts)
 
     assert calls == ["a", "b", "c"]
 
@@ -108,7 +111,9 @@ async def test_a_drain_stops_each_packs_turn_starters_after_the_servers_own():
             return_value=scheduler,
         ),
     ):
-        await restart_drain._stop_turn_starters(lifespan._drain_turn_starters(parts))
+        await restart_drain._stop_turn_starters(
+            lifespan._drain_turn_starters((*server_parts(), *parts))
+        )
 
     # One that fails to stop is logged, and the rest are still stopped.
     assert stopped == ["drainer", "scheduler", "alerts", "digests"]

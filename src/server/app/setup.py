@@ -6,7 +6,7 @@ the app needs them:
 - lifespan.py: what starts before the server serves and stops after
 - middleware.py: the middleware and the preview proxy around it
 - errors.py: the exception handlers
-- routes.py: the routers, the packs' after the server's own
+- routes.py: the routers, the packs' after the server's own parts'
 """
 
 # ============================================================================
@@ -43,7 +43,7 @@ from src.tools.wakeups.kinds import registry as wakeup_registry
 from src.tools.wakeups.schedule import kinds as wakeup_kinds
 from src.server.app.middleware import exempt_from_gzip, install_middleware
 from src.server.app.errors import install_exception_handlers
-from src.server.app.lifespan import lifespan, load_pack_parts
+from src.server.app.lifespan import lifespan, load_server_parts
 from src.observability import init_otel
 from src.observability.private_query import drop_span_query
 
@@ -82,8 +82,8 @@ if _otel_enabled:
     except Exception as _otel_exc:  # noqa: BLE001
         logger.warning("FastAPIInstrumentor.instrument_app failed: %s", _otel_exc)
 
-#: What each loaded pack adds to the server.
-_pack_parts = load_pack_parts()
+#: What the server's own domains and each loaded pack add to the server.
+_builtin_parts, _pack_parts = load_server_parts()
 # And to every agent this process builds, with the server as their host.
 install_agent_runtime()
 # The kinds the packs add, read now so one that clashes with a base kind
@@ -111,4 +111,4 @@ install_exception_handlers(app)
 # exception handlers exist.
 from src.server.app.routes import include_routers
 
-exempt_from_gzip(include_routers(app, _pack_parts))
+exempt_from_gzip(include_routers(app, _builtin_parts, _pack_parts))

@@ -325,7 +325,7 @@ class WebTools:
     default_engine: Callable[..., str]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class AgentPart:
     """One product area's additions, named after the area.
 

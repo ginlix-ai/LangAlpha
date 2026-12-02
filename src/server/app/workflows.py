@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
 from harness.agent.backends import namespace_write_lock
@@ -28,7 +28,6 @@ from harness.agent.middleware.background_subagent.workflow.engine import (
 from harness.agent.middleware.background_subagent.workflow.prebuilt import (
     get_prebuilt_workflows,
 )
-from src.config.settings import get_workflow_orchestration_config
 from src.server import runtime
 from src.server.app._store_helpers import (
     adelete,
@@ -247,9 +246,3 @@ async def delete_workflow(name: str, user_id: CurrentUserId) -> Response:
             raise HTTPException(status_code=404, detail="Workflow not found")
         await adelete(store, namespace, key)
     return Response(status_code=204)
-
-
-def include_workflow_router(app: FastAPI) -> None:
-    """Register workflow routes only when orchestration is enabled."""
-    if get_workflow_orchestration_config().enabled:
-        app.include_router(router)

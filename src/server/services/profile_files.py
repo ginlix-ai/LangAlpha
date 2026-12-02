@@ -227,13 +227,13 @@ def _table(names: packs.Declared, data: packs.Declared) -> _Table:
             # The base's file would never be read under that name again.
             if name in BASE_FILES or name == README_FILE:
                 raise PackError(
-                    f"the pack {pack_name!r} adds the profile file {name!r}, "
+                    f"{packs.owner_words(pack_name)} adds the profile file {name!r}, "
                     f"which is a base file"
                 )
             # A save would land in whichever pack's rows came first.
             if name in owner:
                 raise PackError(
-                    f"the packs {owner[name]!r} and {pack_name!r} both add the "
+                    f"{packs.owner_words(owner[name], pack_name)} both add the "
                     f"profile file {name!r}"
                 )
             owner[name] = pack_name
@@ -243,12 +243,12 @@ def _table(names: packs.Declared, data: packs.Declared) -> _Table:
     for pack_name, declared in names.running:
         if pack_name not in makers:
             raise PackError(
-                f"the pack {pack_name!r} adds profile files and no user_data to serve them"
+                f"{packs.owner_words(pack_name)} adds profile files and no user_data to serve them"
             )
         served = makers[pack_name]().profile_files()
         if set(served) != set(declared):
             raise PackError(
-                f"the pack {pack_name!r} adds the profile files {sorted(declared)!r} "
+                f"{packs.owner_words(pack_name)} adds the profile files {sorted(declared)!r} "
                 f"and serves {sorted(served)!r}"
             )
         files.update((name, served[name]) for name in declared)

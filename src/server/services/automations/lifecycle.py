@@ -91,14 +91,14 @@ def _trigger_types(added: tuple[str, ...]) -> tuple[str, ...]:
     # Keyed on what the packs declare, as ``schedule.kinds`` is.
     for kind in added:
         if (problem := stored_name_problem(kind, TRIGGER_TYPE_WIDTH)) is not None:
-            raise PackError(f"a pack declares the automation trigger type {kind!r}, {problem}")
+            raise PackError(f"a part declares the automation trigger type {kind!r}, {problem}")
         if kind in BASE_TRIGGER_TYPES:
             raise PackError(
-                f"a pack declares the automation trigger type {kind!r}, which is a base type"
+                f"a part declares the automation trigger type {kind!r}, which is a base type"
             )
         if kind not in SCHEDULE_FIELD:
             raise PackError(
-                f"a pack declares the automation trigger type {kind!r}, which automations have no "
+                f"a part declares the automation trigger type {kind!r}, which automations have no "
                 "schedule field for"
             )
     return (*BASE_TRIGGER_TYPES, *added)

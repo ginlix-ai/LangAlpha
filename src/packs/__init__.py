@@ -7,6 +7,11 @@ names what the area adds, and the code that assembles the system asks the
 loaded packs for it rather than naming a product area itself. Which packs run
 is the ``packs`` list in ``config.yaml``.
 
+The server's own domains say what they add to the server with the same
+``Pack`` and ``ServerPart``, each in a module of ``src/server/builtin/``, and
+the server asks those parts and the packs' alike, so a feature's
+``ServerPart`` is written the same in either place.
+
 A pack's description is fixed for the life of the process and the same on
 every worker. It is configuration, never something a request reads to learn
 what is running.
@@ -76,12 +81,15 @@ def stored_name_problem(name: str, width: int) -> str | None:
     return None
 
 
-@dataclass(frozen=True)
+# A part is built by keyword alone, so a field added to one moves no other
+# and a pack written before it still builds.
+@dataclass(frozen=True, kw_only=True)
 class HttpPart:
-    """The routes a pack serves.
+    """The routes a part serves.
 
-    ``routers`` are included in the order given, after the server's own, so a
-    pack's route never answers a request one of those matches.
+    ``routers`` are included in the order given, a pack's after the server's
+    own parts', so a pack's route never answers a request one of those
+    matches.
     ``gzip_exempt_prefixes`` are path prefixes whose responses GZip leaves as
     they are.
     """
@@ -101,16 +109,20 @@ class TurnIds:
     turn_index: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ServerPart:
-    """What a pack adds to the server process.
+    """What a pack, or one of the server's own domains, adds to the server
+    process. The fields below say a pack; one of the server's own parts may
+    set any of them but ``turn_inputs``, and the server reads its parts
+    first, in ``src.server.builtin.BUILTIN`` order. Where no two packs may
+    declare one name, a pack and one of the server's parts may not either.
 
     Every field holds functions or names, so reading one imports nothing:
     the drain can ask for ``turn_starters`` without the pack's routes being
     built.
 
-    ``http`` returns the pack's routes; the server calls it once, where it
-    includes its own.
+    ``http`` returns the part's routes; the server calls it once, where it
+    includes every part's, its own parts' first.
 
     ``boot_checks`` run before the server opens anything, and one that raises
     stops the boot. ``outbox_executors`` are the pack's
@@ -118,12 +130,13 @@ class ServerPart:
     starts; a job whose kind no executor claims fails each attempt until it
     is dead.
 
-    ``services`` is the pack's background work, each a context manager that
-    starts it on entry and stops it on exit. They are entered in the order
-    given once the server's own services run. At shutdown the server first
-    drains its turns, then exits them in reverse, then stops its own, so a
-    pack's service may rely on any of the server's but the loops that start
-    turns.
+    ``services`` is the part's background work, each a context manager that
+    starts it on entry and stops it on exit, entered in the order given. The
+    server's own parts' are entered with the server's other background work
+    and exited in reverse with it. A pack's are entered once the server's own
+    run; at shutdown the server first drains its turns, then exits the packs'
+    in reverse, then stops its own, so a pack's service may rely on any of
+    the server's but the loops that start turns.
 
     ``turn_starters`` names each loop of the pack's that can start a turn,
     with the function that stops it. A server draining for a restart stops
@@ -135,7 +148,8 @@ class ServerPart:
     only the server can make, from the turn's ids. The value is handed to the
     agent part of the same name as it is, which alone knows what it is; None
     means there is nothing to hand over for that turn. A pack's agent part
-    carries the pack's name, so the value reaches it.
+    carries the pack's name, so the value reaches it. Only a pack's is asked:
+    the server's own parts have no agent part to hand one to.
 
     ``wakeup_kinds`` and ``automation_triggers`` name the kinds of wakeup and
     the automation trigger types the pack's services fire, so a kind is
@@ -191,7 +205,7 @@ class ServerPart:
     declares waits on, for the save's report in place of its next run:
     called with the type and the stored trigger config, it returns the text,
     ``""`` for nothing to say, or None to leave the type to the server. Only
-    the pack that declares a type is asked about it.
+    the part that declares a type is asked about it.
 
     ``thread_cache_keys`` names the cache keys the pack keeps for one
     thread, which the server deletes with its own once the thread's delete
@@ -272,9 +286,11 @@ class ServerPart:
     home_fold: Callable[[], PackFold] | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Pack:
-    """One product area, named after its folder in a pack root.
+    """One product area, named after its folder in a pack root, or one of
+    the server's own domains, named ``server.<module>`` after its module in
+    ``src/server/builtin``: a pack's name has no dot, so the two never meet.
 
     A pack's parts hold functions and no code of the area itself, so loading
     one imports none of what it adds, and code with no server beside it can
@@ -394,42 +410,61 @@ def load_packs() -> tuple[Pack, ...]:
                 )
             )
     loaded = tuple(on_disk[name] for name in names)
-    # A kind's rows are fired by the one pack that declares it, so two
-    # declaring it would fire each row twice. Packs that do not run count
-    # too, so turning one on never decides who owns a kind.
-    # An artifact key is one pack's stamp, so two declaring it would each
-    # read the other's stamps as their own. A chat context key would carry
-    # whichever pack wrote it last.
-    for field, what in (
-        ("wakeup_kinds", "wakeup kind"),
-        ("automation_triggers", "automation trigger type"),
-        ("private_artifact_keys", "private artifact key"),
-        ("chat_context_keys", "chat context key"),
-    ):
-        owner: dict[str, str] = {}
-        for pack_name, kinds in _declared(field, loaded).all:
-            for kind in kinds:
-                if kind in owner:
-                    raise PackError(
-                        f"the packs {owner[kind]!r} and {pack_name!r} both "
-                        f"declare the {what} {kind!r}"
-                    )
-                owner[kind] = pack_name
-    # A job's outbox lines name no pack, so a second taker could only guess
-    # which lines are its own.
-    takers = [name for name, _ in _declared("command_outbox", loaded).running]
-    if len(takers) > 1:
-        raise PackError(
-            f"the packs {takers[0]!r} and {takers[1]!r} both take a command's outbox"
-        )
+    refuse_clashes(lambda field: _declared(field, loaded))
     return loaded
 
 
+#: The fields whose every value one part alone may declare, with the words a
+#: refusal names a value by. A kind's rows are fired by the one part that
+#: declares it, so two declaring it would fire each row twice. An artifact
+#: key is one part's stamp, so two declaring it would each read the other's
+#: stamps as their own. A chat context key would carry whichever part wrote
+#: it last. Packs that do not run count too, so turning one on never decides
+#: who owns a name.
+_ONE_OWNER: tuple[tuple[str, str], ...] = (
+    ("wakeup_kinds", "wakeup kind"),
+    ("automation_triggers", "automation trigger type"),
+    ("private_artifact_keys", "private artifact key"),
+    ("chat_context_keys", "chat context key"),
+)
+
+
+def refuse_clashes(declared_as: Callable[[str], Declared]) -> None:
+    """Refuses a name two parts declare, and a second part taking a command's
+    outbox, over what ``declared_as`` says each field is set to."""
+    for field, what in _ONE_OWNER:
+        owner: dict[str, str] = {}
+        for name, values in declared_as(field).all:
+            for value in values:
+                if value in owner:
+                    raise PackError(
+                        f"{owner_words(owner[value], name)} both declare the {what} {value!r}"
+                    )
+                owner[value] = name
+    # A job's outbox lines name no part, so a second taker could only guess
+    # which lines are its own.
+    takers = [name for name, _ in declared_as("command_outbox").running]
+    if len(takers) > 1:
+        raise PackError(f"{owner_words(*takers[:2])} both take a command's outbox")
+
+
+def owner_words(*names: str) -> str:
+    """How a message names the parts ``names``: ``the pack 'x'``, ``the packs
+    'x' and 'y'``, or ``the part 'server.x'`` for one of the server's own,
+    whose names alone have a dot (``Pack``)."""
+    kinds = {"part" if "." in name else "pack" for name in names}
+    if len(kinds) > 1:
+        return " and ".join(owner_words(name) for name in names)
+    plural = "s" if len(names) > 1 else ""
+    return f"the {kinds.pop()}{plural} " + " and ".join(repr(name) for name in names)
+
+
 class Declared(NamedTuple):
-    """One ``ServerPart`` field as the packs on disk set it, each value with
-    its pack's name: the running packs' in the order ``config.yaml`` lists
-    them, then the others' by name. A pack that leaves the field unset is
-    left out."""
+    """One ``ServerPart`` field as the server's own parts and the packs on
+    disk set it, each value with its part's name: in ``running`` the
+    server's own parts' in their order, then the running packs' in the order
+    ``config.yaml`` lists them; in ``absent`` the other packs' by name. A
+    part that leaves the field unset, None or empty, is left out."""
 
     running: tuple[tuple[str, Any], ...]
     absent: tuple[tuple[str, Any], ...]
@@ -443,8 +478,18 @@ def _set_by(packs: Iterable[Pack], field: str) -> tuple[tuple[str, Any], ...]:
     return tuple(
         (pack.name, value)
         for pack in packs
-        if pack.server is not None and (value := getattr(pack.server, field)) is not None
+        if pack.server is not None
+        and (value := getattr(pack.server, field)) is not None
+        and value != ()
     )
+
+
+def _builtin() -> tuple[Pack, ...]:
+    """The server's own parts, read only where a field is asked of the parts,
+    so loading or reading a pack imports none of the server."""
+    from src.server.builtin import BUILTIN
+
+    return BUILTIN
 
 
 def _declared(field: str, loaded: tuple[Pack, ...]) -> Declared:
@@ -459,13 +504,14 @@ def _declared(field: str, loaded: tuple[Pack, ...]) -> Declared:
 
 
 def declared(field: str) -> Declared:
-    """What the running packs and the packs on disk that do not run set
-    ``field`` of their ``ServerPart`` to.
+    """What the server's own parts, the running packs and the packs on disk
+    that do not run set ``field`` of their ``ServerPart`` to.
 
     A name a pack that does not run declares is still that pack's: the
     server refuses it rather than treat it as one nothing declares.
     """
-    return _declared(field, load_packs())
+    packs = _declared(field, load_packs())
+    return Declared(running=(*_set_by(_builtin(), field), *packs.running), absent=packs.absent)
 
 
 def agent_parts() -> tuple[AgentPart, ...]:
@@ -492,12 +538,14 @@ def absent_agent_parts() -> tuple[AgentPart, ...]:
 
 
 def wakeup_kinds() -> tuple[str, ...]:
-    """The kinds of wakeup the loaded packs fire, in pack order."""
+    """The kinds of wakeup the server's own parts and the loaded packs fire,
+    in part order."""
     return tuple(kind for _, kinds in declared("wakeup_kinds").running for kind in kinds)
 
 
 def automation_triggers() -> tuple[str, ...]:
-    """The automation trigger types the loaded packs fire, in pack order."""
+    """The automation trigger types the server's own parts and the loaded
+    packs fire, in part order."""
     return tuple(
         kind for _, kinds in declared("automation_triggers").running for kind in kinds
     )
@@ -512,16 +560,17 @@ def private_artifact_keys() -> frozenset[str]:
 
 
 async def settings_changed(changed: frozenset[str]) -> None:
-    """Tells the running packs, in pack order, the settings a save changed."""
+    """Tells the server's own parts and the running packs, in part order, the
+    settings a save changed."""
     for _, tell in declared("settings_changed").running:
         await tell(changed)
 
 
 def automation_text(trigger_type: str, trigger_config: Any) -> str | None:
     """What an automation of ``trigger_type`` waits on, in the words of the
-    running pack that declares the type; None when none does or it leaves
-    the type to the server."""
-    for pack in load_packs():
+    server's own part or the running pack that declares the type; None when
+    none does or it leaves the type to the server."""
+    for pack in (*_builtin(), *load_packs()):
         if pack.server is None or trigger_type not in pack.server.automation_triggers:
             continue
         word = pack.server.automation_text
@@ -530,7 +579,8 @@ def automation_text(trigger_type: str, trigger_config: Any) -> str | None:
 
 
 def thread_cache_keys(thread_id: str) -> tuple[str, ...]:
-    """The cache keys the running packs keep for the thread, in pack order."""
+    """The cache keys the server's own parts and the running packs keep for
+    the thread, in part order."""
     return tuple(
         key for _, keys_of in declared("thread_cache_keys").running for key in keys_of(thread_id)
     )

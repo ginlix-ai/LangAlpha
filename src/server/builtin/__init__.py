@@ -1,0 +1,101 @@
+"""The server's own domains, each declaring what it adds to the server as a
+pack does (``src.packs.ServerPart``), in a module of its own.
+
+A domain's module is where its routers, outbox executors, background
+services and turn starters are named, and the server asks these parts and
+the packs' alike. Reading one imports nothing it names: every field holds
+functions that import when called. Each part is named ``server.<module>``,
+which no pack's name can be, so a domain added here never takes a name a
+pack already has.
+"""
+
+from __future__ import annotations
+
+import src.packs as packs
+from src.packs import Pack, ServerPart
+from src.server.builtin import (
+    artifacts,
+    attachments,
+    automations,
+    browser,
+    claude_code,
+    cli,
+    commands,
+    computers,
+    drive,
+    files,
+    health,
+    mcp,
+    memo,
+    memory,
+    models,
+    org,
+    plugins,
+    report_back,
+    runs,
+    search,
+    setup,
+    shared_workspaces,
+    shares,
+    skills,
+    threads,
+    users,
+    wakeups,
+    workflows,
+    workspaces,
+)
+
+#: The server's own parts in boot order: their routers are included, their
+#: services entered and their turn starters stopped in this order, and their
+#: services exited in reverse. The domains with services come first, ordered
+#: by them: the stream sweep, then the wake listener, so every service
+#: started after the listener stops before it and nothing still publishes
+#: into it once it has gone. ``runs`` precedes ``automations``, so a drain stops the outbox
+#: drainer before the scheduler. The rest follow in no order a request can
+#: tell, since none of their routes matches a request another part's route
+#: answers.
+BUILTIN: tuple[Pack, ...] = (
+    runs.PACK,
+    report_back.PACK,
+    health.PACK,
+    mcp.PACK,
+    cli.PACK,
+    computers.PACK,
+    files.PACK,
+    attachments.PACK,
+    commands.PACK,
+    search.PACK,
+    workspaces.PACK,
+    setup.PACK,
+    threads.PACK,
+    browser.PACK,
+    artifacts.PACK,
+    users.PACK,
+    claude_code.PACK,
+    models.PACK,
+    automations.PACK,
+    org.PACK,
+    drive.PACK,
+    shared_workspaces.PACK,
+    shares.PACK,
+    skills.PACK,
+    memory.PACK,
+    memo.PACK,
+    workflows.PACK,
+    plugins.PACK,
+    wakeups.PACK,
+)
+
+
+def server_parts() -> tuple[ServerPart, ...]:
+    """What the server's own domains add to the server, in ``BUILTIN`` order."""
+    return tuple(part.server for part in BUILTIN if part.server is not None)
+
+
+def check_clashes() -> None:
+    """Refuses a name two parts declare, the server's own or the packs' on
+    disk, as ``src.packs.load_packs`` refuses one two packs declare. Called
+    wherever a process puts its parts together, so a clash stops it before
+    anything runs; it only reads what the parts declare, so a second call
+    costs little and finds what the first did."""
+    packs.refuse_clashes(packs.declared)

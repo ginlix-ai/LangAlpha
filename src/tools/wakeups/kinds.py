@@ -218,24 +218,25 @@ def _registry(names: packs.Declared, factories: packs.Declared) -> _Registry:
             # and a base kind's rows are the wakeup service's own to close.
             if (problem := stored_name_problem(kind, KIND_WIDTH)) is not None:
                 raise PackError(
-                    f"the pack {pack_name!r} declares the wakeup kind {kind!r}, {problem}"
+                    f"{packs.owner_words(pack_name)} declares the wakeup kind {kind!r}, {problem}"
                 )
             if kind in BASE_KINDS:
                 raise PackError(
-                    f"the pack {pack_name!r} declares the wakeup kind {kind!r}, which is a base kind"
+                    f"{packs.owner_words(pack_name)} declares the wakeup kind {kind!r}, "
+                    f"which is a base kind"
                 )
         factory = made.get(pack_name)
         if factory is None:
             if kinds:
                 raise PackError(
-                    f"the pack {pack_name!r} declares the wakeup kinds {list(kinds)} "
+                    f"{packs.owner_words(pack_name)} declares the wakeup kinds {list(kinds)} "
                     f"and no wakeup handlers for them"
                 )
             continue
         given = dict(factory())
         if sorted(given) != sorted(kinds):
             raise PackError(
-                f"the pack {pack_name!r} gives wakeup handlers for {sorted(given)}, "
+                f"{packs.owner_words(pack_name)} gives wakeup handlers for {sorted(given)}, "
                 f"and declares the wakeup kinds {sorted(kinds)}"
             )
         for kind in kinds:

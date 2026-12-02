@@ -6,7 +6,6 @@ Shutdown is deliberately not the reverse of startup: see the numbered steps in
 
 import asyncio
 import gc
-import importlib
 import logging
 import os
 import signal
@@ -19,6 +18,7 @@ from fastapi import FastAPI
 from harness.core.sandbox.platform_secrets import PlatformSecretError
 from src.packs import ServerPart, load_packs
 from src.server import runtime
+from src.server.builtin import check_clashes, server_parts
 from src.config.logging_config import configure_logging
 from src.config.settings import get_allowed_origins
 from src.observability import init_otel_runtime, shutdown_otel_runtime
@@ -47,66 +47,6 @@ _ACCEPTABLE_INIT_COMMS = (
     "dumb-init",
     "podman-init",
 )
-
-
-# Per-worker background singletons sharing one lifecycle shape: importable
-# lazily, ``get_instance()``, sync ``start()``, async ``stop()``. A table
-# rather than a stanza each, so adding one is a row and neither direction can
-# drift out of sync with the other.
-_REDIS_BACKGROUND_SINGLETONS: tuple[tuple[str, str], ...] = (
-    # A run that dies before its terminal never stamps a TTL, so its event
-    # stream would stay resident forever.
-    ("StreamRetentionSweeper", "src.server.services.stream_retention_sweep"),
-    # One PSUBSCRIBE per worker feeds every open /watch, instead of one pinned
-    # Redis connection per viewer.
-    ("ThreadWakeListener", "src.server.services.report_back.handoff.wake_listener"),
-    # Tells apart "Redis is slow" from "this worker's loop was blocked", which
-    # read identically at the redis-py boundary.
-    ("EventLoopLagMonitor", "src.observability.loop_lag"),
-    # Refreshes expiring MCP OAuth connections ahead of the hot path; the
-    # per-connection advisory try-lock dedups it across workers.
-    ("McpOAuthRefreshSweeper", "src.server.services.mcp_oauth.sweep"),
-    # Keeps running sandboxes' data tokens fresh between turns; a
-    # claim on each computer's row in Postgres dedups it across workers.
-    ("DataTokenSweeper", "src.server.services.data_token_sweep"),
-    # The same for the token the `la` CLI calls the API with, on every
-    # deployment.
-    ("CliTokenSweeper", "src.server.services.cli_token_sweep"),
-    # Takes tunnels no computer uses off their machines; a claim on each
-    # tunnel's row in Postgres dedups it across workers.
-    ("TunnelSweeper", "src.server.services.ssh_tunnel_sweep"),
-    # Deletes sandboxes a create gave up on once their provider lets it; a
-    # claim on each row in Postgres dedups it across workers.
-    ("AbandonedSandboxSweeper", "src.server.services.abandoned_sandbox_sweep"),
-    # Ends uploads their browser abandoned and takes over pulls whose worker
-    # died; a claim on each upload's row in Postgres dedups it across workers.
-    ("UploadSweeper", "src.server.services.workspace_upload_pull"),
-    # Ends chat attachments their composer abandoned and drops the bytes of
-    # ones past use; a claim on each row in Postgres dedups it across workers.
-    ("AttachmentSweeper", "src.server.services.chat_attachments"),
-    # Follows handed-off background commands to their end and keeps their
-    # computers up while covered; claims on each command's row in Postgres
-    # dedup it across workers.
-    ("CommandWatcher", "src.server.services.commands.watcher"),
-    # Has a model describe MCP servers; a claim on each job's row under its
-    # scope's advisory lock dedups it across workers.
-    ("McpDescriptionWorker", "src.server.services.mcp_descriptions.worker"),
-    # Indexes for conversation search the turns their settle missed, and
-    # backfills older ones; an advisory lock keeps it to one worker a pass.
-    ("ThreadSearchSweeper", "src.server.services.search.sweep"),
-    # Copies what Home's stand-in wrote into Home once Home's computer is
-    # back; a per-user advisory lock and a guarded watermark dedup it.
-    ("HomeHandbackSweeper", "src.server.services.home_handback"),
-)
-
-
-def _background_singleton(name: str, module: str):
-    """Resolve one singleton, importing its module on first use.
-
-    Imports stay lazy for the same reason the hand-written blocks did it: these
-    modules pull in Redis and service layers that must not load at import time.
-    """
-    return getattr(importlib.import_module(module), name).get_instance()
 
 
 def _log_container_hardening() -> None:
@@ -139,19 +79,24 @@ def _log_container_hardening() -> None:
         )
 
 
+#: What the server's own domains add to the server, in ``BUILTIN`` order.
+_builtin_parts: tuple[ServerPart, ...] = ()
 #: What each loaded pack adds to the server.
 _pack_parts: tuple[ServerPart, ...] = ()
 
 
-def load_pack_parts() -> tuple[ServerPart, ...]:
-    """Load the packs and keep what each adds to the server for startup.
+def load_server_parts() -> tuple[tuple[ServerPart, ...], tuple[ServerPart, ...]]:
+    """Read the server's own parts and load the packs, keeping what each adds
+    to the server for startup; a name two of them declare stops it.
 
     Setup calls it where it builds the app, so the packs load at that point of
     the import, after the app exists and before the agent runtime is installed.
     """
-    global _pack_parts
+    global _builtin_parts, _pack_parts
+    _builtin_parts = server_parts()
     _pack_parts = tuple(pack.server for pack in load_packs() if pack.server is not None)
-    return _pack_parts
+    check_clashes()
+    return _builtin_parts, _pack_parts
 
 
 # ============================================================================
@@ -211,23 +156,37 @@ async def _close_db_pools() -> None:
 async def lifespan(app: FastAPI):
     """Run the server; a startup that fails once the database pools are open
     closes them, so the process exits instead of waiting on their workers.
+    The parts' services it entered stop first, the packs' and then the
+    server's own, while the pools they may use are still open.
 
     Under several workers a refusal at launch also stops the supervisor
     (server.py), which would otherwise start a new worker in its place for ever.
     """
     started = False
+    builtin_services, pack_services = AsyncExitStack(), AsyncExitStack()
     try:
-        async with _lifespan(app):
+        async with _lifespan(app, builtin_services, pack_services):
             if refusals := os.environ.get("LANGALPHA_STARTUP_REFUSALS"):
                 Path(f"{refusals}.ready").touch()
             started = True
             yield
     except BaseException as exc:
         if not started:
+            await _stop_services(pack_services, "the packs' services")
+            await _stop_services(builtin_services, "the server's own services")
             await _close_db_pools()
             if isinstance(exc, Exception):
                 _stop_supervisor(exc)
         raise
+
+
+async def _stop_services(services: AsyncExitStack, what: str) -> None:
+    """Stop what ``services`` holds, saying so where a stop raises, so the
+    failure that ended the start is the one that propagates."""
+    try:
+        await services.aclose()
+    except Exception as e:
+        logger.warning(f"Error stopping {what}: {e}")
 
 
 def _stop_supervisor(exc: Exception) -> None:
@@ -246,8 +205,12 @@ def _stop_supervisor(exc: Exception) -> None:
 
 
 @asynccontextmanager
-async def _lifespan(app: FastAPI):
-    """Initialize resources when server starts, cleanup when stops."""
+async def _lifespan(
+    app: FastAPI, builtin_services: AsyncExitStack, pack_services: AsyncExitStack
+):
+    """Initialize resources when server starts, cleanup when stops. The
+    parts' services are entered on the stacks ``lifespan`` holds, so a start
+    that fails after entering them stops them there."""
     workspace_manager = None
 
     # Configure logging based on environment settings (first thing on startup)
@@ -299,9 +262,9 @@ async def _lifespan(app: FastAPI):
             "Set a unique BYOK_ENCRYPTION_KEY (openssl rand -hex 32)."
         )
 
-    # What a pack will not start with fails the boot here, before the pools
+    # What a part will not start with fails the boot here, before the pools
     # open.
-    for part in _pack_parts:
+    for part in (*_builtin_parts, *_pack_parts):
         for check in part.boot_checks:
             check()
 
@@ -687,33 +650,11 @@ async def _lifespan(app: FastAPI):
     # that must crash the worker loudly — swallowed, it leaves the drainer
     # permanently off behind one WARN line (report-backs undelivered, burst
     # slots leaking).
-    from src.server.services.report_back import command as command_report
-    from src.server.services.report_back import restart as restart_resume
-    from src.server.services import automation_executor
-    from src.server.services.report_back import steer_executor, subagent
-    from src.server.services.report_back.handoff import core as handoff_core
-    from src.server.services import automation_settlement, idle_compaction, notices
-    from src.server.services.runs import user_feed
     from src.server.services.features import register_feature_off_hook
     from src.server.services.hook_outbox import HookOutboxDrainer
-    from src.server.services.push import notify as push_notify
     from src.server.services.wakeups import cancel as wakeups_cancel
-    from src.server.services.wakeups import delivery as wakeup_delivery
 
-    handoff_core.register_outbox_executors()
-    subagent.register_outbox_executors()
-    command_report.register_outbox_executors()
-    restart_resume.register_outbox_executors()
-    automation_executor.register_outbox_executors()
-    steer_executor.register_outbox_executors()
-    user_feed.register_outbox_executors()
-    automation_settlement.register_outbox_executors()
-    _register_pack_executors(_pack_parts)
-    notices.register_outbox_executors()
-    # Registered with push off too: its rows then ack as no-ops.
-    push_notify.register_outbox_executors()
-    idle_compaction.register_outbox_executors()
-    wakeup_delivery.register_wakeup_executors()
+    _register_executors((*_builtin_parts, *_pack_parts))
     # Turning wakeups off ends what the agent set, on every thread.
     register_feature_off_hook("wakeups", wakeups_cancel.setting_off)
     # Turning Claude Code off deletes a setup token stored for the user.
@@ -747,7 +688,8 @@ async def _lifespan(app: FastAPI):
     from src.server.services.runs import restart_drain
 
     restart_drain.start(
-        asyncio.get_running_loop(), turn_starters=_drain_turn_starters(_pack_parts)
+        asyncio.get_running_loop(),
+        turn_starters=_drain_turn_starters((*_builtin_parts, *_pack_parts)),
     )
 
     # Turn-cancel nudge listener (v4 Phase 2.4e): a /cancel landing on
@@ -760,12 +702,11 @@ async def _lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Failed to start TurnCancelListener: {e}")
 
-    for name, module in _REDIS_BACKGROUND_SINGLETONS:
-        try:
-            _background_singleton(name, module).start()
-            logger.info(f"{name} started")
-        except Exception as e:
-            logger.warning(f"Failed to start {name}: {e}")
+    # The server's own parts' services, exited in reverse at step 0.0b below.
+    # The services this lifespan starts and stops by hand at their own places
+    # stay out of the parts, since their stops are deliberately not the
+    # reverse of their starts, which a part's services cannot say.
+    await _enter_services(_builtin_parts, builtin_services)
 
     # Start AutomationScheduler (polling loop for time-based triggers)
     try:
@@ -875,7 +816,7 @@ async def _lifespan(app: FastAPI):
     # The packs' background work, now that the server's own runs. A service
     # that cannot start says so itself and the rest go on; what raises here
     # is a fault in the pack, and stops the boot.
-    pack_services = await _enter_pack_services(_pack_parts)
+    await _enter_services(_pack_parts, pack_services)
 
     # A built-in remote server still down after boot's retry budget is retried
     # in the background, so this worker heals when it answers instead of
@@ -984,13 +925,12 @@ async def _lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Error stopping TurnCancelListener: {e}")
 
-    # 0.0b. Stop the Redis-backed background singletons, in reverse start
-    # order so nothing is still publishing into a listener that has gone.
-    for name, module in reversed(_REDIS_BACKGROUND_SINGLETONS):
-        try:
-            await _background_singleton(name, module).stop()
-        except Exception as e:
-            logger.warning(f"Error stopping {name}: {e}")
+    # 0.0b. Stop the server's own parts' services, in reverse start order so
+    # nothing is still publishing into a listener that has gone.
+    try:
+        await builtin_services.aclose()
+    except Exception as e:
+        logger.warning(f"Error stopping the server's own services: {e}")
 
     # 0.1. Shutdown ProvenanceGCService
     try:
@@ -1219,31 +1159,23 @@ async def _lifespan(app: FastAPI):
     logger.info("Application shutdown complete")
 
 
-def _register_pack_executors(parts: tuple[ServerPart, ...]) -> None:
+def _register_executors(parts: tuple[ServerPart, ...]) -> None:
     for part in parts:
         for register in part.outbox_executors:
             register()
 
 
 def _drain_turn_starters(parts: tuple[ServerPart, ...]) -> tuple[tuple[str, Any], ...]:
-    """The loops a restart drain stops, in the order it stops them: the
-    server's own, then each pack's. A stop reads its loop's singleton when it
-    runs."""
-    from src.server.services.automation_scheduler import AutomationScheduler
-    from src.server.services.hook_outbox import HookOutboxDrainer
-
-    return (
-        ("HookOutboxDrainer", lambda: HookOutboxDrainer.get_instance().stop()),
-        ("AutomationScheduler", lambda: AutomationScheduler.get_instance().shutdown()),
-        *(starter for part in parts for starter in part.turn_starters),
-    )
+    """The loops a restart drain stops, in the order it stops them: each
+    part's in turn, the server's own before the packs'. A stop reads its
+    loop's singleton when it runs."""
+    return tuple(starter for part in parts for starter in part.turn_starters)
 
 
-async def _enter_pack_services(parts: tuple[ServerPart, ...]) -> AsyncExitStack:
-    """Start each pack's services in order, on a stack that stops them in
-    reverse and goes on past one whose stop raises."""
-    services = AsyncExitStack()
+async def _enter_services(parts: tuple[ServerPart, ...], services: AsyncExitStack) -> None:
+    """Start each part's services in order on ``services``, which stops them
+    in reverse and goes on past one whose stop raises. One that raises on
+    entry leaves those before it on the stack."""
     for part in parts:
         for service in part.services:
             await services.enter_async_context(service())
-    return services
