@@ -369,7 +369,7 @@ class TestRefresh:
 class TestSelfHostedOnly:
     def test_the_server_mounts_it_only_when_self_hosted(self):
         from src.server.app.setup import app
-        from src.server.services import setup_settings
+        from src.server.services.setup_settings import lifecycle as setup_settings
 
         paths = {getattr(route, "path", None) for route in app.routes}
         assert setup_settings.self_hosted()
@@ -379,7 +379,7 @@ class TestSelfHostedOnly:
 
     @pytest.mark.asyncio
     async def test_a_hosted_server_reads_no_saved_settings(self):
-        from src.server.services import setup_settings
+        from src.server.services.setup_settings import lifecycle as setup_settings
 
         load = AsyncMock()
         with (

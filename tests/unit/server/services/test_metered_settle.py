@@ -150,7 +150,7 @@ async def test_a_hold_committed_as_admission_is_cancelled_is_freed():
 def test_a_search_limit_that_is_not_a_count_is_refused(limit):
     """A negative limit priced the call below zero, and its hold offset what
     the user owed; NaN and infinity raised inside admission (a bare 500)."""
-    from src.server.services.egress import RelayError
+    from src.server.services.egress.errors import RelayError
 
     refusal = FirecrawlMeter().refusal("firecrawl_search", {"query": "q", "limit": limit})
 
@@ -252,7 +252,7 @@ def test_catalog_runs_are_priced_on_library_read_and_refused_on_scrape():
     ``alexandria_library_read(calls=)``. Unpriced, the new tool was refused.
     The old frame is still run by Firecrawl, but how it bills one sent beside
     a url is unknown, so it is refused rather than priced as a catalog run."""
-    from src.server.services.egress import RelayError
+    from src.server.services.egress.errors import RelayError
     from src.server.services.egress.firecrawl_catalog import Capability
 
     meter = FirecrawlMeter()
@@ -380,7 +380,8 @@ async def test_a_call_id_reads_only_its_users_calls_and_sources():
 @pytest.mark.asyncio
 async def test_a_paid_call_with_no_price_per_unit_is_refused():
     """Unpriced, a call was charged nothing and the balance bounded nothing."""
-    from src.server.services.egress import RelayError, RelayRejection, metering
+    from src.server.services.egress import metering
+    from src.server.services.egress.errors import RelayError, RelayRejection
 
     spendable = AsyncMock(return_value=100.0)
     with (
@@ -608,7 +609,7 @@ def test_a_per_record_run_is_priced_at_its_declared_count_or_refused():
     """A per-record run with no limit and no list was priced at one record,
     a run the catalog does not list at nothing, and an unpriced tool at one
     credit."""
-    from src.server.services.egress import RelayError, RelayRejection
+    from src.server.services.egress.errors import RelayError, RelayRejection
     from src.server.services.egress.firecrawl_catalog import Capability
 
     meter = FirecrawlMeter()
@@ -656,7 +657,7 @@ async def test_no_account_is_created_for_a_user_with_nothing_to_spend():
     """The first relay call of any kind provisioned an account, billed to the
     deployment and counted against the partner cap, for every sign-up."""
     from src.server.services import firecrawl_accounts
-    from src.server.services.egress import RelayError, RelayRejection
+    from src.server.services.egress.errors import RelayError, RelayRejection
 
     partner = AsyncMock()
     with (
@@ -682,7 +683,7 @@ async def test_a_partner_refusal_is_remembered():
     every relay call; remembered, it is answered to the relay and to another
     accept without asking the user's terms or the partner again."""
     from src.server.services import firecrawl_accounts
-    from src.server.services.egress import AccountUnavailable
+    from src.server.services.egress.errors import AccountUnavailable
 
     store: dict = {}
 
@@ -721,7 +722,7 @@ async def test_a_partner_refusal_is_remembered():
 def test_a_count_that_is_not_a_number_is_refused():
     """A count the meter could not read fell back to the default, which
     bounds nothing when the vendor reads the value itself."""
-    from src.server.services.egress import RelayError, RelayRejection
+    from src.server.services.egress.errors import RelayError, RelayRejection
     from src.server.services.egress.firecrawl_catalog import Capability
 
     catalog = _catalog(search=Capability("S", 5.0, True, records_option="limit",
@@ -889,7 +890,7 @@ async def test_a_balance_that_is_not_a_finite_number_is_a_check_to_retry(spendab
     """NaN passed through, and every comparison with it is false, so the
     owed cap bounded nothing; a non-numeric value raised a 500."""
     from src.server.services.egress.metering import spendable_for_paid_calls
-    from src.server.services.egress import RelayRejection
+    from src.server.services.egress.errors import RelayRejection
 
     with patch(
         "src.server.dependencies.usage_limits._admitted_quota",
@@ -1035,7 +1036,8 @@ async def test_a_free_calls_failed_release_is_retried_behind_the_reply():
 
 @pytest.mark.asyncio
 async def test_admissions_reads_overlap_and_a_balance_refusal_still_comes_first():
-    from src.server.services.egress import RelayError, RelayRejection, metering
+    from src.server.services.egress import metering
+    from src.server.services.egress.errors import RelayError, RelayRejection
 
     both = asyncio.Barrier(2)
 

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from harness.core.sandbox.jobs import JobState, Outbox
+from harness.core.sandbox.jobs.protocol import JobState, Outbox
 from harness.core.sandbox.runtime import RuntimeState
 from src.server.database.runs.command_runs import Outcome
 from src.server.services.commands import control, settle

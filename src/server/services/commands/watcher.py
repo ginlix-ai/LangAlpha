@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
-from harness.core.sandbox import jobs
+from harness.core.sandbox.jobs import runner as jobs
 
 from src.server.database.runs import command_runs as cr_db
 from src.server.database.ssh_tunnels import AWAY_GIVE_UP_DAYS

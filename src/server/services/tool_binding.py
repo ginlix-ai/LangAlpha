@@ -53,7 +53,7 @@ from src.server.services.connector_families import (
     Group,
     Level,
 )
-from src.server.services.egress import fold_tool_name, folded_contains
+from src.server.services.egress.naming import fold_tool_name, folded_contains
 
 __all__ = [
     "ALL_BINDINGS",

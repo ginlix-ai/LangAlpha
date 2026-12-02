@@ -421,7 +421,7 @@ async def relay_frame(grant, resolve=None):
 @pytest.mark.parametrize("kind", ["header_mcp", "oauth_mcp"])
 @pytest.mark.parametrize("policy", [NO_OWN, None], ids=["denied", "unknown"])
 async def test_every_frame_to_an_own_server_is_refused_at_the_relay(kind, policy):
-    from src.server.services.egress import RelayError, RelayRejection
+    from src.server.services.egress.errors import RelayError, RelayRejection
 
     with standing_under(policy), pytest.raises(RelayRejection) as refused:
         await relay_frame(_own_grant(kind))
@@ -429,7 +429,7 @@ async def test_every_frame_to_an_own_server_is_refused_at_the_relay(kind, policy
 
 
 async def test_the_relay_refuses_before_any_credential_is_resolved():
-    from src.server.services.egress import RelayRejection
+    from src.server.services.egress.errors import RelayRejection
 
     resolve = AsyncMock()
     with standing_under(NO_OWN), pytest.raises(RelayRejection):

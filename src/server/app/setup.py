@@ -467,7 +467,7 @@ async def _lifespan(app: FastAPI):
 
     # Keys and the sandbox choice saved in the setup step read like any other
     # environment value, so they have to be there before config is loaded.
-    from src.server.services import setup_settings
+    from src.server.services.setup_settings import lifecycle as setup_settings
 
     config_reading = await setup_settings.boot()
 
@@ -1071,7 +1071,7 @@ async def _lifespan(app: FastAPI):
 
     # 0.1b. Stop following the saved setup settings
     try:
-        from src.server.services import setup_settings
+        from src.server.services.setup_settings import lifecycle as setup_settings
 
         await setup_settings.stop()
     except Exception as e:
@@ -1711,7 +1711,7 @@ from src.server.app.search import router as search_router
 from src.server.app.web_dist import serve_web_dist
 
 # The setup step exists only where the owner sets the server up in the app.
-from src.server.services.setup_settings import self_hosted
+from src.server.services.setup_settings.lifecycle import self_hosted
 
 if self_hosted():
     from src.server.app.deployment_setup import router as deployment_setup_router

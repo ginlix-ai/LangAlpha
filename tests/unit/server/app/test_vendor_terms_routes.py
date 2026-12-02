@@ -12,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 
 from src.server.app import vendor_terms as terms_app
 from src.server.services import vendor_terms
-from src.server.services.egress import AccountUnavailable, RelayError, RelayRejection
+from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
 from src.server.services.egress.platform_accounts import PLATFORM_ACCOUNTS
 from tests.conftest import create_test_app
 from tests.unit.server.dependencies.reach_world import act_as_computer

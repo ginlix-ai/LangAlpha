@@ -10,7 +10,7 @@ exactly the case where the user most needs the sentence telling them what to do.
 from __future__ import annotations
 
 from harness.core.sandbox.mcp_client_runtime import _RELAY_ERROR_HINTS
-from src.server.services.egress import RelayError
+from src.server.services.egress.errors import RelayError
 
 
 def test_every_relay_error_has_a_sandbox_hint():

@@ -15,7 +15,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from harness.core.sandbox import jobs
+from harness.core.sandbox.jobs import protocol
+from harness.core.sandbox.jobs import runner as jobs
 from harness.core.sandbox.runtime import ExecResult
 from tests.unit.harness.core.sandbox.test_turn_cwd import (  # noqa: F401 - fixtures
     WORK_DIR,
@@ -77,7 +78,7 @@ async def test_the_foreground_runs_it_with_the_jobs_environment_for_the_time_giv
     (run,) = [s for s in sent if "MCP_TRACE_FILE=" in s]
     # The job's own environment, then the command in its folder, ended in the
     # sandbox at the time given, under an exec allowed the margin past it.
-    assert run.startswith(jobs.protocol._PREAMBLE + "export ")
+    assert run.startswith(protocol._PREAMBLE + "export ")
     command = f"cd {shlex.quote(WORK_DIR)} && rm -rf big/"
     assert run.endswith(f" 120 {shlex.quote(command)}")
     (call,) = [c for c in runtime.exec.await_args_list if "MCP_TRACE_FILE=" in c.args[0]]
@@ -105,11 +106,11 @@ def test_the_foreground_runs_bash_whatever_shell_the_exec_starts(shell, tmp_path
     command = 'w="a b"; for x in $w; do echo "[$x]"; done; a=(1 2); echo "${a[1]}"; '
     command += 'echo "$PTC_PROBE"; echo err >&2; exit 4'
     done = subprocess.run(
-        [shell, "-c", jobs.foreground_script(_spec(tmp_path, command, PTC_PROBE="env ok"), 30, "n0")],
+        [shell, "-c", protocol.foreground_script(_spec(tmp_path, command, PTC_PROBE="env ok"), 30, "n0")],
         capture_output=True, text=True, env={"PATH": _PATH},
     )
-    reply = jobs.protocol.parse_foreground_reply(ExecResult(done.stdout, "", done.returncode), "n0")
-    assert reply == jobs.ForegroundReply(4, "[a]\n[b]\n2\nenv ok\nerr\n", cut=False)
+    reply = protocol.parse_foreground_reply(ExecResult(done.stdout, "", done.returncode), "n0")
+    assert reply == protocol.ForegroundReply(4, "[a]\n[b]\n2\nenv ok\nerr\n", cut=False)
 
 
 @pytest.mark.asyncio

@@ -31,8 +31,14 @@ from harness.core.paths import (
 )
 from harness.core.sandbox import livefs_mount
 from harness.core.sandbox.execution import JobExecFailed
-from harness.core.sandbox.jobs import (
-    Arrival, Ended, Failed, JobContext, JobHandle, JobNotLaunched, JobOutcome
+from harness.core.sandbox.jobs.runner import (
+    Arrival,
+    Ended,
+    Failed,
+    JobContext,
+    JobHandle,
+    JobNotLaunched,
+    JobOutcome,
 )
 from src.observability import (
     TOOL_CHANNEL,

@@ -136,7 +136,7 @@ class Curation:
     # names looked up are the vendor's, not ours.
     @cached_property
     def group_by_tool(self) -> Mapping[str, str]:
-        from src.server.services.egress import fold_tool_name
+        from src.server.services.egress.naming import fold_tool_name
 
         return {
             fold_tool_name(tool): key for key, tools in self.tools.items() for tool in tools
@@ -144,13 +144,13 @@ class Curation:
 
     @cached_property
     def always_denied_folded(self) -> frozenset[str]:
-        from src.server.services.egress import fold_tool_name
+        from src.server.services.egress.naming import fold_tool_name
 
         return frozenset(fold_tool_name(t) for t in self.always_denied)
 
     @cached_property
     def actions_folded(self) -> Mapping[str, GovernedAction]:
-        from src.server.services.egress import fold_tool_name
+        from src.server.services.egress.naming import fold_tool_name
 
         return {fold_tool_name(tool): action for tool, action in self.actions.items()}
 
@@ -363,7 +363,7 @@ class Curated:
         Matched folded, as the relay matches, so a recased or padded name is
         the same tool here as at the gate.
         """
-        from src.server.services.egress import fold_tool_name
+        from src.server.services.egress.naming import fold_tool_name
 
         by_tool = self.curation.group_by_tool if self.curation is not None else {}
         return by_tool.get(fold_tool_name(tool))
@@ -377,7 +377,7 @@ class Curated:
     def is_always_denied(self, tool: str) -> bool:
         """Whether a tool is refused whatever is granted: read and kept away,
         never merely unclassified. Folded as ``group_of_tool`` is."""
-        from src.server.services.egress import fold_tool_name
+        from src.server.services.egress.naming import fold_tool_name
 
         denied = self.curation.always_denied_folded if self.curation is not None else frozenset()
         return fold_tool_name(tool) in denied
@@ -388,7 +388,7 @@ class Curated:
         The predicate the binder, the gate and the stamp all read, so "is this
         governed" is answered once. Folded as ``group_of_tool`` is.
         """
-        from src.server.services.egress import fold_tool_name
+        from src.server.services.egress.naming import fold_tool_name
 
         if self.curation is None:
             return None

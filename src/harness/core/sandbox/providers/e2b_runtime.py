@@ -177,7 +177,7 @@ class E2BRuntime(ExecSessionRuntime):
         long after its command was reported lost. Best effort, and only on a
         sandbox already running (an exec never resumes one); what this misses,
         the bring-up after the next start ends."""
-        from harness.core.sandbox import jobs
+        from harness.core.sandbox.jobs import runner as jobs
 
         if self._sandbox is None and self._state is not RuntimeState.RUNNING:
             return

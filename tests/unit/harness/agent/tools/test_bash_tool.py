@@ -24,7 +24,8 @@ from harness.agent.provenance.trace import RELAY_CALL_KEY
 from harness.agent.tools.bash import bash_description, create_execute_bash_tool
 from harness.agent.tools.command_handoff import HandOff
 from harness.core.sandbox.execution import JobExecFailed
-from harness.core.sandbox.jobs import LOST_MESSAGE, JobNotLaunched, JobSpec, StoppedJob
+from harness.core.sandbox.jobs.protocol import StoppedJob
+from harness.core.sandbox.jobs.runner import LOST_MESSAGE, JobNotLaunched, JobSpec
 from harness.core.sandbox.livefs_mount import CallContext
 from harness.core.sandbox.runtime import SandboxTransientError
 from tests.unit.harness.agent.job_fakes import COMMAND_ID, LOG, LOST, outcome, tool_call
@@ -658,7 +659,7 @@ class TestNotLaunched:
     async def test_on_a_full_disk_one_stopped_at_its_timeout_says_why_and_keeps_its_output(self):
         from datetime import UTC, datetime
 
-        from harness.core.sandbox.jobs import Failed, JobHandle
+        from harness.core.sandbox.jobs.runner import Failed, JobHandle
 
         backend = _backend()
         spec = _not_launched(backend, disk_full=True)

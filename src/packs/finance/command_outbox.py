@@ -11,7 +11,7 @@ from src.tools.chart_annotation.layers import Staged, stage_outbox
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from harness.core.sandbox.jobs import Outbox
+    from harness.core.sandbox.jobs.protocol import Outbox
     from src.server.models.chart_layer import CommandOutbox, PublishedLayer
     from src.server.services.commands.outbox import OutboxStore
 

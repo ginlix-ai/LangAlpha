@@ -19,7 +19,7 @@ from functools import partial
 from typing import Any, Protocol
 
 from harness.agent.tools.command_shelf import current_shelf
-from harness.core.sandbox.jobs import Arrival
+from harness.core.sandbox.jobs.runner import Arrival
 
 
 class Wake(Protocol):

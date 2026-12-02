@@ -33,12 +33,8 @@ from src.server.database.egress_grants import (
 )
 from src.server.services import connector_families
 from src.server.services.activity import host_of
-from src.server.services.egress import (
-    Dispatch,
-    RelayError,
-    RelayRejection,
-    folded_contains,
-)
+from src.server.services.egress.errors import Dispatch, RelayError, RelayRejection
+from src.server.services.egress.naming import folded_contains
 from src.server.services.egress.credentials import (
     VendorCredential,
     platform_server,

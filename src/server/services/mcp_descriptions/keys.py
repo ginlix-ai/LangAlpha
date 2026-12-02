@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.server.services import connector_families
-from src.server.services.egress import fold_tool_name
+from src.server.services.egress.naming import fold_tool_name
 
 
 @dataclass(frozen=True)

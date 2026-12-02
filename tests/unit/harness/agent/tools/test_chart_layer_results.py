@@ -16,7 +16,7 @@ import pytest
 
 from harness.agent.tools.bash import create_execute_bash_tool
 from harness.agent.tools.code_execution import create_execute_code_tool
-from harness.core.sandbox.jobs import Outbox, StoppedJob
+from harness.core.sandbox.jobs.protocol import Outbox, StoppedJob
 from tests.unit.harness.agent.job_fakes import outcome
 from libs.chartkit.tests.samples import sample  # the layer contract's samples, in chartkit's suite
 

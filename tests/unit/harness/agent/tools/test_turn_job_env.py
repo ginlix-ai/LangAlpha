@@ -19,7 +19,8 @@ from chartkit.protocol import (
     CHART_VIEWS_ENV,
     SNAPSHOT_DIR_ENV,
 )
-from harness.core.sandbox.jobs import OUTBOX_FILE, JobContext, JobRef
+from harness.core.sandbox.jobs.protocol import OUTBOX_FILE
+from harness.core.sandbox.jobs.runner import JobContext, JobRef
 from tests.unit.harness.agent.job_fakes import outcome, tool_call
 
 _VIEWS = '[{"symbol":"NVDA"}]'

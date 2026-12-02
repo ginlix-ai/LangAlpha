@@ -39,7 +39,7 @@ from src.server.database.mcp_oauth import (
 )
 from src.server.database.mcp_servers import get_catalog_server
 from src.server.database.user_vault_secrets import get_user_secrets_decrypted
-from src.server.services.egress import AccountUnavailable, RelayError, RelayRejection
+from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
 from src.server.services.egress.platform_accounts import (
     PLATFORM_ACCOUNTS,
     PlatformServer,

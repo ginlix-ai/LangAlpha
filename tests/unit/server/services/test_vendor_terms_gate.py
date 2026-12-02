@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.server.services import firecrawl_accounts, vendor_terms
-from src.server.services.egress import AccountUnavailable, RelayError, RelayRejection
+from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
 from tests.unit.server.vendor_terms_fakes import FakeRedis, fake_cache
 
 USER = "user-terms"

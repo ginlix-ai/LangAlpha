@@ -23,7 +23,8 @@ from src.observability import (
     sandbox_execute_duration_ms,
 )
 
-from harness.core.sandbox import jobs as _jobs
+from harness.core.sandbox.jobs import protocol as _job_protocol
+from harness.core.sandbox.jobs import runner as _jobs
 from harness.core.sandbox import mcp_setup
 from chartkit.protocol import CHART_FILE_ENV, SNAPSHOT_DIR_ENV
 from harness.core.sandbox._shared import (
@@ -282,7 +283,7 @@ def _job_env(
     env = {
         **context.env,
         "MCP_TRACE_FILE": ref.trace_path,
-        CHART_FILE_ENV: f"{ref.state_dir}/{_jobs.OUTBOX_FILE}",
+        CHART_FILE_ENV: f"{ref.state_dir}/{_job_protocol.OUTBOX_FILE}",
         "PTC_WORKSPACE_CONFIG": sandbox.workspace().mcp_client_config,
         # A script's prints reach the log as they happen.
         "PYTHONUNBUFFERED": "1",
@@ -528,7 +529,7 @@ async def run_foreground(
         reply = await _jobs.run_foreground(
             functools.partial(exec_fn, retry_policy=RetryPolicy.UNSAFE), spec, limit
         )
-    except (JobExecFailed, _jobs.JobReplyError) as e:
+    except (JobExecFailed, _job_protocol.JobReplyError) as e:
         failed = _failed(handle, e)
         result = getattr(e, "result", None)
         if failed.reason == "timeout" or result is None:
@@ -541,10 +542,10 @@ async def run_foreground(
             return failed
         # Short of its limit with no report, it reads as a foreground run
         # always read: the exec's own exit code and output.
-        reply = _jobs.ForegroundReply(result.exit_code, result.stdout or "", cut=False)
+        reply = _job_protocol.ForegroundReply(result.exit_code, result.stdout or "", cut=False)
     try:
         trace = tuple(await _jobs.collect_job_trace(exec_fn, spec.ref))
-    except (_jobs.JobReplyError, JobExecFailed) as e:
+    except (_job_protocol.JobReplyError, JobExecFailed) as e:
         # The command ran and its output is in hand.
         logger.debug("Could not read the trace", command_id=spec.ref.command_id, error=str(e))
         trace = ()
@@ -630,7 +631,7 @@ async def _run_code(
     env[TURN_CWD_ENV] = workspace
     # The module the run's own unhandled exception failed to import, apart
     # from its output: all a missing import is read from.
-    env[EXCEPTION_FILE_ENV] = f"{ref.state_dir}/{_jobs.RAISED_FILE}"
+    env[EXCEPTION_FILE_ENV] = f"{ref.state_dir}/{_job_protocol.RAISED_FILE}"
     warnings = " ".join(f"-W {shlex.quote(w)}" for w in _CODE_RUN_WARNINGS)
     spec = _jobs.JobSpec(
         ref=ref,
@@ -713,7 +714,7 @@ async def stop_job(sandbox: "PTCSandbox", ref: _jobs.JobRef, *, discard: bool = 
 
 async def stop_job_with_trace(
     sandbox: "PTCSandbox", outcome: _jobs.Running
-) -> _jobs.StoppedJob:
+) -> _job_protocol.StoppedJob:
     """End a job's process group and read its trace in the same exec."""
     await sandbox._wait_ready()
     return await _jobs.stop_job_with_trace(_JobExec(sandbox), outcome)

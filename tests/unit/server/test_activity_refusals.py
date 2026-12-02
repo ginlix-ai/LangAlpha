@@ -13,7 +13,7 @@ from src.server.app.setup import RequestIDMiddleware, _policy_denied_handler
 from src.server.database import activity_events
 from src.server.services import activity
 from src.server.services.account_contract import Account, Org
-from src.server.services.egress import RelayError, RelayRejection
+from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.policy import (
     PUBLIC_LINKS,
     TRADING,

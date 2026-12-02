@@ -26,7 +26,8 @@ from typing import Any
 from urllib.parse import urlencode, urlparse
 
 from harness.agent.provenance.types import redact_args
-from src.server.services.egress import RelayError, RelayRejection, firecrawl_catalog
+from src.server.services.egress import firecrawl_catalog
+from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.egress.firecrawl_catalog import Capability, Provider
 from src.server.services.egress.metering import Charge, MeteredSource
 from src.utils.hosts import canonical_host

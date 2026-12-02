@@ -34,7 +34,8 @@ from src.server.database.metered_vendor_calls import mark_job, release, reserve
 from src.server.database.relayed_sources import stage
 from src.server.dependencies.principal import CALL_HEADER
 from src.server.dependencies.usage_limits import spendable_credits
-from src.server.services.egress import Dispatch, RelayError, RelayRejection, header
+from src.server.services.egress.errors import Dispatch, RelayError, RelayRejection
+from src.server.services.egress.naming import header
 from src.server.services.egress.jsonrpc import is_tool_error, tool_result
 from src.server.services.livefs import outcomes
 from src.server.services.metered_charges import settle_call, user_credits

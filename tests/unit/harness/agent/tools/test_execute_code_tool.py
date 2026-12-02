@@ -21,7 +21,8 @@ from harness.agent.middleware.runtime_context.turn import TURN_DEADLINE_KEY, TUR
 from harness.agent.provenance.trace import RELAY_CALL_KEY
 from harness.agent.tools.code_execution import code_description, create_execute_code_tool
 from harness.agent.tools.command_handoff import HandOff
-from harness.core.sandbox.jobs import LOST_MESSAGE, StoppedJob
+from harness.core.sandbox.jobs.protocol import StoppedJob
+from harness.core.sandbox.jobs.runner import LOST_MESSAGE
 from tests.unit.harness.agent.job_fakes import COMMAND_ID, LOG, LOST, outcome, tool_call
 
 _RECORD = "src.server.database.runs.command_runs.record_handoff"

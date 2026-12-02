@@ -32,7 +32,7 @@ from src.server.database.workspace import (
     create_workspace_on_computer,
     update_workspace_status,
 )
-from src.server.services.computer_usage import reconcile_runs
+from src.server.services.computer_usage.sweep import reconcile_runs
 from src.server.services.computer_usage import transitions
 from src.server.services.computer_usage.causes import computer_cause
 

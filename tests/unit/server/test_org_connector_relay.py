@@ -20,7 +20,7 @@ import pytest
 from src.server.database.egress_grants import GRANT_KIND_ORG_MCP, OrgGrantRef
 from src.server.database.org_keys import org_key
 from src.server.services.account_contract import OrgConnector
-from src.server.services.egress import RelayError, RelayRejection
+from src.server.services.egress.errors import RelayError, RelayRejection
 
 OC = "src.server.services.org_connectors"
 CRED = "src.server.services.egress.credentials"

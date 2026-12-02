@@ -19,7 +19,7 @@ import pytest
 from harness.agent.tools.bash import create_execute_bash_tool
 from harness.agent.tools.command_handoff import HandOff, run_shelf
 from harness.agent.tools.waiting import is_waiting
-from harness.core.sandbox.jobs import StoppedJob
+from harness.core.sandbox.jobs.protocol import StoppedJob
 from tests.unit.harness.agent.job_fakes import COMMAND_ID, LOG, outcome, tool_call
 
 _RECORD = "src.server.database.runs.command_runs.record_handoff"

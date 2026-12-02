@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any, get_args
 
-from harness.core.sandbox.jobs import (
+from harness.core.sandbox.jobs.runner import (
     Ended,
     Failed,
     FailReason,

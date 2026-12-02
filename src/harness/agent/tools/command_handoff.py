@@ -37,13 +37,13 @@ from harness.agent.tools.command_shelf import Aside, CommandShelf, current_shelf
 from harness.agent.tools.command_wake import Wake
 from harness.agent.tools.waiting import is_waiting
 from harness.agent.tools.utils import mark_sandbox_failed, note_sandbox_exit
-from harness.core.sandbox.jobs import (
+from harness.core.sandbox.jobs.protocol import Outbox
+from harness.core.sandbox.jobs.runner import (
     Arrival,
     Ended,
     Failed,
     JobOutcome,
     JobRef,
-    Outbox,
     Running,
     until_arrived,
 )

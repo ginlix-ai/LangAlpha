@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 import src.packs as packs
-from harness.core.sandbox.jobs import Outbox
+from harness.core.sandbox.jobs.protocol import Outbox
 from src.packs import Pack, PackError, ServerPart
 from src.server.services.commands import outbox as command_outbox
 

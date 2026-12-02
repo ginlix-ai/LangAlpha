@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from harness.core.sandbox import jobs
+from harness.core.sandbox.jobs import runner as jobs
 from tests.unit.harness.agent.job_fakes import outcome
 from tests.unit.harness.core.sandbox.test_turn_cwd import (  # noqa: F401 - fixtures
     _launch_env,

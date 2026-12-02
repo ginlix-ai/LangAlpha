@@ -53,7 +53,8 @@ from harness.core.path_fold import on_file_mount, resolve_agent_path
 from harness.core.sandbox import PTCSandbox
 from harness.core.sandbox.execution import app_command
 from harness.core.sandbox.grep_render import GrepLine
-from harness.core.sandbox.jobs import (
+from harness.core.sandbox.jobs.protocol import StoppedJob
+from harness.core.sandbox.jobs.runner import (
     Arrival,
     Ended,
     Failed,
@@ -62,7 +63,6 @@ from harness.core.sandbox.jobs import (
     JobRef,
     JobSpec,
     Running,
-    StoppedJob,
 )
 from harness.core.sandbox.livefs_mount import HistoryFiles, MountHandle, TranscriptReach
 from harness.core.sandbox.runtime import PreviewInfo

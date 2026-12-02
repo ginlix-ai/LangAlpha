@@ -20,7 +20,7 @@ import pytest
 
 from harness.agent.provenance.types import hash_args
 from src.server.services.brokerage_orders import AttemptStatus
-from src.server.services.egress import RelayError, RelayRejection
+from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.egress.execution_token import (
     EXECUTION_HEADER,
     mint_execution_token,

@@ -242,7 +242,7 @@ async def test_an_organization_connector_at_a_brokerage_host_is_left_out():
 
 @pytest.mark.parametrize("kind", ["header_mcp", "oauth_mcp"])
 async def test_the_relay_refuses_every_frame_before_anything_else_is_read(kind):
-    from src.server.services.egress import RelayError, RelayRejection
+    from src.server.services.egress.errors import RelayError, RelayRejection
     from tests.unit.server.test_policy_user_connectors_gates import _own_grant, relay_frame
 
     resolve = AsyncMock()

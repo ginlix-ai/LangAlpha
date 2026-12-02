@@ -26,8 +26,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Mapping, Optional, Union
 
 from harness.agent.tools.utils import OOM_KILL_EXIT_CODE
-from harness.core.sandbox import jobs
-from harness.core.sandbox.jobs import JobState
+from harness.core.sandbox.jobs import runner as jobs
+from harness.core.sandbox.jobs.protocol import JobState
 from harness.core.sandbox.runtime import SandboxRuntime
 
 from src.server.database.runs import command_runs as cr_db

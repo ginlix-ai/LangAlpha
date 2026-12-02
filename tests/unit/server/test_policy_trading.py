@@ -16,7 +16,8 @@ from src.server.services.brokerage_capabilities import (
     LIVE_ORDER_GROUPS,
     trading_rule_withholds,
 )
-from src.server.services.egress import RelayError, RelayRejection, direct_tools
+from src.server.services.egress import direct_tools
+from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.egress.direct_tools import DirectMCPBinding
 from src.server.services.policy import ALLOW_ALL, TRADING, merge
 from src.server.services.trading_permission import (

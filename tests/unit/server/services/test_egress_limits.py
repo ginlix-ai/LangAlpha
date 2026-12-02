@@ -421,7 +421,7 @@ class TestRejectionShape:
     def test_a_budget_rejection_is_a_relay_rejection(self, kind, code):
         """The route maps every refusal through one arm, so a limit must carry
         its own status, code and backoff hint rather than a bespoke branch."""
-        from src.server.services.egress import RelayRejection
+        from src.server.services.egress.errors import RelayRejection
 
         limited = RelayLimited(kind)
         assert isinstance(limited, RelayRejection)

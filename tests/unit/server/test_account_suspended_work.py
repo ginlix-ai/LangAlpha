@@ -73,7 +73,7 @@ async def _prepare(grant):
 )
 @pytest.mark.parametrize("kind", ["oauth_mcp", "header_mcp", "org_mcp"])
 async def test_every_frame_for_a_suspended_account_is_refused_at_the_relay(kind, destination):
-    from src.server.services.egress import RelayError, RelayRejection
+    from src.server.services.egress.errors import RelayError, RelayRejection
     from tests.unit.server.services.test_egress_order_gate import _grant
 
     stack, _ = _account(SUSPENDED)

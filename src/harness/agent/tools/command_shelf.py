@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from harness.core.sandbox.jobs import Running
+from harness.core.sandbox.jobs.runner import Running
 
 if TYPE_CHECKING:
     from harness.agent.tools.command_handoff import CommandCall, Render

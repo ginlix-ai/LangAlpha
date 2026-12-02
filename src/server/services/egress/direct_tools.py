@@ -36,7 +36,7 @@ from src.config.env import EGRESS_RELAY_SECRET, SERVER_LOOPBACK_URL
 from src.observability.langsmith_run import TOOL_PROVIDER
 from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus, get_connection
 from src.server.services import connector_families
-from src.server.services.egress import folded_contains
+from src.server.services.egress.naming import folded_contains
 from src.server.services.egress.execution_token import EXECUTION_HEADER
 from src.server.services.egress.policy_gate import PolicyGate
 from src.server.services.egress.relay_jwt import (

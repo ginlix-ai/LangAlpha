@@ -40,7 +40,7 @@ from typing import (
     Sequence,
 )
 
-from harness.core.sandbox import jobs
+from harness.core.sandbox.jobs import runner as jobs
 from harness.core.sandbox.providers import is_machine_kind
 from harness.core.sandbox.runtime import RuntimeState, SandboxGoneError, SandboxRuntime
 

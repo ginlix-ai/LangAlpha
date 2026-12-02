@@ -10,7 +10,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from harness.core.sandbox import execution, jobs
+from harness.core.sandbox import execution
+from harness.core.sandbox.jobs import protocol
+from harness.core.sandbox.jobs import runner as jobs
 from harness.core.sandbox._shared import SANDBOX_TIMEOUT
 from harness.core.sandbox.runtime import SandboxTransientError
 from tests.unit.harness.agent.job_fakes import job_ref
@@ -102,7 +104,7 @@ async def test_a_raised_timeout_is_a_timeout_whatever_its_text(sandbox):
     ],
 )
 async def test_a_reply_no_script_wrote_is_judged_on_its_exec(sandbox, detail, ran_s, failure):
-    error = jobs.JobReplyError(f"Job script did not report (exit -1): {detail or 'no output'}")
+    error = protocol.JobReplyError(f"Job script did not report (exit -1): {detail or 'no output'}")
     error.limit, error.ran_s = 85, ran_s
 
     async def run():

@@ -24,7 +24,7 @@ from src.server.services.connector_families import (
     Group,
     Preset,
 )
-from src.server.services.egress import RelayError, RelayRejection
+from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.egress.relay import (
     log_governed_frame,
     open_upstream,

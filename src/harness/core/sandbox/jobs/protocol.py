@@ -48,7 +48,7 @@ from harness.core.sandbox.providers._proc_sh import (
 from harness.core.sandbox.runtime import ExecResult
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.jobs import JobRef, JobSpec
+    from harness.core.sandbox.jobs.runner import JobRef, JobSpec
 
 logger = structlog.get_logger(__name__)
 

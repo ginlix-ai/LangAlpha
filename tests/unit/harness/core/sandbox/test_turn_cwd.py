@@ -40,7 +40,7 @@ from harness.config.core import (
 from harness.core import paths as core_paths
 from harness.core.paths import SandboxLayout
 from harness.core.project_context import ProjectContext, set_project
-from harness.core.sandbox.jobs import JobContext
+from harness.core.sandbox.jobs.runner import JobContext
 from harness.core.sandbox.livefs_runtime.protocol import CALL_ENV
 from harness.core.sandbox._shared import (
     _TURN_CWD_SOURCE,

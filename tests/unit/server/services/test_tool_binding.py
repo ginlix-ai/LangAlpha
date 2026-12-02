@@ -14,7 +14,7 @@ from src.server.services.brokerage_capabilities import (
     group_keys_for,
     order_modes,
 )
-from src.server.services.egress import fold_tool_name
+from src.server.services.egress.naming import fold_tool_name
 from src.server.services.trading_permission import (
     TRADING_AGREEMENT_VERSION,
     TradingPermission,

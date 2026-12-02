@@ -239,7 +239,7 @@ class TestStopEndsJobs:
             return 2
 
         runtime = self._runtime(client, sandbox=MagicMock())
-        with patch("harness.core.sandbox.jobs.end_jobs", new=end_jobs):
+        with patch("harness.core.sandbox.jobs.runner.end_jobs", new=end_jobs):
             await runtime.stop()
 
         assert order == ["end /home/workspace/.system/jobs", "pause"]
@@ -249,7 +249,7 @@ class TestStopEndsJobs:
         client = _client()
         runtime = self._runtime(client, sandbox=MagicMock())
         with patch(
-            "harness.core.sandbox.jobs.end_jobs", new=AsyncMock(side_effect=TimeoutError())
+            "harness.core.sandbox.jobs.runner.end_jobs", new=AsyncMock(side_effect=TimeoutError())
         ):
             await runtime.stop()
         client.AsyncSandbox.pause.assert_awaited_once()
@@ -259,7 +259,7 @@ class TestStopEndsJobs:
         client = _client(_info("paused"))
         runtime = await _provider(client).get("sbx-1")
         end = AsyncMock()
-        with patch("harness.core.sandbox.jobs.end_jobs", new=end):
+        with patch("harness.core.sandbox.jobs.runner.end_jobs", new=end):
             await runtime.stop()
         end.assert_not_awaited()
         client.AsyncSandbox.connect.assert_not_awaited()

@@ -23,7 +23,8 @@ from harness.core.sandbox.platform_secrets import (
 )
 from harness.core.sandbox.providers import create_provider
 from harness.core.sandbox.providers._image_recipe import builtin_mcp_packages
-from harness.core.sandbox.jobs import (
+from harness.core.sandbox.jobs.protocol import StoppedJob
+from harness.core.sandbox.jobs.runner import (
     Arrival,
     Ended,
     Failed,
@@ -32,7 +33,6 @@ from harness.core.sandbox.jobs import (
     JobRef,
     JobSpec,
     Running,
-    StoppedJob,
 )
 from harness.core.sandbox.drive_mount import NO_DRIVE, DriveHandle
 from harness.core.sandbox.livefs_mount import (
