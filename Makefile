@@ -106,5 +106,5 @@ data-probe: ## Probe provider entitlements and write data_routing.yaml (ARGS="--
 setup-db: _ensure-env ## Start PostgreSQL + Redis in Docker and initialize tables
 	./scripts/start_db.sh
 
-migrate: _ensure-env ## Run database migrations
-	uv run alembic upgrade head
+migrate: _ensure-env ## Run database migrations: the base chain, then each pack's
+	uv run python -m src.packs.migrate upgrade

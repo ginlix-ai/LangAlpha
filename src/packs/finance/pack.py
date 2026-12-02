@@ -629,5 +629,17 @@ PACK = Pack(
         profile_files=("portfolio.json", "watchlist.json"),
         mcp_row_fields=_mcp_row_fields,
         home_fold=_home_fold,
+        # Created by its own chain, ``migrations/versions``.
+        tables=(
+            "order_attempts",
+            "watchlists",
+            "watchlist_items",
+            "market_watch_targets",
+            "user_portfolios",
+            "market_insights",
+            "chart_annotations",
+            "trading_permissions",
+            "trading_permission_events",
+        ),
     ),
 )

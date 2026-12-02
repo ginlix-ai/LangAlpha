@@ -1,0 +1,113 @@
+# A pack's own tables
+
+A pack that needs tables keeps a migration chain of its own in its folder, recorded in a version table of its own, and applied after the base's chain:
+
+```
+migrations/versions/001 ... BASE_CUT ...    base chain        -> alembic_version
+<pack folder>/migrations/versions/0001 ...  the pack's chain  -> alembic_version_<pack>
+```
+
+`BASE_CUT` (`src/server/contracts/pack_schema.py`) is the base revision from which packs keep chains of their own: no later base revision names a pack's table, and every pack revision requires the base at or past it.
+So two variants that each add a table never meet on the base chain's head, and a pack outside this repository brings its tables with it.
+
+## Running the chains
+
+```bash
+python -m src.packs.migrate upgrade                      # the base chain, then every pack on disk by name
+python -m src.packs.migrate upgrade --base-only          # the base chain alone
+python -m src.packs.migrate upgrade <pack>               # one pack's chain
+python -m src.packs.migrate downgrade <pack> <rev>       # one pack's chain, to a named revision or base
+python -m src.packs.migrate downgrade base <rev>         # the base chain, to a named revision
+python -m src.packs.migrate current                      # each chain: applied revision, head
+python -m src.packs.migrate unknown                      # applied revisions this build lacks; exits 3 on one
+python -m src.packs.migrate revision <pack> -m "words"   # writes the pack's next revision file
+```
+
+`make migrate`, the container entrypoint and the integration fixture run `upgrade`.
+Every pack on disk is migrated, whether or not `config.yaml` runs it, and a run holds a Postgres advisory lock for its whole pass, so two containers starting at once take turns.
+`alembic upgrade head` moves the base chain alone.
+Take the base chain down with `downgrade base <rev>` rather than `alembic downgrade`: it refuses to go below a base revision that an applied pack revision requires, and names the pack downgrade to run first.
+
+The server reads every pack's version table where it starts, and refuses to start while a pack on disk is behind its chain's head, naming `python -m src.packs.migrate upgrade`. It logs a warning and starts in two cases:
+
+- the pack's chain is unrecorded (no version table), every revision of it sets `adopts_existing`, and every table the pack declares exists: a database the base chain's history built, before its first `upgrade`;
+- the pack's version table holds a revision this build does not have: a later build applied it.
+
+## Adding a table
+
+1. Name the tables on the pack's `ServerPart`: `tables=("notebook_entries",)`. A pack with a `migrations/versions` folder names its tables, a pack without one names none, and no two packs name one table; each is refused where packs load. A table the base chain creates is never a pack's: reference it through `PACK_FOREIGN_KEYS` instead.
+2. Write `migrations/versions/0001_<slug>.py` in the pack's folder, or have `revision` write it. Revisions are numbered `0001` up, one after another, each file named for its revision.
+
+```python
+"""Notebook 0001: a user's notebook entries.
+
+Rollback: ``python -m src.packs.migrate downgrade notebook base``
+"""
+
+from alembic import op
+
+revision = "0001"
+down_revision = None
+branch_labels = None
+depends_on = None
+
+#: The base revision this one needs: the runner refuses it on an older base.
+requires_base = "<base head>"  # `revision` fills in the base chain's head, at or past BASE_CUT
+
+
+def upgrade() -> None:
+    op.execute(
+        """
+        CREATE TABLE notebook_entries (
+            entry_id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+            user_id character varying(255) NOT NULL
+                REFERENCES users (user_id) ON DELETE CASCADE,
+            body text NOT NULL
+        )
+        """
+    )
+
+
+def downgrade() -> None:
+    op.execute("DROP TABLE notebook_entries")
+```
+
+3. Run `python -m src.packs.migrate upgrade`.
+
+## The rules
+
+`tests/unit/migrations/test_pack_chains.py` reads them off every pack on disk:
+
+- A pack revision creates, alters, drops, indexes and writes only the pack's own tables. It may read anything.
+- A pack declares no table a base revision creates. The tables finance's chain adopted at the cut are the one exception, listed in that test as `ADOPTED`, which only shrinks.
+- A foreign key to the base points only at a column `PACK_FOREIGN_KEYS` lists, and a trigger executes only a base function `PACK_BASE_FUNCTIONS` lists, both in `src/server/contracts/pack_schema.py` and printed in `CONTRACT.txt`. A pack never creates, replaces or drops a function any base revision defines, and no two packs create one function.
+- No pack references another pack's tables.
+- A revision's rollback note names the revision below it, or `base` for the first, in the form above.
+- `requires_base` names a base revision, and every pack revision sets it, at `BASE_CUT` or later; `revision` fills in the base head. The runner refuses the revision on a database whose base chain is not at or past it, and refuses a base downgrade below it until the pack is taken down first.
+- No base revision after `BASE_CUT` names a pack's table in its SQL, and `BASE_CUT` is the base's marker revision, `*_pack_chains.py`, which runs nothing.
+
+## What the check reads
+
+- The SQL a revision passes to `op.execute` or a connection's `execute`: a string literal, `text(<literal>)`, or a name the file binds only to literals or to a tuple or list of them, a `for` over such a name included. Any other argument fails.
+- A revision imports only `op` from `alembic`, `text` from `sqlalchemy` (or `sqlalchemy` itself, used only for `text`), and `__future__`. It calls no `op` method but `execute` and `get_bind`, reaches no raw connection or cursor, and calls none of `exec`, `eval`, `compile`, `open`, `getattr` or `__import__`.
+- Each statement is one of: `CREATE`, `ALTER` or `DROP` of a `TABLE`, `INDEX`, `TRIGGER` or `FUNCTION`; `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `MERGE`; `COMMENT ON` a table, column or index; `SELECT` without `INTO`; `WITH`; `DO`; and `SET` of `lock_timeout` or `statement_timeout`. Views, sequences, types, extensions, grants, policies, rules, `COPY`, `LOCK`, `SET SCHEMA` and every other statement fail, in a function's or `DO` block's body too, where dynamic `EXECUTE` fails as well.
+- Table names are read after each of those verbs and after `REFERENCES`, `INHERITS`, `PARTITION OF`, `ATTACH PARTITION`, `DETACH PARTITION` and `RENAME TO`, in any case, with or without `public.` and quotes. A name it cannot read, such as a placeholder or a `format` argument, fails.
+- An index is dropped, altered or commented on, and a function dropped or altered, only where the pack's own chain creates it.
+
+What it does not follow:
+
+- `CASCADE` on `DROP TABLE` or `TRUNCATE` reaches whatever depends on the pack's tables.
+- A function the SQL calls runs what its body says, which is read only where the pack's chain defines that function.
+- A name is read as written: the check does not follow `search_path`, so a function that sets it with `set_config` is not seen.
+
+So SQL is written out with its table names in the revision's own file, never assembled at run time or brought in from elsewhere.
+
+## Adopting tables that exist
+
+A revision may set `adopts_existing = True`. Only the server's start reads it: where the pack's chain is unrecorded, every pending revision sets it and every table the pack declares exists, the server warns and starts instead of refusing. Nothing else acts on the flag, so a revision that sets it does the adopting itself: it does nothing where its tables exist, creates them where none do, and refuses a database where only some exist, as finance's `0001` does for the tables the base chain's history created. An ordinary revision never sets it.
+
+## A variant on a moving base
+
+- When the base moves under the pack, nothing in the pack's chain changes. A base change the pack's revisions rely on shows in the `schema.*` lines of `src/packs/CONTRACT.txt`'s diff (`python scripts/variant/contract.py --since <old pin>`): the cut, the columns a foreign key may reference and the functions a trigger may execute.
+- When the base takes a pack's feature in under the same folder name, the pack's chain and version table carry over as they are. Under a new name, the new chain's first revision adopts the tables (`adopts_existing`, above), and the old name's version table is left behind.
+- A pack in another root is found, and migrated, only where `config.yaml`'s `pack_roots` names that root.

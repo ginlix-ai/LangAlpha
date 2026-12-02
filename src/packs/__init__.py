@@ -74,10 +74,10 @@ def stored_name_problem(name: str, width: int) -> str | None:
     """Why a kind a pack declares cannot be stored, or None.
 
     A kind is spliced into SQL and written to a column of ``width``
-    characters, which for a wakeup kind and a trigger type checks a lower-case
-    identifier (migration 157), so one that breaks either stops the start
-    rather than the first write. The words follow the kind's name in the
-    caller's message.
+    characters, whose check constraint, for a wakeup kind and a trigger type,
+    admits only a lower-case identifier, so one that breaks either stops the
+    start rather than the first write. The words follow the kind's name in
+    the caller's message.
     """
     if not _STORED_NAME.fullmatch(name):
         return "which is not an identifier in lower case"
@@ -118,9 +118,10 @@ class TurnIds:
 class ServerPart:
     """What a pack, or one of the server's own domains, adds to the server
     process. The fields below say a pack; one of the server's own parts may
-    set any of them but ``turn_inputs``, and the server reads its parts
-    first, in ``src.server.builtin.BUILTIN`` order. Where no two packs may
-    declare one name, a pack and one of the server's parts may not either.
+    set any of them but ``turn_inputs`` and ``tables``, and the server reads
+    its parts first, in ``src.server.builtin.BUILTIN`` order. Where no two
+    packs may declare one name, a pack and one of the server's parts may not
+    either.
 
     Every field holds functions or names, so reading one imports nothing:
     the drain can ask for ``turn_starters`` without the pack's routes being
@@ -262,6 +263,13 @@ class ServerPart:
     retired row. A running pack's runs in the fold's transaction; every pack
     on disk is asked for the tables it accounts for, since its tables are in
     the schema whether or not it runs.
+
+    ``tables`` names the tables the pack's own migration chain owns, in its
+    folder's ``migrations/versions``, which ``python -m src.packs.migrate``
+    applies after the base's (``src/packs/MIGRATIONS.md``). A pack with a
+    revision there names its tables and one without names none; no two packs
+    on disk name one table. One of the server's own parts names none: its
+    tables are the base chain's.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -289,6 +297,7 @@ class ServerPart:
     profile_files: tuple[str, ...] = ()
     mcp_row_fields: Callable[[Any, str], Awaitable[Mapping[str, Any]]] | None = None
     home_fold: Callable[[], PackFold] | None = None
+    tables: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -327,7 +336,35 @@ def _load_pack(name: str, folder: Path) -> Pack:
             f"{roots.shown(folder)}/plugins holds the pack's bundles, and "
             f"{where} has no agent part to ship them"
         )
+    _refuse_tables_without_chain(pack, folder, where)
     return pack
+
+
+def _refuse_tables_without_chain(pack: Pack, folder: Path, where: str) -> None:
+    """A pack's tables and its migration chain come together: tables with no
+    chain are never created, and a chain with no tables named escapes the
+    checks that hold it to its own tables."""
+    from src.packs.migrate import revision_files
+
+    tables = pack.server.tables if pack.server is not None else ()
+    versions = folder / "migrations" / "versions"
+    has_chain = bool(revision_files(versions))
+    if has_chain and not tables:
+        raise PackError(
+            f"{roots.shown(versions)} holds the pack's migrations, and {where} "
+            f"names no tables they own (ServerPart.tables)"
+        )
+    if tables and not has_chain:
+        raise PackError(
+            f"{where} names the tables {', '.join(tables)}, and the pack has no "
+            f"revision in {roots.shown(versions)} to create them"
+        )
+    for table in tables:
+        if not _STORED_NAME.fullmatch(table) or tables.count(table) > 1:
+            raise PackError(
+                f"{where} names the table {table!r}, which is not a distinct "
+                f"identifier in lower case"
+            )
 
 
 def _folders() -> dict[str, Path]:
@@ -424,13 +461,14 @@ def load_packs() -> tuple[Pack, ...]:
 #: declares it, so two declaring it would fire each row twice. An artifact
 #: key is one part's stamp, so two declaring it would each read the other's
 #: stamps as their own. A chat context key would carry whichever part wrote
-#: it last. Packs that do not run count too, so turning one on never decides
-#: who owns a name.
+#: it last. A table is created and changed by one chain alone. Packs that do
+#: not run count too, so turning one on never decides who owns a name.
 _ONE_OWNER: tuple[tuple[str, str], ...] = (
     ("wakeup_kinds", "wakeup kind"),
     ("automation_triggers", "automation trigger type"),
     ("private_artifact_keys", "private artifact key"),
     ("chat_context_keys", "chat context key"),
+    ("tables", "table"),
 )
 
 
@@ -562,6 +600,13 @@ def private_artifact_keys() -> frozenset[str]:
     return frozenset(
         key for _, keys in declared("private_artifact_keys").all for key in keys
     )
+
+
+def pack_tables() -> Mapping[str, tuple[str, ...]]:
+    """The tables each pack's migration chain owns, by pack: every pack on
+    disk, running or not, since a pack's chain runs whether or not it does.
+    The server's own parts own none (``src.server.builtin.check_clashes``)."""
+    return MappingProxyType(dict(_declared("tables", load_packs()).all))
 
 
 async def settings_changed(changed: frozenset[str]) -> None:

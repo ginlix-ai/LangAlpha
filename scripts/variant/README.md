@@ -25,7 +25,7 @@ python scripts/variant/check.py commits --base <ref> [--own <glob>] [--allow <gl
 
 ## Bringing a variant onto a newer base
 
-The rule all four steps hold: a variant changes no base file but `config.yaml`, and what it takes from the base is the catalog in `src/packs/CONTRACT.txt`.
+The rule every step holds: a variant changes no base file but `config.yaml`, and what it takes from the base is the catalog in `src/packs/CONTRACT.txt`.
 A variant's `config.yaml` selects packs and sets values; it never overrides or removes a part of the base by name.
 `config.yaml` is a base file the base edits too, so it is the one file a variant edits and the one place a bump can conflict: `--allow` lists it rather than `--own` hiding it.
 The steps below take a variant whose own files outside its pack folders are its composition dump, at `variant/composition.json`, and a plugin bundle `plugins/mine/`.
@@ -37,6 +37,7 @@ The steps below take a variant whose own files outside its pack folders are its 
 3. After the bump, `python scripts/variant/contract.py --since <old pin>` prints the catalog lines added, removed or changed since the old pin, each marked additive or breaking, then the upgrade notes (`src/packs/UPGRADING.md`) for every contract version in between.
 4. `python scripts/variant/composition.py --diff variant/composition.json` prints what the checkout now boots that it did not (packs, the base's own parts, routes, what each part sets, hook executors, agent parts); then `--out variant/composition.json` keeps the new dump.
    The dump is of this checkout with its configuration, and a channel gateway or a market-data feed set in `.env` adds routes and tool sets, so both dumps are taken with the same configuration.
+5. `python -m src.packs.migrate upgrade` brings the base's migration chain and then each pack's to head; a pack's tables are its own chain's (`src/packs/MIGRATIONS.md`), so a variant's table never takes the base chain's next number.
 
 `contract.py --write` regenerates the catalog after a change to the contract, and a unit test fails while it is stale.
 A removed or changed line raises `CONTRACT_VERSION` in `src/packs/__init__.py` and adds that version's section, with words in it, to `src/packs/UPGRADING.md`.

@@ -1,0 +1,733 @@
+"""``python -m src.packs.migrate``: the base's migration chain, then each pack's.
+
+A pack keeps its tables' chain in its own folder, ``migrations/versions``,
+recorded in a version table of its own, ``alembic_version_<pack>``, so a pack
+adds a table without taking the base chain's next number and a build that
+leaves a pack out never meets a revision it cannot find. Every pack on disk
+with a chain is migrated, running or not: the readers that ask every pack on
+disk expect its tables. A pack's ``pack.py`` is never imported here, so a
+chain runs where the pack's own imports would not.
+
+Subcommands::
+
+    upgrade                   base chain to head, then each pack by name to its head
+    upgrade --base-only       the base chain alone
+    upgrade <pack>            one pack's chain
+    downgrade base <rev>      the base chain to <rev>
+    downgrade <pack> <rev>    one pack's chain to <rev> (``base`` for none)
+    current                   <chain> <applied revision or -> <head>, a line per chain
+    unknown                   applied revisions this build's chains do not know; exits 3 on one
+    revision <pack> -m TEXT   writes the pack's next revision file
+
+``alembic upgrade head`` moves the base chain alone. Every command that
+writes holds one Postgres advisory lock for its whole pass, so two containers
+starting at once run one after the other.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.util
+import re
+import sys
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from types import ModuleType
+from typing import Protocol
+
+from src.config.pack_roots import REPOSITORY
+
+#: The base chain's name on the command line and in ``current``'s lines.
+BASE = "base"
+
+#: The key every run's advisory lock is taken on, through
+#: ``hashtextextended(key, 0)`` like the server's other named locks.
+LOCK_KEY = "langalpha.migrate"
+
+#: How long a run waiting for the lock sleeps between asking for it.
+LOCK_POLL_SECONDS = 1.0
+
+#: How often a run waiting for the lock says who holds it.
+LOCK_REPORT_SECONDS = 30.0
+
+#: What every connection the runner opens calls itself, so a run is told
+#: apart from the server's own sessions in ``pg_stat_activity``.
+APPLICATION_NAME = "langalpha-migrate"
+
+#: The one Alembic environment every pack's chain runs in.
+PACK_ENV = Path(__file__).resolve().parent / "migrations_env"
+
+_INI = REPOSITORY / "alembic.ini"
+
+#: A version table a pack's chain may record itself in: Postgres keeps 63
+#: bytes of a name and cuts the rest, so two longer names could share a table.
+_VERSION_TABLE = re.compile(r"alembic_version_[a-z][a-z0-9_]*")
+_NAME_BYTES = 63
+
+#: The files Alembic reads as revisions, by its own rule.
+_REVISION_FILE = re.compile(r"(?!\.\#|__init__)(.*\.py)$")
+
+
+class MigrateError(RuntimeError):
+    """A run refused, with words an operator acts on."""
+
+
+def _say(text: str) -> None:
+    print(f"migrate: {text}", file=sys.stderr, flush=True)
+
+
+@dataclass(frozen=True)
+class Chain:
+    """One linear migration chain and the table that records it."""
+
+    name: str
+    version_table: str
+    #: The chain's revision files; None for the base, whose are under its
+    #: script location.
+    versions: Path | None = None
+
+    @property
+    def is_base(self) -> bool:
+        return self.versions is None
+
+    def config(self, url: str | None = None):
+        """The Alembic config that runs the chain, against ``url`` where
+        given. A pack's runs in ``PACK_ENV`` with its own version table, and
+        reads ``alembic.ini`` only for its logging, which is absent from an
+        image that ships no base chain."""
+        from alembic.config import Config
+
+        if self.versions is None:
+            config = Config(str(_INI))
+            config.set_main_option("script_location", str(REPOSITORY / "migrations"))
+        else:
+            config = Config(str(_INI)) if _INI.is_file() else Config()
+            config.set_main_option("script_location", str(PACK_ENV))
+            config.set_main_option("path_separator", "os")
+            config.set_main_option("version_locations", str(self.versions))
+            config.set_main_option("version_table", self.version_table)
+        if url is not None:
+            config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+        return config
+
+    def script(self):
+        return _script(self)
+
+    def order(self) -> list[str]:
+        """The chain's revisions, first to head."""
+        return [script.revision for script in reversed(list(self.script().walk_revisions()))]
+
+    def head(self) -> str | None:
+        return self.script().get_current_head()
+
+    def module(self, revision: str) -> ModuleType:
+        return self.script().get_revision(revision).module
+
+    def files(self) -> ChainFiles:
+        """The pack chain's revisions as its files spell them, read without
+        Alembic (``read_chain``)."""
+        if self.versions is None:
+            raise MigrateError("the base chain is read through Alembic")
+        return read_chain(self.versions)
+
+
+@cache
+def _script(chain: Chain):
+    """The chain's revisions as read from disk, once per process: a build's
+    files do not change under it."""
+    from alembic.script import ScriptDirectory
+
+    return ScriptDirectory.from_config(chain.config())
+
+
+BASE_CHAIN = Chain(name=BASE, version_table="alembic_version")
+
+
+def version_table(name: str) -> str:
+    """The table the pack ``name``'s chain records itself in."""
+    table = f"alembic_version_{name}"
+    if not _VERSION_TABLE.fullmatch(table):
+        raise MigrateError(
+            f"the pack {name!r} keeps a migration chain, and its name is not an "
+            f"identifier in lower case to name {table} by"
+        )
+    if len(table.encode()) > _NAME_BYTES:
+        raise MigrateError(
+            f"the pack {name!r} keeps a migration chain recorded in {table}, longer than "
+            f"the {_NAME_BYTES} bytes of a name Postgres keeps, so two such packs could "
+            f"share one table; a pack with a chain has a name of at most "
+            f"{_NAME_BYTES - len('alembic_version_')} characters"
+        )
+    return table
+
+
+def env_refusal(table: str, url: str) -> str | None:
+    """Why the packs' Alembic environment refuses to run with ``table`` and
+    ``url``, or None. Only the runner names a pack's version table and the
+    database, so anything else is a chain run some other way, which would
+    record a pack's revisions where no pack's chain reads them."""
+    if (
+        _VERSION_TABLE.fullmatch(table)
+        and len(table.encode()) <= _NAME_BYTES
+        and url
+        and not url.startswith("driver://")
+    ):
+        return None
+    return (
+        "a pack's migration chain runs through python -m src.packs.migrate, "
+        "which names its version table and database"
+    )
+
+
+def revision_files(versions: Path) -> list[Path]:
+    """The revision files in ``versions``, as Alembic finds them."""
+    if not versions.is_dir():
+        return []
+    return sorted(
+        path for path in versions.iterdir() if path.is_file() and _REVISION_FILE.match(path.name)
+    )
+
+
+def pack_chain(name: str, folder: Path) -> Chain | None:
+    """The chain of the pack in ``folder``, or None where it keeps none: no
+    ``migrations/versions``, or one with no revision in it."""
+    versions = folder / "migrations" / "versions"
+    if not revision_files(versions):
+        return None
+    return Chain(name=name, version_table=version_table(name), versions=versions)
+
+
+def pack_chains() -> tuple[Chain, ...]:
+    """Every pack on disk that keeps a chain, by name, found as the server
+    finds packs and without importing one."""
+    from src.packs import _folders
+
+    found = (pack_chain(name, folder) for name, folder in sorted(_folders().items()))
+    return tuple(chain for chain in found if chain is not None)
+
+
+# --- a chain read from its files -----------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChainFiles:
+    """A pack chain's revisions first to head, with each one's
+    ``adopts_existing``."""
+
+    order: tuple[str, ...]
+    adopts: Mapping[str, bool]
+
+    @property
+    def head(self) -> str | None:
+        return self.order[-1] if self.order else None
+
+
+_READ = ("revision", "down_revision", "adopts_existing")
+_UNREADABLE = object()
+
+
+def _assignments(path: Path) -> dict[str, object]:
+    """The module-level values of ``_READ`` a revision file assigns, as
+    written; ``_UNREADABLE`` for one that is not a literal."""
+    values: dict[str, object] = {}
+    for node in ast.parse(path.read_bytes(), filename=str(path)).body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name) and target.id in _READ:
+                try:
+                    values[target.id] = ast.literal_eval(value)
+                except (ValueError, TypeError):
+                    values[target.id] = _UNREADABLE
+    return values
+
+
+def read_chain(versions: Path) -> ChainFiles:
+    """The chain in ``versions`` from its files' text, importing no revision
+    and no Alembic, for a process that only reads where a chain stands. A
+    chain that is not one line of revisions is refused, as the runner
+    refuses it."""
+    from src.config.pack_roots import shown
+
+    down_of: dict[str, str | None] = {}
+    adopts: dict[str, bool] = {}
+    for path in revision_files(versions):
+        values = _assignments(path)
+        revision, down = values.get("revision"), values.get("down_revision")
+        adopting = values.get("adopts_existing", False)
+        if not isinstance(revision, str):
+            raise MigrateError(f"{shown(path)} sets no revision as a string")
+        if down is not None and not isinstance(down, str):
+            raise MigrateError(
+                f"{shown(path)} sets its down_revision to {down!r}, where a pack's "
+                f"chain is linear and each revision follows one other or none"
+            )
+        if not isinstance(adopting, bool):
+            raise MigrateError(f"{shown(path)} sets adopts_existing to something other than True or False")
+        if revision in down_of:
+            raise MigrateError(f"{shown(versions)} holds the revision {revision} twice")
+        down_of[revision] = down
+        adopts[revision] = adopting
+
+    def refuse(why: str) -> MigrateError:
+        return MigrateError(f"{shown(versions)} is not one line of revisions: {why}")
+
+    if not down_of:
+        return ChainFiles(order=(), adopts={})
+    firsts = sorted(rev for rev, down in down_of.items() if down is None)
+    if len(firsts) != 1:
+        raise refuse(
+            f"{len(firsts)} revisions follow none ({', '.join(firsts)})" if firsts
+            else "every revision follows another, so none is first"
+        )
+    next_of: dict[str, str] = {}
+    for revision, down in sorted(down_of.items()):
+        if down is None:
+            continue
+        if down not in down_of:
+            raise refuse(f"{revision} follows {down}, which is not there")
+        if down in next_of:
+            raise refuse(f"{next_of[down]} and {revision} both follow {down}")
+        next_of[down] = revision
+    order = [firsts[0]]
+    while order[-1] in next_of:
+        order.append(next_of[order[-1]])
+    if len(order) != len(down_of):
+        stray = sorted(set(down_of) - set(order))
+        raise refuse(f"{', '.join(stray)} follow one another in a loop, apart from {order[0]}")
+    return ChainFiles(order=tuple(order), adopts=adopts)
+
+
+# --- the database --------------------------------------------------------------
+
+
+class Database(Protocol):
+    """What the runner asks of the database, the one seam its tests fake."""
+
+    def applied(self, chain: Chain) -> tuple[str, ...] | None:
+        """The revisions the chain's version table holds; None when the
+        table does not exist. Creates nothing."""
+
+    def upgrade(self, chain: Chain, target: str) -> None: ...
+
+    def downgrade(self, chain: Chain, target: str) -> None: ...
+
+    def lock(self) -> AbstractContextManager[None]:
+        """Holds the run's advisory lock until exit, however it exits."""
+
+
+class Postgres:
+    """The database at a SQLAlchemy URL, the chains run through Alembic."""
+
+    def __init__(self, url: str) -> None:
+        from sqlalchemy import create_engine
+        from sqlalchemy.pool import NullPool
+
+        self.url = _named(url)
+        self._engine = create_engine(self.url, poolclass=NullPool)
+
+    def applied(self, chain: Chain) -> tuple[str, ...] | None:
+        from sqlalchemy import text
+
+        with self._engine.connect() as conn:
+            if conn.execute(text("SELECT to_regclass(:t)"), {"t": chain.version_table}).scalar() is None:
+                return None
+            rows = conn.execute(text(f'SELECT version_num FROM "{chain.version_table}"'))
+            return tuple(sorted(row[0] for row in rows))
+
+    def upgrade(self, chain: Chain, target: str) -> None:
+        from alembic import command
+
+        command.upgrade(chain.config(self.url), target)
+
+    def downgrade(self, chain: Chain, target: str) -> None:
+        from alembic import command
+
+        command.downgrade(chain.config(self.url), target)
+
+    @contextmanager
+    def lock(self) -> Iterator[None]:
+        from sqlalchemy import text
+        from sqlalchemy.exc import DBAPIError
+
+        conn = self._engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        try:
+            # The session sits idle while the chains run on connections of
+            # their own, and a server timeout ending it would free the lock
+            # mid-run. Postgres before 14 has no such timeout to turn off.
+            if int(conn.execute(text("SHOW server_version_num")).scalar()) >= 140000:
+                conn.execute(text("SET idle_session_timeout = 0"))
+            key = {"k": LOCK_KEY}
+            take = text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))")
+            if not conn.execute(take, key).scalar():
+                # Polled, never waited on in one statement: a statement
+                # waiting holds a snapshot, and a CREATE INDEX CONCURRENTLY in
+                # the run holding the lock waits for every older snapshot, so
+                # each run would wait on the other with no deadlock reported.
+                told = None
+                while True:
+                    if told is None or time.monotonic() - told >= LOCK_REPORT_SECONDS:
+                        _say(_waiting_words(lock_holders(conn)))
+                        told = time.monotonic()
+                    time.sleep(LOCK_POLL_SECONDS)
+                    if conn.execute(take, key).scalar():
+                        break
+            try:
+                yield
+            finally:
+                try:
+                    conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                except DBAPIError as e:
+                    # The lock is a session's, so it went with the session;
+                    # what the run did stands.
+                    _say(f"warning: the advisory lock was not released, its session having ended: {e.orig or e}")
+        finally:
+            try:
+                conn.close()
+            except DBAPIError:
+                pass
+
+
+#: Who holds the run's advisory lock. A lock on one bigint key shows in
+#: ``pg_locks`` as its high 32 bits in ``classid``, its low 32 bits in
+#: ``objid`` and 1 in ``objsubid``, in the database it was taken in.
+_HOLDERS = """
+    SELECT l.pid, a.application_name
+    FROM pg_locks AS l
+    JOIN pg_stat_activity AS a ON a.pid = l.pid,
+         (SELECT hashtextextended(:k, 0) AS key) AS k
+    WHERE l.locktype = 'advisory'
+      AND l.granted
+      AND l.objsubid = 1
+      AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND l.classid::bigint = (k.key >> 32) & 4294967295
+      AND l.objid::bigint = k.key & 4294967295
+    ORDER BY l.pid
+"""
+
+
+def lock_holders(conn) -> list[tuple[int, str | None]]:
+    """The pid and application name of each session holding the run's
+    advisory lock, read on the SQLAlchemy connection ``conn``."""
+    from sqlalchemy import text
+
+    return [(pid, name) for pid, name in conn.execute(text(_HOLDERS), {"k": LOCK_KEY})]
+
+
+def _waiting_words(holders: Sequence[tuple[int, str | None]]) -> str:
+    held = (
+        ", ".join(f"pid {pid} ({name or 'no application name'})" for pid, name in holders)
+        if holders
+        else "a session that cannot be read"
+    )
+    return f"waiting for another migration run to finish: advisory lock {LOCK_KEY!r} is held by {held}"
+
+
+def _named(url: str) -> str:
+    """``url`` with the runner's ``application_name``, unless it names one;
+    the chains' Alembic environments connect at the URL they are handed, so
+    every connection of a run carries it."""
+    from urllib.parse import parse_qs, urlsplit
+
+    query = urlsplit(url).query
+    if "application_name" in parse_qs(query):
+        return url
+    return f"{url}{'&' if query else '?'}application_name={APPLICATION_NAME}"
+
+
+def _database_module() -> ModuleType:
+    """``migrations/database_url.py``, loaded by its path as the base
+    chain's ``env.py`` loads it, so both build one URL."""
+    spec = importlib.util.spec_from_file_location(
+        "migrations_database_url", REPOSITORY / "migrations" / "database_url.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def database_url() -> str:
+    """The URL the ``DB_*`` variables and the repository's ``.env`` name, as
+    ``alembic upgrade head`` reads them."""
+    module = _database_module()
+    module.load_environment()
+    return module.database_url()
+
+
+# --- the commands --------------------------------------------------------------
+
+
+def _one(applied: tuple[str, ...] | None, chain: Chain) -> str | None:
+    if not applied:
+        return None
+    if len(applied) > 1:
+        raise MigrateError(
+            f"{chain.version_table} holds {', '.join(applied)}; a chain here is linear "
+            f"and records one revision"
+        )
+    return applied[0]
+
+
+def _refuse_unmet_requirements(db: Database, chain: Chain) -> None:
+    """Refuses the chain's pending revisions where one needs a base revision
+    the database is not at or past, before any of them runs."""
+    order = chain.order()
+    current = _one(db.applied(chain), chain)
+    if current is not None and current not in order:
+        raise MigrateError(
+            f"{chain.version_table} is at {current}, a revision of the pack {chain.name!r} "
+            f"this build does not have: a later build migrated it"
+        )
+    pending = order[order.index(current) + 1 :] if current is not None else order
+    needs = []
+    for revision in pending:
+        required = getattr(chain.module(revision), "requires_base", None)
+        if required is None:
+            raise MigrateError(
+                f"the pack {chain.name!r} revision {revision} sets no requires_base; add "
+                f'requires_base = "<a base revision>" to it'
+            )
+        needs.append((revision, required))
+    if not needs:
+        return
+    base_order = BASE_CHAIN.order()
+    base_at = _one(db.applied(BASE_CHAIN), BASE_CHAIN)
+    for revision, required in needs:
+        if required not in base_order:
+            raise MigrateError(
+                f"the pack {chain.name!r} revision {revision} requires base revision "
+                f"{required}, which this build's base chain does not have"
+            )
+        if base_at is None or (
+            base_at in base_order and base_order.index(base_at) < base_order.index(required)
+        ):
+            raise MigrateError(
+                f"the pack {chain.name!r} revision {revision} requires the base chain at "
+                f"{required} or later, and the database's is at {base_at or 'no revision'}; "
+                f"python -m src.packs.migrate upgrade brings the base chain up first"
+            )
+        if base_at not in base_order:
+            raise MigrateError(
+                f"the pack {chain.name!r} revision {revision} requires base revision "
+                f"{required}, and the database's base chain is at {base_at}, which this "
+                f"build does not have"
+            )
+
+
+def upgrade(
+    db: Database, packs: Sequence[Chain], *, base: bool = True
+) -> None:
+    """The base chain to its head (unless ``base`` is False), then each of
+    ``packs`` by name to its head, under the run's lock."""
+    with db.lock():
+        if base:
+            db.upgrade(BASE_CHAIN, "head")
+        for chain in sorted(packs, key=lambda chain: chain.name):
+            _refuse_unmet_requirements(db, chain)
+            db.upgrade(chain, "head")
+
+
+def _refuse_base_below_requirements(db: Database, target: str, packs: Sequence[Chain]) -> None:
+    base_order = BASE_CHAIN.order()
+    floor = base_order.index(target) if target != BASE else -1
+    for chain in sorted(packs, key=lambda chain: chain.name):
+        current = _one(db.applied(chain), chain)
+        if current is None:
+            continue
+        order = chain.order()
+        if current not in order:
+            raise MigrateError(
+                f"{chain.version_table} is at {current}, which this build's chain does not "
+                f"have, so what it requires of the base chain cannot be read"
+            )
+        for revision in order[: order.index(current) + 1]:
+            required = getattr(chain.module(revision), "requires_base", None)
+            if required in base_order and base_order.index(required) > floor:
+                below = chain.script().get_revision(revision).down_revision or BASE
+                raise MigrateError(
+                    f"the pack {chain.name!r} revision {revision} is applied and requires the "
+                    f"base chain at {required}, below which {target} goes; take the pack "
+                    f"down first: python -m src.packs.migrate downgrade {chain.name} {below}"
+                )
+
+
+def downgrade(db: Database, chain: Chain, target: str, packs: Sequence[Chain]) -> None:
+    """``chain`` to ``target``, a revision of it or ``base``, under the run's
+    lock. The base chain is refused below what an applied pack revision
+    requires."""
+    if target != BASE and target not in chain.order():
+        raise MigrateError(
+            f"{target!r} is not a revision of the {chain.name!r} chain; name one of its "
+            f"revisions, or base for none"
+        )
+    with db.lock():
+        if chain.is_base:
+            _refuse_base_below_requirements(db, target, packs)
+        db.downgrade(chain, target)
+
+
+def current(db: Database, packs: Sequence[Chain]) -> list[str]:
+    lines = []
+    for chain in (BASE_CHAIN, *sorted(packs, key=lambda chain: chain.name)):
+        applied = db.applied(chain)
+        lines.append(f"{chain.name} {','.join(applied) if applied else '-'} {chain.head() or '-'}")
+    return lines
+
+
+def unknown(db: Database, packs: Sequence[Chain]) -> list[str]:
+    """Each applied revision a chain on disk does not know, as
+    ``<chain> <revision>``. A version table of a pack not on disk is not
+    read: nothing in this build runs it."""
+    lines = []
+    for chain in (BASE_CHAIN, *sorted(packs, key=lambda chain: chain.name)):
+        known = set(chain.order())
+        lines += [f"{chain.name} {rev}" for rev in db.applied(chain) or () if rev not in known]
+    return lines
+
+
+def _slug(words: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", words.lower()).strip("_")[:40] or "revision"
+
+
+def new_revision(name: str, folder: Path, message: str) -> Path:
+    """Writes the pack's next revision from the shared template, numbered
+    after its head and requiring the base chain's head, and returns it."""
+    versions = folder / "migrations" / "versions"
+    versions.mkdir(parents=True, exist_ok=True)
+    chain = Chain(name=name, version_table=version_table(name), versions=versions)
+    order = chain.order()
+    revision = f"{len(order) + 1:04d}"
+    path = versions / f"{revision}_{_slug(message)}.py"
+    if path.exists():
+        raise MigrateError(f"{path} exists")
+    chain.script().generate_revision(
+        revision,
+        message,
+        head=order[-1] if order else "base",
+        version_path=str(versions),
+        file_template=f"%(rev)s_{_slug(message)}",
+        pack=name,
+        requires_base=BASE_CHAIN.head(),
+    )
+    _script.cache_clear()
+    return path
+
+
+# --- the command line ----------------------------------------------------------
+
+
+def _pack(name: str, packs: Sequence[Chain]) -> Chain:
+    for chain in packs:
+        if chain.name == name:
+            return chain
+    raise MigrateError(
+        f"no pack on disk named {name!r} keeps a migration chain; "
+        f"the packs that do: {', '.join(chain.name for chain in packs) or 'none'}"
+    )
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m src.packs.migrate", description=__doc__.split("\n", 1)[0]
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    up = commands.add_parser("upgrade", help="the base chain, then each pack's, to head")
+    up.add_argument("pack", nargs="?", help="one pack's chain alone")
+    up.add_argument("--base-only", action="store_true", help="the base chain alone")
+    down = commands.add_parser("downgrade", help="one chain to a named revision")
+    down.add_argument("chain", help="base, or a pack's name")
+    down.add_argument("revision", help="a revision of that chain, or base for none")
+    commands.add_parser("current", help="each chain's applied revision and head")
+    commands.add_parser("unknown", help="applied revisions this build does not know")
+    rev = commands.add_parser("revision", help="write a pack's next revision file")
+    rev.add_argument("pack")
+    rev.add_argument("-m", "--message", required=True)
+    return parser
+
+
+def _found(packs: Sequence[Chain] | None) -> tuple[Chain, ...]:
+    """The pack chains a command acts on: ``packs`` where given, else every
+    pack on disk, found through ``config.yaml``, whose faults become the
+    run's refusal rather than a traceback."""
+    if packs is not None:
+        return tuple(packs)
+    import yaml
+    from pydantic import ValidationError
+
+    from src.config.pack_roots import PackRootsError
+    from src.packs import PackError
+
+    try:
+        return pack_chains()
+    except (PackError, PackRootsError, ValidationError, yaml.YAMLError) as e:
+        raise MigrateError(f"the packs on disk could not be found: {e}") from e
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    connect: Callable[[], Database] | None = None,
+    packs: Sequence[Chain] | None = None,
+) -> int:
+    """Runs one command; 0 done, 3 for ``unknown`` finding a revision, 1 for
+    a refusal or failure, its words on stderr. Packs are found only for a
+    command that acts on them, so the base chain alone runs whatever the
+    packs' configuration holds."""
+    from alembic.util import CommandError
+    from sqlalchemy.exc import OperationalError
+
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "revision":
+            from src.packs import _folders
+
+            folders = _folders()
+            if args.pack not in folders:
+                raise MigrateError(f"no pack on disk is named {args.pack!r}")
+            print(new_revision(args.pack, folders[args.pack], args.message))
+            return 0
+        if args.command == "upgrade" and args.base_only:
+            if args.pack:
+                raise MigrateError("upgrade takes --base-only or a pack, not both")
+            chains: tuple[Chain, ...] = ()
+        else:
+            chains = _found(packs)
+        db = connect() if connect is not None else Postgres(database_url())
+        if args.command == "upgrade":
+            if args.base_only:
+                upgrade(db, (), base=True)
+            elif args.pack:
+                upgrade(db, (_pack(args.pack, chains),), base=False)
+            else:
+                upgrade(db, chains)
+        elif args.command == "downgrade":
+            chain = BASE_CHAIN if args.chain == BASE else _pack(args.chain, chains)
+            downgrade(db, chain, args.revision, chains)
+        elif args.command == "current":
+            print("\n".join(current(db, chains)))
+        elif args.command == "unknown":
+            found = unknown(db, chains)
+            if found:
+                print("\n".join(found))
+                return 3
+        return 0
+    except (MigrateError, CommandError) as e:
+        _say(str(e))
+        return 1
+    except OperationalError as e:
+        # Never 0 or 3: a caller reads those as what the database holds.
+        _say(f"the database could not be reached or refused the run: {e.orig or e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

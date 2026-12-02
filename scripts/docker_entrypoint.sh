@@ -13,7 +13,8 @@ until pg_isready -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -q; do
 done
 
 echo "Running database migrations..."
-uv run alembic upgrade head
+# The base chain, then each pack's (src/packs/migrate.py).
+uv run python -m src.packs.migrate upgrade
 
 echo "Database ready."
 exec "$@"

@@ -503,6 +503,24 @@ def _reserved() -> list[str]:
     return lines
 
 
+def _pack_schema() -> list[str]:
+    """The base's schema a pack's own migration chain may rely on: the cut
+    after which no base revision names a pack's table, the columns a pack's
+    table may reference, and the base functions its triggers may execute."""
+    from src.server.contracts import pack_schema
+
+    lines = [f"schema.base_cut: base revision {pack_schema.BASE_CUT}"]
+    lines += [
+        f"schema.references.{table}.{column}: column a pack's foreign key may reference"
+        for table, column in pack_schema.PACK_FOREIGN_KEYS
+    ]
+    lines += [
+        f"schema.functions.{name}: base function a pack's trigger may execute"
+        for name in pack_schema.PACK_BASE_FUNCTIONS
+    ]
+    return lines
+
+
 # --- the web half: read from the slot type files ----------------------------
 
 _SLOT = re.compile(r"declare module 'virtual:packs/([\w-]+)' \{(.*?)\n\}", re.S)
@@ -585,6 +603,7 @@ SECTIONS = (
     ("src.server.pack_api: what the server offers a pack", _pack_api),
     ("public modules: names only", _names_only),
     ("reserved: names the base keeps", _reserved),
+    ("schema: what a pack's migration chain may rely on in the base's schema", _pack_schema),
     (
         "web: each slot's part and its members, and the wire types a web pack extends;"
         " a web pack's imports of the app's @/ modules are not yet a named surface",

@@ -40,6 +40,7 @@ src.packs.ServerPart.private_artifact_keys: field tuple[str, ...] = ()
 src.packs.ServerPart.profile_files: field tuple[str, ...] = ()
 src.packs.ServerPart.services: field tuple[Callable[[], AbstractAsyncContextManager[None]], ...] = ()
 src.packs.ServerPart.settings_changed: field Callable[[frozenset[str]], Awaitable[None]] | None = None
+src.packs.ServerPart.tables: field tuple[str, ...] = ()
 src.packs.ServerPart.thread_cache_keys: field Callable[[str], tuple[str, ...]] | None = None
 src.packs.ServerPart.turn_inputs: field Callable[[TurnIds], Any] | None = None
 src.packs.ServerPart.turn_profile: field Callable[[ResolvedMCP], Mapping[str, Any] | None] | None = None
@@ -60,6 +61,7 @@ src.packs.automation_triggers: def () -> tuple[str, ...]
 src.packs.declared: def (field: str) -> Declared
 src.packs.get_packs: def () -> tuple[str, ...]
 src.packs.owner_words: def (*names: str) -> str
+src.packs.pack_tables: def () -> Mapping[str, tuple[str, ...]]
 src.packs.packs_listed: def (config: Mapping[str, Any]) -> tuple[str, ...]
 src.packs.private_artifact_keys: def () -> frozenset[str]
 src.packs.refuse_clashes: def (declared_as: Callable[[str], Declared]) -> None
@@ -893,6 +895,7 @@ src.packs.automation_triggers
 src.packs.declared
 src.packs.get_packs
 src.packs.owner_words
+src.packs.pack_tables
 src.packs.packs_listed
 src.packs.private_artifact_keys
 src.packs.refuse_clashes
@@ -927,6 +930,13 @@ reserved.profile_file.preference.json
 reserved.profile_file.user.json
 reserved.wakeup_kind.at
 reserved.wakeup_kind.cron
+
+[schema: what a pack's migration chain may rely on in the base's schema]
+schema.base_cut: base revision 159
+schema.functions.update_updated_at_column: base function a pack's trigger may execute
+schema.references.conversation_threads.conversation_thread_id: column a pack's foreign key may reference
+schema.references.users.user_id: column a pack's foreign key may reference
+schema.references.workspaces.workspace_id: column a pack's foreign key may reference
 
 [web: each slot's part and its members, and the wire types a web pack extends; a web pack's imports of the app's @/ modules are not yet a named surface]
 web.slot.automationCards: AutomationCardsPart from slots/automationCards.ts

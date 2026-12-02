@@ -97,5 +97,15 @@ def check_clashes() -> None:
     disk, as ``src.packs.load_packs`` refuses one two packs declare. Called
     wherever a process puts its parts together, so a clash stops it before
     anything runs; it only reads what the parts declare, so a second call
-    costs little and finds what the first did."""
+    costs little and finds what the first did.
+
+    One of these parts naming ``tables`` is refused too: its tables are the
+    base chain's, and only a pack's are held to a chain of their own."""
+    for part in BUILTIN:
+        if part.server is not None and part.server.tables:
+            raise packs.PackError(
+                f"the part {part.name!r} names the tables {', '.join(part.server.tables)}; "
+                f"the server's own tables are the base migration chain's, and "
+                f"ServerPart.tables is a pack's"
+            )
     packs.refuse_clashes(packs.declared)
