@@ -23,10 +23,10 @@ T = TypeVar("T")
 
 @contextlib.asynccontextmanager
 async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
-    """The app's pool and checkpointer, plus Redis and the agent config when
-    the job needs them, closed on the way out however it ends: an open
-    pool's workers outlive ``main()``, and ``asyncio.run()`` can wait on
-    them at exit forever. Each close is registered before its open, so a
+    """The app's pool and checkpointer and the server's agent runtime, plus
+    Redis and the agent config when the job needs them, closed on the way
+    out however it ends: an open pool's workers outlive ``main()``, and
+    ``asyncio.run()`` can wait on them at exit forever. Each close is registered before its open, so a
     failed open still closes what came up before it."""
     from src.server import runtime
     from src.server.database import pool as db_pool
@@ -63,13 +63,14 @@ async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
         stack.push_async_callback(close_checkpointer_pool, checkpointer)
         await open_checkpointer_pool(checkpointer)
         runtime.checkpointer = checkpointer
-        if agent_config:
-            # A job that builds an agent builds the one the server would.
-            # Installed before the config loads, since the parts decide
-            # which subagents it may enable.
-            from src.server.agent_runtime import install_agent_runtime
+        # Every job runs as the server would: its agents get the server's
+        # parts, and what it writes to the store takes the server's lock.
+        # Installed before the config loads, since the parts decide which
+        # subagents it may enable.
+        from src.server.agent_runtime import install_agent_runtime
 
-            install_agent_runtime()
+        install_agent_runtime()
+        if agent_config:
             from harness.config import ConfigContext, load_from_files
 
             runtime.agent_config = await load_from_files(context=ConfigContext.SDK)

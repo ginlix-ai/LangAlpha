@@ -16,11 +16,36 @@ import harness
 _OLD, _NEW = __name__, harness.__name__
 
 
+def _real(name):
+    """The spec of ``name`` under the new name, or None when there is no such
+    module there, or no package above it."""
+    try:
+        return importlib.util.find_spec(_NEW + name[len(_OLD):])
+    except ModuleNotFoundError:
+        return None
+
+
 class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def find_spec(self, name, path=None, target=None):
-        if name.startswith(_OLD + "."):
-            return importlib.util.spec_from_loader(name, self)
-        return None
+        real = _real(name) if name.startswith(_OLD + ".") else None
+        if real is None:
+            return None
+        return importlib.util.spec_from_loader(
+            name,
+            self,
+            origin=real.origin,
+            is_package=real.submodule_search_locations is not None,
+        )
+
+    # ``python -m`` reads these rather than importing: it runs the module's
+    # code under ``__main__``.
+    def is_package(self, name):
+        real = _real(name)
+        return real is not None and real.submodule_search_locations is not None
+
+    def get_code(self, name):
+        real = _real(name)
+        return real.loader.get_code(real.name) if real is not None else None
 
     def create_module(self, spec):
         module = importlib.import_module(_NEW + spec.name[len(_OLD):])

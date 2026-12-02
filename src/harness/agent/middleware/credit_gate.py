@@ -59,7 +59,7 @@ import contextvars
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Literal, Optional
+from typing import Any, AsyncIterator, Literal, Optional, Protocol, runtime_checkable
 
 from langchain.agents.middleware.types import AgentMiddleware, AgentState
 from langgraph.runtime import Runtime
@@ -133,6 +133,44 @@ class LeaseVerdict:
     quota: Optional[dict] = None
 
 
+@runtime_checkable
+class CreditGatePort(Protocol):
+    """What the gate asks of the deployment that meters it: one object shared
+    by a turn's lease and every lane under it. A deployment with no quota
+    service has none, and the gate is never built."""
+
+    async def acquire(
+        self,
+        recorded_as: str,
+        run_ref: str,
+        spent_credits: float,
+        rate_multiplier: float,
+        byok: bool,
+    ) -> Optional[LeaseVerdict]:
+        """Ask for or extend the turn's reservation; None when there is no
+        verdict (unreachable, an error, a body it cannot read), which fails
+        open."""
+
+    async def release(
+        self, recorded_as: str, run_ref: str, generation: Optional[int]
+    ) -> None:
+        """Retire the reservation, fenced on the generation of the grant
+        being retired; best-effort."""
+
+    async def account_refusal(self, sender: str) -> Optional[BaseException]:
+        """The exception that ends the turn when the sender's account may no
+        longer work, else None."""
+
+    def tool_credits(self, usage: dict[str, int]) -> float:
+        """What a lane's tool-usage counts cost, in credits."""
+
+    async def heartbeat(
+        self, kind: str, run_ref: str, credits: float
+    ) -> Optional[bool]:
+        """Write the run's absolute spend to its ledger row: True when the row
+        took it, False when the row is no longer open, None on error."""
+
+
 class _GateLoop:
     """Shared lifecycle for this module's two background loops.
 
@@ -182,17 +220,8 @@ class CreditLease(_GateLoop):
     writers outlive the main run, so "the parent finished" is not the same
     question as "this turn is done spending".
 
-    ``port`` is duck-typed (the server injects it; its absence is the OSS
-    shape and disables the gate entirely):
-
-    - ``await port.acquire(recorded_as, run_ref, spent_credits,
-      rate_multiplier, byok)`` → :class:`LeaseVerdict`, or None for "no
-      verdict" (unreachable / 5xx — fail open).
-    - ``await port.release(recorded_as, run_ref, generation)`` → best-effort
-      lease retirement, fenced on the generation of the grant being retired.
-    - ``await port.account_refusal(sender)`` (optional) → the exception
-      that ends the turn when the sender's account may no longer work, else
-      None.
+    ``port`` is the deployment's :class:`CreditGatePort`; with none, no
+    lease is built and the gate is inert.
     """
 
     #: The account the turn is recorded as, which the lease is held for.
@@ -200,7 +229,7 @@ class CreditLease(_GateLoop):
     #: The person whose turn it is, whose standing a boundary checks.
     sender: str
     run_ref: str
-    port: Any
+    port: CreditGatePort
 
     # Whether this turn runs on a credential the user pays for themselves.
     # Relayed, never branched on here: which pools apply to an own key is the
@@ -286,11 +315,8 @@ class CreditLease(_GateLoop):
         """Why the account may no longer work, asked of the port at each
         boundary; None when it may, or when the port cannot say: as with
         credits, inability to check never stops a turn."""
-        ask = getattr(self.port, "account_refusal", None)
-        if ask is None:
-            return None
         try:
-            return await ask(self.sender)
+            return await self.port.account_refusal(self.sender)
         except Exception:
             logger.warning(
                 "[CreditGate] account check failed for %s; carrying on",
@@ -411,14 +437,13 @@ class CreditGateState(_GateLoop):
     ledger row — and nothing about the reservation, which is the lease's.
     ``port.heartbeat(kind, run_ref, credits)`` returns True when the run's
     ledger row accepted the absolute spend value, False when the row is no
-    longer open, None on error. ``port.tool_credits(usage)`` (optional)
-    prices the lane's tool-usage counts in credits; a port without it meters
-    the tokens alone.
+    longer open, None on error. ``port.tool_credits(usage)`` prices the
+    lane's tool-usage counts in credits.
     """
 
     run_ref: str
     kind: Literal["run", "task"]  # conversation response | subagent run
-    port: Any
+    port: CreditGatePort
     lease: CreditLease
     tracker: Any = None
     tool_tracker: Any = None
@@ -453,11 +478,10 @@ class CreditGateState(_GateLoop):
             credits = 0.0
             if self.tracker is not None:
                 credits += self.tracker.platform_usd_total() * USD_TO_CREDITS_RATE
-            tool_credits = getattr(self.port, "tool_credits", None)
-            if self.tool_tracker is not None and tool_credits is not None:
+            if self.tool_tracker is not None:
                 usage = self.tool_tracker.get_summary()
                 if usage:
-                    credits += float(tool_credits(usage) or 0.0)
+                    credits += float(self.port.tool_credits(usage) or 0.0)
         except Exception:
             if not self._spend_error_logged:
                 # Once per lane: the heartbeat re-reads every couple of

@@ -42,6 +42,7 @@ PUBLIC_MODULES: tuple[str, ...] = (
     "harness.agent.host",  # what the application an agent runs in keeps for it
     "harness.agent.parts",  # what a product area adds to an agent
     "harness.agent.roles",  # the roles a turn runs in
+    "harness.agent.subagents.definition",  # how a part defines a subagent
     "harness.agent.tools.turn_tool",  # how a part declares a tool built every turn
     "harness.agent.wire",  # spellings the agent and its application both read
     "harness.config",  # the config classes and loaders

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import sys
+import sysconfig
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +57,35 @@ def _part_sources(parts: tuple[AgentPart, ...]) -> list[Path]:
     ]
 
 
+def _label(path: Path) -> str:
+    """The name a source is hashed under, the same on every machine: for an
+    installed distribution's file, its path from the site directory (its
+    module path); for the repository's own, its path from the repository
+    root; else its path from the import path entry that holds it, and its
+    bare name past all of these."""
+    resolved = path.resolve()
+    for site_dir in _site_dirs():
+        if resolved.is_relative_to(site_dir):
+            return resolved.relative_to(site_dir).as_posix()
+    try:
+        return path.relative_to(_AGENT.parents[2]).as_posix()
+    except ValueError:
+        pass
+    for entry in sorted(
+        {Path(entry).resolve() for entry in sys.path if entry},
+        key=lambda entry: len(entry.parts),
+        reverse=True,
+    ):
+        if resolved.is_relative_to(entry):
+            return resolved.relative_to(entry).as_posix()
+    return path.name
+
+
+def _site_dirs() -> list[Path]:
+    paths = sysconfig.get_paths()
+    return [Path(paths[key]).resolve() for key in ("purelib", "platlib")]
+
+
 def source_digest() -> str:
     return _source_digest(installed())
 
@@ -74,7 +105,7 @@ def _source_digest(parts: tuple[AgentPart, ...]) -> str:
     include and every call that writes into the prompt."""
     digest = hashlib.sha256()
     for path in (*_sources(), *_part_sources(parts)):
-        digest.update(path.relative_to(_AGENT.parents[2]).as_posix().encode())
+        digest.update(_label(path).encode())
         digest.update(b"\0")
         digest.update(path.read_bytes())
         digest.update(b"\0")

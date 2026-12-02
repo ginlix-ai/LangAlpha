@@ -24,9 +24,8 @@ ALLOWED_VIOLATIONS: dict[tuple[str, str], int] = {
     ("src/server/services/automation_executor.py", "src.server.handlers.chat"): 1,
 }
 
-# Transitional legacy aliases (old import path kept as a shim after a move).
-# alias module -> removal milestone. Empty until a phase actually ships an
-# alias; the guard below forbids NEW imports of any listed path.
+# Old import paths kept as a shim after a move: alias module -> when it goes.
+# The guard below forbids new imports of any listed path.
 LEGACY_ALIASED_PATHS: dict[str, str] = {
     "ptc_agent": "the release after the one that renamed it harness",
 }

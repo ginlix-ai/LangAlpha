@@ -146,3 +146,42 @@ print(json.dumps({"file": harness.__file__}))
     import harness
 
     assert harness.__file__ == expected
+
+
+def test_a_name_the_new_package_lacks_is_missing_under_the_old():
+    result = _run(r'''
+import importlib.util, json
+
+import ptc_agent
+
+try:
+    import ptc_agent.nope
+    raised = None
+except ModuleNotFoundError as e:
+    raised = e.name
+print(json.dumps({"spec": importlib.util.find_spec("ptc_agent.nope") is None, "raised": raised}))
+''')
+    assert result == {"spec": True, "raised": "ptc_agent.nope"}
+
+
+def test_a_module_runs_with_dash_m_under_the_old_name():
+    folder = PACKAGE_DIR / "core" / "sandbox"
+    args = {
+        "pattern": "glob_runtime.py",
+        "search_path": str(folder),
+        "excluded_dirs": [],
+        "history_children": {},
+        "mounts": [],
+        "denied": [],
+    }
+    env = {**os.environ, "PYTHON_DOTENV_DISABLED": "1", "PYTHONPATH": str(REPO_ROOT)}
+    done = subprocess.run(
+        [sys.executable, "-m", "ptc_agent.core.sandbox.glob_runtime", json.dumps(args)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stderr[-4000:]
+    assert done.stdout.splitlines()[-1] == str(folder / "glob_runtime.py")

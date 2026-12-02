@@ -7,7 +7,8 @@ and sample data factories.
 
 pytest_plugins = [
     "tests.integration.sandbox.metrics.conftest",
-    # deploy, without_finance, installing: running other packs or parts.
+    # deploy, without_finance, installing, hosting, alone: running other
+    # packs, parts or hosts.
     "tests.unit.packs.deployment",
     # sample_feature: a feature of the test's own in the catalog.
     "tests.unit.config.catalog",

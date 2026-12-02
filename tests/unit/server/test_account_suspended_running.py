@@ -77,10 +77,6 @@ async def test_a_check_that_fails_never_stops_a_turn():
     assert await _boundary(_gate(port)) is None
 
 
-async def test_a_port_without_the_check_is_never_asked():
-    assert await _boundary(_gate(object())) is None
-
-
 async def _after_batch(port):
     """The CLI's after-tool hook as the batch's last result comes back."""
     from langchain_core.messages import ToolMessage

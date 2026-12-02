@@ -21,8 +21,14 @@ from harness.agent.provenance.trace import RelayBatch
 
 @runtime_checkable
 class CommandLedger(Protocol):
-    """The thread's record of the commands its calls handed off, which the
-    application follows to their end and reports back from."""
+    """The thread's record of the commands its calls handed off.
+
+    Providing it is a promise: with a ledger, the main agent hands a command
+    still running at its wait off and tells the model the command will report
+    back when it ends. So the application must follow every recorded job to
+    its end and deliver that report to the thread, into the running turn or
+    as a new one. Without a ledger, a call waits until its command ends.
+    """
 
     async def record_handoff(
         self,
@@ -95,7 +101,13 @@ class StoreLock(Protocol):
 
 @runtime_checkable
 class ReportsPending(Protocol):
-    """What is set to report back to a thread, as ThreadStatus lists it."""
+    """What is set to report back to a thread, as ThreadStatus lists it.
+
+    Providing it is a promise too: the main agent leaves its plan open while
+    anything listed here is pending, counting on that report to bring it
+    back. So every item listed must reach the thread when it ends. Without
+    it, the agent is never asked to close out its plan.
+    """
 
     async def first_pending(
         self,

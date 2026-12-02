@@ -538,6 +538,13 @@ def test_two_parts_cannot_give_one_server_class(installing):
         installing((probe("one"), probe("two")))
 
 
+def test_a_server_class_with_no_switch_is_refused_at_install(installing):
+    part = AgentPart(name="probe", server_classes=lambda: {"exchanges": bool})
+
+    with pytest.raises(ValueError, match="'probe'.*'exchanges'.*no switch"):
+        installing((part,))
+
+
 def _build(*, role: str = "analyst", **config: Any) -> SimpleNamespace:
     """A main agent's build in order: its tools, each subagent's, the tools
     the asset gate lets past, and its middleware. Messaging is on, so the

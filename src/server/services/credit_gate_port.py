@@ -1,7 +1,7 @@
 """Server wiring for the runtime credit gate.
 
 The gate middleware (``harness.agent.middleware.credit_gate``) is
-deployment-agnostic: it talks to a duck-typed port. This module is the
+deployment-agnostic: it talks to a ``CreditGatePort``. This module is the
 platform-mode implementation — leases against the quota service's
 ``/api/auth/billing/leases`` endpoints, heartbeats into this service's own
 run ledgers — and the factory that decides whether a run gets a gate at

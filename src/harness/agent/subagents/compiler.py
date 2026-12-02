@@ -10,6 +10,7 @@ The compiler handles:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import fields
 from functools import cached_property, lru_cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
@@ -68,16 +69,22 @@ def _server_classes(
     parts: tuple[AgentPart, ...],
 ) -> Mapping[str, Callable[[str | None], bool]]:
     # Keyed on the parts, as the tool words are: every subagent compile reads it.
-    return MappingProxyType(
-        merge_by_part(
-            "server class",
-            (
-                (part.name, part.server_classes())
-                for part in parts
-                if part.server_classes is not None
-            ),
-        )
-    )
+    named = [
+        (part.name, part.server_classes())
+        for part in parts
+        if part.server_classes is not None
+    ]
+    # A subagent reads the switch of each class's name off its definition, so
+    # a name with no switch there would fail every subagent build.
+    switches = {f.name for f in fields(SubagentDefinition)}
+    for part, classes in named:
+        for name in classes:
+            if name not in switches:
+                raise ValueError(
+                    f"the agent part {part!r} names the server class {name!r}, "
+                    "but a subagent definition has no switch of that name"
+                )
+    return MappingProxyType(merge_by_part("server class", named))
 
 
 def server_classes() -> Mapping[str, Callable[[str | None], bool]]:

@@ -8,6 +8,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from harness.agent import parts
 from harness.agent.agent import AgentRole, PTCAgent
 from harness.agent.graph import fetch_user_data_counts
 from harness.agent.middleware.compaction.window import WindowCoverage
@@ -19,6 +20,8 @@ from harness.agent.tools.computer_reach import ComputerReach
 from harness.config import AgentConfig
 from harness.core.project_context import ProjectContext
 from harness.core.session import Session
+
+from src.server.agent_runtime.part import RUNTIME
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +212,14 @@ async def build_ptc_graph_with_session(
     and ``member_context`` names the member whose own context a shared
     workspace's turn carries (``PTCAgent.create_agent``).
     """
+    if not any(part is RUNTIME for part in parts.installed()):
+        # Without it the build still succeeds, as the agent alone, so a
+        # process that skipped the install would serve turns without the
+        # server's tools and say nothing.
+        raise RuntimeError(
+            "The server's agent part is not installed; call "
+            "install_agent_runtime() where the process starts"
+        )
     mcp_registry = (
         tool_view.mcp_registry if tool_view is not None else session.mcp_registry
     )

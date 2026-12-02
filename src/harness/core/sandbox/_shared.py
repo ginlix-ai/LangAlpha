@@ -75,7 +75,16 @@ _CHART_RENDER_FALLBACK = os.environ.get("CHARTKIT_RENDER_DIR", "")
 
 
 def _internal_package_dir(module: str) -> Path | None:
-    spec = importlib.util.find_spec(module)
+    """Where ``module`` sits on this host, or None when it or a package above
+    it is not installed, as in a process that has the harness and not the
+    data clients. A package that is there but fails to import still raises."""
+    try:
+        spec = importlib.util.find_spec(module)
+    except ModuleNotFoundError as e:
+        parents = module.split(".")
+        if e.name not in {".".join(parents[:i]) for i in range(1, len(parents) + 1)}:
+            raise
+        return None
     if spec is None or spec.origin is None:
         return None
     return Path(spec.origin).resolve().parent

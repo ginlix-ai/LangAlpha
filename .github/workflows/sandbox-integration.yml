@@ -110,7 +110,6 @@ jobs:
               - src/harness/core/sandbox/providers/docker.py
               - src/harness/core/sandbox/providers/_docker_image.py
               - src/harness/core/sandbox/toolset_runtime/**
-              - src/harness/core/sandbox/providers/_chart_capture.py
               - tests/integration/sandbox/providers/**
 
   # -----------------------------------------------------------------------

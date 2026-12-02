@@ -105,6 +105,9 @@ class FakePort:
     ) -> None:
         self.releases.append((user_id, run_ref, generation))
 
+    async def account_refusal(self, sender: str):
+        return None
+
     def tool_credits(self, usage: dict) -> float:
         return float(sum(usage.values()))
 

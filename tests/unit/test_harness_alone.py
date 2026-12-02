@@ -4,15 +4,19 @@
 this runs one turn, so it also sees what a parse cannot: an import inside a
 function the turn reaches, a module named in a string, a dependency's side
 effect. A fresh interpreter refuses every import of the server, the
-server-backed tools, the packs and the data clients, by their ``src.`` names
-and by the bare names ``src/`` on the path also gives them, then builds an
-agent through ``build_ptc_graph`` with no part installed and the default host,
-over a stub sandbox and an empty MCP registry, and runs a turn on a fake model
-that reads a memory file and answers. A refused import fails the test even
-where the code caught it, naming the module and the line that asked for it.
-The same refusal holds while every module in ``PUBLIC_MODULES`` is imported,
-so the list names only modules that exist and the package root stays clear of
-the layers above.
+server-backed tools, the packs, the data clients and the finance libraries
+(``market_protocol``, ``edgar_engine``), by their ``src.`` names and by the
+bare names ``src/`` on the path also gives them, then builds an agent through
+``build_ptc_graph`` with no part installed and the default host, over a stub
+sandbox and an empty MCP registry, and runs a turn on a fake model that reads
+a memory file and answers. ``chartkit`` is not refused: it is a library the
+harness depends on, which reads ``chartkit.protocol`` for the chart file
+variables. A refused import fails the test even where the code caught it,
+naming the module and the line that asked for it. The same refusal holds
+while every module in ``PUBLIC_MODULES`` is imported, so the list names only
+modules that exist and the package root stays clear of the layers above, and
+while the files a computer is sent are listed, which ship the harness's own
+runtimes and skip the packages that are absent.
 """
 
 from __future__ import annotations
@@ -25,13 +29,28 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+#: What the agent alone gives its main agent, so a tool a swallowed exception
+#: drops fails the turn's test.
+MAIN_AGENT_TOOLS = [
+    "AskUserQuestion", "Bash", "Edit", "ExecuteCode", "Glob", "Grep", "Read",
+    "Task", "TaskOutput", "UpdatePlan", "Write",
+]
+
+#: What the server's own part adds to an agent, none of which the agent alone
+#: may have.
+SERVER_PART_TOOLS = {
+    "GetPreviewUrl", "ShowWidget", "ThreadStatus", "WebCrawl", "WebFetch", "WebMap",
+    "WebSearch", "delegate_to_analyst", "list_message_targets", "reply_to_comment",
+    "schedule_wakeup", "send_message",
+}
+
 _REFUSE = r'''
 import importlib.abc
 import json
 import sys
 import traceback
 
-ABOVE = ("server", "tools", "packs", "data_client")
+ABOVE = ("server", "tools", "packs", "data_client", "market_protocol", "edgar_engine")
 refused = []
 
 
@@ -44,7 +63,7 @@ class Refuse(importlib.abc.MetaPathFinder):
         stack = traceback.extract_stack()[:-1]
         asked = [f"{f.filename}:{f.lineno}" for f in stack if not f.filename.startswith("<")]
         refused.append({"module": fullname, "asked_at": asked[-1] if asked else "?"})
-        raise ImportError(f"{fullname} is above the harness")
+        raise ModuleNotFoundError(f"{fullname} is above the harness", name=fullname)
 
 
 sys.meta_path.insert(0, Refuse())
@@ -72,8 +91,11 @@ async def turn():
     from harness.core.paths import SandboxLayout
     from harness.core.sandbox.asset_gate import AssetGate
 
+    bound = []
+
     class Model(GenericFakeChatModel):
         def bind_tools(self, tools, **kwargs):
+            bound.append(sorted(getattr(tool, "name", None) or tool["name"] for tool in tools))
             return self
 
     model = Model(messages=iter([
@@ -115,14 +137,15 @@ async def turn():
             {"messages": [HumanMessage("What does my note say?")]},
             {"configurable": {"thread_id": "thread-1", "user_id": "user-1"}},
         )
-    return [{"type": type(m).__name__, "content": str(m.content)} for m in out["messages"]]
+    messages = [{"type": type(m).__name__, "content": str(m.content)} for m in out["messages"]]
+    return messages, bound
 
 
 try:
-    messages, error = asyncio.run(turn()), None
+    (messages, bound), error = asyncio.run(turn()), None
 except BaseException as e:
-    messages, error = None, "".join(traceback.format_exception(e))[-4000:]
-print(json.dumps({"refused": refused, "messages": messages, "error": error}))
+    messages, bound, error = None, None, "".join(traceback.format_exception(e))[-4000:]
+print(json.dumps({"refused": refused, "messages": messages, "tools": bound, "error": error}))
 '''
 
 
@@ -137,7 +160,22 @@ for name in harness.PUBLIC_MODULES:
         importlib.import_module(name)
     except Exception as e:
         failed[name] = f"{type(e).__name__}: {e}"
-print(json.dumps({"refused": refused, "public": list(harness.PUBLIC_MODULES), "failed": failed}))
+imported = list(refused)
+
+from pathlib import Path
+
+from harness.core.sandbox._shared import _SANDBOX_INTERNAL_PACKAGES, _internal_package_uploads
+
+del refused[:]
+shipped = sorted({rel.parts[0] for _, rel, _ in _internal_package_uploads(Path("src"))})
+print(json.dumps({
+    "refused": imported,
+    "public": list(harness.PUBLIC_MODULES),
+    "failed": failed,
+    "shipped": shipped,
+    "probed": sorted(r["module"] for r in refused),
+    "packages": _SANDBOX_INTERNAL_PACKAGES,
+}))
 '''
 
 
@@ -166,6 +204,8 @@ def test_an_agent_runs_a_turn_with_nothing_above_the_harness():
     assert result["error"] is None, result["error"]
     tool_results = [m["content"] for m in result["messages"] if m["type"] == "ToolMessage"]
     assert len(tool_results) == 1 and "Rebalance in March." in tool_results[0]
+    assert result["tools"] == [MAIN_AGENT_TOOLS] * 2
+    assert not SERVER_PART_TOOLS & {name for bound in result["tools"] for name in bound}
     assert result["messages"][-1] == {
         "type": "AIMessage",
         "content": "Your note says to rebalance in March.",
@@ -174,7 +214,9 @@ def test_an_agent_runs_a_turn_with_nothing_above_the_harness():
 
 def test_every_public_module_imports_with_nothing_above_the_harness():
     """``PUBLIC_MODULES`` names modules that exist, so the list cannot rot,
-    and none of them, the package root first, imports what sits above."""
+    and none of them, the package root first, imports what sits above. The
+    files a computer is sent are listed there too: the harness's runtimes
+    ship, and the packages above it are only looked for, then skipped."""
     result = _run(_PUBLIC)
 
     assert result["public"] and not result["failed"], result["failed"]
@@ -182,3 +224,10 @@ def test_every_public_module_imports_with_nothing_above_the_harness():
         "A public module imported what sits above the harness: "
         f"{result['refused']}"
     )
+    above = {"data_client", "market_protocol", "edgar_engine"}
+    packages = result["packages"]
+    assert result["probed"] == sorted(packages[name] for name in above)
+    assert {"supervisor", "livefs", "browser_runtime", "toolset_runtime", "chartkit"} <= set(
+        result["shipped"]
+    )
+    assert not above & set(result["shipped"])

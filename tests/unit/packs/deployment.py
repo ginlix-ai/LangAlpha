@@ -5,8 +5,10 @@
 the test names and installs their agent parts as a process does where it
 starts. Everything the server derives from the packs is keyed on them, so
 nothing else needs resetting. ``installing`` installs agent parts alone, for
-a test of the agent rather than of a deployment, and ``hosting`` another host
-of the agents, such as ``Host()`` for an agent with no application behind it.
+a test of the agent rather than of a deployment, and leaves the session's
+host; ``hosting`` installs another host of the agents, such as ``Host()`` for
+an agent with no application behind it; ``alone`` does both, for the agent as
+a process that installs nothing builds it.
 
 The root ``conftest.py`` registers this module as a plugin, so every test
 can ask for these fixtures by name.
@@ -97,6 +99,20 @@ def installing() -> Iterator[Callable[..., None]]:
     before = parts.installed(), parts.absent()
     yield parts.install
     parts.install(before[0], absent=before[1])
+
+
+@pytest.fixture
+def alone() -> Iterator[None]:
+    """No agent part and ``Host()`` for one test, then the session's parts
+    and host again."""
+    before = parts.installed(), parts.absent(), host()
+    parts.install(())
+    install_host(Host())
+    try:
+        yield
+    finally:
+        parts.install(before[0], absent=before[1])
+        install_host(before[2])
 
 
 @pytest.fixture

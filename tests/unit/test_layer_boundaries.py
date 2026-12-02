@@ -11,7 +11,7 @@ The agent package names the modules the layers above may import
 (``PUBLIC_MODULES`` in ``harness/__init__.py``); the rest are its own. The
 server, tools and packs still reach into those, and
 ``HARNESS_INTERNAL_IMPORTS`` counts it by importer and by area of the package,
-so it cannot grow. A row shrinks when a facade or a public module takes the
+so the total for each importer and area cannot grow. A row shrinks when a facade or a public module takes the
 place of deep imports, and is then lowered. Adding a module to
 ``PUBLIC_MODULES`` is a decision about the package's contract, not a way to
 make a count go down. Tests and scripts are not counted: tests reach
@@ -40,6 +40,8 @@ import functools
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC = REPO_ROOT / "src"
 
@@ -65,7 +67,6 @@ HARNESS_INTERNAL_IMPORTS: Counter[tuple[str, str]] = Counter({
     ("packs", "agent.pending_calls"): 1,
     ("packs", "agent.provenance"): 4,
     ("packs", "agent.state"): 1,
-    ("packs", "agent.subagents"): 2,
     ("packs", "agent.turn"): 1,
     ("packs", "core.sandbox"): 2,
     ("server", "agent.agent"): 2,
@@ -79,7 +80,7 @@ HARNESS_INTERNAL_IMPORTS: Counter[tuple[str, str]] = Counter({
     ("server", "agent.prompts"): 5,
     ("server", "agent.provenance"): 5,
     ("server", "agent.state"): 1,
-    ("server", "agent.subagents"): 17,
+    ("server", "agent.subagents"): 15,
     ("server", "agent.tools"): 9,
     ("server", "agent.transcript"): 24,
     ("server", "core.claude_code_clis"): 5,
@@ -216,7 +217,16 @@ def _resolve(dotted: str) -> str | None:
 @functools.cache
 def _imports(rel: str) -> tuple[frozenset[str], ...]:
     """Per import statement in the file, the files under ``src`` it reaches."""
-    tree = ast.parse(_sources()[rel].read_text(), filename=rel)
+    return _imports_in(_sources()[rel].read_text(), rel)
+
+
+def _imports_in(source: str, rel: str) -> tuple[frozenset[str], ...]:
+    """``_imports`` over source text, as if it were the file ``rel``.
+
+    Every import statement counts wherever it sits (under ``TYPE_CHECKING``,
+    in a function, in a ``try``), since each is a dependency a reader takes on.
+    """
+    tree = ast.parse(source, filename=rel)
     package = rel.split("/")[:-1]
     statements = []
     for node in ast.walk(tree):
@@ -228,7 +238,12 @@ def _imports(rel: str) -> tuple[frozenset[str], ...]:
                 module = ".".join(base + ([node.module] if node.module else []))
             else:
                 module = node.module or ""
-            names = [f"{module}.{alias.name}" for alias in node.names]
+            # ``from .. import server`` leaves no module part when the dots
+            # reach ``src`` itself, and the alias is then the module.
+            names = [
+                f"{module}.{alias.name}" if module else alias.name
+                for alias in node.names
+            ]
         else:
             continue
         reached = frozenset(
@@ -252,6 +267,40 @@ def _compare(found: Counter, allowed: Counter, table: str, new_hint: str) -> Non
             f"delete them: {dict(stale)}"
         )
     assert not msg, "\n".join(msg)
+
+
+@pytest.mark.parametrize(
+    ("rel", "source", "target"),
+    [
+        ("utils/error_text.py", "import src.server.app.setup", "server/app/setup.py"),
+        ("utils/error_text.py", "import src.server.app.setup as s", "server/app/setup.py"),
+        ("utils/error_text.py", "from src.server.app import setup", "server/app/setup.py"),
+        ("utils/error_text.py", "from server.app import setup", "server/app/setup.py"),
+        ("utils/cache/slot_guard.py", "from . import throttle", "utils/cache/throttle.py"),
+        ("utils/error_text.py", "from ..server.app import setup", "server/app/setup.py"),
+        ("utils/error_text.py", "from .. import server", "server/__init__.py"),
+        ("utils/cache/slot_guard.py", "from ... import tools", "tools/__init__.py"),
+        (
+            "utils/error_text.py",
+            "from typing import TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n    from src.server.app import setup\n",
+            "server/app/setup.py",
+        ),
+        (
+            "utils/error_text.py",
+            "def f():\n    from src.server.app import setup\n",
+            "server/app/setup.py",
+        ),
+        (
+            "utils/error_text.py",
+            "try:\n    from src.server.app import setup\nexcept ImportError:\n    pass\n",
+            "server/app/setup.py",
+        ),
+    ],
+)
+def test_the_walker_sees_every_import_form(rel, source, target):
+    reached = set().union(*_imports_in(source, rel))
+    assert target in reached
 
 
 def test_the_finance_paths_exist():

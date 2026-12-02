@@ -79,6 +79,26 @@ _WRITE_LOCK_KEY_PREFIX = "store-write:"
 # by _STORE_OP_TIMEOUT_S, so a wait past this means the holder is stuck.
 _WRITE_LOCK_WAIT = "5s"
 
+# Whether this process has said its store writes go unlocked across processes.
+_warned_unshared_lock = False
+
+
+def _warn_unshared_lock(store: BaseStore) -> None:
+    """Say once per process that a store other processes may share is written
+    under this process's lock alone: correct for LangGraph's in-memory store,
+    and a lost write for one that several processes write."""
+    global _warned_unshared_lock
+    from langgraph.store.memory import InMemoryStore
+
+    if _warned_unshared_lock or isinstance(store, InMemoryStore):
+        return
+    _warned_unshared_lock = True
+    logger.warning(
+        "Store writes are locked in this process only; a store other processes "
+        "also write needs the host's store_lock",
+        store=type(store).__name__,
+    )
+
 
 def lock_for_namespace(namespace: tuple[str, ...]) -> asyncio.Lock:
     """Return the in-process write lock for ``namespace``.
@@ -110,6 +130,8 @@ async def namespace_write_lock(
 
     async with lock_for_namespace(namespace):
         database = host().store_lock
+        if database is None:
+            _warn_unshared_lock(store)
         if database is None or not isinstance(store, AsyncPostgresStore):
             yield
             return
