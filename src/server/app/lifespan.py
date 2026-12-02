@@ -693,7 +693,7 @@ async def _lifespan(app: FastAPI):
     from src.server.services.report_back import steer_executor, subagent
     from src.server.services.report_back.handoff import core as handoff_core
     from src.server.services import automation_settlement, idle_compaction, notices
-    from src.server.ports import thread_lifecycle_feed
+    from src.server.services.runs import user_feed
     from src.server.services.features import register_feature_off_hook
     from src.server.services.hook_outbox import HookOutboxDrainer
     from src.server.services.push import notify as push_notify
@@ -706,7 +706,7 @@ async def _lifespan(app: FastAPI):
     restart_resume.register_outbox_executors()
     automation_executor.register_outbox_executors()
     steer_executor.register_outbox_executors()
-    thread_lifecycle_feed.register_outbox_executors()
+    user_feed.register_outbox_executors()
     automation_settlement.register_outbox_executors()
     _register_pack_executors(_pack_parts)
     notices.register_outbox_executors()

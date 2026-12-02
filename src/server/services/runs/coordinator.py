@@ -311,9 +311,7 @@ class RunCoordinator:
             from src.server.services.thread_control_stream import (
                 announce_run_started,
             )
-            from src.server.ports.thread_lifecycle_feed import (
-                publish_run_started,
-            )
+            from src.server.services.runs.user_feed import publish_run_started
 
             async def _feed_hint_bounded() -> None:
                 try:

@@ -234,7 +234,7 @@ def _turn_patches(stack: ExitStack, seen: _Seen) -> dict:
         new=AsyncMock(return_value=Seat("org")),
     ))
     stack.enter_context(patch("src.server.database.runs.lifecycle.start_run", new=_row))
-    stack.enter_context(patch("src.server.ports.thread_lifecycle_feed.publish_run_started", new=_feed))
+    stack.enter_context(patch("src.server.services.runs.user_feed.publish_run_started", new=_feed))
     gates: list = []
     real_gate = credit_gate_port.build_run_credit_gate
     stack.enter_context(patch(f"{PTC}.build_run_credit_gate", side_effect=lambda *a, **k: gates.append(real_gate(*a, **k)) or gates[-1]))

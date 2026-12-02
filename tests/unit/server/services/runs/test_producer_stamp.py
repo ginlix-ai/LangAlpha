@@ -38,7 +38,7 @@ async def _start(row=_ROW, **kwargs):
             new=AsyncMock(),
         ),
         patch(
-            "src.server.ports.thread_lifecycle_feed.publish_run_started",
+            "src.server.services.runs.user_feed.publish_run_started",
             new=AsyncMock(),
         ) as announced,
     ):

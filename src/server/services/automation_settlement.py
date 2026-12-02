@@ -49,7 +49,7 @@ from src.server.services.automation_outcomes import (
     run_failure_message,
     schedule_action,
 )
-from src.server.ports.thread_lifecycle_feed import publish_automation_wait
+from src.server.ports.thread_lifecycle_feed import build_lifecycle_event, publish_user_event
 from src.server.services.webhook_client import WebhookClient
 
 logger = logging.getLogger(__name__)
@@ -316,6 +316,30 @@ async def _after_settling(
         1,
         {"status": policy.metric, "trigger": automation.get("trigger_type") or "unknown"},
     )
+
+
+async def publish_automation_wait(
+    *,
+    user_id: Optional[str],
+    thread_id: str,
+    automation_execution_id: str,
+    waiting: bool,
+) -> None:
+    """An automation firing joined (``waiting``) or left its thread's line.
+
+    The one event that carries ``automation_execution_id``: a chat open on the
+    thread shows or clears its notice for that firing rather than polling, and
+    the skip it offers names it. Advisory like the other thread events: the
+    chat reads the line again on load.
+    """
+    if waiting:
+        event = build_lifecycle_event(type="automation_waiting", thread_id=thread_id)
+    else:
+        event = build_lifecycle_event(
+            type="automation_waiting_ended", thread_id=thread_id
+        )
+    event["automation_execution_id"] = automation_execution_id
+    await publish_user_event(user_id, event)
 
 
 async def _record_delivery(execution_id: str, delivery_result: list) -> None:

@@ -234,7 +234,7 @@ async def test_a_turn_asks_for_the_route_only_in_a_shared_workspace(monkeypatch,
             return_value=manager,
         ),
         patch(
-            "src.server.ports.workspace_layout.resolve_project_context",
+            "src.server.services.thread_agent.resolve_project_context",
             AsyncMock(return_value=None),
         ),
         patch("src.server.services.egress.direct_tools.direct_tools_for_turn", AsyncMock()),

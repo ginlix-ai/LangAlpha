@@ -20,7 +20,7 @@ from harness.config.core import FilesystemConfig
 from src.server.services.computer_manager import ComputerBinding, ComputerManager
 
 _PROVISIONING = "src.server.services.computer_manager._provisioning"
-_LAYOUT = "src.server.ports.workspace_layout"
+_FOLDER_HOLD = "src.server.services.computer_manager._folder_hold"
 
 COMPUTER_ID = "11111111-1111-4111-8111-111111111111"
 ORIGIN_ID = "22222222-2222-4222-8222-222222222222"
@@ -93,7 +93,7 @@ class TestTheRootOwnerReachesTheSync:
         with (
             patch(f"{_PROVISIONING}.get_computer", AsyncMock(return_value=computer)),
             patch(f"{_PROVISIONING}.db_get_workspace_dir_name", folder),
-            patch(f"{_LAYOUT}.get_workspace_dir_name", folder),
+            patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", folder),
             patch(
                 f"{_PROVISIONING}.sandbox_skill_sync_params",
                 AsyncMock(return_value={}),
@@ -174,7 +174,7 @@ class TestTheRootOwnerReachesTheSync:
                 AsyncMock(return_value=_machine(origin_workspace_id=deleted_origin)),
             ),
             patch(f"{_PROVISIONING}.db_get_workspace_dir_name", folder),
-            patch(f"{_LAYOUT}.get_workspace_dir_name", folder),
+            patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", folder),
             patch(
                 f"{_PROVISIONING}.sandbox_skill_sync_params",
                 AsyncMock(return_value={}),
@@ -202,7 +202,7 @@ class TestTheRootOwnerReachesTheSync:
         with (
             patch(f"{_PROVISIONING}.get_computer", machine),
             patch(
-                f"{_LAYOUT}.get_workspace_dir_name",
+                f"{_FOLDER_HOLD}.get_workspace_dir_name",
                 AsyncMock(side_effect=lambda wid, **kw: FOLDERS.get(str(wid))),
             ),
             patch(

@@ -322,7 +322,7 @@ async def test_an_installed_summary_reaches_the_tabs_that_show_the_thread(monkey
     from src.server.handlers.thread_maintenance import SummaryWrite
 
     publish = AsyncMock()
-    monkeypatch.setattr("src.server.ports.thread_lifecycle_feed.publish_thread_compacted", publish)
+    monkeypatch.setattr("src.server.services.idle_compaction.publish_thread_compacted", publish)
     monkeypatch.setattr("src.server.services.shared_workspaces.access.shared_org_of", AsyncMock(return_value=org))
     write = SummaryWrite({}, {"original_message_count": 214}, "the summary")
 

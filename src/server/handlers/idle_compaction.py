@@ -342,7 +342,7 @@ async def _announce(row: dict[str, Any], thread: _Thread, write: SummaryWrite) -
     """Tell the user's open tabs the summary landed, as a manual /compact's
     answer tells the tab that asked."""
     from src.server.services.shared_workspaces.access import shared_org_of
-    from src.server.ports.thread_lifecycle_feed import publish_thread_compacted
+    from src.server.services.idle_compaction import publish_thread_compacted
 
     workspace_id = str(thread.meta["workspace_id"]) if thread.meta.get("workspace_id") else None
     try:

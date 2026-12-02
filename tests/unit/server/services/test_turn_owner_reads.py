@@ -30,7 +30,7 @@ async def test_the_inputs_bind_the_owners_connectors_and_carry_both_accounts():
     direct = AsyncMock(return_value=MagicMock(name="direct"))
     with (
         patch("src.server.services.workspace_manager.WorkspaceManager.get_instance", return_value=manager),
-        patch("src.server.ports.workspace_layout.resolve_project_context", AsyncMock(return_value=None)),
+        patch("src.server.services.thread_agent.resolve_project_context", AsyncMock(return_value=None)),
         patch("src.server.services.egress.direct_tools.direct_tools_for_turn", direct),
     ):
         inputs = await AgentInputs.read(

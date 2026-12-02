@@ -15,6 +15,8 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
+from harness.core.project_context import ProjectContext
+from src.server.ports.workspace_layout import resolve_project_placement
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
 if TYPE_CHECKING:
@@ -24,7 +26,6 @@ if TYPE_CHECKING:
     from harness.agent.transcript import BorrowedFiles
     from harness.config.agent import Admitted, AgentConfig
     from harness.core.claude_code_clis import CliQueue
-    from harness.core.project_context import ProjectContext
     from harness.core.sandbox.ptc_sandbox import PTCSandbox
     from src.server.services.computer_manager._types import WorkspaceToolView
     from src.server.services.egress.direct_tools import DirectMCPBinding
@@ -93,6 +94,31 @@ async def thread_route(thread_id: str, user_id: str) -> tuple[dict[str, Any], Tu
     return row, turn_route(user_id, workspace)
 
 
+async def resolve_project_context(session: Any, workspace_id: str) -> ProjectContext | None:
+    """The workspace folder a turn on ``workspace_id`` runs in, for the
+    sandbox path layer; None for a session with no sandbox.
+
+    One read: the folder, and the folders parked beside it on the same machine
+    so the agent can name a sibling directory as someone else's work rather
+    than as material it is expected to read.
+
+    Propagates ``WorkspaceLayoutUnavailable``, which fails the turn. The turn
+    would otherwise run at the computer root, where it writes into a shared
+    directory and mirrors every sibling's files back as its own.
+    """
+    sandbox = getattr(session, "sandbox", None)
+    if sandbox is None:
+        return None
+    placement = await resolve_project_placement(workspace_id, root=sandbox.working_dir)
+    return ProjectContext(
+        workspace_id=workspace_id,
+        dir_name=placement.dir_name,
+        sibling_dir_names=placement.sibling_dir_names,
+        layout_origin=placement.layout_origin,
+        previous_dir_names=placement.previous_dir_names,
+    )
+
+
 @dataclass(frozen=True)
 class AgentInputs:
     """What the agent is built from that its prompt and tools depend on, read
@@ -152,7 +178,6 @@ class AgentInputs:
         from src.server.services.forks.start import ThreadStart
         from src.server.services.livefs.history_files import private_thread_history
         from src.server.services.turn_profile import with_pack_profile
-        from src.server.ports.workspace_layout import resolve_project_context
         from src.server.services.workspace_manager import WorkspaceManager
 
         tool_view = WorkspaceManager.get_instance().tool_view(session, workspace_id)

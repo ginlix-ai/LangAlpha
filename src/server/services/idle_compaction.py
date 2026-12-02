@@ -41,6 +41,7 @@ from harness.agent.middleware.compaction.types import IdleClock
 from harness.config.agent import CompactionConfig
 from src.server.database import idle_compactions as idle_db
 from src.server.database.runs.hook_jobs import IDLE_COMPACT_HOOK
+from src.server.ports.thread_lifecycle_feed import build_lifecycle_event, publish_user_event
 from src.server.services.idle_policy import spared_by_idle_sweep
 
 logger = logging.getLogger(__name__)
@@ -313,6 +314,26 @@ def starts_computer(computer: Mapping[str, Any], settings: CompactionConfig) -> 
         return not spared_by_idle_sweep(computer)
     except ValueError:
         return False
+
+
+async def publish_thread_compacted(
+    *,
+    user_id: Optional[str],
+    thread_id: str,
+    workspace_id: Optional[str],
+    original_message_count: int,
+    summary_text: str,
+    shared_org: Optional[str] = None,
+) -> None:
+    """A summary written while the thread sat idle: no stream carries it, so
+    a tab with the thread open learns of it only from this event or its next
+    load, which would leave the old context showing as current meanwhile."""
+    event = build_lifecycle_event(
+        type="thread_compacted", thread_id=thread_id, workspace_id=workspace_id
+    )
+    event["original_message_count"] = original_message_count
+    event["summary_text"] = summary_text
+    await publish_user_event(user_id, event, shared_org=shared_org)
 
 
 def register_outbox_executors() -> None:

@@ -18,6 +18,8 @@ from typing import Optional
 import pytest
 
 from src.server.ports import thread_lifecycle_feed as feed_mod
+from src.server.services import thread_feed
+from src.server.services.runs import user_feed
 from src.server.services.shared_workspaces import feed
 from src.server.services.shared_workspaces.feed import (
     ACCESS_ENDED_EVENT,
@@ -290,14 +292,14 @@ def redis(monkeypatch) -> _Redis:
 
 
 async def test_a_personal_event_goes_to_its_user_only(redis):
-    await feed_mod.publish_thread_title(user_id=MAYA, thread_id="t", workspace_id="home", title="x")
+    await thread_feed.publish_thread_title(user_id=MAYA, thread_id="t", workspace_id="home", title="x")
     assert [c for c, _ in redis.sent] == [feed_mod.user_events_channel(MAYA)]
 
 
 async def test_a_shared_event_goes_to_the_organization_and_its_notice_to_the_sender(redis):
     from src.server.contracts.notices import Notice
 
-    await feed_mod.publish_run_started(
+    await user_feed.publish_run_started(
         user_id=MAYA,
         thread_id="t",
         workspace_id=W,
@@ -315,7 +317,7 @@ async def test_a_shared_event_goes_to_the_organization_and_its_notice_to_the_sen
 
 
 async def test_a_shared_settle_goes_to_the_organization_without_a_cursor(redis):
-    await feed_mod._exec_user_feed(
+    await user_feed._exec_user_feed(
         {
             "payload": {
                 "user_id": MAYA,

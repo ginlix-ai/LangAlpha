@@ -16,6 +16,7 @@ from fastapi import HTTPException
 
 from src.server.database.conversation import thread_reach
 from src.server.ports import thread_lifecycle_feed as feed_mod
+from src.server.services import thread_feed
 from src.server.services.shared_workspaces import feed, thread_visibility
 from src.server.services.shared_workspaces.feed import Reach, SharedFeed
 
@@ -455,7 +456,7 @@ async def test_an_unreadable_starter_drops_the_event(channel):
 async def test_a_deleted_private_thread_is_told_to_its_starter_alone(opened, channel):
     starter = AsyncMock()
     with patch.object(thread_reach, "private_to", starter):
-        await feed_mod.publish_thread_deleted(
+        await thread_feed.publish_thread_deleted(
             user_id=MAYA, thread_id=T, workspace_id=W, shared_org=ORG, private_to=MAYA
         )
     starter.assert_not_called()

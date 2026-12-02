@@ -31,12 +31,11 @@ from src.server.services.automation_computer_wait import (
     stopped_meanwhile,
 )
 from src.server.services.automation_outcomes import LIMITS, Outcome, clean_error_text
-from src.server.services.automation_settlement import plan_message, settle
+from src.server.services.automation_settlement import plan_message, publish_automation_wait, settle
 from src.server.database.runs.hook_jobs import AUTOMATION_HANDOFF_HOOK, automation_handoff_job
 from src.server.services.runs import restart_drain
 from src.server.services.runs.admission import BUSY_STATES
 from src.server.services.shared_workspaces.turn import TurnIdentity, carried_recorded_as
-from src.server.ports.thread_lifecycle_feed import publish_automation_wait
 from src.server.services.turn_runtime import TurnRoute, turn_route
 from src.server.services.webhook_client import WebhookClient
 from src.observability.tracing import hash_id as _obs_hash_id, tracer as _otel_tracer

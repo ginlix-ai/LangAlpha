@@ -16,7 +16,7 @@ from src.server.services.commands.control import (
 )
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.contracts.thread_lifecycle import project_lifecycle
-from src.server.ports.thread_lifecycle_feed import (
+from src.server.services.thread_feed import (
     publish_thread_archived,
     publish_thread_deleted,
     publish_thread_pinned,

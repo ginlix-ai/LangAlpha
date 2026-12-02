@@ -84,15 +84,15 @@ async def test_the_binding_read_returns_the_previous_names():
 
 @pytest.mark.asyncio
 async def test_the_turn_project_carries_the_previous_names(monkeypatch):
-    from src.server.ports import workspace_layout
+    from src.server.services import thread_agent
 
     placement = placement_from_binding(WS, _binding(), root=ROOT)
     monkeypatch.setattr(
-        workspace_layout,
+        thread_agent,
         "resolve_project_placement",
         AsyncMock(return_value=placement),
     )
     session = SimpleNamespace(sandbox=SimpleNamespace(working_dir=ROOT))
-    project = await workspace_layout.resolve_project_context(session, WS)
+    project = await thread_agent.resolve_project_context(session, WS)
     assert project.previous_dir_names == ("Old Name", "Older")
     assert project.sibling_dir_names == ("Beta",)

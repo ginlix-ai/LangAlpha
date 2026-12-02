@@ -350,7 +350,7 @@ async def test_a_feed_event(patched_get_db_connection, cleanup_tables, seats, pu
     everyone the workspace reaches and names the thread only to them."""
     from src.server.services.artifacts.events import publish_comment_change
     from src.server.services.shared_workspaces.feed import SharedFeed
-    from src.server.ports.thread_lifecycle_feed import publish_thread_title
+    from src.server.services.thread_feed import publish_thread_title
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)

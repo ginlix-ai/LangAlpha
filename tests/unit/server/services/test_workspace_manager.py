@@ -62,7 +62,7 @@ _MACHINES = "src.server.services.computer_manager._machines"
 _RETIREMENT = "src.server.services.computer_manager._retirement"
 _WORKSPACE_MANAGER = "src.server.services.workspace_manager"
 _PROVISIONING = "src.server.services.computer_manager._provisioning"
-_LAYOUT = "src.server.ports.workspace_layout"
+_FOLDER_HOLD = "src.server.services.computer_manager._folder_hold"
 _MACHINE_BACKUP = "src.server.services.computer_manager._machine_backup"
 _ENTITLEMENTS = "src.server.services.workspace_entitlements"
 _SPEC = "src.server.services.computer_manager._spec"
@@ -151,7 +151,7 @@ def _stub_project_folder():
     folder = AsyncMock(return_value="test-ab12")
     with (
         patch(f"{_PROVISIONING}.db_get_workspace_dir_name", new=folder),
-        patch(f"{_LAYOUT}.get_workspace_dir_name", new=folder),
+        patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", new=folder),
     ):
         yield
 
@@ -1548,8 +1548,8 @@ class TestBackupFilesStrict:
 
         mock_file_svc.sync_to_db = AsyncMock(side_effect=sync)
         with (
-            patch(f"{_LAYOUT}.workspace_folder_in_use", hold),
-            patch(f"{_LAYOUT}.get_workspace_dir_name", read_folder),
+            patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold),
+            patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", read_folder),
         ):
             assert await self._backup(
                 wm, ws_id, expected_sandbox_id="sandbox-abc",
@@ -1580,12 +1580,12 @@ class TestBackupFilesStrict:
         with ExitStack() as stack:
             if moving == "staged":
                 stack.enter_context(patch(
-                    f"{_LAYOUT}.get_workspace_dir_name",
+                    f"{_FOLDER_HOLD}.get_workspace_dir_name",
                     AsyncMock(return_value=f"_internal/moving/{ws_id}"),
                 ))
             else:
                 stack.enter_context(
-                    patch(f"{_LAYOUT}.workspace_folder_in_use", held_by_a_settle)
+                    patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", held_by_a_settle)
                 )
             assert not await self._backup(wm, ws_id, expected_sandbox_id="sandbox-abc")
             with pytest.raises(BackupIncomplete, match="moving"):
@@ -8148,8 +8148,8 @@ class TestRestoreGuard:
             return True
 
         with (
-            patch(f"{_LAYOUT}.workspace_folder_in_use", hold),
-            patch(f"{_LAYOUT}.get_workspace_dir_name", read_folder),
+            patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold),
+            patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", read_folder),
             patch(f"{_PROVISIONING}.FilePersistenceService.maybe_restore", maybe_restore),
         ):
             assert await manager._maybe_restore_files(
@@ -8177,12 +8177,12 @@ class TestRestoreGuard:
             )
             if moving == "staged":
                 stack.enter_context(patch(
-                    f"{_LAYOUT}.get_workspace_dir_name",
+                    f"{_FOLDER_HOLD}.get_workspace_dir_name",
                     AsyncMock(return_value="_internal/moving/ws-1"),
                 ))
             else:
                 stack.enter_context(
-                    patch(f"{_LAYOUT}.workspace_folder_in_use", held_by_a_settle)
+                    patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", held_by_a_settle)
                 )
             assert not await manager._maybe_restore_files(
                 _binding("ws-1", dir_name="Research"), MagicMock()
@@ -8206,9 +8206,9 @@ class TestRestoreGuard:
             yield
 
         with (
-            patch(f"{_LAYOUT}.workspace_folder_in_use", hold),
+            patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold),
             patch(
-                f"{_LAYOUT}.get_workspace_dir_name",
+                f"{_FOLDER_HOLD}.get_workspace_dir_name",
                 AsyncMock(return_value="Research"),
             ),
             patch(
@@ -8515,9 +8515,9 @@ class TestGeneratedContentGoesToTheHeldFolder:
         hold = TestGeneratedContentGoesToTheHeldFolder._hold(
             events, held_by_a_settle=held_by_a_settle
         )
-        stack.enter_context(patch(f"{_LAYOUT}.workspace_folder_in_use", hold))
+        stack.enter_context(patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold))
         stack.enter_context(patch(
-            f"{_LAYOUT}.get_workspace_dir_name",
+            f"{_FOLDER_HOLD}.get_workspace_dir_name",
             TestGeneratedContentGoesToTheHeldFolder._read(events, folder),
         ))
 
@@ -8778,9 +8778,9 @@ class TestGeneratedContentGoesToTheHeldFolder:
 
         with ExitStack() as stack:
             self._asset_sync_reads(stack)
-            for module in (_LAYOUT, "src.server.services.workspace_manager"):
+            for module in (_FOLDER_HOLD, "src.server.services.workspace_manager"):
                 stack.enter_context(patch(f"{module}.workspace_folder_in_use", hold))
-            stack.enter_context(patch(f"{_LAYOUT}.get_workspace_dir_name", read))
+            stack.enter_context(patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", read))
             stack.enter_context(
                 patch(f"{_PROVISIONING}.FilePersistenceService.maybe_restore", restore)
             )
@@ -8832,8 +8832,8 @@ class TestGeneratedContentGoesToTheHeldFolder:
 
         with ExitStack() as stack:
             self._asset_sync_reads(stack)
-            stack.enter_context(patch(f"{_LAYOUT}.workspace_folder_in_use", hold))
-            stack.enter_context(patch(f"{_LAYOUT}.get_workspace_dir_name", read))
+            stack.enter_context(patch(f"{_FOLDER_HOLD}.workspace_folder_in_use", hold))
+            stack.enter_context(patch(f"{_FOLDER_HOLD}.get_workspace_dir_name", read))
             stack.enter_context(
                 patch(f"{_PROVISIONING}.FilePersistenceService.maybe_restore", restore)
             )
