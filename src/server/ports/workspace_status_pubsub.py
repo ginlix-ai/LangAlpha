@@ -26,7 +26,7 @@ import anyio
 from src.utils.cache.pubsub_pool import pubsub_client
 from src.utils.cache.redis_cache import get_cache_client
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("src.server.services.workspace_status_pubsub")
 
 # Single source of truth for the channel name format.
 def status_channel(computer_id: str) -> str:

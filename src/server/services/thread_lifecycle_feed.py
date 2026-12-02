@@ -28,7 +28,7 @@ from src.server.contracts.notices import Notice, SettleNews
 from src.server.contracts.status import to_public
 from src.server.database.conversation import thread_reach
 from src.server.services.thread_lifecycle import interrupt_reason_for
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     ChannelWaitFn,
     subscribe_to_channel,
 )
@@ -485,7 +485,7 @@ async def _exec_user_feed(job: Dict[str, Any]) -> None:
 
 def register_outbox_executors() -> None:
     """Bind the user_feed executor. Must run before the drainer starts."""
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor("user_feed", _exec_user_feed)
 

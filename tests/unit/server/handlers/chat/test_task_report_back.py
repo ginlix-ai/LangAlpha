@@ -211,7 +211,7 @@ def _arb_env(
         ),
         patch("src.utils.cache.redis_cache.get_cache_client"),
         patch("src.server.database.pool.get_db_connection"),
-        patch("src.server.services.hook_outbox.HookOutboxDrainer.get_instance"),
+        patch("src.server.ports.outbox.nudge"),
     )
     with contextlib.ExitStack() as stack:
         for p in patches:

@@ -18,6 +18,7 @@ from src.server.database.runs.outbox import (
 from src.server.services.report_back.handoff import core
 from src.server.services.report_back import subagent as task_report_back
 from src.server.services.report_back.handoff.pointer import ClearOutcome
+from src.server.ports import outbox as outbox_port
 from src.server.services import hook_outbox
 from src.server.services.hook_outbox import HookOutboxDrainer
 
@@ -387,7 +388,7 @@ class TestExecWatchClear:
             "job-1",
             attempts=1,
             ordering_key="cos-1",
-            max_attempts=hook_outbox.MAX_ATTEMPTS,
+            max_attempts=outbox_port.MAX_ATTEMPTS,
         )
         mock_clear.assert_not_called()
         cache.client.publish.assert_not_awaited()
@@ -846,7 +847,7 @@ class TestDrainerExecute:
 
         drainer = HookOutboxDrainer()
         with patch.dict(
-            hook_outbox._EXECUTORS, {"burst_release": AsyncMock()}
+            outbox_port._EXECUTORS, {"burst_release": AsyncMock()}
         ), patch.object(outbox_db, "ack_outbox_job", AsyncMock()) as ack, patch.object(
             outbox_db, "nack_outbox_job", AsyncMock()
         ) as nack:
@@ -861,14 +862,14 @@ class TestDrainerExecute:
 
         drainer = HookOutboxDrainer()
         with patch.dict(
-            hook_outbox._EXECUTORS,
+            outbox_port._EXECUTORS,
             {"burst_release": AsyncMock(side_effect=RuntimeError("boom"))},
         ), patch.object(outbox_db, "ack_outbox_job", AsyncMock()) as ack, patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value="pending")
         ) as nack:
             await drainer._execute(_job())
         nack.assert_awaited_once_with(
-            "job-1", attempts=1, max_attempts=hook_outbox.MAX_ATTEMPTS
+            "job-1", attempts=1, max_attempts=outbox_port.MAX_ATTEMPTS
         )
         ack.assert_not_awaited()
 
@@ -894,9 +895,9 @@ class TestDrainerExecute:
         job = _job(hook_type="steer", payload={"target": "task", "sender": "user"})
         closed, exhausted = AsyncMock(), AsyncMock()
         with patch.dict(
-            hook_outbox._EXECUTORS, {"steer": AsyncMock(side_effect=RuntimeError("boom"))}
-        ), patch.dict(hook_outbox._CLOSE_FOLLOWUPS, {"steer": closed}), patch.dict(
-            hook_outbox._EXHAUST_FOLLOWUPS, {"steer": exhausted}
+            outbox_port._EXECUTORS, {"steer": AsyncMock(side_effect=RuntimeError("boom"))}
+        ), patch.dict(outbox_port._CLOSE_FOLLOWUPS, {"steer": closed}), patch.dict(
+            outbox_port._EXHAUST_FOLLOWUPS, {"steer": exhausted}
         ), patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value="exhausted")
         ), patch.object(hook_outbox.logger, "error") as error:
@@ -912,9 +913,9 @@ class TestDrainerExecute:
         from src.server.database.runs import outbox as outbox_db
 
         drainer = HookOutboxDrainer()
-        job = {**_job(hook_type="market_target"), "attempts": hook_outbox.MAX_ATTEMPTS}
+        job = {**_job(hook_type="market_target"), "attempts": outbox_port.MAX_ATTEMPTS}
         with patch.dict(
-            hook_outbox._EXECUTORS,
+            outbox_port._EXECUTORS,
             {"market_target": AsyncMock(side_effect=RuntimeError("boom"))},
         ), patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value="exhausted")
@@ -929,7 +930,7 @@ class TestDrainerExecute:
         from src.server.services.report_back import steer_executor
 
         steer_executor.register_outbox_executors()
-        assert hook_outbox._EXHAUST_FOLLOWUPS["steer"] is steer_executor._on_exhausted
+        assert outbox_port._EXHAUST_FOLLOWUPS["steer"] is steer_executor._on_exhausted
 
     # Dead-letter compensation is inserted ATOMICALLY inside
     # nack_outbox_job / park_exhausted_jobs (data-modifying CTE) — there is
@@ -944,12 +945,23 @@ class TestDrainerExecute:
 # ---------------------------------------------------------------------------
 
 
+def test_a_nudge_wakes_the_drainer_made_last(monkeypatch):
+    """Every domain nudges through the port, so a drainer that stopped binding
+    its wake there would leave each job to the poll."""
+    monkeypatch.setattr(outbox_port, "_wake", None)
+    outbox_port.nudge()  # no drainer made: nothing to wake, nothing raised
+    drainer = HookOutboxDrainer()
+    assert not drainer._nudge.is_set()
+    outbox_port.nudge()
+    assert drainer._nudge.is_set()
+
+
 class TestExecutorRegistry:
     def test_same_function_is_idempotent(self):
         core.register_outbox_executors()
         core.register_outbox_executors()
         assert (
-            hook_outbox._EXECUTORS["watch_clear"]
+            outbox_port._EXECUTORS["watch_clear"]
             is core._exec_watch_clear
         )
 
@@ -958,7 +970,7 @@ class TestExecutorRegistry:
             pass
 
         with pytest.raises(ValueError, match="report_back"):
-            hook_outbox.register_hook_executor("report_back", rogue)
+            outbox_port.register_hook_executor("report_back", rogue)
 
     @pytest.mark.asyncio
     async def test_ack_followup_runs_after_successful_ack(self):
@@ -970,7 +982,7 @@ class TestExecutorRegistry:
         job = _job(hook_type="task_report_back", payload={"thread_id": "t-1"})
         wake_cache = MagicMock()
         with patch.dict(
-            hook_outbox._EXECUTORS, {"task_report_back": AsyncMock()}
+            outbox_port._EXECUTORS, {"task_report_back": AsyncMock()}
         ), patch.object(
             outbox_db, "ack_outbox_job", AsyncMock()
         ) as ack, patch(
@@ -990,13 +1002,13 @@ class TestExecutorRegistry:
         drainer = HookOutboxDrainer()
         job = _job(hook_type="task_report_back", payload={"thread_id": "t-1"})
         with patch.dict(
-            hook_outbox._EXECUTORS, {"task_report_back": AsyncMock()}
+            outbox_port._EXECUTORS, {"task_report_back": AsyncMock()}
         ), patch.object(
             outbox_db, "ack_outbox_job", AsyncMock()
         ) as ack, patch.object(
             outbox_db, "nack_outbox_job", AsyncMock()
         ) as nack, patch.dict(
-            hook_outbox._CLOSE_FOLLOWUPS,
+            outbox_port._CLOSE_FOLLOWUPS,
             {"task_report_back": AsyncMock(side_effect=RuntimeError("boom"))},
         ):
             await drainer._execute(job)
@@ -1014,12 +1026,12 @@ class TestExecutorRegistry:
         job = _job(hook_type="task_report_back", payload={"thread_id": "t-1"})
         followup = AsyncMock()
         with patch.dict(
-            hook_outbox._EXECUTORS,
+            outbox_port._EXECUTORS,
             {"task_report_back": AsyncMock(side_effect=RuntimeError("boom"))},
         ), patch.object(
             outbox_db, "nack_outbox_job", AsyncMock(return_value=nacked_to)
         ), patch.dict(
-            hook_outbox._CLOSE_FOLLOWUPS, {"task_report_back": followup}
+            outbox_port._CLOSE_FOLLOWUPS, {"task_report_back": followup}
         ):
             await drainer._execute(job)
         assert followup.await_count == (1 if followed_up else 0)
@@ -1238,7 +1250,7 @@ class TestAlertSweeps:
             "hook_outbox_id": "a-1",
             "hook_type": "market_target",
             "status": "pending",
-            "attempts": hook_outbox.MAX_ATTEMPTS,
+            "attempts": outbox_port.MAX_ATTEMPTS,
             "payload": {"exhausted": True},
         }
         _, patches = self._sweeps(park_exhausted_jobs=AsyncMock(return_value=[held]))

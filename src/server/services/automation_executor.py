@@ -120,7 +120,7 @@ async def start_handed_off(job: Dict[str, Any]) -> None:
 
 
 def register_outbox_executors() -> None:
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(AUTOMATION_HANDOFF_HOOK, start_handed_off)
 

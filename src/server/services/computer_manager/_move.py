@@ -82,7 +82,7 @@ from src.server.services.workspace_move import (
     move_error,
     move_error_detail,
 )
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     publish_workspace_binding_change,
 )
 

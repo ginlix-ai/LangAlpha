@@ -404,9 +404,9 @@ def _nudge_drainer() -> None:
     """Wake this process's drainer for the job just written. Only a hint:
     the drainer's poll, on this worker or any other, finds the job anyway."""
     try:
-        from src.server.services.hook_outbox import HookOutboxDrainer
+        from src.server.ports.outbox import nudge
 
-        HookOutboxDrainer.get_instance().nudge()
+        nudge()
     except Exception as e:
         logger.warning(f"[AUTOMATION_SETTLE] Nudging the hook outbox drainer failed: {e}")
 
@@ -457,7 +457,7 @@ async def _finish_held_run(job: Dict[str, Any]) -> None:
     can't be written raises too, and the next attempt asks the same finish
     again.
     """
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.ports.outbox import MAX_ATTEMPTS
 
     payload = job.get("payload") or {}
     execution_id = payload["execution_id"]
@@ -694,7 +694,7 @@ async def _settle_finished_run(job: Dict[str, Any]) -> None:
     run's failed answer read until the job's last attempt, which settles
     without the answer rather than leave the firing running.
     """
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.ports.outbox import MAX_ATTEMPTS
 
     payload = job.get("payload") or {}
     automation = await auto_db.get_automation(
@@ -716,7 +716,7 @@ async def _settle_finished_run(job: Dict[str, Any]) -> None:
 def register_outbox_executors() -> None:
     """Bind the automation_settle and automation_finish executors. Must run
     before the drainer starts."""
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor("automation_settle", _settle_finished_run)
     register_hook_executor(FINISH_HOOK, _finish_held_run)

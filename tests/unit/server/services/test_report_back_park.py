@@ -33,8 +33,8 @@ def _env(statuses, *, parked="pending"):
         ),
         patch("src.server.database.pool.get_db_connection"),
         patch(
-            "src.server.services.hook_outbox.HookOutboxDrainer.get_instance",
-            return_value=drainer,
+            "src.server.ports.outbox.nudge",
+            new=drainer.nudge,
         ),
     ):
         yield latest, defer, release, drainer

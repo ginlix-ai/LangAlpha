@@ -137,7 +137,7 @@ from src.server.services.workspace_move import (
     move_error_detail,
     move_from_row,
 )
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     publish_computer_status_change,
     subscribe_to_computer_status,
 )

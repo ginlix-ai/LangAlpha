@@ -85,7 +85,7 @@ async def _exec_needs_input_wake(job: dict) -> None:
 
 async def _exec_watch_clear(job: dict) -> None:
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.ports.outbox import MAX_ATTEMPTS
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
@@ -182,7 +182,7 @@ def register_outbox_executors() -> None:
     Called from app setup BEFORE the drainer starts — an unregistered type's
     jobs nack toward dead.
     """
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor("report_back", _exec_handoff_report_back)
     register_hook_executor("needs_input_wake", _exec_needs_input_wake)

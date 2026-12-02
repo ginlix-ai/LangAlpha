@@ -794,9 +794,9 @@ class RunCoordinator:
         """Post-commit hint only — the drainer's poll is the delivery
         guarantee, so a failed nudge is never an error."""
         try:
-            from src.server.services.hook_outbox import HookOutboxDrainer
+            from src.server.ports.outbox import nudge
 
-            HookOutboxDrainer.get_instance().nudge()
+            nudge()
         except Exception:
             logger.warning("[RunCoordinator] hook drainer nudge failed", exc_info=True)
 

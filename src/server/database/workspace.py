@@ -59,7 +59,7 @@ from src.server.database.workspace_names import (
     workspace_folder_name,
     workspace_name_key,
 )
-from src.server.services.workspace_status_pubsub import publish_status_change
+from src.server.ports.workspace_status_pubsub import publish_status_change
 from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)

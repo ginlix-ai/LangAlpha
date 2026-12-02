@@ -224,7 +224,7 @@ async def _on_command_report_back_closed(job: dict) -> None:
 
 
 def register_outbox_executors() -> None:
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(
         HOOK_TYPE,

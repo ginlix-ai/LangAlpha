@@ -117,14 +117,14 @@ def test_the_boot_check_reads_the_routing_ruleset():
 def test_the_market_target_job_has_its_executor():
     """Without it a price alert's delivery fails every attempt until dead."""
     from src.packs.finance.database.market_targets import HOOK_TYPE
-    from src.server.services import hook_outbox
+    from src.server.ports import outbox as outbox_port
     from src.server.services.market_targets.delivery import execute_market_target
 
-    with patch.dict(hook_outbox._EXECUTORS, clear=True):
+    with patch.dict(outbox_port._EXECUTORS, clear=True):
         for register in finance.PACK.server.outbox_executors:
             register()
 
-        assert hook_outbox._EXECUTORS[HOOK_TYPE] is execute_market_target
+        assert outbox_port._EXECUTORS[HOOK_TYPE] is execute_market_target
 
 
 @pytest.mark.asyncio

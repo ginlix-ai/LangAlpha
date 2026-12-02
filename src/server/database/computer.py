@@ -1896,7 +1896,7 @@ async def _publish_shadowed(row: Dict[str, Any], status: str) -> None:
 
     The computer channel reaches all machine subscribers; missed wakes fall back to polling.
     """
-    from src.server.services.workspace_status_pubsub import (
+    from src.server.ports.workspace_status_pubsub import (
         publish_computer_status_change,
         publish_status_change,
     )

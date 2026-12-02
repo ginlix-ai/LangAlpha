@@ -123,7 +123,7 @@ async def execute_report_back(job: dict) -> None:
     """
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import LEASE_SECONDS
+    from src.server.ports.outbox import LEASE_SECONDS
     from src.utils.cache.redis_cache import get_cache_client
 
     payload = job.get("payload") or {}
@@ -166,7 +166,7 @@ async def execute_report_back(job: dict) -> None:
     # and can drop summaries permanently, where correctly-keyed rows just
     # wait their turn at the chain head. The fenced ack no-ops afterwards.
     if job.get("ordering_key") != dispatcher_thread_id:
-        from src.server.services.hook_outbox import MAX_ATTEMPTS
+        from src.server.ports.outbox import MAX_ATTEMPTS
 
         requeued = await outbox_db.requeue_job_with_key(
             job_id,

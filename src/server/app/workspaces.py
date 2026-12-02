@@ -102,7 +102,7 @@ from src.server.models.workspace_refresh import WorkspaceRefreshResponse
 from src.server.services.turn_runtime import ensure_home
 from src.server.services.ssh_computers import computer_away
 from src.server.services.workspace_manager import WorkspaceManager
-from src.server.services.workspace_status_pubsub import subscribe_to_status
+from src.server.ports.workspace_status_pubsub import subscribe_to_status
 from src.server.services.shared_workspaces.feed import publish_workspace_changed
 
 logger = logging.getLogger(__name__)

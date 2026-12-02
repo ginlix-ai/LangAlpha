@@ -53,7 +53,7 @@ from src.server.services.thread_lifecycle_feed import (
     subscribe_to_user_events,
     user_events_channel,
 )
-from src.server.services.workspace_status_pubsub import subscribe_to_channels
+from src.server.ports.workspace_status_pubsub import subscribe_to_channels
 from src.server.utils.api import CurrentUserId
 
 logger = logging.getLogger(__name__)

@@ -627,12 +627,12 @@ async def test_a_device_whose_send_raises_is_retried_and_the_rest_recorded(db, a
 
 
 def test_the_executors_are_registered():
-    from src.server.services import hook_outbox
+    from src.server.ports import outbox as outbox_port
 
     notify.register_outbox_executors()
     notices.register_outbox_executors()
     for hook_type, executor in _EXECUTORS.items():
-        assert hook_outbox._EXECUTORS[hook_type] is executor
+        assert outbox_port._EXECUTORS[hook_type] is executor
 
 
 # ---------------------------------------------------------------------------

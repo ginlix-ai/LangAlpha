@@ -316,7 +316,7 @@ def starts_computer(computer: Mapping[str, Any], settings: CompactionConfig) -> 
 
 
 def register_outbox_executors() -> None:
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(IDLE_COMPACT_HOOK, arm_after_turn)
 

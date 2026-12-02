@@ -334,8 +334,8 @@ async def test_a_declined_resume_settles_the_stopped_run(settled, refire):
         patch("src.server.database.runs.restart_resume.settle_declined", settle),
         patch("src.server.services.automation_settlement.settle_unresumed", unresumed),
         patch(
-            "src.server.services.hook_outbox.HookOutboxDrainer.get_instance",
-            return_value=drainer,
+            "src.server.ports.outbox.nudge",
+            new=drainer.nudge,
         ),
     ):
         await restart.execute_restart_resume(_job())

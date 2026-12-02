@@ -62,7 +62,7 @@ from src.server.services.path_lock_coordination import (
     computer_stop_heartbeat,
     computer_stop_heartbeat_present,
 )
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     publish_status_change,
     subscribe_to_status,
 )

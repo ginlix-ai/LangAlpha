@@ -166,8 +166,8 @@ def _settlement(row):
         patch(f"{_MOD}.publish_automation_wait", new=fx.announce),
         patch(f"{_MOD}.safe_add", new=fx.metric),
         patch(
-            "src.server.services.hook_outbox.HookOutboxDrainer.get_instance",
-            return_value=MagicMock(nudge=fx.nudge),
+            "src.server.ports.outbox.nudge",
+            new=fx.nudge,
         ),
     ):
         yield fx
@@ -727,7 +727,7 @@ async def test_the_jobs_first_ask_keeps_its_record_until_an_answer_says_more():
     answer is recorded, and the job carries that it was, so a later attempt
     on any worker replaces it only with what says more. Raising is how the
     drainer is told to run it again after its backoff."""
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.ports.outbox import MAX_ATTEMPTS
 
     with _settlement(_row()) as fx, _asking(_UNREACHABLE, _UNAVAILABLE) as ask:
         assert await settle(_automation(), _EID, Outcome.FAILED, delivery=_HELD, error="boom")
@@ -831,11 +831,11 @@ async def test_a_drainer_that_cannot_be_woken_leaves_the_job_to_its_poll():
 
 
 def test_the_finish_job_is_bound_beside_the_settle_job():
-    from src.server.services import hook_outbox
+    from src.server.ports import outbox as outbox_port
 
     settlement_mod.register_outbox_executors()
-    assert hook_outbox._EXECUTORS["automation_settle"] is settlement_mod._settle_finished_run
-    assert hook_outbox._EXECUTORS["automation_finish"] is settlement_mod._finish_held_run
+    assert outbox_port._EXECUTORS["automation_settle"] is settlement_mod._settle_finished_run
+    assert outbox_port._EXECUTORS["automation_finish"] is settlement_mod._finish_held_run
 
 
 @pytest.mark.asyncio
@@ -1263,7 +1263,7 @@ async def test_a_held_runs_failed_answer_read_is_tried_again_before_it_settles()
 @pytest.mark.asyncio
 async def test_a_held_runs_answer_unreadable_to_the_last_attempt_settles_without_it():
     """Rather than leave the firing running for the sweep to read again."""
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.ports.outbox import MAX_ATTEMPTS
 
     run = _ended("completed", **automation_delivery.run_metadata(_HELD))
     with _finished(run, _automation("cron")) as fx:

@@ -24,13 +24,19 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, Optional
 
 from src.server.database.runs import outbox as outbox_db
 from src.server.database.ssh_tunnels import AWAY_GIVE_UP_DAYS
+from src.server.ports.outbox import (
+    _CLOSE_FOLLOWUPS,
+    _EXECUTORS,
+    _EXHAUST_FOLLOWUPS,
+    LEASE_SECONDS,
+    MAX_ATTEMPTS,
+    bind_drainer_wake,
+)
 
 logger = logging.getLogger(__name__)
 
 CLAIM_BATCH = 20
-LEASE_SECONDS = 60
 POLL_INTERVAL = 5.0
-MAX_ATTEMPTS = 5
 # Bound on concurrently executing jobs per drainer. Same-ordering-key jobs are
 # never co-claimable (the claim query hides a job while an earlier open job
 # shares its key), so concurrency here never reorders a chain.
@@ -100,9 +106,9 @@ COMPUTER_RELEASE_INTERVAL = 15.0
 # never an error.
 #
 # Only the infra-owned burst_release lives here. Domain executors register
-# from their owning handlers modules at startup (register_hook_executor,
+# from their owning modules at startup (``ports.outbox.register_hook_executor``,
 # called by each module's register_outbox_executors() before the drainer
-# starts) — the outbox never imports handlers.
+# starts), so the outbox never imports handlers.
 # ---------------------------------------------------------------------------
 
 
@@ -115,40 +121,7 @@ async def _exec_burst_release(job: Dict[str, Any]) -> None:
         await release_burst_slot(user_id, payload.get("slot_id"), strict=True)
 
 
-_EXECUTORS: Dict[str, Callable[[Dict[str, Any]], Awaitable[None]]] = {
-    "burst_release": _exec_burst_release,
-}
-# Optional per-type followups once a row stops being open: run best-effort
-# AFTER a successful fenced ack, or once the row is parked dead (e.g. a
-# "reconcile now" wake whose whole point is that the row is no longer open).
-# A failure never un-acks the job.
-_CLOSE_FOLLOWUPS: Dict[str, Callable[[Dict[str, Any]], Awaitable[None]]] = {}
-# Best-effort followups for a row its type settles itself at the attempts
-# ceiling rather than parking it dead (a steer, ``outbox._exhaust_steers``;
-# an alert, ``outbox._exhaust_alerts``).
-_EXHAUST_FOLLOWUPS: Dict[str, Callable[[Dict[str, Any]], Awaitable[None]]] = {}
-
-
-def register_hook_executor(
-    hook_type: str,
-    executor: Callable[[Dict[str, Any]], Awaitable[None]],
-    *,
-    on_closed: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
-    on_exhausted: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
-) -> None:
-    """Bind a hook_type to its executor. Idempotent for the same function;
-    a different executor for a registered type is a wiring bug — raise."""
-    existing = _EXECUTORS.get(hook_type)
-    if existing is not None and existing is not executor:
-        raise ValueError(
-            f"hook_type {hook_type!r} already registered to "
-            f"{existing.__qualname__}; refusing {executor.__qualname__}"
-        )
-    _EXECUTORS[hook_type] = executor
-    if on_closed is not None:
-        _CLOSE_FOLLOWUPS[hook_type] = on_closed
-    if on_exhausted is not None:
-        _EXHAUST_FOLLOWUPS[hook_type] = on_exhausted
+_EXECUTORS["burst_release"] = _exec_burst_release
 
 
 # Dead-letter compensation (a dead report_back's watch_clear) is inserted
@@ -257,6 +230,7 @@ class HookOutboxDrainer:
     def __init__(self) -> None:
         self._task: Optional[asyncio.Task] = None
         self._nudge = asyncio.Event()
+        bind_drainer_wake(self._nudge.set)
         self._stopping = asyncio.Event()
         # task -> hook_type, so per-type quotas can count in-flight work.
         self._inflight: Dict[asyncio.Task, str] = {}
@@ -363,10 +337,6 @@ class HookOutboxDrainer:
             except Exception:
                 pass
         self._inflight.clear()
-
-    def nudge(self) -> None:
-        """Post-commit hint that new jobs exist; the 5s poll is the backstop."""
-        self._nudge.set()
 
     async def _loop(self) -> None:
         while not self._stopping.is_set():

@@ -78,7 +78,7 @@ async def execute_steer(job: dict) -> None:
     ack is fenced, so a row closed or taken here already is left as is."""
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import LEASE_SECONDS, MAX_ATTEMPTS
+    from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.report_back.notify_turn import (
         TURN_ROOM_WAIT_S,
         park_unless_ready,
@@ -260,6 +260,6 @@ async def _on_exhausted(job: dict) -> None:
 
 
 def register_outbox_executors() -> None:
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor("steer", execute_steer, on_exhausted=_on_exhausted)

@@ -242,7 +242,7 @@ async def run_report_back(job: dict, p: ReportPipeline) -> Optional[NotOwed]:
     """
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import LEASE_SECONDS, MAX_ATTEMPTS
+    from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.report_back.handoff import wake
     from src.server.services.report_back.subagent import publish_cleared_wake
     from src.utils.cache.redis_cache import get_cache_client
@@ -488,7 +488,7 @@ async def park_while_thread_busy(
     """
     from src.server.database.runs import lifecycle as tl_db
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import MAX_ATTEMPTS
+    from src.server.ports.outbox import MAX_ATTEMPTS
 
     latest = await tl_db.get_latest_attempt(thread_id)
     if not await holds_notifications(thread_id, latest):
@@ -561,12 +561,12 @@ async def release_parked_notifications(thread_id: str) -> None:
     while that finalize ran and so was skipped by its release."""
     from src.server.database.pool import get_db_connection
     from src.server.database.runs import outbox as outbox_db
-    from src.server.services.hook_outbox import HookOutboxDrainer
+    from src.server.ports.outbox import nudge
 
     async with get_db_connection() as conn:
         await outbox_db.release_deferred_notifications(conn, thread_id)
     try:
-        HookOutboxDrainer.get_instance().nudge()
+        nudge()
     except Exception:
         pass
 
@@ -957,7 +957,7 @@ async def await_run_terminal(
     """
     from src.server.database.runs import outbox as outbox_db
     from src.server.database.runs import lifecycle as tl_db
-    from src.server.services.hook_outbox import LEASE_SECONDS
+    from src.server.ports.outbox import LEASE_SECONDS
 
     deadline = asyncio.get_running_loop().time() + wait_cap
     while True:

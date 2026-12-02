@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.services.hook_outbox import MAX_ATTEMPTS
+from src.server.ports.outbox import MAX_ATTEMPTS
 from src.server.services.market_targets import delivery
 from src.server.services.market_targets.delivery import (
     execute_market_target,
@@ -167,8 +167,8 @@ def _env(env: Env):
         patch("src.server.services.report_back.handoff.wake.publish_wake", new=env.wake),
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=env.cache),
         patch(
-            "src.server.services.hook_outbox.HookOutboxDrainer.get_instance",
-            return_value=env.drainer,
+            "src.server.ports.outbox.nudge",
+            new=env.drainer.nudge,
         ),
         patch.object(delivery, "_BUSY_RETRY_DELAY", 0),
         patch.object(delivery, "last_quote", new=AsyncMock(return_value=None)),

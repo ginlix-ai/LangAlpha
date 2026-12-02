@@ -15,7 +15,7 @@ from src.server.database.runs import outbox as outbox_db
 from src.server.database.wakeups import fire as fire_db
 from src.server.database.wakeups import riders as riders_db
 from src.server.services import features
-from src.server.services.hook_outbox import MAX_ATTEMPTS
+from src.server.ports.outbox import MAX_ATTEMPTS
 from src.server.services.report_back import notify_turn
 from src.server.services.wakeups import delivery
 from tests.unit.server.services.wakeups.rows import THREAD_ID, UTC, WAKEUP_ID

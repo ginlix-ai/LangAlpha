@@ -34,7 +34,9 @@ generic code instead: ``src/packs`` holds the contract, and
 
 Inside the server, ``src/server/contracts`` is the bottom: the vocabulary
 every domain shares imports only what sits beneath the server, the harness's
-public modules and itself, with no exception. ``DATABASE_UPWARD`` holds the
+public modules and itself, with no exception. ``src/server/ports``, the
+seams every domain calls, may also import the database layer, the server's
+utils and the contracts, and holds the same way. ``DATABASE_UPWARD`` holds the
 database layer's imports of the domains above it in the finance table's
 shape, so it only shrinks.
 """
@@ -175,6 +177,10 @@ FINANCE_CROSSINGS: Counter[str] = Counter({
 #: modules, as paths under ``src``: the packages beneath the server, and itself.
 CONTRACTS_REACH = ("config/", "utils/", "observability/", "server/contracts/")
 
+#: What ``src/server/ports`` may import besides the harness's public modules:
+#: what the contracts may, the layers beneath the domains, and itself.
+PORTS_REACH = CONTRACTS_REACH + ("server/database/", "server/utils/", "server/ports/")
+
 #: The server's domains, which the database layer sits beneath.
 ABOVE_DATABASE = (
     "server/services/",
@@ -186,14 +192,14 @@ ABOVE_DATABASE = (
 #: database file -> imports of a server domain.
 DATABASE_UPWARD: Counter[str] = Counter({
     "src/server/database/chat_attachments.py": 1,
-    "src/server/database/computer.py": 2,
+    "src/server/database/computer.py": 1,
     "src/server/database/drive/texts.py": 1,
     "src/server/database/drive/uploads.py": 1,
     "src/server/database/egress_grants.py": 6,
     "src/server/database/plugins.py": 1,
     "src/server/database/runs/command_runs.py": 1,
     "src/server/database/runs/lifecycle.py": 1,
-    "src/server/database/workspace.py": 2,
+    "src/server/database/workspace.py": 1,
     "src/server/database/workspace_file_uploads.py": 1,
 })
 
@@ -461,6 +467,25 @@ def test_contracts_import_nothing_above_them():
         "src/server/contracts is the vocabulary every domain of the server "
         "shares, so it imports no domain; move what it needs down beside it, "
         f"or keep the module in the domain that owns it: {found}"
+    )
+
+
+def test_ports_import_nothing_above_them():
+    from harness import PUBLIC_MODULES
+
+    found = sorted(
+        f"src/{rel} -> src/{target}"
+        for rel in _sources()
+        if rel.startswith("server/ports/")
+        for reached in _imports(rel)
+        for target in reached
+        if not target.startswith(PORTS_REACH)
+        and _module_of(target) not in PUBLIC_MODULES
+    )
+    assert not found, (
+        "src/server/ports holds the seams every domain of the server calls, "
+        "so it imports no domain; move what it needs down beside it, or keep "
+        f"the module in the domain that owns it: {found}"
     )
 
 

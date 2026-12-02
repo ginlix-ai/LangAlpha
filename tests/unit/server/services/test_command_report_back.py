@@ -427,8 +427,9 @@ def test_the_request_key_namespace_is_its_own():
 
 
 def test_the_executor_and_its_quota_are_registered():
+    from src.server.ports import outbox as outbox_port
     from src.server.services import hook_outbox
 
     cmd.register_outbox_executors()
-    assert hook_outbox._EXECUTORS["command_report_back"] is cmd._exec_command_report_back
+    assert outbox_port._EXECUTORS["command_report_back"] is cmd._exec_command_report_back
     assert hook_outbox._INFLIGHT_QUOTAS["command_report_back"] == 3

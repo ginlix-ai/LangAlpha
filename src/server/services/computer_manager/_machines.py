@@ -71,7 +71,7 @@ from src.server.services.computer_errors import (
     UnknownResourceTier,
 )
 from src.server.services.user_skills import sandbox_skill_sync_params
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     publish_computer_status_change,
     publish_workspace_binding_change,
 )

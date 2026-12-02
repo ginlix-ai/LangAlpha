@@ -256,8 +256,8 @@ def _nudge_hook_drainer() -> None:
     """Post-commit hint that a report-back was enqueued; the drainer's poll
     in every worker is what delivers it, so a failed nudge is not an error."""
     try:
-        from src.server.services.hook_outbox import HookOutboxDrainer
+        from src.server.ports.outbox import nudge
 
-        HookOutboxDrainer.get_instance().nudge()
+        nudge()
     except Exception:
         logger.debug("[COMMANDS] hook drainer nudge failed", exc_info=True)

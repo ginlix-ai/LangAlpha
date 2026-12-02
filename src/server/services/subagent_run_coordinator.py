@@ -367,9 +367,9 @@ class SubagentRunCoordinator:
                 # drainer so a tail completion notifies promptly instead of
                 # riding the poll interval. Best-effort — the job is durable.
                 try:
-                    from src.server.services.hook_outbox import HookOutboxDrainer
+                    from src.server.ports.outbox import nudge
 
-                    HookOutboxDrainer.get_instance().nudge()
+                    nudge()
                 except Exception:
                     pass
         return result

@@ -13,8 +13,8 @@ import json
 
 import pytest
 
-from src.server.services import workspace_status_pubsub
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports import workspace_status_pubsub
+from src.server.ports.workspace_status_pubsub import (
     publish_computer_status_change,
     publish_status_change,
     status_channel,

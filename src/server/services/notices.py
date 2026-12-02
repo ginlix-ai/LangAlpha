@@ -237,6 +237,6 @@ async def execute_user_notification(job: Dict[str, Any]) -> None:
 def register_outbox_executors() -> None:
     """Bind the user-notification executor. Must run before the drainer
     starts."""
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(USER_NOTIFICATION_HOOK, execute_user_notification)

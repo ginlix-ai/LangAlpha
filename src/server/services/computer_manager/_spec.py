@@ -57,7 +57,7 @@ from src.server.services.spec_change import (
     spec_change_error,
     spec_change_from_row,
 )
-from src.server.services.workspace_status_pubsub import (
+from src.server.ports.workspace_status_pubsub import (
     publish_computer_status_change,
 )
 

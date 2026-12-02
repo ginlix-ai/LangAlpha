@@ -281,7 +281,7 @@ async def _deliver(wake: _Wake) -> _Exit:
     from src.server.database.wakeups import fire as fire_db
     from src.server.database.wakeups import riders as riders_db
     from src.server.services.features import user_feature_enabled
-    from src.server.services.hook_outbox import LEASE_SECONDS, MAX_ATTEMPTS
+    from src.server.ports.outbox import LEASE_SECONDS, MAX_ATTEMPTS
     from src.server.services.report_back.notify_turn import (
         SUSPENDED_WAIT_S,
         TURN_ROOM_WAIT_S,
@@ -531,6 +531,6 @@ async def _deliver(wake: _Wake) -> _Exit:
 
 def register_wakeup_executors() -> None:
     from src.server.database.wakeups.contract import HOOK_TYPE
-    from src.server.services.hook_outbox import register_hook_executor
+    from src.server.ports.outbox import register_hook_executor
 
     register_hook_executor(HOOK_TYPE, execute_wakeup)
