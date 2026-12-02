@@ -66,13 +66,28 @@ export function appSectionOf(pathname: string): AppSection | null {
   return SECTIONS.has(first) ? first : null;
 }
 
-/** Where the app opens when no pack names a page. */
+/** Where the app opens when neither the product nor a pack names a page. */
 const CHAT_OPENING = '/chat';
 
+/**
+ * The product's page decides over the packs' claims, since it is the one
+ * statement that can settle two of them. It is checked when the app loads,
+ * where the routes are first known whole.
+ */
 function opening(): { path: string; pack: string | null } {
+  const product = import.meta.env.VITE_OPENING;
+  if (product) {
+    const section = appSectionOf(product);
+    if (section === null) {
+      throw new Error(`opening page: the product opens on "${product}" (VITE_OPENING), which no route of this build takes`);
+    }
+    return { path: product, pack: PACK_ROUTES.find((route) => route.section === section)?.pack ?? null };
+  }
   const named = shellParts.filter(({ part }) => part.opening !== undefined);
   if (named.length > 1) {
-    throw new PackClash(`opening page: claimed by ${named.map(({ pack }) => pack).join(' and ')}`);
+    throw new PackClash(
+      `opening page: claimed by ${named.map(({ pack }) => pack).join(' and ')}; the product's opening (product.opening in config.yaml, VITE_OPENING in the build) picks one`,
+    );
   }
   const path = named[0]?.part.opening ?? CHAT_OPENING;
   if (appSectionOf(path) === null) {
@@ -85,12 +100,12 @@ const OPENING = opening();
 
 /**
  * The page the app opens on, and where an address it does not know goes: the
- * one selected pack's opening, else the chat. At run time read
- * `openingPathFor`, since the server may not run that pack.
+ * product's page, else the one selected pack's opening, else the chat. At run
+ * time read `openingPathFor`, since the server may not run the page's pack.
  */
 export const OPENING_PATH = OPENING.path;
 
-/** The page the app opens on with these packs offered: the chat when the opening's pack is not among them. */
+/** The page the app opens on with these packs offered: the chat when the opening page's pack is not among them. */
 export function openingPathFor(offered: OfferedPacks): string {
   return OPENING.pack === null || offered.has(OPENING.pack) ? OPENING.path : CHAT_OPENING;
 }

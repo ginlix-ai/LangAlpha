@@ -19,7 +19,7 @@ export interface ProductLinks {
 export interface ProductInfo {
   name: string;
   links: ProductLinks;
-  /** The app's path to open on; null leaves it to the packs. */
+  /** The app's path to open on; null leaves it to the packs. The app opens where its build's copy, `VITE_OPENING`, says. */
   opening: string | null;
 }
 

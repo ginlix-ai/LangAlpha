@@ -7,7 +7,7 @@ import example from '../slots/shell';
  * The sample's shell part as a second pack beside finance: its nav item and
  * page follow whether the server runs it, its page is where the app opens
  * when it is the one pack that names one, and with finance, which names its
- * own, the build refuses to pick between them.
+ * own, the product's page (`VITE_OPENING`) picks between them.
  */
 
 const offered = vi.hoisted(() => ({ names: [] as string[] }));
@@ -31,6 +31,7 @@ function withExample(parts: 'beside finance' | 'alone') {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.resetModules();
   vi.doUnmock('virtual:packs/shell');
   vi.doUnmock('@/hooks/useServerPacks');
@@ -68,5 +69,17 @@ describe('the sample pack in the app shell', () => {
     vi.resetModules();
     withExample('beside finance');
     await expect(import('@/lib/appRoutes')).rejects.toThrow('opening page: claimed by finance and example');
+  });
+
+  it("shares a build with finance once the product names the opening page", async () => {
+    for (const [opening, owner] of [['/dashboard', 'finance'], ['/example', 'example']] as const) {
+      vi.resetModules();
+      vi.stubEnv('VITE_OPENING', opening);
+      withExample('beside finance');
+      const { OPENING_PATH, openingPathFor } = await import('@/lib/appRoutes');
+      expect(OPENING_PATH).toBe(opening);
+      expect(openingPathFor({ has: () => true })).toBe(opening);
+      expect(openingPathFor({ has: (pack) => pack !== owner })).toBe('/chat');
+    }
   });
 });

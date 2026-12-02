@@ -40,6 +40,7 @@ describe('product-env.mjs', () => {
         'VITE_DOCS_URL=https://docs.langalpha.ai',
         'VITE_DOWNLOAD_URL=https://langalpha.ai/download',
         'VITE_PACKS=finance',
+        'VITE_OPENING=',
         '',
       ].join('\n'),
     );
@@ -61,6 +62,7 @@ describe('product-env.mjs', () => {
         'VITE_DOCS_URL=https://example.com/docs',
         'VITE_DOWNLOAD_URL=https://langalpha.ai/download',
         'VITE_PACKS=',
+        'VITE_OPENING=/chat',
         '',
       ].join('\n'),
     );

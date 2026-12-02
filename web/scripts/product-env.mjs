@@ -2,8 +2,8 @@
 // node scripts/product-env.mjs <config.yaml> [overlay.yaml]
 //
 // Prints the VITE_ lines a web build of a deployment needs, read from the
-// server's config.yaml: the product's name and pages from `product`, the packs
-// from `packs`. That keeps config.yaml the one place a product is named and
+// server's config.yaml: the product's name, pages and opening page from
+// `product`, the packs from `packs`. That keeps config.yaml the one place a product is named and
 // the build's env a copy of it. Every line is printed, defaults included, so
 // the output is the build's whole statement of the product.
 //
@@ -26,7 +26,7 @@ import { pathToFileURL } from 'node:url';
  * @typedef {{ notString: string }} NotString
  * @typedef {{ [key: string]: YamlValue }} YamlMap
  * @typedef {{ indent: number, text: string }} Line
- * @typedef {{ name: string, docs: string, download: string, packs: string[] }} Product
+ * @typedef {{ name: string, docs: string, download: string, opening: string | null, packs: string[] }} Product
  */
 
 const DEFAULTS = {
@@ -257,8 +257,10 @@ function mapping(val, keys, where) {
 export function productOf(config, env = process.env) {
   const product = mapping(config.product, PRODUCT_KEYS, 'product');
   if ('identity' in product) text(product.identity, 'product.identity', env);
+  /** @type {string | null} */
+  let opening = null;
   if ('opening' in product && product.opening !== null) {
-    const opening = text(product.opening, 'product.opening', env);
+    opening = text(product.opening, 'product.opening', env);
     if (!opening.startsWith('/')) throw new ProductEnvError(`config.yaml's product.opening is a path starting with /, not ${opening}`);
   }
   const links = mapping(product.links, LINK_KEYS, 'product.links');
@@ -280,6 +282,7 @@ export function productOf(config, env = process.env) {
     name: 'name' in product ? text(product.name, 'product.name', env) : DEFAULTS.name,
     docs: page('docs'),
     download: page('download'),
+    opening,
     packs: packs.map((name) => substitute(/** @type {string} */ (name), env)),
   };
 }
@@ -310,6 +313,8 @@ export function productEnv(configText, overlayText, env = process.env) {
     `VITE_DOCS_URL=${envValue(product.docs, 'VITE_DOCS_URL')}`,
     `VITE_DOWNLOAD_URL=${envValue(product.download, 'VITE_DOWNLOAD_URL')}`,
     `VITE_PACKS=${envValue(product.packs.join(','), 'VITE_PACKS')}`,
+    // Empty when the product names none, which leaves the opening page to the packs.
+    `VITE_OPENING=${envValue(product.opening ?? '', 'VITE_OPENING')}`,
   ];
 }
 

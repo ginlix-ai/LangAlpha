@@ -20,6 +20,7 @@ interface ImportMetaEnv {
   readonly VITE_BRAND_NAME?: string;
   readonly VITE_DOCS_URL?: string;
   readonly VITE_DOWNLOAD_URL?: string;
+  readonly VITE_OPENING?: string;
 }
 
 /** A logo's outline, read from the SVG at build time (`scripts/vite-plugins/brand.ts`). */

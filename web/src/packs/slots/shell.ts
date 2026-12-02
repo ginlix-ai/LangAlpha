@@ -44,7 +44,7 @@ export interface ShellPart {
   routes?: readonly PackRoute[];
   nav?: readonly PackNavItem[];
   menuCommands?: Partial<Record<DesktopMenuCommand, PackMenuCommand>>;
-  /** The page the app opens on; at most one selected pack may name one. */
+  /** The page the app opens on; at most one selected pack may name one, unless the product names the page (`VITE_OPENING`). */
   opening?: string;
   /**
    * Called on every render of what draws gated entries, so it follows the
