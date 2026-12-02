@@ -1,10 +1,11 @@
 """Packs: the product areas a deployment is built with.
 
-A pack is one product area: its code in one folder here and any plugin
-bundles it ships under ``plugins/``. Its ``pack.py`` names what the area adds,
-and the code that assembles the system asks the loaded packs for it rather
-than naming a product area itself. Which packs run is the ``packs`` list in
-``config.yaml``.
+A pack is one product area: its code in one folder here, or in a folder of
+another root ``config.yaml``'s ``pack_roots`` names, and any plugin bundles it
+ships under ``plugins/`` or its own folder's ``plugins/``. Its ``pack.py``
+names what the area adds, and the code that assembles the system asks the
+loaded packs for it rather than naming a product area itself. Which packs run
+is the ``packs`` list in ``config.yaml``.
 
 A pack's description is fixed for the life of the process and the same on
 every worker. It is configuration, never something a request reads to learn
@@ -23,6 +24,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from src.config import pack_roots as roots
 from src.config.core import get_infrastructure_config
 
 if TYPE_CHECKING:
@@ -254,7 +256,7 @@ class ServerPart:
 
 @dataclass(frozen=True)
 class Pack:
-    """One product area, named after its folder under ``src/packs``.
+    """One product area, named after its folder in a pack root.
 
     A pack's parts hold functions and no code of the area itself, so loading
     one imports none of what it adds, and code with no server beside it can
@@ -266,39 +268,67 @@ class Pack:
     agent: AgentPart | None = None
 
 
-def _load_pack(name: str) -> Pack:
+def _load_pack(name: str, folder: Path) -> Pack:
+    where = f"{roots.shown(folder)}/pack.py"
     pack = getattr(importlib.import_module(f"{__name__}.{name}.pack"), "PACK", None)
     if not isinstance(pack, Pack):
-        raise PackError(
-            f"src/packs/{name}/pack.py has no PACK that is a src.packs.Pack"
-        )
+        raise PackError(f"{where} has no PACK that is a src.packs.Pack")
     if pack.name != name:
-        raise PackError(f"src/packs/{name}/pack.py names its pack {pack.name!r}")
+        raise PackError(f"{where} names its pack {pack.name!r}")
     # The server hands a pack's turn inputs to the agent part by the pack's
     # name, so a part named otherwise would be handed nothing.
     if pack.agent is not None and pack.agent.name != name:
         raise PackError(
-            f"src/packs/{name}/pack.py names its agent part {pack.agent.name!r}; "
+            f"{where} names its agent part {pack.agent.name!r}; "
             f"a pack's agent part carries the pack's name"
         )
     return pack
 
 
+def _folders() -> dict[str, Path]:
+    """Each pack's folder, by name, across the roots in order."""
+    found: dict[str, Path] = {}
+    for root in roots.pack_roots():
+        if not root.is_dir():
+            raise PackError(
+                f"config.yaml's pack_roots names {roots.shown(root)}, which is not a folder"
+            )
+        for path in sorted(root.glob("*/pack.py")):
+            name = path.parent.name
+            if not _is_pack_name(name):
+                continue
+            # Both would be imported as src.packs.<name>, so which one ran
+            # would depend on the order of the roots.
+            if name in found:
+                raise PackError(
+                    f"the pack {name!r} is in two roots: {roots.shown(found[name])} "
+                    f"and {roots.shown(path.parent)}"
+                )
+            found[name] = path.parent
+    return found
+
+
 @cache
 def available_packs() -> Mapping[str, Pack]:
-    """Every pack on disk, by name: each folder under ``src/packs`` with a
-    ``pack.py``, whether or not this deployment runs it."""
-    here = Path(__file__).parent
-    names = sorted(
-        path.parent.name
-        for path in here.glob("*/pack.py")
-        if _is_pack_name(path.parent.name)
+    """Every pack on disk, by name: each folder with a ``pack.py`` under
+    ``src/packs`` or another pack root, whether or not this deployment runs
+    it.
+
+    A pack under another root is imported as ``src.packs.<name>`` all the
+    same, so its code and the server name it one way wherever it sits: the
+    roots join this package's search path before any pack loads.
+    """
+    folders = _folders()
+    for root in roots.pack_roots():
+        if str(root) not in __path__ and root != Path(__file__).resolve().parent:
+            __path__.append(str(root))
+    return MappingProxyType(
+        {name: _load_pack(name, folders[name]) for name in sorted(folders)}
     )
-    return MappingProxyType({name: _load_pack(name) for name in names})
 
 
 def get_packs() -> tuple[str, ...]:
-    """The product areas this deployment runs, as ``src/packs`` folder names:
+    """The product areas this deployment runs, as pack folder names:
     ``config.yaml``'s ``packs`` list, read here rather than by the config
     model, which knows nothing of packs."""
     return packs_listed(get_infrastructure_config().model_extra or {})
@@ -325,7 +355,7 @@ def load_packs() -> tuple[Pack, ...]:
         if not _is_pack_name(name):
             raise PackError(
                 f"config.yaml lists the pack {name!r}; a pack is named after "
-                f"its folder under src/packs, in lower-case letters, digits and "
+                f"its folder in a pack root, in lower-case letters, digits and "
                 f"underscores, starting with a letter, and is not 'base' or 'runtime'"
             )
         if names.count(name) > 1:
@@ -335,7 +365,9 @@ def load_packs() -> tuple[Pack, ...]:
         if name not in on_disk:
             raise PackError(
                 f"config.yaml lists the pack {name!r}, and there is no "
-                f"src/packs/{name}/pack.py"
+                + " or ".join(
+                    f"{roots.shown(root)}/{name}/pack.py" for root in roots.pack_roots()
+                )
             )
     loaded = tuple(on_disk[name] for name in names)
     # A kind's rows are fired by the one pack that declares it, so two

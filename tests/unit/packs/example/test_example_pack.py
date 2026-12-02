@@ -1,0 +1,128 @@
+"""The sample pack: its routes and its tool keep one reading list in the
+store, its profile file shows it, and beside finance its tool follows
+finance's.
+
+Run with ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example``.
+"""
+
+from __future__ import annotations
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from langgraph.store.memory import InMemoryStore
+
+from src.packs.example import reading_list
+from src.packs.example.routes import router
+from src.packs.example.tool import make_add_reading_item
+from src.packs.example.user_data import READING_LIST_FILE
+from src.server import runtime
+from src.server.agent_files.db_json_route import UserDataValidationError
+from src.server.services.profile_files import profile_files
+from tests.conftest import create_test_app
+from tests.unit.packs.test_agent_parts import DEFAULT_TOOLS, _build
+
+USER = "test-user-123"
+
+
+@pytest.fixture
+def store(monkeypatch) -> InMemoryStore:
+    made = InMemoryStore()
+    monkeypatch.setattr(runtime, "store", made)
+    return made
+
+
+async def _put(store: InMemoryStore, key: str, added_at: str) -> None:
+    await store.aput(
+        reading_list.namespace(USER),
+        key,
+        {"url": f"https://example.com/{key}", "title": key, "added_at": added_at},
+    )
+
+
+def _client() -> AsyncClient:
+    return AsyncClient(
+        transport=ASGITransport(app=create_test_app(router)), base_url="http://test"
+    )
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_list_is_read_newest_first(store):
+    await _put(store, "older", "2026-01-01T00:00:00+00:00")
+    await _put(store, "newer", "2026-02-01T00:00:00+00:00")
+
+    async with _client() as client:
+        response = await client.get("/api/v1/example/reading-list")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {
+                "id": key,
+                "url": f"https://example.com/{key}",
+                "title": key,
+                "added_at": added_at,
+            }
+            for key, added_at in (
+                ("newer", "2026-02-01T00:00:00+00:00"),
+                ("older", "2026-01-01T00:00:00+00:00"),
+            )
+        ]
+    }
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_an_item_is_deleted_once_and_then_is_not_found(store):
+    await _put(store, "gone", "2026-01-01T00:00:00+00:00")
+
+    async with _client() as client:
+        first = await client.delete("/api/v1/example/reading-list/gone")
+        second = await client.delete("/api/v1/example/reading-list/gone")
+
+    assert (first.status_code, second.status_code) == (204, 404)
+    assert await reading_list.list_items(USER) == []
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_tool_adds_the_row_the_routes_read(store):
+    tool = make_add_reading_item(USER)
+
+    said = await tool.ainvoke({"url": "https://example.com/a", "title": "A"})
+
+    async with _client() as client:
+        items = (await client.get("/api/v1/example/reading-list")).json()["items"]
+    assert said == "Added 'A' to the reading list."
+    assert [(i["url"], i["title"]) for i in items] == [("https://example.com/a", "A")]
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_tool_refuses_an_address_that_is_not_a_web_page(store):
+    said = await make_add_reading_item(USER).ainvoke({"url": "file:///etc", "title": "x"})
+
+    assert said.startswith("Not added:")
+    assert await reading_list.list_items(USER) == []
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_profile_file_shows_the_list_and_refuses_a_write(store):
+    await _put(store, "kept", "2026-01-01T00:00:00+00:00")
+    file = profile_files()[READING_LIST_FILE]
+
+    content, _ = file.render(await file.fetch(USER))
+
+    assert '"url": "https://example.com/kept"' in content
+    with pytest.raises(UserDataValidationError, match="read-only"):
+        await file.parse(USER, None, content, None)
+
+
+def test_beside_finance_the_samples_tool_follows_finances(deploy):
+    deploy("finance", "example")
+
+    tools = _build().tools
+
+    at = DEFAULT_TOOLS.index("screen_stocks") + 1
+    assert tools == [*DEFAULT_TOOLS[:at], "AddReadingItem", *DEFAULT_TOOLS[at:]]

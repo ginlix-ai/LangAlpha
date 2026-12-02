@@ -98,6 +98,9 @@ jobs:
       # The same suite as a deployment with no pack; tests about a pack skip.
       - run: LANGALPHA_TEST_PACKS= uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit-nopack.xml
         if: ${{ !cancelled() }}
+      # The sample pack, whose root is not one the suites above search.
+      - run: LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example uv run pytest tests/unit/packs/example -rfE --tb=short --junitxml=test-results/backend-unit-example.xml
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

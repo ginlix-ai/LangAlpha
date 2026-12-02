@@ -75,9 +75,12 @@ process installs them, so a fault below stops it there:
   the sentences of `components/memory.md.j2`, `agent_preferences.md.j2` and
   `chief_of_staff.md.j2` read in place of their plain defaults, and
   `agent_focus`, what the agent does, which follows the product's identity
-  on the prompt's first line. That identity, `product_identity`, is the
-  loader's own, read from the product (`src/config/product.py`), so no part
-  sets it and an agent with no part installed still opens with it.
+  on the prompt's first line. Several parts may give `agent_focus`, and the
+  first in part order is the one rendered, so a pack listed after another
+  adds its tools and slots without changing that line. The identity,
+  `product_identity`, is the loader's own, read from the product
+  (`src/config/product.py`), so no part sets it and an agent with no part
+  installed still opens with it.
 - **Release digest.** A file a part's prompt is made from goes in its
   `prompt_sources`, or a deploy that changes only that file does not read as
   one to a pinned thread (`../release.py`).

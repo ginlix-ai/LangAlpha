@@ -1,9 +1,10 @@
 """Bundled Agent Plugins, read as the built-in MCP server set.
 
-Every directory under ``plugins/`` is an Agent Plugins 1.0.0 package: a
-portable ``mcp.json`` naming the servers, and a ``plugin.json`` whose
-``extensions["ai.langalpha"]`` block carries what the format has nowhere to
-put. ``mcp.json`` is closed at every level — the document, each server, and
+Every directory under ``plugins/``, and under a pack's own ``plugins/``
+folder in any pack root (``src.config.pack_roots``), is an Agent Plugins 1.0.0
+package: a portable ``mcp.json`` naming the servers, and a ``plugin.json``
+whose ``extensions["ai.langalpha"]`` block carries what the format has nowhere
+to put. ``mcp.json`` is closed at every level — the document, each server, and
 each transport variant all set ``additionalProperties: false`` — so a
 server's description, its usage instruction, its tool exposure mode and the
 credentials it expects cannot be declared there. ``extensions`` is the one
@@ -97,31 +98,63 @@ def _read_json(path: Path) -> tuple[dict[str, Any] | None, bool]:
     return loaded, True
 
 
+def bundle_folders() -> list[Path]:
+    """The folders bundles sit in: ``plugins/``, then the ``plugins/`` folder
+    of each pack that has one, root by root and pack by pack.
+
+    The roots come from ``src.config``, not from the packs, so the harness
+    finds a pack's bundles without importing the pack."""
+    from src.config import pack_roots
+
+    folders = [BUNDLES_DIR]
+    for root in pack_roots.pack_roots():
+        folders.extend(
+            plugins
+            for pack in sorted(root.glob("*/pack.py"))
+            if (plugins := pack.parent / "plugins").is_dir()
+        )
+    return folders
+
+
 def _bundle_dirs() -> list[Path]:
     """Bundle directories, name-ordered. The one place that decides what counts.
 
-    A missing directory is a loud nothing rather than a quiet one: the servers
-    that used to be a list in agent_config.yaml now live here, so a build that
-    forgot to ship them starts clean and answers every question with no tools.
+    A missing ``plugins/`` is a loud nothing rather than a quiet one: the
+    servers that used to be a list in agent_config.yaml now live there, so a
+    build that forgot to ship them starts clean and answers every question
+    with no tools. A name already found in an earlier folder is dropped, since
+    a bundle is known by its directory's name.
     """
     if not BUNDLES_DIR.is_dir():
         logger.warning(
             "no bundled plugins: %s is not a directory, so nothing ships the "
             "built-in MCP servers", BUNDLES_DIR,
         )
-        return []
-    try:
-        entries = sorted(BUNDLES_DIR.iterdir())
-    except OSError as e:
-        # The root itself, not one bundle: this runs while composing config,
-        # so an unreadable directory here would abort startup rather than
-        # degrade to the same loud nothing a missing one already gets.
-        logger.error(
-            "no bundled plugins: %s cannot be read (%s), so nothing ships the "
-            "built-in MCP servers", BUNDLES_DIR, e,
-        )
-        return []
-    return [p for p in entries if p.is_dir() and not p.name.startswith((".", "_"))]
+    found: dict[str, Path] = {}
+    for folder in bundle_folders():
+        if not folder.is_dir():
+            continue
+        try:
+            entries = sorted(folder.iterdir())
+        except OSError as e:
+            # The folder itself, not one bundle: this runs while composing
+            # config, so an unreadable folder here would abort startup rather
+            # than degrade to the same loud nothing a missing one gets.
+            logger.error(
+                "no bundled plugins from %s: it cannot be read (%s)", folder, e,
+            )
+            continue
+        for path in entries:
+            if not path.is_dir() or path.name.startswith((".", "_")):
+                continue
+            if (first := found.get(path.name)) is not None:
+                logger.error(
+                    "bundled plugin %s is at %s and at %s; dropping the second",
+                    path.name, first, path,
+                )
+                continue
+            found[path.name] = path
+    return [found[name] for name in sorted(found)]
 
 
 def _namespace_block(manifest: dict[str, Any]) -> dict[str, Any]:

@@ -473,7 +473,8 @@ class AgentPart:
     read, which the agent treats as one that did not answer.
 
     ``bundles`` returns the manifest names of the plugin bundles under
-    ``plugins/`` that the part ships whole. A bundle no part names is the
+    ``plugins/``, or its pack's own ``plugins/`` folder, that the part ships
+    whole. A bundle no part names is the
     base's. While the part is absent its bundles are not loaded: no server,
     skill or listing of theirs reaches the deployment, though their names
     stay reserved. A bundle two parts name is refused; one no bundle on disk
@@ -679,7 +680,7 @@ def _check_bundles() -> None:
             if name not in on_disk:
                 logger.error(
                     "the %r agent part ships the plugin bundle %r, which no "
-                    "bundle under plugins/ is named; starting without it",
+                    "bundle on disk is named; starting without it",
                     part,
                     name,
                 )

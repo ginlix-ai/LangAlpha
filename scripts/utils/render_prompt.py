@@ -26,6 +26,9 @@ Usage examples:
 
   # As a deployment that runs no pack (a comma-separated list names others)
   python scripts/utils/render_prompt.py --packs ""
+
+  # As a deployment of the sample pack, which sits in another pack root
+  python scripts/utils/render_prompt.py --pack-roots examples/packs --packs example
 """
 
 from __future__ import annotations
@@ -183,6 +186,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Render as a deployment of these packs, comma separated, empty for "
             "none. Default: config.yaml's packs"
+        ),
+    )
+    p.add_argument(
+        "--pack-roots",
+        default=None,
+        help=(
+            "Find packs in these folders too, comma separated, relative to the "
+            "repository. Default: config.yaml's pack_roots"
         ),
     )
 
@@ -422,9 +433,20 @@ def run_packs(names: str) -> None:
     packs.load_packs.cache_clear()
 
 
+def run_pack_roots(names: str) -> None:
+    """Finds packs in the folders ``names`` lists too, as ``tests/conftest.py``
+    does for ``LANGALPHA_TEST_PACK_ROOTS``."""
+    import src.config.pack_roots as pack_roots
+
+    chosen = pack_roots.roots_named(names)
+    pack_roots.pack_roots = lambda: chosen
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.pack_roots is not None:
+        run_pack_roots(args.pack_roots)
     if args.packs is not None:
         run_packs(args.packs)
     # The prompts are the product's, so they carry what its packs add,

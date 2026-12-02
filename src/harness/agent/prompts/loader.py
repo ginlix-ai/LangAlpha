@@ -18,6 +18,8 @@ from src.config.product import get_product
 from src.utils.timezone_utils import get_timezone_label, zone_or_none
 
 _SLOTS = "slots"
+# The default that follows the product's identity on the prompt's first line.
+_FOCUS = "agent_focus"
 
 
 @dataclass(frozen=True)
@@ -156,18 +158,25 @@ class PromptLoader:
         filled = {slot: tuple(names) for slot, names in slots.items()}
         env.globals["slots"] = lambda name: filled.get(name, ())
 
+        given = [
+            (part.name, dict(part.prompt_defaults()))
+            for part in parts
+            if part.prompt_defaults is not None
+        ]
+        # The first line says what the agent does in one sentence, so the
+        # first part to give one says it: a part listed after it adds its
+        # tools and slots without changing what the agent says it is.
+        focus = [entries.pop(_FOCUS) for _, entries in given if _FOCUS in entries]
         defaults = merge_by_part(
             "prompt default",
-            (
-                (part.name, part.prompt_defaults())
-                for part in parts
-                if part.prompt_defaults is not None
-            ),
+            given,
             taken={
                 **dict.fromkeys(self._config.get("defaults", {}), "prompts.yaml"),
                 "product_identity": "the product",
             },
         )
+        if focus:
+            defaults[_FOCUS] = focus[0]
         return _Rendering(env=env, defaults=MappingProxyType(defaults))
 
     @property

@@ -4,9 +4,9 @@
 A deployment names its product in ``config.yaml`` (``src/config/product.py``),
 so a string that shows the name to a person, or sends it to a third party as
 ours, reads ``get_product().name``. Every ``LangAlpha`` left under ``src/``,
-``plugins/`` and ``cli/src/`` is listed below by file with its exact count,
-compared both ways, so a new one fails and one taken out has to come off its
-row.
+``plugins/``, ``cli/src/`` and ``examples/packs/`` is listed below by file
+with its exact count, compared both ways, so a new one fails and one taken
+out has to come off its row.
 
 In Python only string literals count: comments, docstrings and other bare
 string statements are prose for developers and are not read. A whole-line
@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCOPE = ("src", "plugins", "cli/src")
+SCOPE = ("src", "plugins", "cli/src", "examples/packs")
 
 #: Spellings that never follow the product's name, each with why.
 KEEPS: dict[str, tuple[int, str]] = {

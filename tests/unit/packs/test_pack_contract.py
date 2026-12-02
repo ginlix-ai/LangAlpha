@@ -12,6 +12,7 @@ import types
 import pytest
 
 import src.packs as packs
+from src.config.pack_roots import DEFAULT_ROOT
 from src.packs import PackError, load_packs
 
 
@@ -85,8 +86,8 @@ def test_a_pack_whose_agent_part_has_another_name_is_refused(monkeypatch):
     )
     monkeypatch.setitem(sys.modules, "src.packs.probe.pack", module)
 
-    with pytest.raises(PackError, match="'other'"):
-        packs._load_pack("probe")
+    with pytest.raises(PackError, match="src/packs/probe/pack.py names its agent part 'other'"):
+        packs._load_pack("probe", DEFAULT_ROOT / "probe")
 
 
 def test_reading_a_pack_imports_none_of_the_server():

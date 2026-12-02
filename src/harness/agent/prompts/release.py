@@ -20,7 +20,7 @@ from typing import Any
 import yaml
 
 from harness.agent.parts import AgentPart, installed
-from harness.config.plugins import BUNDLES_DIR
+from harness.config.plugins import bundle_folders
 from src.config import product
 from src.config.features import feature_catalog, system_flag
 
@@ -43,7 +43,7 @@ def _sources() -> list[Path]:
         _AGENT / "agent.py",
         _AGENT / "subagents" / "builtins.py",
         _AGENT / "middleware" / "direct_mcp.py",
-        *sorted(BUNDLES_DIR.rglob("*.py")),
+        *(path for folder in bundle_folders() for path in sorted(folder.rglob("*.py"))),
         Path(product.__file__),
     ]
 

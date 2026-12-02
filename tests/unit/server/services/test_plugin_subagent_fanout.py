@@ -336,7 +336,6 @@ async def test_a_bundles_subagents_reach_every_user_unless_their_account_switche
     (agents / "broken.md").write_bytes(_md(None))
     (agents / "notes.txt").write_text("not a subagent")
     monkeypatch.setattr(bundle_reader, "BUNDLES_DIR", root)
-    monkeypatch.setattr(bundled, "BUNDLES_DIR", root)
     # Read once per process, so this tree is read fresh and forgotten after.
     bundled._bundled_agent_plans.cache_clear()
     request.addfinalizer(bundled._bundled_agent_plans.cache_clear)

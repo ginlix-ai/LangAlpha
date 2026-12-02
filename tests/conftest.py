@@ -48,6 +48,17 @@ os.environ["APP_ENV"] = ""
 # which inherit the variable and run this file again. Tests marked
 # ``pack(...)`` with a pack it leaves out are skipped
 # (``tests/unit/packs/deployment.py``).
+# LANGALPHA_TEST_PACK_ROOTS adds pack roots the same way, comma-separated
+# folders relative to the repository, in place of config.yaml's pack_roots:
+# ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example``
+# runs the sample pack.
+_test_pack_roots = os.environ.get("LANGALPHA_TEST_PACK_ROOTS")
+if _test_pack_roots is not None:
+    import src.config.pack_roots as _pack_roots  # noqa: E402
+
+    _session_roots = _pack_roots.roots_named(_test_pack_roots)
+    _pack_roots.pack_roots = lambda: _session_roots
+
 _test_packs = os.environ.get("LANGALPHA_TEST_PACKS")
 if _test_packs is not None:
     import src.packs as _packs  # noqa: E402

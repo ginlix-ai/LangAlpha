@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from harness.agent.parts import AgentPart, absent, installed
-from harness.config.plugins import BUNDLES_DIR, Bundle, bundles, bundles_on_disk
+from harness.config.plugins import Bundle, bundle_folders, bundles, bundles_on_disk
 from src.server.models.plugin import PluginComponentRef, PluginInfo
 from src.server.services.plugins.agents import AGENTS_DIR, AgentPlan, collect_agents
 from src.server.services.icon_urls import source_icon_url
@@ -161,7 +161,7 @@ def _bundled_agent_plans(
 ) -> tuple[tuple[str, AgentPlan], ...]:
     # Keyed on the installed parts, since a plan's tools are read with their
     # tool words, and on the absent ones, whose bundles are not read.
-    if not any(BUNDLES_DIR.glob(f"*/{AGENTS_DIR}")):
+    if not any(any(folder.glob(f"*/{AGENTS_DIR}")) for folder in bundle_folders()):
         return ()  # no manifest needs reading without the folder
     out: list[tuple[str, AgentPlan]] = []
     for bundle in bundles():

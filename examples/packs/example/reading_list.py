@@ -1,0 +1,86 @@
+"""The reading list's rows, kept in the server's LangGraph store.
+
+The store the server already holds needs no table and no migration, which
+suits a sample. Its routes, its tool and its profile file all come through
+here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from harness.agent.backends.langgraph_store import store_label
+from src.server import runtime
+
+#: The most a list reads back.
+MAX_ITEMS = 500
+#: A slow store fails the call rather than holding it.
+TIMEOUT_S = 2.0
+
+
+class StoreMissing(RuntimeError):
+    """The server runs with no long-term store, so there is no list."""
+
+
+@dataclass(frozen=True)
+class ReadingItem:
+    id: str
+    url: str
+    title: str
+    #: ISO 8601, in UTC.
+    added_at: str
+
+
+def namespace(user_id: str) -> tuple[str, ...]:
+    # The last label keeps one user's prefix from matching another's, since
+    # the Postgres store matches a namespace as a string prefix.
+    return ("example", store_label(user_id), "reading_list")
+
+
+def _store() -> Any:
+    if runtime.store is None:
+        raise StoreMissing("this server has no long-term store for the reading list")
+    return runtime.store
+
+
+def _item(key: str, value: Any) -> ReadingItem | None:
+    if not isinstance(value, dict):
+        return None
+    url, title, added_at = value.get("url"), value.get("title"), value.get("added_at")
+    if not all(isinstance(v, str) for v in (url, title, added_at)):
+        return None
+    return ReadingItem(id=key, url=url, title=title, added_at=added_at)
+
+
+async def add_item(user_id: str, url: str, title: str) -> ReadingItem:
+    item = ReadingItem(
+        id=uuid.uuid4().hex,
+        url=url,
+        title=title,
+        added_at=datetime.now(UTC).isoformat(),
+    )
+    value = {k: v for k, v in asdict(item).items() if k != "id"}
+    await asyncio.wait_for(_store().aput(namespace(user_id), item.id, value), TIMEOUT_S)
+    return item
+
+
+async def list_items(user_id: str) -> list[ReadingItem]:
+    """The user's list, newest first."""
+    found = await asyncio.wait_for(
+        _store().asearch(namespace(user_id), limit=MAX_ITEMS), TIMEOUT_S
+    )
+    items = [item for row in found if (item := _item(row.key, row.value)) is not None]
+    return sorted(items, key=lambda item: item.added_at, reverse=True)
+
+
+async def delete_item(user_id: str, item_id: str) -> bool:
+    """Whether there was such an item to delete."""
+    store = _store()
+    if await asyncio.wait_for(store.aget(namespace(user_id), item_id), TIMEOUT_S) is None:
+        return False
+    await asyncio.wait_for(store.adelete(namespace(user_id), item_id), TIMEOUT_S)
+    return True
