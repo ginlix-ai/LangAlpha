@@ -108,17 +108,30 @@ function PlanStopBanner({ stop, className, style }: {
   );
 }
 
+/** The error line a report carries. The payer, reason and models ride on it so
+ *  whoever reads the report sees at once whose account failed, what the
+ *  provider said of it and which model's provider to look at: on credits the
+ *  account is the service's own, and only the model names it. A reply that
+ *  could not be loaded ran to the end, so it is not reported as a failure. */
+function reportErrorType(error: StructuredError, unloaded: boolean): string {
+  if (unloaded) return 'replay_unavailable';
+  if (error.kind !== 'upstream') return 'internal_error';
+  const tried = error.attemptedModels?.map((m) => m.model) ?? [];
+  const models = tried.length > 1 ? tried.join(' → ') : error.model ?? tried[0];
+  return [
+    `upstream_error${error.statusCode ? ` ${error.statusCode}` : ''}`, error.payer, error.reason, models,
+  ].filter(Boolean).join(' · ').slice(0, 200);
+}
+
 /** "Report this" and its dialog, for a turn that failed. */
-export function ReportFailure({ error, threadId }: { error: StructuredError; threadId: string }): React.ReactElement | null {
+export function ReportFailure({ error, threadId, unloaded = false }: {
+  error: StructuredError; threadId: string; unloaded?: boolean;
+}): React.ReactElement | null {
   const { t } = useTranslation();
   const enabled = useReportsEnabled();
   const [open, setOpen] = useState(false);
   if (!enabled) return null;
-  // The payer and reason ride on the type so whoever reads the report sees at
-  // once whose account failed and what the provider said of it.
-  const type = error.kind === 'upstream'
-    ? [`upstream_error${error.statusCode ? ` ${error.statusCode}` : ''}`, error.payer, error.reason].filter(Boolean).join(' · ')
-    : 'internal_error';
+  const type = reportErrorType(error, unloaded);
   return (
     <>
       <button
