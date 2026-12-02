@@ -265,7 +265,7 @@ async def preconditions(
     if not coverage:
         return Candidate(tip)
 
-    from src.server.services.history.replay import (
+    from src.server.services.history.replay.pages import (
         CheckpointReplayUnavailable,
         load_thread_inputs,
         unserved_turns,

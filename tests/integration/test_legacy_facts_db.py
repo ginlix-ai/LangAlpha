@@ -105,7 +105,7 @@ def _json(value) -> str:
 async def _lines(thread_id: str):
     """The thread's turn 0 as a replay projects it now, from its rows."""
     from src.server.database.conversation import get_replay_thread_data
-    from src.server.services.history.replay import project_turns
+    from src.server.services.history.replay.pages import project_turns
 
     rows = await get_replay_thread_data(thread_id)
     lines = await project_turns(rows, TIP, turn_indexes=[0])

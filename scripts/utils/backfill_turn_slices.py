@@ -78,7 +78,7 @@ async def _threads(args: argparse.Namespace, *, recheck: bool = False) -> list[C
     from src.server.database.conversation import settled_attempts
     from src.server.database.pool import get_db_connection
     from src.server.services.history import slices
-    from src.server.services.history.replay import lines_epoch
+    from src.server.services.history.replay.pages import lines_epoch
 
     where, params = selection_sql(args)
     params.update(slice_key=slices.SLICE_KEY, epoch=f"{lines_epoch()}.")
@@ -114,7 +114,7 @@ async def _threads(args: argparse.Namespace, *, recheck: bool = False) -> list[C
 
 async def _bring_current(thread_id: str) -> int:
     """Project the thread's turns a read would project, and say how many."""
-    from src.server.services.history.replay import (
+    from src.server.services.history.replay.pages import (
         load_thread_inputs,
         project_turns,
         unserved_turns,

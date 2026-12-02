@@ -20,7 +20,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from src.server.services.history.replay import ReplayPage
+from src.server.services.history.replay.pages import ReplayPage
 from src.server.services.history.replay.items import _user_message_item
 from src.server.services.history.replay.lines import line_of
 from tests.conftest import create_test_app
@@ -33,7 +33,7 @@ _THREAD_ID = "44444444-4444-4444-8444-444444444444"
 
 _THREAD_BY_TOKEN = "src.server.app.share_access.get_thread_by_share_token"
 _REPLAY_DATA = "src.server.app.public.get_replay_thread_data"
-_READ_PAGE = "src.server.services.history.replay.read_replay_page"
+_READ_PAGE = "src.server.services.history.replay.pages.read_replay_page"
 _TASK_DETAILS = "src.server.services.history.task_status.resolve_task_details"
 
 _RECEIPT = {

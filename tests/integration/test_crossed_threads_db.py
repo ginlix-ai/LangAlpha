@@ -203,7 +203,7 @@ async def _newest(saver, thread_id: str) -> str:
 
 async def _project(thread_id: str) -> None:
     """Every turn's slice, as ``backfill_turn_slices`` stores them."""
-    from src.server.services.history.replay import load_thread_inputs, project_turns
+    from src.server.services.history.replay.pages import load_thread_inputs, project_turns
 
     rows, tip = await load_thread_inputs(thread_id)
     await project_turns(rows, tip, last_n_turns=10**6)

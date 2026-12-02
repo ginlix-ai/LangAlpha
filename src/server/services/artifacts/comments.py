@@ -520,7 +520,7 @@ class CommentSendScope:
         # refused send should not cost a title call.
         self._made_thread = await make_thread()
         self._row_ensured = True
-        from src.server.services import drive
+        from src.server.services.drive import service as drive
 
         claim = await artifacts_db.claim_comments(
             user_id=self._owner_id,

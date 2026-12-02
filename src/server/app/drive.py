@@ -56,9 +56,9 @@ from src.server.models.drive import (
     VersionRestoreIn,
     VersionsOut,
 )
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.drive.errors import http_status
-from src.server.services.drive import Actor, Changes, Content, DriveError, Entry, Version
+from src.server.services.drive.service import Actor, Changes, Content, DriveError, Entry, Version
 from src.server.services.drive import extract, uploads
 from src.server.services.shared_workspaces import access as shared_access
 from src.server.preview_proxy.page_bridge import Bridge, bridge_for, bridged, parse_inject

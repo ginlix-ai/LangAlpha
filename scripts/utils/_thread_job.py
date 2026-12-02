@@ -135,7 +135,7 @@ async def for_each_thread(
     """Run ``fn`` on each item, ``concurrency`` at a time with ``pause``
     seconds after each. An async source is drawn from only as workers free
     up, so a job can recheck each page of candidates as it comes up."""
-    from src.server.services.history.replay import CheckpointReplayUnavailable
+    from src.server.services.history.replay.pages import CheckpointReplayUnavailable
 
     source = _aiter(items)
     draw = asyncio.Lock()

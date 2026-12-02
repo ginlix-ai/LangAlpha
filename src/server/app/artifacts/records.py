@@ -55,7 +55,7 @@ from src.server.database.drive.reads import live_file
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.share_codes import share_path
 from src.server.models.chart_layer import normalize_chart_id, normalize_chart_symbol
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.artifacts import snapshot
 from src.server.services.artifacts.events import publish_artifact_change
 from src.server.services.artifacts.grants import (

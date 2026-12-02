@@ -40,7 +40,7 @@ from harness.core.sandbox.livefs_runtime.protocol import MountError
 from src.server.database import workspace as workspace_db
 from src.server.database.shared_workspaces import is_holder
 from src.server.database.workspace_folders import is_top_level, workspace_folders_lock
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.egress.reachability import effective_relay_base_url
 from src.server.services.livefs import cache, drive_notices, outcomes
 from src.server.services.livefs.tracker import sandbox_id

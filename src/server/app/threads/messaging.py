@@ -1134,7 +1134,7 @@ async def replay_thread_messages(
             # A member of a shared workspace reads every thread in it.
             await thread_access(thread_id, x_user_id)
 
-        from src.server.services.history.replay import (
+        from src.server.services.history.replay.pages import (
             CheckpointReplayUnavailable,
             PageBudget,
         )

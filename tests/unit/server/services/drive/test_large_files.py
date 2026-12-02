@@ -4,8 +4,8 @@ limits a deployment's storage sets."""
 import pytest
 
 from src.config.models import DriveConfig
-from src.server.services import drive
-from src.server.services.drive import Limits
+from src.server.services.drive import service as drive
+from src.server.services.drive.service import Limits
 from src.server.services.drive import content_bytes, uploads
 from src.server.services.drive.data_files import is_data_file
 

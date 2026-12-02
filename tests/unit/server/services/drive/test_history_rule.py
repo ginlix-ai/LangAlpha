@@ -5,7 +5,7 @@ against Postgres in ``tests/integration/test_drive_db.py``."""
 from __future__ import annotations
 
 from src.config.models import DriveConfig
-from src.server.services import drive
+from src.server.services.drive import service as drive
 
 MIB = 1024 * 1024
 

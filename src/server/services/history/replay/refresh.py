@@ -62,7 +62,7 @@ async def refresh_thread(
     reads the whole thread: turns that need it are left to this process's
     runner, or with ``schedule_claims_pass`` off to nobody (a backfill, whose
     every turn would start an unpaced whole-thread pass)."""
-    from src.server.services.history.replay import (
+    from src.server.services.history.replay.pages import (
         CheckpointReplayUnavailable,
         ClaimsPassNeeded,
         load_thread_inputs,

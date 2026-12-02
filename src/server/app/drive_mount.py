@@ -38,10 +38,11 @@ from src.server.app.drive_http import byte_range, etag_of, receive
 from src.server.app.mount_calls import caller, mutation
 from src.server.database.computer import get_computer
 from src.server.models.drive import UploadIn, UploadSignIn
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.database.drive import aside
 from src.server.services.drive.errors import http_status
-from src.server.services.drive import Actor, DriveBusy, DriveError, Entry, Space, memo, uploads
+from src.server.services.drive import memo, uploads
+from src.server.services.drive.service import Actor, DriveBusy, DriveError, Entry, Space
 from src.server.services.livefs import drive_notices, outcomes
 from src.server.services.livefs.tokens import DRIVE, LivefsIdentity
 from src.server.services.persistence.transfer import kind_pulls_from_store

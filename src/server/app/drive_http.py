@@ -9,8 +9,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import Request
 
-from src.server.services import drive
-from src.server.services.drive import DriveError, Limits
+from src.server.services.drive import service as drive
+from src.server.services.drive.service import DriveError, Limits
 from src.server.utils.uploads import read_body
 
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)")

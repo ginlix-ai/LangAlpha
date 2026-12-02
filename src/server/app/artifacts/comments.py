@@ -31,7 +31,7 @@ from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import Artifact
 from src.server.database.artifacts.comments import Comment
 from src.server.database.conversation import thread_reach
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.account import AccountSuspended
 from src.server.services.shared_workspaces.access import Access, NoAccess, thread_access
 from src.server.services.artifacts.comment_pictures import remove_pictures_soon

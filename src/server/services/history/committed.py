@@ -154,7 +154,7 @@ async def _anchors(
     them, and whether the branch was read: a thread with no branch, or one
     that does not pair, has none to read; a branch whose read failed is
     unknown."""
-    from src.server.services.history.replay import pair_anchors
+    from src.server.services.history.replay.pages import pair_anchors
 
     try:
         pointer = await get_branch_pointer(thread_id)

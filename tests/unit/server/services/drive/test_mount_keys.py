@@ -12,7 +12,7 @@ import pytest
 
 from harness.core.sandbox.livefs_runtime import drive_protocol, drive_tree
 from src.server.database.drive import keys
-from src.server.services import drive
+from src.server.services.drive import service as drive
 
 PATHS = [
     "notes/plan.md",

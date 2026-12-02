@@ -12,7 +12,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from harness.agent.transcript.classify import is_run_boundary_message
 from src.server.database.conversation.replay_rows import ThreadRows
 from src.server.database.conversation.turn_slices import RunRow, StoredSlice
-from src.server.services.history import replay
+from src.server.services.history.replay import pages as replay
 from src.server.services.history.reader import TaskHistory, TaskRun, TurnAnchor
 from src.server.services.history.replay import widgets
 from src.server.services.history.slices import SpanDelta, TurnSlice
@@ -357,7 +357,7 @@ def _mock_reader(monkeypatch, history, task_messages=None, task_history=None):
     reader.aget_task_runs = AsyncMock(side_effect=task_runs)
     reader.aget_run_slices = AsyncMock(side_effect=run_slices)
     monkeypatch.setattr(
-        "src.server.services.history.replay.CheckpointHistoryReader.get_instance",
+        "src.server.services.history.replay.pages.CheckpointHistoryReader.get_instance",
         lambda: reader,
     )
     return reader

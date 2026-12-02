@@ -27,7 +27,7 @@ _HERE = Path(__file__).resolve().parent
 _SRC = _HERE.parents[3]
 
 # The package modules that decide what a turn's lines hold. The others decide
-# only whether and when lines are stored and read: the root (pairing, paging,
+# only whether and when lines are stored and read: pages (pairing, paging,
 # serving stored lines), cold (batching and stores), keys, errors, refresh,
 # and stubs (the fallback, whose lines are never stored).
 _PROJECTION_MODULES = (

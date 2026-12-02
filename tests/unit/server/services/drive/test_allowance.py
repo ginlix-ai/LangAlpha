@@ -9,7 +9,8 @@ import httpx
 import pytest
 
 from src.config.models import DriveConfig
-from src.server.services import drive, membership
+from src.server.services import membership
+from src.server.services.drive import service as drive
 from tests.unit.server.services.test_account_contract import _Auth, _Cache, _deployment
 
 pytestmark = pytest.mark.asyncio

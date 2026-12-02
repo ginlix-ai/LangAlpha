@@ -23,7 +23,7 @@ from harness.agent.state import DeltaAgentState
 from src.server.database.conversation.replay_rows import ThreadRows
 from src.server.database.replay_facts import ARCHIVE_KEY
 from src.server.services.history.reader import CheckpointHistoryReader
-from src.server.services.history.replay import read_replay_page
+from src.server.services.history.replay.pages import read_replay_page
 from src.server.utils import checkpoint_helpers
 from tests.conftest import create_test_app
 

@@ -42,7 +42,7 @@ from src.server.models.drive import (
     VersionOut,
     VersionTextOut,
 )
-from src.server.services import drive
+from src.server.services.drive import service as drive
 from src.server.services.drive import extract, memo, texts
 
 router = APIRouter(prefix="/api/v1/drive", tags=["Drive"])

@@ -15,8 +15,8 @@ from httpx import ASGITransport, AsyncClient
 from src.server.app import drive as drive_routes
 from src.server.database.artifacts.comments import CommentCounts
 from src.server.preview_proxy.page_bridge import bridge_for
-from src.server.services import drive
-from src.server.services.drive import Content, DriveError
+from src.server.services.drive import service as drive
+from src.server.services.drive.service import Content, DriveError
 from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
 

@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from harness.agent.middleware.image_capture import CAPTURED_IMAGES_KEY
 
 from src.server.services.history.reader import TaskHistory
-from src.server.services.history.replay import (
+from src.server.services.history.replay.pages import (
     CheckpointReplayUnavailable,
     build_replay_page,
     stub_page,

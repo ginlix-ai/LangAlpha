@@ -6,15 +6,15 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from src.server.services import drive
-from src.server.services.drive import DriveError, Space
+from src.server.services.drive import service as drive
+from src.server.services.drive.service import DriveError, Space
 from tests.conftest import create_test_app
 
 USER = "user-1"
 NOW = datetime.now(timezone.utc)
 MINE = Space("11111111-1111-4111-8111-111111111111", "personal", USER, NOW)
 THEIRS = Space("22222222-2222-4222-8222-222222222222", "personal", "user-2", NOW)
-READS = "src.server.services.drive.reads"
+READS = "src.server.services.drive.service.reads"
 
 
 @pytest.mark.asyncio
@@ -61,8 +61,8 @@ async def test_every_route_is_not_found_while_the_feature_is_off():
     from src.server.dependencies.principal import Principal
 
     with (
-        patch("src.server.services.drive.enabled", AsyncMock(return_value=False)),
-        patch("src.server.services.drive.reach", AsyncMock(return_value=MINE)) as reach,
+        patch("src.server.services.drive.service.enabled", AsyncMock(return_value=False)),
+        patch("src.server.services.drive.service.reach", AsyncMock(return_value=MINE)) as reach,
     ):
         async with _client(Principal(USER, "session")) as c:
             spaces = await c.get("/api/v1/drive/spaces")
@@ -79,7 +79,7 @@ async def test_only_a_signed_in_person_empties_the_trash(auth):
     from src.server.dependencies.principal import Principal
 
     principal = Principal(USER, auth, scopes=("drive:read", "drive:write"))
-    with patch("src.server.services.drive.purge", AsyncMock(return_value=1)) as purge:
+    with patch("src.server.services.drive.service.purge", AsyncMock(return_value=1)) as purge:
         async with _client(principal) as c:
             resp = await c.delete("/api/v1/drive/personal/trash")
     assert resp.status_code == 403

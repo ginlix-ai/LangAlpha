@@ -18,7 +18,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.server.database.conversation import replay_rows
 from src.server.database.replay_facts import LEGACY_KEY
-from src.server.services.history import replay
+from src.server.services.history.replay import pages as replay
 from src.server.services.history.replay import legacy
 from tests.unit.server.services.history.replay_builders import (
     thread_rows,
