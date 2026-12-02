@@ -168,6 +168,15 @@ _PROMPTS = Path(__file__).parent / "prompts"
 
 def _prompt_defaults() -> Mapping[str, Any]:
     return {
+        # What the agent does, after the product's sentence on the prompt's
+        # first line, so it opens with its own space.
+        "agent_focus": (
+            " You are an investment research agent specializing in financial"
+            " analysis, market research, and trading strategy. You help users"
+            " with equity research, portfolio analysis, SEC filings, economic"
+            " data, and data-driven investment decisions \u2014 producing"
+            " professional reports, visualizations, and quantitative models."
+        ),
         # Set at runtime: an order tool is bound and its skill is on.
         "order_skill": False,
         # Market watch (live price injection). Gates the watch_market row in

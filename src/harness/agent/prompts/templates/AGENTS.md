@@ -62,7 +62,11 @@ process installs them, so a fault below stops it there:
   values of one build, which the agent and the subagent compiler pass beside
   their own. A name either one already sets is refused. Finance's
   `finance_enabled`, `market_watch_enabled`, `chart_annotation_enabled` and
-  `order_skill` are its own (`src/packs/finance/agent.py`).
+  `order_skill` are its own (`src/packs/finance/agent.py`), and so is
+  `agent_focus`, what the agent does, which follows the product's identity
+  on the prompt's first line. That identity, `product_identity`, is the
+  loader's own, read from the product (`src/config/product.py`), so no part
+  sets it and an agent with no part installed still opens with it.
 - **Release digest.** A file a part's prompt is made from goes in its
   `prompt_sources`, or a deploy that changes only that file does not read as
   one to a pinned thread (`../release.py`).

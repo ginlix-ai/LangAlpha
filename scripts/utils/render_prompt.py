@@ -23,6 +23,9 @@ Usage examples:
 
   # Count tokens (rough estimate)
   python scripts/utils/render_prompt.py --count-tokens
+
+  # As a deployment that runs no pack (a comma-separated list names others)
+  python scripts/utils/render_prompt.py --packs ""
 """
 
 from __future__ import annotations
@@ -173,6 +176,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--diff",
         action="store_true",
         help="Show what lean drops relative to detailed, instead of a prompt.",
+    )
+    p.add_argument(
+        "--packs",
+        default=None,
+        help=(
+            "Render as a deployment of these packs, comma separated, empty for "
+            "none. Default: config.yaml's packs"
+        ),
     )
 
     # Variable overrides
@@ -400,14 +411,27 @@ def render_diff(args: argparse.Namespace, *, use_color: bool) -> str:
     return "\n".join(lines + summary)
 
 
+def run_packs(names: str) -> None:
+    """Runs this process as a deployment of the packs ``names`` lists, set
+    before anything loads them, as ``tests/conftest.py`` does for
+    ``LANGALPHA_TEST_PACKS``."""
+    import src.packs as packs
+
+    chosen = tuple(name.strip() for name in names.split(",") if name.strip())
+    packs.get_packs = lambda: chosen
+    packs.load_packs.cache_clear()
+
+
 def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.packs is not None:
+        run_packs(args.packs)
     # The prompts are the product's, so they carry what its packs add,
     # subagents among them.
     from src.server.agent_runtime import install_agent_runtime
 
     install_agent_runtime()
-    parser = build_parser()
-    args = parser.parse_args()
 
     if args.diff:
         color = not args.no_color and args.output is None and sys.stdout.isatty()

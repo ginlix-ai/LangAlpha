@@ -14,6 +14,7 @@ from jinja2 import Environment, FileSystemLoader, nodes
 from harness.agent.parts import AgentPart, PromptBuild, installed, merge_by_part
 from harness.agent.prompts.formatter import workspace_path_vars
 from harness.core.paths import DEFAULT_SANDBOX_ROOT
+from src.config.product import get_product
 from src.utils.timezone_utils import get_timezone_label, zone_or_none
 
 _SLOTS = "slots"
@@ -162,7 +163,10 @@ class PromptLoader:
                 for part in parts
                 if part.prompt_defaults is not None
             ),
-            taken=dict.fromkeys(self._config.get("defaults", {}), "prompts.yaml"),
+            taken={
+                **dict.fromkeys(self._config.get("defaults", {}), "prompts.yaml"),
+                "product_identity": "the product",
+            },
         )
         return _Rendering(env=env, defaults=MappingProxyType(defaults))
 
@@ -211,6 +215,9 @@ class PromptLoader:
             # a component rendered on its own) still gets a coherent path table
             # instead of a template error.
             **workspace_path_vars(None, root=DEFAULT_SANDBOX_ROOT),
+            # Read here rather than given by a part, so an agent built with
+            # none installed still speaks as the deployment's product.
+            "product_identity": get_product().identity,
             **self._config.get("defaults", {}),
             **rendering.defaults,
             **kwargs,  # User can override date if needed

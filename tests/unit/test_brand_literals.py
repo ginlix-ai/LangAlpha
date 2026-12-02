@@ -38,12 +38,10 @@ KEEPS: dict[str, tuple[int, str]] = {
 }
 
 #: Literals not yet read from the product, each waiting on the owner: skill
-#: text and plugin authors change LangAlpha's shipped skill bytes, the identity
-#: sentence is the agent's own slice, and the CLI is another binary. This
-#: table only shrinks; a new literal reads ``get_product().name`` instead.
+#: text and plugin authors change LangAlpha's shipped skill bytes, and the CLI
+#: is another binary. This table only shrinks; a new literal reads
+#: ``get_product().name`` instead.
 WAITING: dict[str, int] = {
-    # The agent's first sentence.
-    "src/harness/agent/prompts/templates/system.md.j2": 1,
     # The dashboard-page skill's description, which mirrors its SKILL.md.
     "src/packs/finance/skills.py": 2,
     # Plugin authors and descriptions, shown on the Plugins page.

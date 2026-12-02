@@ -21,6 +21,7 @@ import yaml
 
 from harness.agent.parts import AgentPart, installed
 from harness.config.plugins import BUNDLES_DIR
+from src.config import product
 from src.config.features import feature_catalog, system_flag
 
 _PROMPTS = Path(__file__).parent
@@ -32,8 +33,9 @@ def _sources() -> list[Path]:
     prompts.yaml, and the Python that writes text into it with no user's
     input: the variables ``PTCAgent._build_system_prompt`` passes, the
     built-in subagents' definitions (the templates and sections their own
-    prompts are made from), the formatter of the direct tools, and the
-    built-in servers whose tools those lines describe."""
+    prompts are made from), the formatter of the direct tools, the built-in
+    servers whose tools those lines describe, and the product's default
+    identity, which opens the prompt."""
     return [
         *sorted((_PROMPTS / "templates").rglob("*.j2")),
         _PROMPTS / "config" / "prompts.yaml",
@@ -42,6 +44,7 @@ def _sources() -> list[Path]:
         _AGENT / "subagents" / "builtins.py",
         _AGENT / "middleware" / "direct_mcp.py",
         *sorted(BUNDLES_DIR.rglob("*.py")),
+        Path(product.__file__),
     ]
 
 
@@ -92,10 +95,11 @@ def source_digest() -> str:
 
 @functools.cache
 def _source_digest(parts: tuple[AgentPart, ...]) -> str:
-    """sha256 over ``_sources``, then the installed parts' sources, and the
+    """sha256 over ``_sources``, then the installed parts' sources, the
     feature catalog's defaults, which decide the static prompt for a user
-    with no overrides. Keyed on the parts, so a process works it out once
-    and a test that swaps them reads their own.
+    with no overrides, and the identity the deployment's product sets. Keyed
+    on the parts, so a process works it out once and a test that swaps them
+    reads their own.
 
     Broader than what the system template reaches (envelope rows, subagent
     prompts, every flag, whole modules), so most deploys count as a change of
@@ -111,6 +115,7 @@ def _source_digest(parts: tuple[AgentPart, ...]) -> str:
         digest.update(b"\0")
     for key in sorted(feature_catalog()):
         digest.update(repr((key, *system_flag(key))).encode())
+    digest.update(repr(("product.identity", product.get_product().identity)).encode())
     return digest.hexdigest()
 
 
