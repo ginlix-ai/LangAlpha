@@ -1,9 +1,7 @@
 """Statements and SQL fragments on ``hook_outbox`` that more than one of the
-outbox's modules use.
-
-Those modules import one way, down to the outbox (task steers from steers,
-steers from alerts and report holds), so what more than one of them reads sits
-beneath them all.
+outbox's modules use (``outbox``, ``steers``, ``task_steers``,
+``report_holds``, ``notification_parking``, ``outbox_alerts``,
+``handoff_liveness``), each of which imports them from here.
 """
 
 from typing import Any, Dict, List, Sequence

@@ -33,6 +33,7 @@ on:
       - src/server/app/computers*.py
       - src/server/app/workspace_files/**
       - src/server/app/workspace_sandbox.py
+      - src/server/contracts/computer_errors.py
       - src/server/database/computer.py
       - src/server/database/computer_names.py
       - src/server/database/computer_root.py

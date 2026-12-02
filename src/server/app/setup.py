@@ -62,9 +62,6 @@ _otel_enabled = init_otel()
 
 logger = logging.getLogger(__name__)
 
-
-INTERNAL_SERVER_ERROR_DETAIL = "Internal Server Error"
-
 # ============================================================================
 # FastAPI App Initialization and Middleware Setup
 # ============================================================================

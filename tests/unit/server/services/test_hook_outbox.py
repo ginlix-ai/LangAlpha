@@ -945,9 +945,10 @@ class TestDrainerExecute:
 # ---------------------------------------------------------------------------
 
 
-def test_a_nudge_wakes_the_drainer_made_last(monkeypatch):
-    """Every domain nudges through the port, so a drainer that stopped binding
-    its wake there would leave each job to the poll."""
+def test_a_nudge_reaches_this_processs_drainer(monkeypatch):
+    """Every domain nudges through the port, so the drainer binds its wake
+    there when it is made; a nudge with no drainer in the process wakes
+    nothing and raises nothing."""
     monkeypatch.setattr(outbox_port, "_wake", None)
     outbox_port.nudge()  # no drainer made: nothing to wake, nothing raised
     drainer = HookOutboxDrainer()

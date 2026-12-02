@@ -33,12 +33,13 @@ generic code instead: ``src/packs`` holds the contract, and
 ``src/packs/finance/pack.py`` what finance registers.
 
 Inside the server, ``src/server/contracts`` is the bottom: the vocabulary
-every domain shares imports only what sits beneath the server, the harness's
-public modules and itself, with no exception. ``src/server/ports``, the
-seams every domain calls, may also import the database layer, the server's
-utils and the contracts, and holds the same way. ``DATABASE_UPWARD`` holds the
-database layer's imports of the domains above it in the finance table's
-shape, so it only shrinks.
+every domain shares imports only the configuration, the shared utils,
+observability, the harness's public modules and itself, with no exception.
+``src/server/ports``, the seams every domain calls, may also import the
+database layer and the contracts, and holds the same way.
+``DATABASE_UPWARD`` holds the database layer's imports of what sits above it
+in the finance table's shape, so it only shrinks, and
+``PORTS_THROUGH_DATABASE`` a port's imports of a database file listed there.
 """
 
 from __future__ import annotations
@@ -174,34 +175,62 @@ FINANCE_CROSSINGS: Counter[str] = Counter({
 })
 
 #: What ``src/server/contracts`` may import besides the harness's public
-#: modules, as paths under ``src``: the packages beneath the server, and itself.
+#: modules, as paths under ``src``: the configuration, the shared utils,
+#: observability, and itself.
 CONTRACTS_REACH = ("config/", "utils/", "observability/", "server/contracts/")
 
 #: What ``src/server/ports`` may import besides the harness's public modules:
-#: what the contracts may, the layers beneath the domains, and itself.
-PORTS_REACH = CONTRACTS_REACH + ("server/database/", "server/utils/", "server/ports/")
+#: what the contracts may, the database layer, and itself.
+PORTS_REACH = CONTRACTS_REACH + ("server/database/", "server/ports/")
 
-#: The server's domains, which the database layer sits beneath.
+#: What the database layer sits beneath, as the walker's paths under ``src``:
+#: the server's domains, every server package that reads the database or
+#: reaches a domain, and the tools and packs.
 ABOVE_DATABASE = (
     "server/services/",
     "server/handlers/",
     "server/app/",
     "server/dependencies/",
+    "server/ports/",
+    "server/models/",
+    "server/agent_files/",
+    "server/agent_runtime/",
+    "server/auth/",
+    "server/preview_proxy/",
+    "server/ssh_gateway/",
+    "tools/",
+    "packs/",
 )
 
-#: database file -> imports of a server domain.
+#: database file -> imports of what ``ABOVE_DATABASE`` names. The rows of
+#: ``src.packs`` (``home_fold``, ``mcp_servers``, ``runs/alerts``) and of the
+#: wakeup kinds (``wakeups/arm``, ``wakeups/contract``) are by design: a read
+#: a pack's table joins, or a kind a pack adds, asks the running packs, on the
+#: database's own cursor. Every other row is a crossing to repair.
 DATABASE_UPWARD: Counter[str] = Counter({
+    "src/server/database/automation_executions.py": 1,
     "src/server/database/chat_attachments.py": 1,
-    "src/server/database/computer.py": 1,
+    "src/server/database/computer.py": 2,
     "src/server/database/drive/texts.py": 1,
     "src/server/database/drive/uploads.py": 1,
     "src/server/database/egress_grants.py": 6,
+    "src/server/database/home_fold.py": 1,
+    "src/server/database/mcp_servers.py": 2,
     "src/server/database/plugins.py": 1,
-    "src/server/database/runs/command_runs.py": 1,
+    "src/server/database/runs/alerts.py": 2,
+    "src/server/database/runs/command_runs.py": 2,
     "src/server/database/runs/lifecycle.py": 1,
-    "src/server/database/workspace.py": 1,
+    "src/server/database/user.py": 2,
+    "src/server/database/wakeups/arm.py": 1,
+    "src/server/database/wakeups/contract.py": 2,
+    "src/server/database/workspace.py": 2,
     "src/server/database/workspace_file_uploads.py": 1,
 })
+
+#: port file -> imports of a database file in ``DATABASE_UPWARD``. Ports may
+#: import the database layer, so a port reaches a domain at one remove through
+#: such a file, which ``test_ports_import_nothing_above_them`` cannot see.
+PORTS_THROUGH_DATABASE: Counter[str] = Counter()
 
 
 def _is_finance(rel: str) -> bool:
@@ -503,4 +532,23 @@ def test_the_database_reaches_no_further_into_the_domains():
         "DATABASE_UPWARD",
         "the database layer sits beneath the domains; move the shared piece "
         "into src/server/contracts or have the caller pass it in",
+    )
+
+
+def test_ports_reach_no_domain_through_the_database():
+    upward = {row.removeprefix("src/") for row in DATABASE_UPWARD}
+    found: Counter[str] = Counter()
+    for rel in _sources():
+        if not rel.startswith("server/ports/"):
+            continue
+        for reached in _imports(rel):
+            if reached & upward:
+                found[f"src/{rel}"] += 1
+    _compare(
+        found,
+        PORTS_THROUGH_DATABASE,
+        "PORTS_THROUGH_DATABASE",
+        "the database file imports a domain, so the port reaches it; read what "
+        "the port needs from a database file that imports none, or keep the "
+        "code in the domain",
     )

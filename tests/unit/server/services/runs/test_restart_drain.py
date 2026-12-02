@@ -9,6 +9,7 @@ user's, then records the threads whose subagents it stopped.
 import asyncio
 import os
 import re
+import signal
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -147,3 +148,54 @@ async def test_a_failed_record_does_not_stop_the_drain(drain_file):
         await restart_drain.begin("test")
 
     assert enqueue.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_the_drain_stops_the_turn_starters_it_was_started_with_in_order(
+    drain_file, monkeypatch
+):
+    """The lifespan hands ``start`` the loops that start turns; a drain must
+    stop each of them, in the order given, or a turn could start on a process
+    that is going away."""
+    monkeypatch.setattr(restart_drain, "_watch_task", None)
+    monkeypatch.setattr(restart_drain, "_turn_starters", ())
+    stopped: list[str] = []
+
+    def stopper(name):
+        async def stop_loop():
+            stopped.append(name)
+
+        return stop_loop
+
+    store = SimpleNamespace(stop_all_for_restart=AsyncMock(return_value=([], set())))
+    executor = SimpleNamespace(
+        uncancelled_runs=AsyncMock(return_value=[]), signal_cancel=AsyncMock()
+    )
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        restart_drain.start(
+            asyncio.get_running_loop(),
+            turn_starters=tuple(
+                (name, stopper(name)) for name in ("scheduler", "wakeups", "watcher")
+            ),
+        )
+        with (
+            patch(
+                "src.server.services.background_registry_store.BackgroundRegistryStore.get_instance",
+                return_value=store,
+            ),
+            patch(
+                "src.server.services.runs.executor.LocalRunExecutor.get_instance",
+                return_value=executor,
+            ),
+        ):
+            await restart_drain.begin("test")
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+        watch = restart_drain._watch_task
+        if watch is not None:
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
+
+    assert stopped == ["scheduler", "wakeups", "watcher"]
