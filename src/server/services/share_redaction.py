@@ -13,9 +13,9 @@ from typing import Any, Literal
 
 import src.packs as packs
 from ptc_agent.agent.middleware.direct_mcp import METADATA_KEY
+from ptc_agent.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
 from src.server.contracts.turn_kinds import is_notification_type
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
-from src.tools.wakeups.quiet import TOOL_NAME as WAKEUP_TOOL_NAME
 from src.utils.nested import without_keys
 
 # Five things a turn carries name the owner's brokerage account: the provenance

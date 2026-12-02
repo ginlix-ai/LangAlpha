@@ -23,7 +23,7 @@ from ptc_agent.agent.claude_code.mid_turn import NOT_RUN
 from ptc_agent.agent.claude_code.runtime import TURN_KEY, ClaudeTurn, build_claude_code_graph
 from ptc_agent.agent.claude_code.session import RULES_KEY
 from ptc_agent.agent.middleware.credit_gate import CreditGateMiddleware, CreditGateState, CreditLease, current_credit_gate
-from src.tools.wakeups.quiet import quiet_result
+from ptc_agent.agent.middleware.wakeups import quiet_result
 
 from .fake_api import TOKEN, FakeMessagesAPI
 from .harness import bash, spec

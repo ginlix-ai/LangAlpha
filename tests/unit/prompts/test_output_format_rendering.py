@@ -14,7 +14,9 @@ from ptc_agent.agent.middleware.runtime_context.profile import (
     render_user_profile,
 )
 from ptc_agent.agent.prompts import reset_loader
-from src.server.models.profile_vocabulary import upgraded_agent_preference
+from ptc_agent.agent.middleware.runtime_context.agent_preferences import (
+    upgraded_agent_preference,
+)
 
 LEAD = "Fit how you hand back an answer to the work behind it."
 CLOSE = "Use the highest one that suits this answer and this turn's surface"

@@ -12,7 +12,7 @@ import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any, NotRequired, Protocol
+from typing import Annotated, Any, NotRequired, Protocol, TypedDict
 
 from langchain.agents.middleware.types import (
     AgentMiddleware,
@@ -20,6 +20,7 @@ from langchain.agents.middleware.types import (
     PrivateStateAttr,
     hook_config,
 )
+from langchain_core.messages import ToolMessage
 
 from ptc_agent.agent.middleware.repeat_guard import tool_rounds
 from ptc_agent.agent.middleware.runtime_context.changes import UPDATE_SCHEMA_VERSION
@@ -30,7 +31,6 @@ from ptc_agent.agent.middleware.runtime_context.durable import (
 )
 from ptc_agent.agent.middleware.runtime_context.state import state_get
 from ptc_agent.agent.middleware.runtime_context.turn import WAKEUP_CANCELLED_ROW_KIND
-from src.tools.wakeups.quiet import quiet_result
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,29 @@ def _messages(state: Any) -> Sequence[Any]:
 # ---------------------------------------------------------------------------
 # Quiet
 # ---------------------------------------------------------------------------
+
+TOOL_NAME = "schedule_wakeup"
+
+
+class QuietMark(TypedDict):
+    """What a ``schedule_wakeup`` result that accepted ``quiet`` says: that
+    it ended the turn quietly, and whether any call this turn set or
+    cancelled a wakeup, which tells a quiet check that is news apart from one
+    that is not."""
+
+    quiet: bool
+    changed: bool
+
+
+def quiet_result(message: Any) -> QuietMark | None:
+    """The mark of a ``schedule_wakeup`` result that accepted ``quiet``, or
+    None for any other message."""
+    if not isinstance(message, ToolMessage) or message.name != TOOL_NAME:
+        return None
+    artifact = message.artifact
+    if isinstance(artifact, Mapping) and artifact.get("quiet") is True:
+        return QuietMark(quiet=True, changed=artifact.get("changed") is True)
+    return None
 
 
 def _quiet_round(messages: Sequence[Any]) -> bool:

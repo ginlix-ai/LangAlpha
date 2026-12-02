@@ -45,13 +45,12 @@ from ptc_agent.agent.middleware.comment_guidance import CommentGuidanceMiddlewar
 from ptc_agent.agent.middleware.credit_gate import CreditGateMiddleware
 from ptc_agent.agent.middleware.file_mount_notice import FileMountNoticeMiddleware
 from ptc_agent.agent.middleware.steering import SteeringMiddleware
-from ptc_agent.agent.middleware.wakeups import WakeupCancelNoticeMiddleware
+from ptc_agent.agent.middleware.wakeups import WakeupCancelNoticeMiddleware, quiet_result
 from ptc_agent.agent.parts import DirectToolGuard
 from ptc_agent.core.claude_code_clis import CliQueue
 from src.llms.claude_code import ClaudeCodeTarget
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
 from src.tools.secretary.approvals import StandingApprovalMiddleware
-from src.tools.wakeups import quiet
 
 #: The middleware whose model hooks a held call passes before it runs, as a
 #: langalpha turn's calls pass them after its model step, with the build's
@@ -89,7 +88,7 @@ def _abandon(
 
 
 def _ends_turn(message: ToolMessage) -> bool:
-    return quiet.quiet_result(message) is not None
+    return quiet_result(message) is not None
 
 
 def _with_turn(config: RunnableConfig, turn: ClaudeTurn) -> RunnableConfig:

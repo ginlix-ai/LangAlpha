@@ -23,6 +23,7 @@ from langchain_core.tools import BaseTool, InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel
 
+from ptc_agent.agent.middleware.wakeups import TOOL_NAME
 from src.server.database.wakeups import arm as arm_db
 from src.server.database.wakeups import cancel as cancel_db
 from src.server.database.wakeups import read as read_db
@@ -43,7 +44,7 @@ from src.tools.wakeups.kinds import (
     runs,
 )
 from src.tools.wakeups.models import WakeupArtifact, args_model
-from src.tools.wakeups.quiet import TOOL_NAME, changed_this_turn, quiet_refusal
+from src.tools.wakeups.quiet import changed_this_turn, quiet_refusal
 from src.tools.wakeups.schedule import (
     MAX_PENDING,
     Refused,
@@ -439,4 +440,4 @@ async def _pending_block(
     return header(user_tz, now) + "\n" + "\n".join(lines)
 
 
-__all__ = ["ScheduleWakeupTool", "TOOL_NAME", "build_schedule_wakeup_tool"]
+__all__ = ["ScheduleWakeupTool", "build_schedule_wakeup_tool"]

@@ -398,7 +398,7 @@ async def drive_finalize_cas(
             applied=False, status=status, survivor_status=survivor_status
         )
     except Exception as e:
-        from src.observability.sentry import capture_finalize_failure
+        from src.server.telemetry.sentry import capture_finalize_failure
 
         capture_finalize_failure(e, thread_id=key[0], run_id=key[1])
         logger.critical(

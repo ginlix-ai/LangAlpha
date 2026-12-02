@@ -9,7 +9,7 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
-from src.observability import sentry
+from src.server.telemetry import sentry
 
 
 def _event(**overrides):

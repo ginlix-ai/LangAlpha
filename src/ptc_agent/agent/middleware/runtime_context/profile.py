@@ -14,11 +14,14 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any
 
+from ptc_agent.agent.middleware.runtime_context.agent_preferences import (
+    prompt_preferences,
+    upgraded_agent_preference,
+)
 from ptc_agent.agent.middleware.runtime_context.changes import sha256_text
 from ptc_agent.agent.middleware.runtime_context.state import as_dict
 from ptc_agent.agent.middleware.runtime_context.templates import render_template
 from ptc_agent.agent.parts import AgentPart, ProfilePart, installed, merge_by_part
-from src.server.models.profile_vocabulary import prompt_preferences, upgraded_agent_preference
 
 _PROFILE_LABELS = {
     "name": "Name",

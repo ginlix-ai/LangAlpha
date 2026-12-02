@@ -25,6 +25,7 @@ from ptc_agent.agent.middleware.runtime_context.turn import (
     TURN_DEADLINE_KEY,
     TURN_TIME_LIMIT_KEY,
 )
+from ptc_agent.agent.middleware.wakeups import QuietMark, quiet_result
 
 from src.llms.content_normalizer import (
     normalize_text_content,
@@ -42,8 +43,6 @@ from src.server.services.runs.stream_errors import (
     error_event_data,
     unreachable_failure,
 )
-from src.tools.wakeups.models import WakeupArtifact
-from src.tools.wakeups.quiet import quiet_result
 from src.server.utils.text_phase import TextPhaseTracker
 from src.utils.concurrency import aclose_within
 from src.utils.stream_coalescing import (
@@ -257,7 +256,7 @@ class RunSSEProducer:
         self.announced = dict(announced or {})
         # How a wake turn ended quietly, for the finalize to record; reset
         # if the main agent speaks again after it.
-        self.quiet: Optional[WakeupArtifact] = None
+        self.quiet: Optional[QuietMark] = None
         self.turn_index = turn_index
         self.token_callback = token_callback
         self.tool_tracker = tool_tracker

@@ -205,9 +205,8 @@ must render the same at both levels.
 - **`agent_preference` is echoed to the model verbatim, except for its
   structured keys.** `components/user_profile.md.j2` prints its keys as user
   instructions, so a renderer-consumed knob must not be stored there — it
-  would become prompt text about itself. The keys of
-  `STRUCTURED_PREFERENCES["agent_preference"]`
-  (`src/server/models/profile_vocabulary.py`) are the knobs that may:
+  would become prompt text about itself. The keys of `AGENT_PREFERENCE`
+  (`middleware/runtime_context/agent_preferences.py`) are the knobs that may:
   `answer_preferences` (`middleware/runtime_context/profile.py`) hands the
   template each one whose value is in its vocabulary as `preferences.steering`,
   which selects the main agent's paragraphs

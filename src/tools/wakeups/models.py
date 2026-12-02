@@ -10,10 +10,11 @@ generic pydantic error. These models therefore exist to be rendered, and
 from __future__ import annotations
 
 from functools import cache
-from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from ptc_agent.agent.middleware.wakeups import QuietMark
 from src.tools.wakeups.wording import (
     ALL_KINDS,
     ORDER_TARGET_FIELDS,
@@ -112,15 +113,11 @@ WakeupTrigger = trigger_model(ALL_KINDS)
 ScheduleWakeupArgs = args_model(ALL_KINDS)
 
 
-class WakeupArtifact(TypedDict):
-    """What a `schedule_wakeup` result carries beside its text: whether it
-    ended the turn quietly, and whether any call this turn set or cancelled
-    a wakeup, which tells a quiet check that is news apart from one that is
-    not. ``set`` and ``cancelled`` are what this call did, in the listing's
-    shape, so the transcript says what each call did and names a quiet
-    turn's changes as the Status panel does."""
+class WakeupArtifact(QuietMark):
+    """What a `schedule_wakeup` result carries beside its text: the quiet
+    mark, then ``set`` and ``cancelled``, what this call did, in the
+    listing's shape, so the transcript says what each call did and names a
+    quiet turn's changes as the Status panel does."""
 
-    quiet: bool
-    changed: bool
     set: List[Dict[str, Any]]
     cancelled: List[Dict[str, Any]]

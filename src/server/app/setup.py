@@ -321,7 +321,7 @@ async def _lifespan(app: FastAPI):
     # threads are owned by the worker process, not a dead pre-fork parent.
     init_otel_runtime()
 
-    from src.observability.sentry import init_sentry
+    from src.server.telemetry.sentry import init_sentry
 
     init_sentry()
 

@@ -97,8 +97,6 @@ FINANCE_PATHS = (
 
 #: (harness file, package above it) -> imports of that package.
 HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
-    ("src/observability/langsmith_feedback.py", "server"): 2,
-    ("src/observability/sentry.py", "server"): 3,
     ("src/ptc_agent/agent/agent.py", "tools"): 8,
     ("src/ptc_agent/agent/backends/automations.py", "server"): 1,
     ("src/ptc_agent/agent/backends/channels.py", "server"): 1,
@@ -107,7 +105,7 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
     ("src/ptc_agent/agent/backends/langgraph_store.py", "server"): 1,
     ("src/ptc_agent/agent/backends/subagents.py", "server"): 1,
     ("src/ptc_agent/agent/backends/user_data.py", "server"): 2,
-    ("src/ptc_agent/agent/claude_code/agent.py", "tools"): 3,
+    ("src/ptc_agent/agent/claude_code/agent.py", "tools"): 2,
     ("src/ptc_agent/agent/claude_code/runtime.py", "tools"): 1,
     ("src/ptc_agent/agent/graph.py", "server"): 5,
     ("src/ptc_agent/agent/graph.py", "tools"): 2,
@@ -115,8 +113,6 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
     ("src/ptc_agent/agent/middleware/plan_close_out.py", "tools"): 1,
     ("src/ptc_agent/agent/middleware/provenance/body_store.py", "server"): 2,
     ("src/ptc_agent/agent/middleware/provenance/command_trace.py", "server"): 6,
-    ("src/ptc_agent/agent/middleware/runtime_context/profile.py", "server"): 1,
-    ("src/ptc_agent/agent/middleware/wakeups.py", "tools"): 1,
     ("src/ptc_agent/agent/tools/artifact_comments.py", "server"): 3,
     ("src/ptc_agent/agent/tools/command_handoff.py", "server"): 4,
     ("src/ptc_agent/agent/tools/file_ops.py", "server"): 2,

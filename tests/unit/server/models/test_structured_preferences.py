@@ -7,12 +7,14 @@ own tests pin only how it turns the problems into its error.
 
 import pytest
 
+from ptc_agent.agent.middleware.runtime_context.agent_preferences import (
+    prompt_preferences,
+)
 from src.server.models.profile_vocabulary import (
     MAX_SECTOR_LENGTH,
     MAX_SECTORS,
     STRUCTURED_PREFERENCES,
     check_profile,
-    prompt_preferences,
 )
 
 
