@@ -248,21 +248,14 @@ def _offered_in_reach(
 
 
 def default_search_api(config_data: Mapping[str, Any], *, autodetect: bool = True) -> str:
-    """The configured search engine, or with ``autodetect`` the first one with a
-    key when it has none, so a key saved in a self-hosted server's setup step is
-    the search that runs."""
-    from src.tools.web.manifest import CAPABILITY_SEARCH, providers_with_capability
+    """The search engine the config runs, as the installed web tools read it;
+    with none installed, the one it names or ``tavily``."""
+    from ptc_agent.agent.parts import web_tools
 
-    named = str(config_data.get("search_api") or "tavily")
-    if not autodetect:
-        return named
-    engines = providers_with_capability(CAPABILITY_SEARCH)
-    if named not in engines or os.environ.get(engines[named].env_key or ""):
-        return named
-    return next(
-        (name for name, spec in engines.items() if os.environ.get(spec.env_key or "")),
-        named,
-    )
+    web = web_tools()
+    if web is None:
+        return str(config_data.get("search_api") or "tavily")
+    return web.default_engine(config_data, autodetect=autodetect)
 
 
 def create_mcp_config(data: dict[str, Any]) -> MCPConfig:

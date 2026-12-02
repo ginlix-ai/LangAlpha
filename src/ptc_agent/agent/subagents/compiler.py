@@ -25,6 +25,7 @@ from ptc_agent.agent.parts import (
     PromptBuild,
     installed,
     merge_by_part,
+    web_tools,
 )
 from ptc_agent.agent.prompts import (
     RegistryTools,
@@ -168,12 +169,13 @@ def _tool_gates(bound: frozenset[str]) -> dict[str, bool]:
     to advertise.
 
     The tool guide is shared, the tool sets are not: report-builder binds no
-    web, and no subagent binds show_widget. An installed part gates its own
-    tiers through its ``prompt_vars``.
+    web, no subagent binds show_widget, and with no part giving the web tools
+    the ``web`` word binds nothing. An installed part gates its own tiers
+    through its ``prompt_vars``.
     """
     return {
         "show_widget_enabled": "show_widget" in bound,
-        "web_enabled": "web_search" in bound,
+        "web_enabled": "web_search" in bound and web_tools() is not None,
         "bash_enabled": "bash" in bound,
     }
 

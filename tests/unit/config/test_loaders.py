@@ -223,9 +223,10 @@ class TestLoadFromDictSubagents:
         """One config serves a deployment with or without the pack."""
         from ptc_agent.agent import parts
         from src.packs.finance.agent import AGENT as FINANCE
+        from src.server.agent_runtime.part import RUNTIME
 
         before = parts.installed(), parts.absent()
-        parts.install((), absent=(FINANCE,))
+        parts.install((RUNTIME,), absent=(FINANCE,))
         try:
             data = _full_config_dict(subagents={
                 "enabled": ["general-purpose", "data-prep"],

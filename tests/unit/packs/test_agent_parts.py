@@ -44,6 +44,7 @@ from ptc_agent.agent.prompts.release import source_digest
 from ptc_agent.agent.subagents import SubagentRegistry, builtin_subagents
 from ptc_agent.agent.subagents.assembly import subagent_compiler
 from ptc_agent.agent.subagents.builtins import absent_subagents
+from ptc_agent.agent.subagents.compiler import subagent_template_vars
 from ptc_agent.agent.subagents.definition import SubagentDefinition
 from ptc_agent.agent.subagents.tool_sets import tool_set_order, tool_word_sets
 from ptc_agent.agent.tools.command_handoff import _published
@@ -51,6 +52,7 @@ from ptc_agent.core.sandbox.jobs.protocol import Outbox
 from src.packs import TurnIds, agent_parts, turn_inputs
 from src.packs.finance.agent import AGENT as FINANCE
 from src.packs.finance.profile import TRADING_KEYS
+from src.server.agent_runtime.part import RUNTIME
 from tests.unit.llms.test_request_lock import _graph_build_of
 
 #: What the session's finance pack adds to the agent, asserted only where it runs.
@@ -153,8 +155,8 @@ def _tools() -> list[str]:
     ]
 
 
-def test_an_agent_with_no_part_installed_has_none_of_finances_tools(installing):
-    installing(())
+def test_an_agent_with_no_pack_installed_has_none_of_finances_tools(installing):
+    installing((RUNTIME,))
 
     tools = _tools()
 
@@ -162,13 +164,13 @@ def test_an_agent_with_no_part_installed_has_none_of_finances_tools(installing):
     assert {"ExecuteCode", "Bash", "WebSearch"} <= set(tools)
 
 
-def test_the_tests_build_the_agent_with_the_configured_packs():
-    assert parts.installed() == agent_parts()
+def test_the_tests_build_the_agent_with_the_server_and_the_configured_packs():
+    assert parts.installed() == (RUNTIME, *agent_parts())
 
 
 @finance
 def test_the_tests_build_the_agent_with_finances_tools():
-    assert [part.name for part in parts.installed()] == ["finance"]
+    assert [part.name for part in parts.installed()] == ["runtime", "finance"]
     assert {"get_sec_filing", *MARKET_DATA} <= set(_tools())
 
 
@@ -614,6 +616,7 @@ def _build(**config: Any) -> SimpleNamespace:
         subagent_tools=subagent_tools,
         exempt=exempt,
         middleware=[type(m).__name__ for m in built[0]["middleware"]],
+        prompt=str(built[0]["system_prompt"]),
     )
 
 
@@ -650,6 +653,53 @@ def test_two_parts_cannot_give_tool_sets_one_name(installing):
 
     with pytest.raises(ValueError, match="'two'.*'probe'.*'one'"):
         _tools()
+
+
+def test_the_agent_alone_binds_no_web_tool_and_its_web_word_binds_nothing(installing):
+    """A subagent that asks for ``web`` still compiles, with none of it."""
+    installing(())
+
+    build = _build(features={"site_crawl": True})
+
+    web = {"WebSearch", "WebFetch", "WebCrawl", "WebMap"}
+    assert not web & set(build.tools)
+    assert not web & set(build.exempt)
+    assert not web & set(build.subagent_tools["general-purpose"])
+    assert "web_search" in builtin_subagents()["general-purpose"].tools
+    assert "code, web" not in build.prompt
+    general = builtin_subagents()["general-purpose"]
+    assert subagent_template_vars(general, guidance="lean")["web_enabled"] is False
+
+
+def test_the_server_binds_web_where_the_files_end(installing):
+    installing((RUNTIME,))
+
+    build = _build()
+
+    assert "code, web" in build.prompt
+
+    at = build.tools.index("Grep")
+    assert build.tools[at + 1 : at + 3] == ["WebSearch", "WebFetch"]
+    assert build.exempt[:2] == ["WebSearch", "WebFetch"]
+    assert build.subagent_tools["general-purpose"][-2:] == ["WebSearch", "WebFetch"]
+
+
+def test_two_parts_cannot_both_give_the_web_tools(installing):
+    before = parts.installed()
+    probe = AgentPart(name="probe", web=RUNTIME.web)
+
+    with pytest.raises(ValueError, match="'runtime' and 'probe' both give the web tools"):
+        installing((RUNTIME, probe))
+    assert parts.installed() == before
+
+
+def test_with_no_web_part_the_config_runs_the_engine_it_names(installing):
+    from ptc_agent.config.utils import default_search_api
+
+    installing(())
+
+    assert default_search_api({}) == "tavily"
+    assert default_search_api({"search_api": "serper"}) == "serper"
 
 
 def test_with_no_part_installed_no_build_has_the_chart_tool(installing):
@@ -1278,7 +1328,7 @@ def test_with_no_pack_running_a_turn_has_no_inputs_and_finance_is_absent(deploy)
     deploy()
 
     assert turn_inputs(TurnIds("user-1", "ws-1", "thread-1", "run-1", 0)) == {}
-    assert parts.installed() == ()
+    assert parts.installed() == (RUNTIME,)
     assert {"data-prep", "equity-analyst"} <= absent_subagents()
 
 

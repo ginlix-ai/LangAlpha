@@ -22,10 +22,11 @@ def test_a_name_that_is_no_pack_folder_is_refused(deploy, name):
 
 
 @pytest.mark.parametrize(
-    "name", ["Finance", "fin-ance", "_finance", "1finance", "café", "base"]
+    "name", ["Finance", "fin-ance", "_finance", "1finance", "café", "base", "runtime"]
 )
 def test_a_name_the_web_build_would_not_take_is_refused(deploy, name):
-    """The web plugin names packs by ``^[a-z][a-z0-9_]*$`` and reserves ``base``."""
+    """The web plugin names packs by ``^[a-z][a-z0-9_]*$`` and reserves
+    ``base``; ``runtime`` is the server's own agent part."""
     with pytest.raises(PackError, match="is named after its folder"):
         deploy(name)
 
@@ -39,6 +40,7 @@ def test_a_name_the_web_build_would_not_take_is_refused(deploy, name):
         ("fin-ance", False),
         ("café", False),
         ("base", False),
+        ("runtime", False),
         ("__pycache__", False),
     ],
 )

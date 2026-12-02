@@ -102,8 +102,8 @@ describe('the packs plugin', () => {
     expect(() => packs(src, ['p'])).not.toThrow();
   });
 
-  it('takes a pack name only in lower case, with digits and underscores, and never base', () => {
-    const names = ['fin_ance2', 'Finance', 'fin-ance', '_finance', '1finance', 'café', 'base'];
+  it('takes a pack name only in lower case, with digits and underscores, and never base or runtime', () => {
+    const names = ['fin_ance2', 'Finance', 'fin-ance', '_finance', '1finance', 'café', 'base', 'runtime'];
     const src = tree(Object.fromEntries(names.map((name) => [`src/packs/${name}/index.ts`, ''])));
     expect(() => packs(src, ['fin_ance2'])).not.toThrow();
     for (const name of names.slice(1)) expect(() => packs(src, [name]), name).toThrow(`VITE_PACKS names "${name}", which is not a pack name`);

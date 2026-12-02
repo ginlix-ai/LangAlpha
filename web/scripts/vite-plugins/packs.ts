@@ -17,10 +17,10 @@ const LOCALES = 'locales';
 /**
  * The server loads a pack by the same rule (`src/packs/__init__.py`), so a
  * name runs on both sides or on neither. `base` is the owner merge errors give
- * the app's own entries.
+ * the app's own entries, and `runtime` names the server's own part of the agent.
  */
 const NAME = /^[a-z][a-z0-9_]*$/;
-const RESERVED = new Set(['base']);
+const RESERVED = new Set(['base', 'runtime']);
 /** A slot is named like the part it fills (`settingsMeta`). */
 const SLOT = /^[a-z][a-zA-Z0-9]*$/;
 /** Folders under src/packs/ that hold base's side of the seam, not a pack. */
@@ -169,7 +169,7 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
   const seen = new Set<string>();
   for (const name of names) {
     if (!isPackName(name)) {
-      throw new Error(`[packs] VITE_PACKS names "${name}", which is not a pack name: lower-case letters, digits and underscores, starting with a letter, and not "base"`);
+      throw new Error(`[packs] VITE_PACKS names "${name}", which is not a pack name: lower-case letters, digits and underscores, starting with a letter, and not "base" or "runtime"`);
     }
     if (seen.has(name)) throw new Error(`[packs] VITE_PACKS names "${name}" twice`);
     seen.add(name);

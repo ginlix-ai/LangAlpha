@@ -52,9 +52,9 @@ def _is_pack_name(name: str) -> bool:
 
     The web build selects packs by the same rule, so a name loads on both
     sides or on neither; ``base`` is the owner the web's merge errors give
-    the app's own entries.
+    the app's own entries, and ``runtime`` names the server's own agent part.
     """
-    return bool(_STORED_NAME.fullmatch(name)) and name != "base"
+    return bool(_STORED_NAME.fullmatch(name)) and name not in ("base", "runtime")
 
 
 def stored_name_problem(name: str, width: int) -> str | None:
@@ -310,7 +310,7 @@ def load_packs() -> tuple[Pack, ...]:
             raise PackError(
                 f"config.yaml lists the pack {name!r}; a pack is named after "
                 f"its folder under src/packs, in lower-case letters, digits and "
-                f"underscores, starting with a letter, and is not 'base'"
+                f"underscores, starting with a letter, and is not 'base' or 'runtime'"
             )
         if names.count(name) > 1:
             raise PackError(f"config.yaml lists the pack {name!r} twice")

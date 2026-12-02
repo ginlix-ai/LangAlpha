@@ -110,11 +110,8 @@ async def _rebuild_config(config, rows: Mapping[str, str], changed: set[str]) ->
     sessions open now, and the cached clients dropped below.
     """
     from ptc_agent.config.file_utils import clear_config_cache, load_agent_config
-    from ptc_agent.config.utils import (
-        create_mcp_config,
-        create_sandbox_config,
-        default_search_api,
-    )
+    from ptc_agent.config.utils import create_mcp_config, create_sandbox_config
+    from src.server.agent_runtime.part import default_engine
     from src.server.services.egress.platform_accounts import (
         disable_unreachable_platform_servers,
     )
@@ -126,7 +123,7 @@ async def _rebuild_config(config, rows: Mapping[str, str], changed: set[str]) ->
     in_reach = await in_reach_of(rows)
 
     sandbox = create_sandbox_config(config_data, autodetect=True, in_reach=in_reach)
-    search_api = default_search_api(config_data)
+    search_api = default_engine(config_data)
     mcp = config_mcp_before = config.mcp
     if changed and config_data.get("mcp"):
         # As at boot, a server no call could reach is turned off.

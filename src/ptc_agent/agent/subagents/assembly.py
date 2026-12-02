@@ -40,7 +40,7 @@ def subagent_compiler(
     filesystem: list[Any],
     web: list[Any],
     added: Mapping[str, list[Any]],
-    search_tool: Callable[..., Any],
+    search_tool: Callable[..., Any] | None,
     sandbox_tools: SandboxTools,
     turn_context: TurnContext | None,
     user_profile: dict[str, Any] | None,
@@ -63,6 +63,8 @@ def subagent_compiler(
 
     The tools are the main agent's own instances, which a subagent shares
     unless its settings call for a copy (``search_tool``, ``sandbox_tools``).
+    ``web`` and ``search_tool`` are empty and None in a build with no web
+    tools, where a subagent that asks for ``web`` gets none.
     ``added`` is the installed parts' tool sets, by the word a definition
     asks for each by.
     ``sources``, ``skills`` and ``scratchpad`` are the main agent's, which

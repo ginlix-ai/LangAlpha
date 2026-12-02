@@ -97,7 +97,7 @@ FINANCE_PATHS = (
 
 #: (harness file, package above it) -> imports of that package.
 HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
-    ("src/ptc_agent/agent/agent.py", "tools"): 8,
+    ("src/ptc_agent/agent/agent.py", "tools"): 5,
     ("src/ptc_agent/agent/backends/automations.py", "server"): 1,
     ("src/ptc_agent/agent/backends/channels.py", "server"): 1,
     ("src/ptc_agent/agent/backends/db_json_route.py", "server"): 1,
@@ -111,7 +111,6 @@ HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
     ("src/ptc_agent/agent/tools/artifact_comments.py", "server"): 3,
     ("src/ptc_agent/agent/tools/preview_url.py", "server"): 3,
     ("src/ptc_agent/agent/tools/show_widget.py", "server"): 2,
-    ("src/ptc_agent/config/utils.py", "tools"): 1,
 })
 
 #: generic file -> imports of finance modules.

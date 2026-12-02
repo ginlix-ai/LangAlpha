@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
@@ -235,6 +236,24 @@ class PromptBuild:
 
 
 @dataclass(frozen=True)
+class WebTools:
+    """The web tools a build binds, from the one part that gives them.
+
+    ``search(provider=, depth=)`` makes the WebSearch tool for an engine and
+    a depth, the build's own or a subagent's setting. ``fetch()`` is
+    WebFetch. ``crawl(filesystem_backend)`` makes the site-crawl tools for a
+    build with the feature on, none where its provider cannot crawl.
+    ``default_engine(config_data, autodetect=)`` is the search engine a
+    config that names none runs.
+    """
+
+    search: Callable[..., Any]
+    fetch: Callable[[], Any]
+    crawl: Callable[[Any], Sequence[Any]]
+    default_engine: Callable[..., str]
+
+
+@dataclass(frozen=True)
 class AgentPart:
     """One product area's additions, named after the area.
 
@@ -288,6 +307,12 @@ class AgentPart:
     and reported where the job ends: its text follows the call's result and
     its artifact entries join the result's artifact. The outbox's lines carry
     no type to route them by, so one installed part at most may take it.
+
+    ``web`` gives the build's web tools. They bind after the file tools, on
+    the main agent and on a subagent that asks for ``web``, and a build binds
+    one WebSearch and one WebFetch, so one installed part at most may give
+    them. With none installed the ``web`` word binds nothing, and a config
+    that names no search engine runs ``tavily``.
 
     ``direct_tool_guards`` returns middleware that guards the main agent's
     directly bound tools, called only on a build that binds some. They sit
@@ -390,6 +415,7 @@ class AgentPart:
     )
     forwarded_artifacts: Callable[[], Mapping[str, tuple[str, ...]]] | None = None
     job_outbox: JobOutbox | None = None
+    web: WebTools | None = None
     direct_tool_guards: (
         Callable[[DirectToolBuild], tuple[DirectToolGuard, ...]] | None
     ) = None
@@ -521,6 +547,7 @@ def _put_together() -> None:
     from src.config.features import feature_catalog
 
     tool_word_sets()
+    web_tools()
     builtin_subagents()
     absent_subagents()
     server_classes()
@@ -568,6 +595,23 @@ def _check_bundles() -> None:
                     part,
                     name,
                 )
+
+
+def web_tools() -> WebTools | None:
+    """The web tools the installed parts give a build, or None."""
+    return _web_of(_installed)
+
+
+@lru_cache(maxsize=8)
+def _web_of(parts: tuple[AgentPart, ...]) -> WebTools | None:
+    givers = [part for part in parts if part.web is not None]
+    if len(givers) > 1:
+        raise ValueError(
+            "the agent parts "
+            + " and ".join(repr(part.name) for part in givers)
+            + " both give the web tools, of which a build binds one of each"
+        )
+    return givers[0].web if givers else None
 
 
 def installed() -> tuple[AgentPart, ...]:

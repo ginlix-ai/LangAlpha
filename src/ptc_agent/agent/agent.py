@@ -165,13 +165,11 @@ from ptc_agent.agent.parts import (
     ToolBuild,
     ToolSet,
     merge_by_part,
+    web_tools,
 )
 from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
 from src.llms.claude_code import ClaudeCodeTarget
-from src.tools.web.search import get_web_search_tool
-from src.tools.web.fetch import web_fetch_tool
-from src.tools.web.crawl import create_crawl_tools
 from src.tools.messaging import build_messaging_tools, messaging_enabled
 from src.tools.wakeups.tool import build_schedule_wakeup_tool
 from src.tools.thread_status.tool import build_thread_status_tool
@@ -239,6 +237,7 @@ class PTCAgent:
         user_data_enabled: bool = True,
         drive_enabled: bool = False,
         plan_enabled: bool = False,
+        web_enabled: bool = True,
         crawl_enabled: bool = False,
         scratchpad_enabled: bool = False,
         direct_tool_summary: str = "",
@@ -269,6 +268,7 @@ class PTCAgent:
         at no memory tier or data of one member's, since none is there.
         ``langalpha_doc_enabled`` follows the user's switch for that skill:
         its section names files only a workspace with the skill holds.
+        ``web_enabled`` is whether the build binds the web tools.
         ``part_build`` is what the installed parts read to set their
         variables (``part_prompt_vars``), passed beside the agent's own; None
         renders none of theirs.
@@ -291,6 +291,7 @@ class PTCAgent:
             user_data_enabled=user_data_enabled,
             drive_enabled=drive_enabled,
             plan_enabled=plan_enabled,
+            web_enabled=web_enabled,
             crawl_enabled=crawl_enabled,
             scratchpad_enabled=scratchpad_enabled,
             direct_tool_summary=direct_tool_summary,
@@ -691,22 +692,26 @@ class PTCAgent:
             ]
         )
 
-        # Kept for a subagent set to another provider or depth.
-        search_tool = partial(
-            get_web_search_tool, max_search_results=10, time_range=None, verbose=False
-        )
-        web_search_tool = search_tool(
-            provider=self.config.search_api, depth=self.config.search_depth
-        )
-        shared_tools.append(web_search_tool)
-        shared_tools.append(web_fetch_tool)
+        # WebSearch and WebFetch, from the installed part that gives them;
+        # with none the build binds no web tool and ``web`` binds nothing.
+        # ``search_tool`` is kept for a subagent set to another provider or
+        # depth.
+        web = web_tools()
+        search_tool = web.search if web is not None else None
+        web_main_tools: list[Any] = []
+        if web is not None:
+            web_main_tools = [
+                web.search(provider=self.config.search_api, depth=self.config.search_depth),
+                web.fetch(),
+            ]
+        shared_tools.extend(web_main_tools)
 
         # Site-crawl tools (PTC-only): experimental opt-in feature, further
         # tier-gated at resolve time. The factory returns [] when the crawl
         # provider's API key is unset.
         crawl_tools: list[Any] = []
-        if self.config.feature_enabled("site_crawl"):
-            crawl_tools = create_crawl_tools(filesystem_backend)
+        if self.config.feature_enabled("site_crawl") and web is not None:
+            crawl_tools = list(web.crawl(filesystem_backend))
             shared_tools.extend(crawl_tools)
 
         # What the installed parts add to every agent of the build, after
@@ -755,7 +760,8 @@ class PTCAgent:
         # call does not wait for. The tools named here reach only the
         # server; the rest are named where they are built.
         asset_gate = AssetGateMiddleware(sandbox.assets, workspace_id=workspace_id or None)
-        asset_gate.free_of_computer(tool.name for tool in (web_search_tool, web_fetch_tool))
+        if web_main_tools:
+            asset_gate.free_of_computer(tool.name for tool in web_main_tools)
         for tool_set in part_tool_sets:
             asset_gate.free_of_computer(tool_set.free_of_computer)
 
@@ -967,7 +973,7 @@ class PTCAgent:
                 execute_code=sub_code_tool,
                 bash=sub_bash_tool,
                 filesystem=subagent_filesystem_tools,
-                web=[web_search_tool, web_fetch_tool],
+                web=list(web_main_tools),
                 added={tool_set.name: list(tool_set.tools) for tool_set in part_tool_sets},
                 search_tool=search_tool,
                 sandbox_tools=lambda allowed, *, sets_aside: [
@@ -1128,6 +1134,7 @@ class PTCAgent:
             **gates.prompt_vars(),
             drive_enabled=gates.drive,
             plan_enabled=plan_on,
+            web_enabled=bool(web_main_tools),
             crawl_enabled=bool(crawl_tools),
             scratchpad_enabled=scratchpad is not None,
             direct_tool_summary=direct_tool_summary(direct_tools),
