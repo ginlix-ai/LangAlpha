@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 
@@ -36,7 +36,7 @@ def database_url() -> str:
     db_password = os.getenv("DB_PASSWORD", "postgres")
     sslmode = os.getenv("DB_SSLMODE", "prefer")
     return (
-        f"postgresql+psycopg://{quote_plus(db_user)}:{quote_plus(db_password)}"
+        f"postgresql+psycopg://{quote(db_user, safe="")}:{quote(db_password, safe="")}"
         f"@{db_host}:{db_port}/{db_name}?sslmode={sslmode}"
     )
 
