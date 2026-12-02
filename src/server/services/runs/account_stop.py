@@ -21,7 +21,7 @@ from typing import Awaitable, Callable, Optional
 
 from src.server.services.membership import membership_epoch
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("src.server.services.account_suspension")
 
 _LOG = "[account_suspension]"
 

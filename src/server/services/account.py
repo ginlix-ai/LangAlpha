@@ -24,7 +24,6 @@ from src.server.database import api_keys, oauth_tokens
 from src.server.database import shared_workspaces as shared_db
 from src.server.database.shared_workspaces import is_holder
 from src.server.services import (
-    account_suspension,
     connector_families,
     membership,
     platform_client,
@@ -262,33 +261,37 @@ async def admit(user_id: str) -> None:
     (await read_standing(user_id, unknown_on_cache_error=True)).refuse_if_suspended()
 
 
-async def on_membership_changed(user_id: str, suspended: bool | None) -> None:
-    """Act on the auth service's notice that the user's plan, organization or
-    teams changed: their next read asks again, an account the change
-    suspended, or left unable to use a shared workspace (out of its
-    organization, or of the team that let them in), has what it runs there
-    stopped in the background, and their open feeds read their reach again.
-    ``suspended`` is the account's suspension after the change, None when the
-    notice said nothing about it."""
+@dataclass(frozen=True)
+class MembershipChange:
+    """What a membership notice leaves for its caller to stop, read when the
+    notice is taken: ``epoch`` is the membership it moved to, and the flags
+    say whether a suspension's stop and a shared workspace's lost-access
+    stop apply in this deployment."""
+
+    epoch: int | None
+    stop_if_suspended: bool
+    check_shared: bool
+
+
+async def on_membership_changed(user_id: str, suspended: bool | None) -> MembershipChange:
+    """Take the auth service's notice that the user's plan, organization or
+    teams changed: their next read asks again, and the stops it may call for
+    (an account the change suspended, or left unable to use a shared
+    workspace) are returned for the caller to start. ``suspended`` is the
+    account's suspension after the change, None when the notice said nothing
+    about it."""
     epoch = await membership.forget_membership(user_id, suspended=suspended)
     if is_feature_enabled_system("teams"):
         # What the organization allows decides which servers a computer's
         # tools are built from, and a warm computer rebuilds them only when
         # the version moves.
         await mcp_config_version.bump_user_workspaces_mcp_version(user_id)
-    if membership.teams_door_open():
-        account_suspension.stop_if_suspended_soon(user_id, epoch)
-        if is_feature_enabled_system("shared_workspaces"):
-            # Late: shared workspaces are built on accounts and import this module.
-            from src.server.services.shared_workspaces.feed import publish_reach_changed
-            from src.server.services.shared_workspaces.turns import (
-                stop_shared_work_if_gone_soon,
-            )
-
-            stop_shared_work_if_gone_soon(user_id)
-            # A team change moves no workspace's row, so no workspace event
-            # tells their open feeds; this one does.
-            await publish_reach_changed(user_id)
+    door = membership.teams_door_open()
+    return MembershipChange(
+        epoch=epoch,
+        stop_if_suspended=door,
+        check_shared=door and is_feature_enabled_system("shared_workspaces"),
+    )
 
 
 async def policy_for(user_id: str) -> Policy | None:

@@ -256,23 +256,35 @@ async def test_someone_out_of_the_team_loses_what_they_run_there():
 
 @pytest.mark.asyncio
 async def test_the_notice_tells_their_open_feeds():
+    from src.server.app import users
     from src.server.services import account
 
+    acts: list[str] = []
     with (
         patch.object(account.membership, "forget_membership", AsyncMock(return_value=1)),
         patch.object(account, "is_feature_enabled_system", return_value=True),
         patch.object(account.mcp_config_version, "bump_user_workspaces_mcp_version", AsyncMock()),
         patch.object(account.membership, "teams_door_open", return_value=True),
-        patch.object(account.account_suspension, "stop_if_suspended_soon", MagicMock()),
-        patch("src.server.services.shared_workspaces.turns.stop_shared_work_if_gone_soon") as stop,
         patch(
-            "src.server.services.shared_workspaces.feed.publish_user_event", AsyncMock()
+            "src.server.services.runs.account_stop.stop_if_suspended_soon",
+            MagicMock(side_effect=lambda *_: acts.append("suspension")),
+        ) as suspension,
+        patch(
+            "src.server.services.shared_workspaces.turns.stop_shared_work_if_gone_soon",
+            MagicMock(side_effect=lambda *_: acts.append("shared")),
+        ) as stop,
+        patch(
+            "src.server.services.shared_workspaces.feed.publish_user_event",
+            AsyncMock(side_effect=lambda *_: acts.append("feed")),
         ) as published,
     ):
-        await account.on_membership_changed("t", None)
+        await users.membership_changed("t", MagicMock())
+    suspension.assert_called_once_with("t", 1)
     stop.assert_called_once_with("t")
     user, event = published.await_args.args
     assert user == "t" and event["type"] == "shared_reach"
+    # The stops start before the feed is told, the suspension's first.
+    assert acts == ["suspension", "shared", "feed"]
 
 
 @pytest.mark.parametrize(("lost", "ended"), [(False, False), (True, True)], ids=["still-reaches", "lost"])

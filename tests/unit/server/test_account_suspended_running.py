@@ -262,7 +262,7 @@ async def _notice(*, door, account):
         "src.server.database.mcp_config_version.bump_user_workspaces_mcp_version",
         AsyncMock(),
     ), patch(
-        "src.server.services.account_suspension.stop_if_suspended_soon", stop
+        "src.server.services.runs.account_stop.stop_if_suspended_soon", stop
     ):
         await users.membership_changed("u", MagicMock(body=AsyncMock(return_value=b"")))
     return stop, read
@@ -285,7 +285,7 @@ async def test_the_notice_stops_nothing_with_the_flag_off():
 def _background(account, *, running=True, epochs=(7,)):
     """The notice's background read: work running or not, the account as
     the auth service answers, and the epoch as each recheck finds it."""
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
 
     stack, read = _account(account)
     found = list(epochs)
@@ -297,39 +297,39 @@ def _background(account, *, running=True, epochs=(7,)):
     )
     stack.enter_context(
         patch.object(
-            account_suspension,
+            account_stop,
             "membership_epoch",
             AsyncMock(side_effect=lambda _u: found.pop(0) if len(found) > 1 else found[0]),
         )
     )
-    stop = stack.enter_context(patch.object(account_suspension, "stop_account_work", AsyncMock()))
+    stop = stack.enter_context(patch.object(account_stop, "stop_account_work", AsyncMock()))
     return stack, read, stop
 
 
 @pytest.mark.parametrize(("account", "stops"), [(SUSPENDED, True), (ACTIVE, False), (None, False)])
 async def test_only_a_suspended_account_has_its_work_stopped(account, stops):
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
 
     stack, read, stop = _background(account)
     with stack:
-        await account_suspension._stop_if_suspended("u", 7)
+        await account_stop._stop_if_suspended("u", 7)
     assert stop.await_count == (1 if stops else 0)
     # Asked as the gate asks: a Redis error is unknown, not a request.
     read.assert_awaited_once_with("u", unknown_on_cache_error=True)
 
 
 async def test_an_idle_accounts_notice_asks_the_auth_service_nothing():
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
 
     stack, read, stop = _background(SUSPENDED, running=False)
     with stack:
-        await account_suspension._stop_if_suspended("u", 7)
+        await account_stop._stop_if_suspended("u", 7)
     read.assert_not_awaited()
     stop.assert_not_awaited()
 
 
 async def test_an_idle_accounts_notice_makes_no_validate_request_end_to_end():
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
     from tests.unit.server.services.test_account_contract import _Auth, _Cache, _deployment
 
     cache, auth = _Cache(), _Auth({"valid": True, "access_tier": 2})
@@ -337,18 +337,18 @@ async def test_an_idle_accounts_notice_makes_no_validate_request_end_to_end():
         "src.server.database.runs.lifecycle.user_has_running_work",
         AsyncMock(return_value=False),
     ):
-        await account_suspension._stop_if_suspended("u", 1)
+        await account_stop._stop_if_suspended("u", 1)
     assert auth.requests == []
 
 
 async def test_a_slow_read_answered_after_a_later_notice_stops_nothing():
     """Suspended, then reinstated while the first read was out: the read
     still says suspended, but the epoch has moved."""
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
 
     stack, _, stop = _background(SUSPENDED, epochs=(8,))
     with stack:
-        await account_suspension._stop_if_suspended("u", 7)
+        await account_stop._stop_if_suspended("u", 7)
     stop.assert_not_awaited()
 
 
@@ -378,7 +378,7 @@ def _stop_paths(computers, manager):
 
 
 async def test_the_stop_goes_through_each_path_a_users_own_stop_takes():
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
 
     computers = [
         {"computer_id": "c-1", "status": "running", "provider_ref": "sb-1"},
@@ -388,7 +388,7 @@ async def test_the_stop_goes_through_each_path_a_users_own_stop_takes():
     stack, m = _stop_paths(computers, manager)
     m["cancel_workflow"].side_effect = RuntimeError("one step fails")
     with stack:
-        await account_suspension.stop_account_work("u", AsyncMock(return_value=True))
+        await account_stop.stop_account_work("u", AsyncMock(return_value=True))
     # Not the user's own stop: their steers stay queued.
     m["cancel_workflow"].assert_awaited_once_with("t-1", "r-1", by="suspension")
     # A step that failed leaves the rest to run.
@@ -407,18 +407,18 @@ async def test_only_work_started_before_the_notice_is_stopped():
     step reads only work older than the notice, so the new turn is not it."""
     from datetime import datetime, timezone
 
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
 
     stack, m = _stop_paths([], MagicMock(stop_computer=AsyncMock()))
     before = datetime.now(timezone.utc)
-    with stack, patch.object(account_suspension, "membership_epoch", AsyncMock(return_value=7)), patch(
+    with stack, patch.object(account_stop, "membership_epoch", AsyncMock(return_value=7)), patch(
         "src.server.database.runs.lifecycle.user_has_running_work", AsyncMock(return_value=True)
     ), patch(
         "src.server.services.account.read_standing",
         AsyncMock(return_value=MagicMock(suspended=True)),
     ):
-        account_suspension.stop_if_suspended_soon("u", 7)
-        await asyncio.gather(*account_suspension._stops)
+        account_stop.stop_if_suspended_soon("u", 7)
+        await asyncio.gather(*account_stop._stops)
     cutoff = m["open_runs_of_user"].await_args.kwargs["started_before"]
     assert before <= cutoff <= datetime.now(timezone.utc)
     assert m["open_task_runs_of_user"].await_args.kwargs["started_before"] == cutoff
@@ -426,7 +426,7 @@ async def test_only_work_started_before_the_notice_is_stopped():
 
 
 async def test_a_reinstatement_between_steps_stops_what_is_left_untouched():
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
 
     computers = [{"computer_id": "c-1", "status": "running", "provider_ref": "sb-1"}]
     manager = MagicMock(stop_computer=AsyncMock())
@@ -434,7 +434,7 @@ async def test_a_reinstatement_between_steps_stops_what_is_left_untouched():
     # Suspended for the turns' step, reinstated before the tasks'.
     still = AsyncMock(side_effect=[True, False])
     with stack:
-        await account_suspension.stop_account_work("u", still)
+        await account_stop.stop_account_work("u", still)
     m["cancel_workflow"].assert_awaited_once()
     m["cancel_subagent_task"].assert_not_awaited()
     m["request_stops"].assert_not_awaited()
@@ -443,7 +443,7 @@ async def test_a_reinstatement_between_steps_stops_what_is_left_untouched():
 
 
 async def test_a_computer_stop_retried_after_a_reinstatement_is_not_retried():
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
 
     computers = [{"computer_id": "c-1", "status": "running", "provider_ref": "sb-1"}]
     # Busy winding down the cancelled turn: the first stop fails.
@@ -451,8 +451,8 @@ async def test_a_computer_stop_retried_after_a_reinstatement_is_not_retried():
     stack, _ = _stop_paths(computers, manager)
     # Every step before the computers', then reinstated before the retry.
     still = AsyncMock(side_effect=[True] * 5 + [False])
-    with stack, patch.object(account_suspension, "_STOP_RETRY_S", 0):
-        await account_suspension.stop_account_work("u", still)
+    with stack, patch.object(account_stop, "_STOP_RETRY_S", 0):
+        await account_stop.stop_account_work("u", still)
     manager.stop_computer.assert_awaited_once_with("c-1")
     assert still.await_count == 6
 
@@ -461,7 +461,7 @@ async def test_suspend_then_reinstate_stops_nothing_end_to_end():
     """Two notices back to back: the first's task finds the epoch the second
     moved, the second's finds the account active."""
     from src.server.services import membership
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
     from tests.unit.server.services.test_account_contract import _Auth, _Cache, _deployment
 
     class _Epochs(_Cache):
@@ -478,13 +478,13 @@ async def test_suspend_then_reinstate_stops_nothing_end_to_end():
     with _deployment(cache, auth, door=True), patch(
         "src.server.database.runs.lifecycle.user_has_running_work",
         AsyncMock(return_value=True),
-    ), patch.object(account_suspension, "stop_account_work", AsyncMock()) as stop:
+    ), patch.object(account_stop, "stop_account_work", AsyncMock()) as stop:
         suspended_at = await membership.forget_membership("u")
-        first = asyncio.create_task(account_suspension._stop_if_suspended("u", suspended_at))
+        first = asyncio.create_task(account_stop._stop_if_suspended("u", suspended_at))
         await asyncio.sleep(0)  # the first read is out
         reinstated_at = await membership.forget_membership("u")
         await first
-        await account_suspension._stop_if_suspended("u", reinstated_at)
+        await account_stop._stop_if_suspended("u", reinstated_at)
     stop.assert_not_awaited()
 
 
@@ -498,7 +498,7 @@ async def test_the_notice_is_answered_without_waiting_for_the_stop_and_even_when
     from fastapi import FastAPI
 
     from src.server.app.users import router
-    from src.server.services import account_suspension
+    from src.server.services.runs import account_stop
 
     app = FastAPI()
     app.include_router(router)
@@ -538,7 +538,7 @@ async def test_the_notice_is_answered_without_waiting_for_the_stop_and_even_when
             )
         order.append("answered")
         release.set()
-        for task in list(account_suspension._stops):
+        for task in list(account_stop._stops):
             await task
     assert resp.status_code == 204
     assert order.index("answered") < order.index("stop failed")
