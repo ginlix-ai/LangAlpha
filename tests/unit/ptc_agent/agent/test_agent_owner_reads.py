@@ -27,6 +27,7 @@ from ptc_agent.config.core import (
     SecurityConfig,
 )
 from ptc_agent.core.project_context import ProjectContext
+from src.tools.thread_status import tool as thread_status_tool
 
 SENDER = "user-sender"
 OWNER = "user-owner"
@@ -55,7 +56,7 @@ def _build(**kwargs) -> dict[str, MagicMock]:
         "gates": MagicMock(wraps=agent_module.resolve_identity_gates),
         "filesystem": MagicMock(wraps=agent_module.build_filesystem_backend),
         "hand_off": MagicMock(wraps=agent_module.HandOff),
-        "thread_status": MagicMock(wraps=agent_module.build_thread_status_tool),
+        "thread_status": MagicMock(wraps=thread_status_tool.build_thread_status_tool),
     }
     with (
         patch.object(AgentConfig, "get_llm_client", return_value=llm),
@@ -64,7 +65,7 @@ def _build(**kwargs) -> dict[str, MagicMock]:
         patch("ptc_agent.agent.agent.resolve_identity_gates", spies["gates"]),
         patch("ptc_agent.agent.agent.build_filesystem_backend", spies["filesystem"]),
         patch("ptc_agent.agent.agent.HandOff", spies["hand_off"]),
-        patch("ptc_agent.agent.agent.build_thread_status_tool", spies["thread_status"]),
+        patch("src.tools.thread_status.tool.build_thread_status_tool", spies["thread_status"]),
     ):
         PTCAgent(config).create_agent(
             sandbox=MagicMock(computer_root="/home/workspace", mounts_livefs=True),

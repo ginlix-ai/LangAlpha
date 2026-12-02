@@ -23,6 +23,12 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from ptc_agent.agent.middleware.background_subagent.registry import (
+        BackgroundTaskRegistry,
+    )
+    from ptc_agent.agent.roles import AgentRole
+    from ptc_agent.agent.tools.computer_reach import ComputerReach
+
     from ptc_agent.agent.middleware.runtime_context.profile import ProfileSnapshot
     from ptc_agent.agent.middleware.skills.registry import SkillDefinition
     from ptc_agent.agent.provenance import ProvenanceSource
@@ -55,10 +61,40 @@ FeatureEnabled = Callable[[str], bool]
 
 @dataclass(frozen=True)
 class ToolBuild:
-    """What a part may read to decide the tools of one build."""
+    """What a part may read to decide the tools of one build.
+
+    ``role`` is the role the main agent plays in it. ``own_data`` is whether
+    the build may use the sender's own data, which a shared workspace's may
+    not. ``thread_id`` and ``user_id`` are the build's thread and user, None
+    where it has none. ``computers`` is the user's computers the main agent
+    reaches beyond its own, None where it reaches only its own. ``tasks`` is
+    the thread's registry of background tasks. ``wakeups`` is whether the
+    main agent may set itself wakeups.
+    """
 
     feature_enabled: FeatureEnabled
     filesystem_backend: Any
+    role: AgentRole
+    own_data: bool
+    thread_id: str | None
+    user_id: str | None
+    computers: ComputerReach | None
+    tasks: BackgroundTaskRegistry
+    wakeups: bool
+
+
+#: The named places a tool set may take in the main agent's tool list, for a
+#: set whose tools sit where the agent's own did before any part gave them:
+#: ``LEAD`` right after ExecuteCode and Bash, before the file tools, among
+#: the tools the main agent shares; ``BEFORE_PLAN`` after the parts'
+#: main-only sets and before UpdatePlan; ``AFTER_PLAN`` after UpdatePlan and
+#: the comment reply; ``LAST`` after every other tool but the turn's direct
+#: ones. The three after ``LEAD`` are the main agent's alone.
+LEAD = "lead"
+BEFORE_PLAN = "before_plan"
+AFTER_PLAN = "after_plan"
+LAST = "last"
+PLACES = (LEAD, BEFORE_PLAN, AFTER_PLAN, LAST)
 
 
 @dataclass(frozen=True)
@@ -82,6 +118,14 @@ class ToolSet:
     ``skill`` binds the set only in a build whose skill registry has that
     skill, so a user who switched the skill off gets none of its tools. Only
     a ``main_only`` set may name one.
+
+    ``place`` puts the set at one of the named places (``PLACES``) instead,
+    in part order among the sets there. A set at a named place is never one
+    a subagent asks for by name, names no ``skill``, and is ``main_only``
+    everywhere but ``LEAD``, whose tools are shared; a set that is not is
+    refused when the build makes it. Empty is no place: the set
+    follows the agent's own shared tools, or binds after its workflow tool
+    when ``main_only``.
     """
 
     name: str
@@ -89,6 +133,7 @@ class ToolSet:
     free_of_computer: tuple[str, ...] = ()
     main_only: bool = False
     skill: str | None = None
+    place: str = ""
 
 
 @dataclass(frozen=True)
@@ -258,8 +303,9 @@ class AgentPart:
     """One product area's additions, named after the area.
 
     ``tool_sets`` is called once per build and its sets follow the agent's
-    own shared tools, in the order returned. A set name another part's set
-    already has in the build is refused.
+    own shared tools, in the order returned, unless a set names its
+    ``place``. A set name another part's set already has in the build is
+    refused.
 
     ``row_writers`` returns middleware that writes rows into the main
     agent's history before a model call. They sit after every row writer of

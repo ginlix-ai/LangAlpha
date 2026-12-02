@@ -82,6 +82,7 @@ from ptc_agent.agent.middleware.subagent_switch import (
     SubagentSwitchReader,
     subagents_window_carry,
 )
+from ptc_agent.agent.middleware.wakeups import TOOL_NAME as WAKEUP_TOOL_NAME
 from ptc_agent.agent.middleware.wakeups import (
     CancelNotices,
     WakeupCancelNoticeMiddleware,
@@ -162,6 +163,11 @@ from ptc_agent.agent.parts import (
     PromptBuild,
     RowBuild,
     SkillBuild,
+    AFTER_PLAN,
+    BEFORE_PLAN,
+    LAST,
+    LEAD,
+    PLACES,
     ToolBuild,
     ToolSet,
     merge_by_part,
@@ -169,10 +175,8 @@ from ptc_agent.agent.parts import (
 )
 from ptc_agent.agent.parts import installed as installed_parts
 from ptc_agent.agent.tools.artifact_comments import create_reply_to_comment_tool
+from src.config.settings import channel_gateway_configured
 from src.llms.claude_code import ClaudeCodeTarget
-from src.tools.messaging import build_messaging_tools, messaging_enabled
-from src.tools.wakeups.tool import build_schedule_wakeup_tool
-from src.tools.thread_status.tool import build_thread_status_tool
 from ptc_agent.agent.tools.plan import build_update_plan_tool
 from ptc_agent.agent.middleware.plan import PlanOffMiddleware, PlanStateMiddleware
 from ptc_agent.agent.middleware.plan_close_out import PlanCloseOutMiddleware
@@ -211,6 +215,34 @@ def _direct_tool_guard(part: str, guard: Any) -> Any:
             f"{type(guard).__name__}, which is not a DirectToolGuard"
         )
     return guard
+
+
+def _check_tool_set(part_name: str, tool_set: ToolSet) -> None:
+    """Refuse a set its build could not bind where its part means it to."""
+    if tool_set.place and tool_set.place not in PLACES:
+        raise ValueError(
+            f"the {part_name!r} agent part places the tool set {tool_set.name!r} "
+            f"at {tool_set.place!r}, which is no place the agent has"
+        )
+    if tool_set.place:
+        if tool_set.skill is not None:
+            raise ValueError(
+                f"the {part_name!r} agent part gates the tool set {tool_set.name!r} "
+                f"at the place {tool_set.place!r} on a skill, which only a "
+                "main-only set with no place may be"
+            )
+        if tool_set.main_only is (tool_set.place == LEAD):
+            raise ValueError(
+                f"the {part_name!r} agent part gives the tool set {tool_set.name!r} "
+                f"at the place {tool_set.place!r} with main_only="
+                f"{tool_set.main_only}, which that place's tools are not"
+            )
+    elif tool_set.skill is not None and not tool_set.main_only:
+        raise ValueError(
+            f"the {part_name!r} agent part gates the shared tool set "
+            f"{tool_set.name!r} on a skill, which only a main-only "
+            "set may be"
+        )
 
 
 class PTCAgent:
@@ -485,7 +517,7 @@ class PTCAgent:
             own_data=own_data,
             workspace_id=workspace_id_for_memory,
             disable_subagents=disable_subagents,
-            channels=messaging_enabled(),
+            channels=channel_gateway_configured(),
             drive=self.config.feature_enabled("drive"),
         )
         if store is not None and not gates.memory:
@@ -641,6 +673,57 @@ class PTCAgent:
         sub_code_tool = code_tool(wake=task_wake)
         sub_bash_tool = shell_tool(wake=task_wake)
 
+        # What the installed parts add to every agent of the build. A set
+        # with no place follows the agent's own shared tools, or, when
+        # main-only, binds after the subagent snapshot further down; a set
+        # at a named place binds where that place is.
+        part_build = ToolBuild(
+            feature_enabled=self.config.feature_enabled,
+            filesystem_backend=filesystem_backend,
+            role=role,
+            own_data=own_data,
+            thread_id=thread_id,
+            user_id=str(user_id) if user_id else None,
+            computers=computers if role == "chief_of_staff" else None,
+            tasks=_bg_registry,
+            wakeups=wakeups_on,
+        )
+        given_tool_sets = [
+            (part.name, part.tool_sets(part_build))
+            for part in installed_parts()
+            if part.tool_sets is not None
+        ]
+        # A subagent asks for a set by name, so two of one name would leave
+        # which one it binds to the order of the parts.
+        merge_by_part(
+            "tool set",
+            (
+                (name, {tool_set.name: tool_set})
+                for name, tool_sets in given_tool_sets
+                for tool_set in tool_sets
+            ),
+        )
+        part_tool_sets: list[ToolSet] = []
+        main_only_tool_sets: list[ToolSet] = []
+        placed_tool_sets: dict[str, list[ToolSet]] = {place: [] for place in PLACES}
+        for part_name, tool_sets in given_tool_sets:
+            for tool_set in tool_sets:
+                _check_tool_set(part_name, tool_set)
+                if tool_set.place:
+                    placed_tool_sets[tool_set.place].append(tool_set)
+                elif tool_set.main_only:
+                    main_only_tool_sets.append(tool_set)
+                else:
+                    part_tool_sets.append(tool_set)
+        # Whether a part binds the agent ``schedule_wakeup``, which the profile
+        # block's steering points to only where the agent has it.
+        wakeup_tool_bound = any(
+            tool.name == WAKEUP_TOOL_NAME
+            for _, tool_sets in given_tool_sets
+            for tool_set in tool_sets
+            for tool in tool_set.tools
+        )
+
         # Create the preview URL tool for sandbox service previews
         workspace_id = project.workspace_id if project else ""
         preview_url_tool = create_preview_url_tool(backend, workspace_id=workspace_id, on_signed_url=on_signed_url)
@@ -652,6 +735,8 @@ class PTCAgent:
         # ExecuteCode and Bash ahead of them: the main agent's hand off, a
         # subagent's wait (sub_code_tool, sub_bash_tool).
         shared_tools: list[Any] = [preview_url_tool, show_widget_tool]
+        for tool_set in placed_tool_sets[LEAD]:
+            shared_tools.extend(tool_set.tools)
 
         # Create custom filesystem tools (override deepagents middleware tools).
         # `filesystem_backend` is the composite when a store is wired; otherwise
@@ -714,41 +799,8 @@ class PTCAgent:
             crawl_tools = list(web.crawl(filesystem_backend))
             shared_tools.extend(crawl_tools)
 
-        # What the installed parts add to every agent of the build, after
-        # the agent's own shared tools. A main-only set is bound further
-        # down, after the subagent snapshot.
-        part_build = ToolBuild(
-            feature_enabled=self.config.feature_enabled,
-            filesystem_backend=filesystem_backend,
-        )
-        given_tool_sets = [
-            (part.name, part.tool_sets(part_build))
-            for part in installed_parts()
-            if part.tool_sets is not None
-        ]
-        # A subagent asks for a set by name, so two of one name would leave
-        # which one it binds to the order of the parts.
-        merge_by_part(
-            "tool set",
-            (
-                (name, {tool_set.name: tool_set})
-                for name, tool_sets in given_tool_sets
-                for tool_set in tool_sets
-            ),
-        )
-        part_tool_sets: list[ToolSet] = []
-        main_only_tool_sets: list[ToolSet] = []
-        for part_name, tool_sets in given_tool_sets:
-            for tool_set in tool_sets:
-                if tool_set.skill is not None and not tool_set.main_only:
-                    raise ValueError(
-                        f"the {part_name!r} agent part gates the shared tool set "
-                        f"{tool_set.name!r} on a skill, which only a main-only "
-                        "set may be"
-                    )
-                (main_only_tool_sets if tool_set.main_only else part_tool_sets).append(
-                    tool_set
-                )
+        # The parts' shared sets with no place, after the agent's own shared
+        # tools.
         for tool_set in part_tool_sets:
             shared_tools.extend(tool_set.tools)
 
@@ -760,6 +812,8 @@ class PTCAgent:
         # call does not wait for. The tools named here reach only the
         # server; the rest are named where they are built.
         asset_gate = AssetGateMiddleware(sandbox.assets, workspace_id=workspace_id or None)
+        for tool_set in placed_tool_sets[LEAD]:
+            asset_gate.free_of_computer(tool_set.free_of_computer)
         if web_main_tools:
             asset_gate.free_of_computer(tool.name for tool in web_main_tools)
         for tool_set in part_tool_sets:
@@ -1316,7 +1370,7 @@ class PTCAgent:
             workspace=workspace,
             sources=baseline_store_sources,
             files_mounted=files_mounted,
-            switches=ProfileSwitches(channels=gates.channels, wakeups=wakeups_on),
+            switches=ProfileSwitches(channels=gates.channels, wakeups=wakeup_tool_bound),
             blocks={
                 "model": lambda _state, label=turn.label: label,
                 "mcp_servers": lambda _state: tool_summary,
@@ -1466,28 +1520,10 @@ class PTCAgent:
                 tools.extend(tool_set.tools)
                 asset_gate.free_of_computer(tool_set.free_of_computer)
 
-        # Messaging the user (send_message, list_message_targets), present only
-        # when a channel gateway is configured. Main agent only, added after the
-        # subagent snapshot: a subagent reports to its parent, never to a person.
-        # Never without the sender's own data: the tools act as the sender on
-        # their own chats, and in a shared workspace other members write what
-        # steers this agent.
-        if own_data:
-            messaging_tools = build_messaging_tools(role, computers=reach)
-            tools.extend(messaging_tools)
-            # Listing where a message can go asks only the gateway; sending
-            # one attaches files from the computer.
-            asset_gate.free_of_computer(
-                tool.name for tool in messaging_tools if tool.name == "list_message_targets"
-            )
-
-        # The agent's own follow-ups on this thread, main agent only and
-        # added after the subagent snapshot: a wakeup comes back to the
-        # thread, and a subagent has no thread of its own to come back to.
-        if wakeups_on:
-            wakeup_tool = build_schedule_wakeup_tool(watch_elsewhere=own_data)
-            tools.append(wakeup_tool)
-            asset_gate.free_of_computer([wakeup_tool.name])
+        # The parts' main-only sets placed before the plan.
+        for tool_set in placed_tool_sets[BEFORE_PLAN]:
+            tools.extend(tool_set.tools)
+            asset_gate.free_of_computer(tool_set.free_of_computer)
 
         # The plan the user follows while the agent works, main agent only:
         # it is drawn in the thread's chat, which a subagent has no part of.
@@ -1505,17 +1541,11 @@ class PTCAgent:
             tools.append(reply_to_comment_tool)
             asset_gate.free_of_computer([reply_to_comment_tool.name])
 
-        # What will report back to the thread, main agent only for the same
-        # reason: a subagent's own commands wait, and its result covers them.
-        if thread_id:
-            thread_status_tool = build_thread_status_tool(
-                thread_id=thread_id,
-                user_id=str(user_id) if user_id else None,
-                analysts=role == "chief_of_staff",
-                registry=_bg_registry,
-            )
-            tools.append(thread_status_tool)
-            asset_gate.free_of_computer([thread_status_tool.name])
+        # The parts' main-only sets placed after the plan and the comment
+        # reply.
+        for tool_set in placed_tool_sets[AFTER_PLAN]:
+            tools.extend(tool_set.tools)
+            asset_gate.free_of_computer(tool_set.free_of_computer)
 
         # Main agent middleware (includes SubAgentMiddleware + main_only)
         # Ordering matters for prompt caching:
@@ -1637,6 +1667,9 @@ class PTCAgent:
 
             tools = [*tools, *CHIEF_OF_STAFF_TOOLS]
             asset_gate.free_of_computer(tool.name for tool in CHIEF_OF_STAFF_TOOLS)
+        for tool_set in placed_tool_sets[LAST]:
+            tools = [*tools, *tool_set.tools]
+            asset_gate.free_of_computer(tool_set.free_of_computer)
         if direct_tools:
             tools = [*tools, *direct_tools]
             # Dialed from the server through the relay, never from the computer.

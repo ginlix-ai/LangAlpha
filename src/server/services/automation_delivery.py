@@ -47,6 +47,7 @@ from typing import Any, Dict, Literal, Optional, Union
 import httpx
 
 from ptc_agent.agent.middleware.runtime_context.surface import CHAT_APP_NAMES
+from src.config.settings import channel_gateway_configured
 from src.tools.messaging import tools as messaging
 
 logger = logging.getLogger(__name__)
@@ -191,7 +192,7 @@ async def start_run(
     with each entry's reason.
     """
     entries = entries_of(automation)
-    if not entries or not messaging.messaging_enabled():
+    if not entries or not channel_gateway_configured():
         return None
     body: Dict[str, Any] = {
         "execution_id": execution_id,

@@ -50,6 +50,18 @@ def background_dispatch_requires_token() -> bool:
     return HOST_MODE != "oss" and not os.environ.get("INTERNAL_SERVICE_TOKEN", "").strip()
 
 
+def channel_gateway_configured() -> bool:
+    """Whether a channel gateway is configured to deliver through: its URL and
+    the service token it is called with.
+
+    Read per call, so what depends on it follows the deployment's
+    configuration rather than anything a request says.
+    """
+    from src.config import env
+
+    return bool(env.CHANNEL_GATEWAY_URL and os.getenv("INTERNAL_SERVICE_TOKEN", "").strip())
+
+
 # =============================================================================
 # Application Settings — delegates to InfrastructureConfig
 # =============================================================================

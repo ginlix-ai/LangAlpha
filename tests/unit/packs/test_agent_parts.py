@@ -33,6 +33,10 @@ from ptc_agent.agent.middleware.skills.registry import (
     subagent_withheld_skills,
 )
 from ptc_agent.agent.parts import (
+    AFTER_PLAN,
+    BEFORE_PLAN,
+    LAST,
+    LEAD,
     AgentPart,
     OutboxPublished,
     PlacedSkill,
@@ -597,7 +601,7 @@ def _build(**config: Any) -> SimpleNamespace:
         ),
         patch("ptc_agent.agent.agent.create_agent", side_effect=capture),
         patch(
-            "ptc_agent.agent.agent.build_messaging_tools", return_value=[send_message]
+            "src.tools.messaging.build_messaging_tools", return_value=[send_message]
         ),
         patch.object(SubagentCompiler, "_resolve_tools", resolving),
         patch.object(AssetGateMiddleware, "free_of_computer", freeing),
@@ -700,6 +704,98 @@ def test_with_no_web_part_the_config_runs_the_engine_it_names(installing):
 
     assert default_search_api({}) == "tavily"
     assert default_search_api({"search_api": "serper"}) == "serper"
+
+
+@pytest.mark.parametrize("server", [True, False])
+def test_the_servers_main_only_tools_and_the_profiles_wakeup_line_go_together(
+    installing, server
+):
+    """The agent alone sets no wakeup, so its profile does not point to one."""
+    from ptc_agent.agent.middleware.runtime_context.profile import ProfileSwitches
+
+    installing((RUNTIME,) if server else ())
+    with patch("ptc_agent.agent.agent.ProfileSwitches", wraps=ProfileSwitches) as switches:
+        build = _build()
+
+    own = ["send_message", "schedule_wakeup", "ThreadStatus"]
+    assert [name for name in build.tools if name in own] == (own if server else [])
+    assert switches.call_args.kwargs["wakeups"] is server
+
+
+def _probe_tool(name: str) -> Any:
+    from langchain_core.tools import StructuredTool
+
+    return StructuredTool.from_function(lambda: name, name=name, description=name)
+
+
+def _placed_part(**sets: ToolSet) -> AgentPart:
+    return AgentPart(name="probe", tool_sets=lambda build: tuple(sets.values()))
+
+
+def _at(place: str, *, main_only: bool | None = None, **kwargs: Any) -> ToolSet:
+    name = f"probe_{place}"
+    return ToolSet(
+        name=name,
+        tools=(_probe_tool(name),),
+        free_of_computer=(name,),
+        main_only=place != LEAD if main_only is None else main_only,
+        place=place,
+        **kwargs,
+    )
+
+
+def test_a_set_at_each_place_binds_beside_the_servers_own(installing):
+    """A second part's set at a named place follows the server's sets there,
+    and is let past the asset gate where its place is."""
+    installing(
+        (
+            RUNTIME,
+            _placed_part(
+                lead=_at(LEAD),
+                before=_at(BEFORE_PLAN),
+                after=_at(AFTER_PLAN),
+                last=_at(LAST),
+            ),
+        )
+    )
+
+    build = _build()
+
+    def beside(name: str) -> list[str]:
+        at = build.tools.index(name)
+        return build.tools[at - 1 : at + 2]
+
+    assert beside("probe_lead") == ["ShowWidget", "probe_lead", "Read"]
+    assert beside("probe_before_plan") == ["schedule_wakeup", "probe_before_plan", "UpdatePlan"]
+    assert beside("probe_after_plan")[:2] == ["ThreadStatus", "probe_after_plan"]
+    assert build.tools[-1] == "probe_last"
+    exempt = build.exempt
+    assert exempt.index("probe_lead") < exempt.index("WebSearch")
+    assert (
+        exempt.index("schedule_wakeup")
+        < exempt.index("probe_before_plan")
+        < exempt.index("UpdatePlan")
+        < exempt.index("ThreadStatus")
+        < exempt.index("probe_after_plan")
+        < exempt.index("probe_last")
+    )
+    assert not {"probe_lead", "probe_before_plan"} & set(build.subagent_tools["general-purpose"])
+
+
+@pytest.mark.parametrize(
+    "tool_set",
+    [
+        pytest.param(_at(BEFORE_PLAN, skill="pdf"), id="skill"),
+        pytest.param(_at(LEAD, main_only=True), id="main-only-lead"),
+        pytest.param(_at(AFTER_PLAN, main_only=False), id="shared-after-plan"),
+        pytest.param(_at("middle"), id="no-such-place"),
+    ],
+)
+def test_a_set_its_place_cannot_hold_is_refused(installing, tool_set):
+    installing((RUNTIME, _placed_part(probe=tool_set)))
+
+    with pytest.raises(ValueError, match=f"'probe'.*'{tool_set.name}'"):
+        _build()
 
 
 def test_with_no_part_installed_no_build_has_the_chart_tool(installing):

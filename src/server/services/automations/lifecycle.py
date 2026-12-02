@@ -21,6 +21,7 @@ import httpx
 from fastapi import HTTPException
 
 from src.config import settings
+from src.config.settings import channel_gateway_configured
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import get_configured_llm_models
 from src.llms.preferences import custom_model_names
@@ -327,7 +328,7 @@ def delivery_warning(methods: Sequence[str] | None) -> str | None:
     """What to tell whoever gave an automation a channel the server can't
     post to yet. With a messaging service, a run's agent sends the results
     itself."""
-    if not methods or settings.AUTOMATION_WEBHOOK_URL or messaging.messaging_enabled():
+    if not methods or settings.AUTOMATION_WEBHOOK_URL or channel_gateway_configured():
         return None
     return (
         "Delivery was saved, but AUTOMATION_WEBHOOK_URL is not configured, so runs "
@@ -348,7 +349,7 @@ def checks_entry(method: str) -> bool:
     """Whether saving ``method`` anew asks the messaging service about it: a
     chat always, and with a service, an app too, which it refuses while the
     user hasn't linked that app."""
-    return names_chat(method) or messaging.messaging_enabled()
+    return names_chat(method) or channel_gateway_configured()
 
 
 async def _check_chat(user_id: str, address: str) -> tuple[str | None, str | None]:
@@ -396,7 +397,7 @@ async def check_delivery(
     fresh = [m for m in dict.fromkeys(methods) if checks_entry(m) and m not in stored]
     if not fresh:
         return list(dict.fromkeys(methods))
-    if not messaging.messaging_enabled():
+    if not channel_gateway_configured():
         raise DeliveryRefused(
             [
                 (

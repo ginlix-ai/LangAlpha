@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 import httpx
 
+from src.config.settings import channel_gateway_configured
 from src.tools.messaging import tools as messaging
 
 logger = logging.getLogger(__name__)
@@ -69,7 +70,7 @@ async def options(user_id: str, workspace_id: Optional[str]) -> dict[str, Any]:
     Raises:
         Unavailable: the messaging service gave no answer to read
     """
-    if not messaging.messaging_enabled():
+    if not channel_gateway_configured():
         return {"enabled": False, "apps": {}, "workspace_id": workspace_id}
     try:
         answer = await messaging.gateway_request(
@@ -109,7 +110,7 @@ async def set_default(
             _HOME_HAS_NO_DEFAULT,
             [{"field": "workspace_id", "message": _HOME_HAS_NO_DEFAULT}],
         )
-    if not messaging.messaging_enabled():
+    if not channel_gateway_configured():
         raise NoService("No messaging service is configured.")
     try:
         answer = await messaging.gateway_request(

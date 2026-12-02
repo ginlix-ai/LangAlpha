@@ -16,7 +16,8 @@ import pytest
 from langchain_core.messages import ToolMessage
 
 from src.config import env
-from src.tools.messaging import build_messaging_tools, messaging_enabled
+from src.config.settings import channel_gateway_configured
+from src.tools.messaging import build_messaging_tools
 from src.tools.messaging import tools as messaging
 
 GATEWAY = "http://gateway.test/api/prefix"
@@ -98,7 +99,7 @@ class TestTheToolsExistOnlyWithAGateway:
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
         monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)
 
-        assert not messaging_enabled()
+        assert not channel_gateway_configured()
         assert build_messaging_tools("analyst") == []
 
     def test_a_gateway_without_a_token_is_not_enough(self, monkeypatch):
