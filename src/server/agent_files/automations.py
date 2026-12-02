@@ -6,8 +6,8 @@ and turns a save of its file into a create, update or delete.
 
 from __future__ import annotations
 
-from ptc_agent.agent.backends.db_json_folder import DbJsonFolderRoute
-from ptc_agent.agent.backends.db_json_route import README_FILE
+from src.server.agent_files.db_json_folder import DbJsonFolderRoute
+from src.server.agent_files.db_json_route import README_FILE
 from ptc_agent.core.paths import SandboxLayout
 from src.server.services.automations import file
 

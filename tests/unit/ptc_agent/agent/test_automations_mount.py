@@ -19,9 +19,9 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from dataclasses import replace
 import pytest
 
-from ptc_agent.agent.backends import db_json_route
-from ptc_agent.agent.backends.automations import AutomationsBackend
-from ptc_agent.agent.backends.db_json_route import Plan
+from src.server.agent_files import db_json_route
+from src.server.agent_files.automations import AutomationsBackend
+from src.server.agent_files.db_json_route import Plan
 from ptc_agent.agent.filesystem_routes import IdentityGates, build_filesystem_backend
 from ptc_agent.agent.tools.bash import create_execute_bash_tool
 from ptc_agent.agent.tools.code_execution import create_execute_code_tool

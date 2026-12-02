@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from ptc_agent.agent.backends.db_json_route import UserDataValidationError
+from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.services.automations.file import AutomationFile
 from tests.unit.server.services.automations.file._support import (
     BRIEF,

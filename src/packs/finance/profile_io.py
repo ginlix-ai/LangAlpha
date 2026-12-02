@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Json
 
-from ptc_agent.agent.backends.db_json_route import UserDataValidationError
+from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.database import portfolio as portfolio_db
 from src.server.database import watchlist as watchlist_db
 from src.server.database.pool import get_db_connection

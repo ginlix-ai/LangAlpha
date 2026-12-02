@@ -28,6 +28,7 @@ on:
       - src/ptc_agent/config/**
       - src/ptc_agent/agent/backends/**
       - src/ptc_agent/agent/filesystem_routes.py
+      - src/server/agent_files/**
       - src/ptc_agent/agent/middleware/skills/**
       - src/server/app/computers*.py
       - src/server/app/workspace_files/**

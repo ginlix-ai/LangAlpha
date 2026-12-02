@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import src.packs as packs
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.backends.db_json_route import DbJsonFile
+    from src.server.agent_files.db_json_route import DbJsonFile
 
 
 class UserData(Protocol):

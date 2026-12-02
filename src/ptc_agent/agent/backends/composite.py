@@ -41,7 +41,7 @@ IN_PROCESS_CHANNEL = "server"
 
 class FilesystemRoute(Protocol):
     """Structural contract for a prefix-mounted route (StoreBackend,
-    WorkflowsBackend, UserDataBackend, …): the composite dispatches these
+    WorkflowsBackend, a part's ``file_routes``, …): the composite dispatches these
     seven members, and reads the optional one below where a route has it.
 
     Glob lists a route with ``aglob_paths("*", path)``, ``path`` being the

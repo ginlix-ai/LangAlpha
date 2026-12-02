@@ -751,6 +751,85 @@ def test_the_chief_of_staffs_hand_off_and_its_approval_step_go_together(installi
     assert "StandingApprovalMiddleware" not in analyst.middleware
 
 
+def _routes(*, bare: bool = False, **gate_kwargs: Any) -> list[tuple[str, str]]:
+    """The routes a build mounts, as (class, root): every gate this user may
+    have open, or with ``bare`` none."""
+    from langgraph.store.memory import InMemoryStore
+
+    from ptc_agent.agent.filesystem_routes import (
+        IdentityGates,
+        build_filesystem_backend,
+        resolve_identity_gates,
+    )
+
+    sandbox = MagicMock()
+    sandbox.computer_root = "/home/workspace"
+    store = InMemoryStore()
+    gates = (
+        IdentityGates(
+            user_memory=False,
+            workspace_memory=False,
+            memo=False,
+            user_data=False,
+            workflow=False,
+            workflow_fs=False,
+            workflow_tool=False,
+        )
+        if bare
+        else resolve_identity_gates(
+            store=store,
+            user_id="parts-user",
+            own_data=True,
+            workspace_id="ws-1",
+            disable_subagents=False,
+            **gate_kwargs,
+        )
+    )
+    backend, _ = build_filesystem_backend(
+        backend=sandbox, gates=gates, store=store, user_id="parts-user", workspace_id="ws-1"
+    )
+    return sorted((type(r).__name__, r.root_prefix) for r in backend._routes)
+
+
+@pytest.mark.parametrize("server", [True, False])
+def test_the_users_files_are_the_servers_routes(installing, server):
+    """The agent alone mounts memory, memos and workflows; the user's rows,
+    chat-app settings and the Drive's refusal are the server's."""
+    installing((RUNTIME,) if server else ())
+
+    classes = {name for name, _ in _routes(channels=True)}
+
+    own = {"StoreBackend", "WorkflowsBackend"}
+    servers = {
+        "UserDataBackend",
+        "AutomationsBackend",
+        "SubagentsBackend",
+        "ChannelsBackend",
+        "DriveAbsent",
+    }
+    assert classes == (own | servers if server else own)
+    # A build with no gate open mounts only what the server serves there.
+    bare = _routes(bare=True)
+    assert [name for name, _ in bare] == (["DriveAbsent"] if server else [])
+
+
+def test_two_routes_with_one_root_are_refused_naming_both(installing):
+    drive_root = "/home/workspace/.agents/drive/"
+    probe = AgentPart(
+        name="probe",
+        file_routes=lambda build: (SimpleNamespace(root_prefix=drive_root),),
+    )
+    installing((RUNTIME, probe))
+
+    with pytest.raises(
+        ValueError,
+        match=r"the 'probe' agent part mounts SimpleNamespace at "
+        r"'/home/workspace/\.agents/drive/', where the 'runtime' agent part "
+        r"mounts DriveAbsent",
+    ):
+        _routes()
+
+
 def _probe_tool(name: str) -> Any:
     from langchain_core.tools import StructuredTool
 

@@ -27,10 +27,10 @@ import psycopg
 import pytest
 from langgraph.store.memory import InMemoryStore
 
-from ptc_agent.agent.backends import db_json_route
-from ptc_agent.agent.backends.automations import AutomationsBackend
-from ptc_agent.agent.backends.subagents import SubagentsBackend
-from ptc_agent.agent.backends.db_json_route import Plan
+from src.server.agent_files import db_json_route
+from src.server.agent_files.automations import AutomationsBackend
+from src.server.agent_files.subagents import SubagentsBackend
+from src.server.agent_files.db_json_route import Plan
 from ptc_agent.core.sandbox.livefs_mount import CallContext
 from ptc_agent.core.sandbox.livefs_runtime.protocol import INLINE_MAX_BYTES
 from src.server.database import workspace as workspace_db
@@ -465,7 +465,7 @@ async def test_every_file_lists_the_size_version_and_content_its_read_returns(
     """The daemon keeps a file's bytes by (path, version) and skips the read
     when a listing names a version it holds, and takes a listed file's
     content in place of a read, so each route has to agree with its read."""
-    from ptc_agent.agent.backends.user_data import UserDataBackend
+    from src.server.agent_files.user_data import UserDataBackend
     from ptc_agent.agent.backends.workflows import build_workflow_value
     from src.server.services.livefs import cache as livefs_cache
 
@@ -864,7 +864,7 @@ async def test_the_channels_route_stays_off_the_mount_even_when_built(
     """Were the mount's composite ever built with the channels route, the
     tree still never serves it."""
     from ptc_agent.agent import filesystem_routes
-    from ptc_agent.agent.backends.channels import ChannelsBackend
+    from src.server.agent_files.channels import ChannelsBackend
     from src.server.services.livefs import tree as tree_module
 
     def with_channels(**kwargs):

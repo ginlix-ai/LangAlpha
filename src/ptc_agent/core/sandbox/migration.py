@@ -105,7 +105,7 @@ async def migrate_layout_v2_to_v3(
     runtime: Any, work_dir: str, *, dir_name: str | None = None,
     workspace_dir_names: tuple[str, ...] = ()
 ) -> None:
-    """Remove legacy user-data markdown files now superseded by ``UserDataBackend``.
+    """Remove legacy user-data markdown files now superseded by the profile files.
 
     Targets (idempotent, ``rm -f``):
         .agents/user/portfolio.md

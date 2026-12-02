@@ -21,9 +21,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.runnables.config import var_child_runnable_config
 
-from ptc_agent.agent import filesystem_routes
-from ptc_agent.agent.backends import drive as drive_route
-from ptc_agent.agent.backends.drive import DriveAbsent, DriveRefused, DriveRoute
+from src.server.agent_files import drive as drive_route
+from src.server.agent_files import routes as agent_file_routes
+from src.server.agent_files.drive import DriveAbsent, DriveRefused, DriveRoute
 from ptc_agent.agent.filesystem_routes import (
     build_filesystem_backend,
     resolve_identity_gates,
@@ -163,7 +163,7 @@ class FakeDrive:
 @pytest.fixture
 def fake(monkeypatch) -> FakeDrive:
     service = FakeDrive()
-    monkeypatch.setattr(filesystem_routes, "drive_service", lambda: service)
+    monkeypatch.setattr(agent_file_routes, "drive_service", lambda: service)
     return service
 
 

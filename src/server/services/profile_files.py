@@ -20,7 +20,7 @@ from typing import Any, ClassVar, NamedTuple
 from psycopg.rows import dict_row
 
 import src.packs as packs
-from ptc_agent.agent.backends.db_json_route import README_FILE, DbJsonFile, Plan
+from src.server.agent_files.db_json_route import README_FILE, DbJsonFile, Plan
 from ptc_agent.core.paths import USER_DATA_FILES, SandboxLayout
 from ptc_agent.core.sandbox.livefs_mount import CallContext
 from src.packs import PackError

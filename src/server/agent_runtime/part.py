@@ -18,6 +18,7 @@ from ptc_agent.agent.parts import (
     LAST,
     LEAD,
     AgentPart,
+    RouteBuild,
     ToolBuild,
     ToolSet,
     WebTools,
@@ -184,6 +185,12 @@ def _main_middleware(build: ToolBuild) -> tuple[Any, ...]:
     return (StandingApprovalMiddleware(build.user_id),)
 
 
+def _file_routes(build: RouteBuild) -> tuple[Any, ...]:
+    from src.server.agent_files.routes import file_routes
+
+    return file_routes(build)
+
+
 def _prompt_defaults() -> Mapping[str, Any]:
     return {
         # Tool-tier gate for tool_guide and the visualizations section. The
@@ -198,6 +205,7 @@ RUNTIME = AgentPart(
     name="runtime",
     tool_sets=_tool_sets,
     main_middleware=_main_middleware,
+    file_routes=_file_routes,
     prompt_defaults=_prompt_defaults,
     prompt_sources=lambda: (Path(__file__),),
     web=WebTools(

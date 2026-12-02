@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 from psycopg.errors import CheckViolation, StringDataRightTruncation
 
-from ptc_agent.agent.backends.db_json_route import UserDataValidationError
+from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.services.automations import lifecycle
 from tests.unit.server.services.automations.file._support import (
     BRIEF,

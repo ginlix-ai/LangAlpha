@@ -17,9 +17,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
-from ptc_agent.agent.backends.automations import AutomationsBackend
-from ptc_agent.agent.backends.user_data import UserDataBackend
-from ptc_agent.agent.filesystem_routes import route_for
+from src.server.agent_files.automations import AutomationsBackend
+from src.server.agent_files.user_data import UserDataBackend
+from src.server.agent_files.routes import route_for
 from src.server.app.workspace_files import _shared, backup_reads, crud
 from src.server.app.workspace_files._shared import (
     _present_virtual_file,

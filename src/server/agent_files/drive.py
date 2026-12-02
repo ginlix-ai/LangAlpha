@@ -72,7 +72,7 @@ class DriveService(Protocol):
 
 def drive_service() -> DriveService:
     """The service, imported on first use: it brings the server's database
-    and storage modules, which the agent package does not load otherwise."""
+    and storage modules, which a build that mounts no Drive does not need."""
     from src.server.services import drive
 
     return drive

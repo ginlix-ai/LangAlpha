@@ -9,7 +9,7 @@ from src.server.database import portfolio as portfolio_db
 from src.server.database import watchlist as watchlist_db
 
 if TYPE_CHECKING:
-    from ptc_agent.agent.backends.db_json_route import DbJsonFile
+    from src.server.agent_files.db_json_route import DbJsonFile
 
 
 class FinanceUserData:

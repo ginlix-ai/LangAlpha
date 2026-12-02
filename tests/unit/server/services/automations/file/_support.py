@@ -12,8 +12,8 @@ from uuid import UUID
 
 import pytest
 
-from ptc_agent.agent.backends.automations import AutomationsBackend
-from ptc_agent.agent.backends.db_json_route import UserDataValidationError
+from src.server.agent_files.automations import AutomationsBackend
+from src.server.agent_files.db_json_route import UserDataValidationError
 from ptc_agent.core.sandbox.livefs_mount import CallContext
 from src.server.database.home_workspace import get_home_workspace_id
 from src.server.services.automations.file import AutomationFile

@@ -1,9 +1,10 @@
 """The store-backed routes mounted over a build's sandbox filesystem.
 
-Memory, memo, workflows and the user's own data all reach the agent as files
-under the sandbox root, each served by a store route rather than the sandbox.
-Which of them exist is a single question about identity, so the gates that
-answer it live here with the mounting they gate.
+Memory, memo, workflows and what the installed parts serve (the user's own
+data) all reach the agent as files under the sandbox root, each served by a
+route rather than the sandbox. Which of them exist is a single question
+about identity, so the gates that answer it live here with the mounting they
+gate.
 
 The user tier hangs off the computer root; workspace memory hangs off the
 turn's own folder, so two workspaces sharing a computer do not share a
@@ -29,12 +30,6 @@ from ptc_agent.agent.backends import (
     workflow_namespace,
     workspace_memory_namespace,
 )
-from ptc_agent.agent.backends.automations import AutomationsBackend
-from ptc_agent.agent.backends.channels import ChannelsBackend
-from ptc_agent.agent.backends.drive import DriveAbsent, DriveRoute, drive_service
-from ptc_agent.agent.backends.db_json_route import DbJsonRoute
-from ptc_agent.agent.backends.subagents import SubagentsBackend
-from ptc_agent.agent.backends.user_data import UserDataBackend
 from ptc_agent.agent.middleware.background_subagent.workflow.prebuilt import (
     get_prebuilt_workflows,
 )
@@ -50,21 +45,8 @@ from ptc_agent.core.paths import (
     SandboxLayout,
     WorkspaceLayout,
 )
+from ptc_agent.agent.parts import RouteBuild, installed
 from ptc_agent.core.sandbox.livefs_mount import CallContext
-
-# The routes that serve the user's database rows as files, one per directory
-# of ``USER_DATA_DIRS``.
-USER_DATA_ROUTES = (UserDataBackend, AutomationsBackend, SubagentsBackend)
-
-
-def route_for(path: str) -> type[DbJsonRoute] | None:
-    """The route serving ``path`` (relative to the sandbox root), if it may
-    be one of the user's data files, whether or not one is there."""
-    directory, _, name = path.rpartition("/")
-    return next(
-        (r for r in USER_DATA_ROUTES if r.directory == directory and r.file_named(name) is not None),
-        None,
-    )
 
 
 @dataclass(frozen=True)
@@ -182,6 +164,22 @@ def subagent_backend(backend: Any, layout: WorkspaceLayout | None) -> Any:
     )
 
 
+def _one_per_root(owned: Sequence[tuple[str, Any]]) -> list[Any]:
+    """The routes of ``(owner, route)`` pairs, refusing two with one root:
+    the composite picks a route by its longest prefix, so which of two equal
+    ones served a path would depend on their order."""
+    owners: dict[str, tuple[str, Any]] = {}
+    for owner, route in owned:
+        if route.root_prefix in owners:
+            first_owner, first = owners[route.root_prefix]
+            raise ValueError(
+                f"{owner} mounts {type(route).__name__} at {route.root_prefix!r}, "
+                f"where {first_owner} mounts {type(first).__name__}"
+            )
+        owners[route.root_prefix] = (owner, route)
+    return [route for _, route in owned]
+
+
 def build_filesystem_backend(
     *,
     backend: Any,
@@ -206,8 +204,25 @@ def build_filesystem_backend(
     ``call`` is who the files are written for, which a new automation
     defaults to: this workspace, this conversation for ``thread: "current"``,
     and this clock, else the user's own. ``history_routes`` are past threads
-    the host serves where no file mount shows them (``HistoryFiles``).
+    the host serves where no file mount shows them (``HistoryFiles``). The
+    installed parts' routes (``AgentPart.file_routes``) follow the agent's
+    own.
     """
+    sandbox_root = backend.computer_root.rstrip("/")
+    part_routes = [
+        (f"the {part.name!r} agent part", route)
+        for part in installed()
+        if part.file_routes is not None
+        for route in part.file_routes(
+            RouteBuild(
+                gates=gates,
+                user_id=user_id,
+                call=call,
+                sandbox=backend,
+                sandbox_root=sandbox_root,
+            )
+        )
+    ]
     if not (
         gates.memory
         or gates.memo
@@ -217,10 +232,9 @@ def build_filesystem_backend(
         or gates.drive
         or history_routes
     ):
-        # Nothing to route but the Drive's refusal.
-        drive_prefix = f"{backend.computer_root.rstrip('/')}/{SandboxLayout.DRIVE_DIR}/"
+        # Nothing to route but what the parts serve with no gate open.
         return CompositeFilesystemBackend(
-            sandbox=backend, routes=[DriveAbsent(root_prefix=drive_prefix)]
+            sandbox=backend, routes=_one_per_root(part_routes)
         ), None
 
     # One cache per agent (≈ per request). Shared by every memory/memo
@@ -233,7 +247,6 @@ def build_filesystem_backend(
         if (gates.memory or gates.memo or gates.workflow_fs)
         else None
     )
-    sandbox_root = backend.computer_root.rstrip("/")
     layout = layout or SandboxLayout(sandbox_root).for_workspace(None)
     workspace_memory_dir = WorkspaceLayout.MEMORY_DIR
     user_memory, workspace_memory = memory_prefixes(backend, layout)
@@ -327,43 +340,6 @@ def build_filesystem_backend(
         else:
             routes.append(prebuilt_route)
 
-    if gates.user_data:
-        routes.extend(
-            route(
-                user_id=user_id,
-                call=call or CallContext(),
-                sandbox_backend=backend,
-                root_prefix=f"{sandbox_root}/{route.directory}/",
-            )
-            for route in USER_DATA_ROUTES
-        )
-
-    if gates.channels:
-        routes.append(
-            ChannelsBackend(
-                user_id=user_id,
-                call=call or CallContext(),
-                sandbox_backend=backend,
-                root_prefix=f"{sandbox_root}/{ChannelsBackend.directory}/",
-            )
-        )
-
-    drive_prefix = f"{sandbox_root}/{SandboxLayout.DRIVE_DIR}/"
-    if gates.drive:
-        assert user_id is not None
-        routes.append(
-            DriveRoute(
-                service=drive_service(),
-                user_id=user_id,
-                sandbox_backend=backend,
-                root_prefix=drive_prefix,
-                call=call,
-            )
-        )
-    else:
-        # A write here would make a real folder where the Drive's link goes.
-        routes.append(DriveAbsent(root_prefix=drive_prefix))
-
     # A tier the gates left without a namespace has nowhere to read from, so
     # it is left out rather than carried as a source that always fails.
     tier_factories = (
@@ -387,7 +363,10 @@ def build_filesystem_backend(
     }
 
     return (
-        CompositeFilesystemBackend(sandbox=backend, routes=routes),
+        CompositeFilesystemBackend(
+            sandbox=backend,
+            routes=_one_per_root([*(("the agent", route) for route in routes), *part_routes]),
+        ),
         BaselineSources(
             store=store,
             store_cache=store_cache,

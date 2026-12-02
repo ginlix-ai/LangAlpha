@@ -25,9 +25,9 @@ from typing import Any
 
 import pytest
 
-from ptc_agent.agent.backends import db_json_route
-from ptc_agent.agent.backends.db_json_route import UserDataValidationError
-from ptc_agent.agent.backends.user_data import UserDataBackend
+from src.server.agent_files import db_json_route
+from src.server.agent_files.db_json_route import UserDataValidationError
+from src.server.agent_files.user_data import UserDataBackend
 from ptc_agent.core.sandbox.livefs_mount import CallContext
 from src.server.database import portfolio as portfolio_db
 from src.server.database import user as user_db

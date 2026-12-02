@@ -7,8 +7,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from ptc_agent.agent.backends import ReadOnlyStoreError
-from ptc_agent.agent.backends.db_json_route import UserDataValidationError
-from ptc_agent.agent.backends.subagents import README_FILE, SubagentsBackend
+from src.server.agent_files.db_json_route import UserDataValidationError
+from src.server.agent_files.subagents import README_FILE, SubagentsBackend
 from ptc_agent.agent.subagents.definition import SubagentDefinition
 from ptc_agent.agent.subagents.merge import BaseSubagent
 from ptc_agent.core.sandbox.livefs_mount import CallContext

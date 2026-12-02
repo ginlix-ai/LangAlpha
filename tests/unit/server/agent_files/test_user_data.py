@@ -22,9 +22,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from psycopg.errors import StringDataRightTruncation
 
-from ptc_agent.agent.backends import db_json_route
-from ptc_agent.agent.backends.db_json_route import UserDataValidationError
-from ptc_agent.agent.backends.user_data import (
+from src.server.agent_files import db_json_route
+from src.server.agent_files.db_json_route import UserDataValidationError
+from src.server.agent_files.user_data import (
     PREFERENCE_FILE,
     README_FILE,
     USER_FILE,

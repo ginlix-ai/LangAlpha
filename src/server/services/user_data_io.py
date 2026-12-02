@@ -25,7 +25,7 @@ from zoneinfo import available_timezones
 
 from psycopg.types.json import Json
 
-from ptc_agent.agent.backends.db_json_route import UnreadableJsonError, UserDataValidationError, load_json
+from src.server.agent_files.db_json_route import UnreadableJsonError, UserDataValidationError, load_json
 from src.server.database import user as user_db
 from src.server.database.pool import get_db_connection
 from src.server.models.profile_vocabulary import check_profile

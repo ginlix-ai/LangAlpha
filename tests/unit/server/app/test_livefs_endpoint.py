@@ -23,9 +23,9 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from langgraph.store.memory import InMemoryStore
 
-from ptc_agent.agent.backends import db_json_route
-from ptc_agent.agent.backends.automations import AutomationsBackend
-from ptc_agent.agent.backends.db_json_route import Plan
+from src.server.agent_files import db_json_route
+from src.server.agent_files.automations import AutomationsBackend
+from src.server.agent_files.db_json_route import Plan
 from ptc_agent.agent.backends.langgraph_store import MAX_CONTENT_BYTES
 from ptc_agent.core.sandbox.livefs_mount import CallContext
 from ptc_agent.core.sandbox.livefs_runtime.protocol import MAX_FILE_BYTES

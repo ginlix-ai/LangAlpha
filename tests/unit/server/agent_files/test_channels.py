@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from ptc_agent.agent.backends import db_json_route
-from ptc_agent.agent.backends.channels import ChannelsBackend
-from ptc_agent.agent.backends.db_json_route import (
+from src.server.agent_files import db_json_route
+from src.server.agent_files.channels import ChannelsBackend
+from src.server.agent_files.db_json_route import (
     ReadUnavailable,
     UserDataValidationError,
 )

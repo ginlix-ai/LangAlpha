@@ -19,8 +19,8 @@ from fastapi import HTTPException, Request
 from fastapi.responses import Response
 
 
-from ptc_agent.agent.backends.db_json_route import DbJsonRoute
-from ptc_agent.agent.filesystem_routes import USER_DATA_ROUTES, route_for
+from src.server.agent_files.db_json_route import DbJsonRoute
+from src.server.agent_files.routes import USER_DATA_ROUTES, route_for
 from ptc_agent.core.paths import (
     USER_DATA_DIRS,
     SandboxLayout,

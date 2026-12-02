@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from ptc_agent.agent.backends.sandbox import SandboxBackend
+    from ptc_agent.agent.filesystem_routes import IdentityGates
     from ptc_agent.agent.middleware.background_subagent.registry import (
         BackgroundTaskRegistry,
     )
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from ptc_agent.agent.provenance import ProvenanceSource
     from ptc_agent.agent.subagents.definition import SubagentDefinition
     from ptc_agent.core.sandbox.jobs.protocol import Outbox
+    from ptc_agent.core.sandbox.livefs_mount import CallContext
     from src.config.features import PlacedFeature
 
 logger = logging.getLogger(__name__)
@@ -142,6 +144,23 @@ class ToolSet:
     main_only: bool = False
     skill: str | None = None
     place: str = ""
+
+
+@dataclass(frozen=True)
+class RouteBuild:
+    """What a part may read to decide the file routes of one build.
+
+    ``gates`` are the build's identity gates, ``user_id`` its user, None
+    where it has none, and ``call`` who the files are written for, None
+    where the build names nobody. ``sandbox`` is the computer the routes
+    mount over and ``sandbox_root`` its root, with no trailing slash.
+    """
+
+    gates: IdentityGates
+    user_id: str | None
+    call: CallContext | None
+    sandbox: Any
+    sandbox_root: str
 
 
 @dataclass(frozen=True)
@@ -321,6 +340,13 @@ class AgentPart:
     after-model hooks run ahead of its own and read the model's message
     while it is still the newest.
 
+    ``file_routes`` returns the routes that serve files of the part's own
+    under the computer root, read wherever a build mounts its routes: the
+    agent's file tools and the file mount. They follow the agent's own
+    routes, in part order and then in the order returned; a route whose
+    root another route already has is refused, since which of the two
+    serves a path would depend on their order.
+
     ``row_writers`` returns middleware that writes rows into the main
     agent's history before a model call. They sit after every row writer of
     the agent's own, so a row of theirs follows the turn's anchor, and
@@ -467,6 +493,7 @@ class AgentPart:
     name: str
     tool_sets: Callable[[ToolBuild], tuple[ToolSet, ...]] | None = None
     main_middleware: Callable[[ToolBuild], tuple[Any, ...]] | None = None
+    file_routes: Callable[[RouteBuild], Sequence[Any]] | None = None
     row_writers: Callable[[RowBuild], tuple[Any, ...]] | None = None
     provenance_extractors: Callable[[], Mapping[str, ProvenanceExtractor]] | None = None
     subagents: Callable[[], tuple[SubagentDefinition, ...]] | None = None

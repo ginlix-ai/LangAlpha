@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import contextlib
 
-from ptc_agent.agent.backends.db_json_route import README_FILE, DbJsonRoute
+from src.server.agent_files.db_json_route import README_FILE, DbJsonRoute
 from ptc_agent.core.paths import SandboxLayout
 from src.server.services.channel_settings import (
     AVAILABLE_FILE,

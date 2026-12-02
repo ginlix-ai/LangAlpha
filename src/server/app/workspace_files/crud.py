@@ -21,7 +21,7 @@ from src.server.services.shared_workspaces.access import workspace_access
 from src.server.database.shared_workspaces import is_holder
 from src.server.utils.api import CurrentUserId
 from src.server.services.persistence.transfer import held_bytes_budget, scan_cap_bytes
-from ptc_agent.agent.backends.db_json_route import DbJsonRoute
+from src.server.agent_files.db_json_route import DbJsonRoute
 from ptc_agent.core.sandbox.file_version import FileStamp
 from ptc_agent.core.sandbox.text_write import WriteGuard, WritePreconditionFailed
 from ptc_agent.core.sandbox.runtime import STREAM_CHUNK_BYTES

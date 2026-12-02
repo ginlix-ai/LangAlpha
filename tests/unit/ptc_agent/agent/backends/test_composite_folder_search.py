@@ -41,7 +41,7 @@ import pytest
 from langgraph.store.memory import InMemoryStore
 
 from ptc_agent.agent.backends import workflow_namespace
-from ptc_agent.agent.backends.automations import AutomationsBackend
+from src.server.agent_files.automations import AutomationsBackend
 from ptc_agent.agent.backends.results import GrepAnswer
 from ptc_agent.agent.backends.sandbox import SandboxBackend
 from ptc_agent.agent.backends.search_match import (
@@ -49,10 +49,10 @@ from ptc_agent.agent.backends.search_match import (
     GLOB_HISTORY_CHILDREN,
     RgWalk,
 )
-from ptc_agent.agent.backends.subagents import SubagentsBackend
-from ptc_agent.agent.backends.user_data import UserDataBackend
+from src.server.agent_files.subagents import SubagentsBackend
+from src.server.agent_files.routes import USER_DATA_ROUTES
+from src.server.agent_files.user_data import UserDataBackend
 from ptc_agent.agent.filesystem_routes import (
-    USER_DATA_ROUTES,
     IdentityGates,
     build_filesystem_backend,
 )
