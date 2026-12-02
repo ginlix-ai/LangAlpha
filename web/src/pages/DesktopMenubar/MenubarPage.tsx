@@ -16,6 +16,7 @@ import { desktop, hideMenubar, openInMain, setTrayItems } from '@/lib/desktop';
 import { DesktopNotifier } from '@/lib/desktopNotifications/DesktopNotifier';
 import { ThreadLifecycleFeed } from '@/lib/threadLifecycle/ThreadLifecycleFeed';
 import { useServerPacks } from '@/hooks/useServerPacks';
+import { useDesktopPacks } from '@/hooks/useDesktopPacks';
 import { useFeatures } from '@/hooks/useFeatures';
 import { menubarPartsFor } from './menubarParts';
 import { MenubarPanel } from './MenubarPanel';
@@ -26,6 +27,7 @@ function SignedIn() {
   // server runs: without them the panel would draw sections of a pack the
   // server lacks and ask it for their data.
   useFeatures();
+  useDesktopPacks();
   const { trays } = menubarPartsFor(useServerPacks());
   // The trays last, so they start after the panel as they always have.
   return (

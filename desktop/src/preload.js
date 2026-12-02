@@ -320,6 +320,13 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
   // --- Any window showing the app.
 
   /**
+   * The packs this page offers, by name, once the server's features have said:
+   * the menus list a pack's items (Go › Market, Market Glance) only while its
+   * pack is here. A shell never told keeps every item.
+   */
+  setPacks: (packs) => ipcRenderer.send('shell:set-packs', packs),
+
+  /**
    * The desktop settings, with what this platform supports (`support`) and,
    * when the shortcut would not register, why (`shortcutError`). Null to a page
    * that is not the app's.

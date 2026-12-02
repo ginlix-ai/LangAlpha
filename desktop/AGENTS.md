@@ -192,7 +192,7 @@ edition's output directory and refuses a parent holding several.
 | `src/origins.js` | what counts as ours: **by origin, never by path** |
 | `src/oauth.js` | system-browser OAuth, intercepted (below) |
 | `src/deeplink.js` | `langalpha://` scheme, for magic links clicked with the app closed, and integration logins, installs and console pages the browser hands back |
-| `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below) |
+| `src/preload.js` | the renderer bridge: version, platform, `windowRole`, `capabilities`, `setTheme`, `openExternal`, `savePdf`, the connector OAuth trio, `getRemoteControl` / `enableRemoteControl` / `disableRemoteControl`, and the menu bar (`setTrayItems`, `onTrayRefresh`, `openInMain`, `hideMenubar`), notification, menu-command and desktop-settings members (below), and `setPacks` |
 | `src/browserHost/` | the agent's browser on this Mac: `profile.js` the tabs' session, `host.js` the tabs, `view.js` the tab drawn in the main window, `gate.js` the DevTools gate the engine attaches to, `record.js` where it is, `googleSignin.js` Google's sign-in in the person's Chrome, `index.js` the wiring and the bridge's channels (below) |
 | `src/ports.js`, `src/poll.js` | loopback ports and waits on a monotonic clock, shared by the bundled stack and the browser host (outside `src/stack/`, which the hosted edition does not ship) |
 | `src/remoteControl.js` | remote control of this Mac: the helper's login item, its folder, and the confirmation before a pairing (below) |
@@ -207,6 +207,7 @@ edition's output directory and refuses a parent holding several.
 | `src/desktopSettings.js` | the desktop settings' shape, validation, merge and what each platform supports. **Pure** |
 | `src/desktopSettingsService.js` | the live settings: a patch applied and broadcast, `onChange` for each feature that acts on one, and their IPC |
 | `src/commands.js` | menu commands: what the main window's page declared, enabling the menu by it, and delivering one to it |
+| `src/packItems.js` | which menu items lead to one pack's pages, and whether the packs the app offers keep them. **Pure** |
 | `src/attention.js` | the Dock badge and Dock menu, the Windows overlay dot and jump list task |
 | `src/shortcut.js` | the global shortcut that toggles the panel |
 | `src/lifecycle.js` | quitting and what closing the last of the user's windows means (below) |
@@ -612,6 +613,17 @@ it (`setMenuCommands`), so a build that predates a command shows it greyed rathe
 a key that does nothing. A new document declares afresh. `open { path }` is the exception:
 the shell loads the path itself when the page does not take it. With no main window every
 command is enabled and opens one, then waits for its page to declare the command.
+
+**A pack's items follow the server.** Go › Market and Orders, Market Glance in the menus
+and the Dock menu, and the icon menu's lines and finance panel sections belong to the
+finance pack (`PACK_ITEMS` in `packItems.js`), and show only while the app offers it. The
+main window's page and the menu bar's say which packs they offer once the server's
+features have answered (`setPacks`); the answer counts only for the app origin that gave
+it, so a switch to another server shows every item again until its page says. Until then,
+and with a page too old to say, every item shows, as a server from before packs ran them
+all. An answer that keeps the same items rebuilds nothing. Hidden, not greyed: greyed
+already means a page that has not declared the command yet. The settings keep a hidden
+section or line, so a server that runs the pack again shows the user's choice.
 
 **Desktop settings** (`desktop` in the store; shape and validation in `desktopSettings.js`)
 are edited from the app's Settings and kept here, because the shell is what acts on each.

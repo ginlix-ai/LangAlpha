@@ -3,6 +3,7 @@
 const { app, Menu, nativeImage } = require('electron')
 
 const { shownBadge } = require('./desktopSettings')
+const { offers, shownKey } = require('./packItems')
 
 // What the app wants the user to come back for, said where the OS says it: the
 // Dock badge and Dock menu on macOS, a dot on the taskbar button and a jump list
@@ -39,11 +40,14 @@ function threadLabel(t) {
   return `${PREFIX[t.state]} ${short}`
 }
 
-/** The Dock menu template: the two commands, then the threads waiting on the user. */
-function dockTemplate(attention, { onNewThread, onGlance, onOpen }) {
+/**
+ * The Dock menu template: the two commands, then the threads waiting on the
+ * user. `packs` is what the app's page offers (menu.js), null until it says.
+ */
+function dockTemplate(attention, { onNewThread, onGlance, onOpen, packs = null }) {
   const template = [
     { label: 'New Thread', click: onNewThread },
-    { label: 'Market Glance', click: onGlance },
+    ...(offers('market-glance', packs) ? [{ label: 'Market Glance', click: onGlance }] : []),
   ]
   if (attention.threads.length) {
     template.push({ type: 'separator' })
@@ -76,7 +80,7 @@ function dotBitmap(size = 16, [r, g, b] = [0xe5, 0x48, 0x4d]) {
   return buf
 }
 
-function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen, badge }) {
+function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen, badge, packs = () => null }) {
   let current = { count: 0, threads: [] }
   let lastDockKey = null
   let dot = null
@@ -107,15 +111,24 @@ function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen,
   function set(raw) {
     current = validate(raw)
     drawBadge()
-    if (traits.dock && app.dock) {
-      // Rebuilt only when it changed: the page reports on every feed event, and
-      // a Dock menu rebuilt under an open menu closes it.
-      const key = JSON.stringify(current.threads)
-      if (key !== lastDockKey) {
-        lastDockKey = key
-        app.dock.setMenu(Menu.buildFromTemplate(dockTemplate(current, { onNewThread, onGlance, onOpen })))
-      }
+    drawDockMenu()
+  }
+
+  function drawDockMenu() {
+    if (!traits.dock || !app.dock) return
+    // Rebuilt only when it changed: the page reports on every feed event, and
+    // a Dock menu rebuilt under an open menu closes it.
+    const offered = packs()
+    const key = JSON.stringify([current.threads, shownKey(offered)])
+    if (key !== lastDockKey) {
+      lastDockKey = key
+      app.dock.setMenu(Menu.buildFromTemplate(dockTemplate(current, { onNewThread, onGlance, onOpen, packs: offered })))
     }
+  }
+
+  /** The packs offered changed: a Dock menu already set is set again if that moves it. */
+  function packsChanged() {
+    if (lastDockKey !== null) drawDockMenu()
   }
 
   /**
@@ -136,7 +149,7 @@ function createAttention({ traits, getMainWindow, onNewThread, onGlance, onOpen,
     }])
   }
 
-  return { set, drawBadge, installUserTasks }
+  return { set, drawBadge, installUserTasks, packsChanged }
 }
 
 module.exports = { createAttention, validate, dockTemplate, dotBitmap, threadLabel }

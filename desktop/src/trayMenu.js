@@ -1,6 +1,7 @@
 'use strict'
 
 const { INDEXES, PANEL_SECTIONS, itemKey } = require('./desktopSettings')
+const { offers } = require('./packItems')
 
 /**
  * The icon's menu: a right-click where the icon reports clicks, its only menu
@@ -11,10 +12,14 @@ const { INDEXES, PANEL_SECTIONS, itemKey } = require('./desktopSettings')
  * Pure. A click edits through `actions.edit(fn)`, where `fn` gets the settings
  * as they are at the click, not as they were when the menu was built, so a menu
  * opened before a change elsewhere edits what is there now. `actions` also
- * carries `showGlance`, `showMain`, `command(name)` and `quit`.
+ * carries `showGlance`, `showMain`, `command(name)` and `quit`. `packs` is what
+ * the app's page offers (menu.js), null until it says: the lines beside the
+ * icon and a pack's panel sections show only while their pack is offered, and
+ * the settings keep them either way.
  */
-function trayMenuTemplate(settings, { traits, appName, actions }) {
+function trayMenuTemplate(settings, { traits, appName, actions, packs = null }) {
   const { menubar: bar, panel } = settings
+  const offered = (item) => offers(item, packs)
   const header = (label) => (traits.menuHeaders ? { type: 'header', label } : { label, enabled: false })
 
   const removeItem = (key) => actions.edit((s) => ({
@@ -46,18 +51,20 @@ function trayMenuTemplate(settings, { traits, appName, actions }) {
     ...(traits.panel ? [] : [{ label: 'Open Market Glance…', click: () => actions.showGlance() }]),
     { label: `Open ${appName}`, click: () => actions.showMain() },
     { type: 'separator' },
-    header('In the menu bar'),
-    ...items,
-    {
-      label: 'With more than one',
-      submenu: [
-        { label: 'Rotate', type: 'radio', checked: bar.style === 'rotate', click: () => setStyle('rotate') },
-        { label: 'Side by side', type: 'radio', checked: bar.style === 'side', click: () => setStyle('side') },
-      ],
-    },
+    ...(offered('menubar-items') ? [
+      header('In the menu bar'),
+      ...items,
+      {
+        label: 'With more than one',
+        submenu: [
+          { label: 'Rotate', type: 'radio', checked: bar.style === 'rotate', click: () => setStyle('rotate') },
+          { label: 'Side by side', type: 'radio', checked: bar.style === 'side', click: () => setStyle('side') },
+        ],
+      },
+    ] : []),
     {
       label: 'Panel sections',
-      submenu: panel.sections.map((section) => ({
+      submenu: panel.sections.filter((section) => offered(`panel:${section.id}`)).map((section) => ({
         label: PANEL_SECTIONS[section.id],
         type: 'checkbox',
         checked: section.visible,

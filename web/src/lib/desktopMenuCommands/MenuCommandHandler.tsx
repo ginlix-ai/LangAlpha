@@ -12,6 +12,7 @@ import shellParts from 'virtual:packs/shell';
 import { useOpenCreateWorkspace } from '@/components/CreateWorkspaceHost';
 import { useNewThread, usePlace } from '@/components/CommandPalette/useVerbs';
 import { homeWorkspaceQuery } from '@/hooks/useHomeWorkspace';
+import { useDesktopPacks } from '@/hooks/useDesktopPacks';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { useShellGates } from '@/components/nav/useNavItems';
 import { appRoutePath, openingPathFor } from '@/lib/appRoutes';
@@ -71,6 +72,7 @@ export default function MenuCommandHandler({ onToggleSidebar }: { onToggleSideba
   // pack, and a gated one on its pack's settled `true`.
   const gates = useShellGates();
   const opening = openingPathFor(useServerPacks());
+  useDesktopPacks();
 
   const commands = useMemo(() => {
     const declared: DesktopMenuCommand[] = ['new-thread', 'open-settings', 'go-chief-of-staff', 'go-automations', 'open'];
