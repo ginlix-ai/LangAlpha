@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ptc_agent.agent.graph import _read_harness_blocks
+from src.server.services.agent_build import _read_harness_blocks
 
 HOME = "a0000001-0000-4000-8000-000000000001"
 SESSION = SimpleNamespace(computer_id="c-home")

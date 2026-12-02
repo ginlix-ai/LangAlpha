@@ -36,7 +36,7 @@ from src.tools.wakeups.wording import (
     PRICE_REFUSALS,
     TOOL_RESULTS,
 )
-from src.utils.market_watch import clean_symbols
+from src.packs.finance.watch_list import clean_symbols
 
 PRICE_KINDS = ("above", "below", "pct_up", "pct_down")
 PCT_KINDS = ("pct_up", "pct_down")

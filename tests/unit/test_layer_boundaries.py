@@ -6,12 +6,20 @@ server-backed tools or the data clients. Finance is one product area among
 several the same base can carry, so nothing outside it should import it: a
 build without finance must not need to cut it out of generic files.
 
-Neither holds yet. Each table below is today's crossings by file with exact
-counts, compared by equality in both directions: a new crossing fails until it
-is listed, and a repaired one fails until its row is deleted, so the tables
-only shrink. Before adding a row, look for the registration point that would
-let the finance code name itself to the generic code instead: ``src/packs``
-holds the contract, and ``src/packs/finance/pack.py`` what finance registers.
+The harness boundary holds, with no exception: a crossing found there is a
+design to fix, never a row to add. Have the caller pass in what the harness
+needs, give it to the agent through an agent part
+(``ptc_agent/agent/parts.py``), or read it from the process's host
+(``ptc_agent/agent/host.py``). ``test_harness_alone.py`` holds the same
+boundary at run time, for imports a parse cannot see.
+
+The finance boundary does not hold yet. Its table is today's crossings by
+file with exact counts, compared by equality in both directions: a new
+crossing fails until it is listed, and a repaired one fails until its row is
+deleted, so the table only shrinks. Before adding a row, look for the
+registration point that would let the finance code name itself to the
+generic code instead: ``src/packs`` holds the contract, and
+``src/packs/finance/pack.py`` what finance registers.
 """
 
 from __future__ import annotations
@@ -91,15 +99,7 @@ FINANCE_PATHS = (
     "tools/sec/",
     "tools/wakeups/orders.py",
     "tools/wakeups/price.py",
-    "utils/market_hours.py",
-    "utils/market_watch.py",
 )
-
-#: (harness file, package above it) -> imports of that package.
-HARNESS_CROSSINGS: Counter[tuple[str, str]] = Counter({
-    ("src/ptc_agent/agent/graph.py", "server"): 5,
-    ("src/ptc_agent/agent/graph.py", "tools"): 2,
-})
 
 #: generic file -> imports of finance modules.
 FINANCE_CROSSINGS: Counter[str] = Counter({
@@ -215,12 +215,10 @@ def test_the_harness_imports_nothing_above_it():
             for above in {target.split("/")[0] for target in reached}:
                 if above in ABOVE_HARNESS:
                     found[(f"src/{rel}", above)] += 1
-    _compare(
-        found,
-        HARNESS_CROSSINGS,
-        "HARNESS_CROSSINGS",
-        "the harness runs with no server beside it; have the caller pass in "
-        "what this needs, or register it from above",
+    assert not found, (
+        "The harness runs with no server beside it, so it imports nothing "
+        "above it; have the caller pass in what this needs, give it through "
+        f"an agent part, or read it from the host: {dict(found)}"
     )
 
 

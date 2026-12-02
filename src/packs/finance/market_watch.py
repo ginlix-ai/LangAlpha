@@ -61,7 +61,7 @@ from src.data_client.registry import get_market_data_provider
 from market_protocol import AssetClass, MarketPhase
 from src.tools.market_data.display import resolve_ref
 from src.tools.market_data.quote_format import current_price, format_quote_block
-from src.utils.market_watch import get_watchlist
+from src.packs.finance.watch_list import get_watchlist
 
 logger = logging.getLogger(__name__)
 

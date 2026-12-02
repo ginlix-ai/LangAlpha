@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ptc_agent.agent.graph import build_ptc_graph_with_session
+from src.server.services.agent_build import build_ptc_graph_with_session
 from ptc_agent.agent.middleware.runtime_context.epoch import Workspace
 
 
@@ -37,9 +37,9 @@ async def test_session_summary_passed_to_create_agent():
     fake_agent.create_agent = MagicMock(return_value="GRAPH")
 
     with patch(
-        "ptc_agent.agent.graph.PTCAgent", return_value=fake_agent
+        "src.server.services.agent_build.PTCAgent", return_value=fake_agent
     ), patch(
-        "ptc_agent.agent.graph.fetch_user_data_counts",
+        "src.server.services.agent_build.fetch_user_data_counts",
         new=AsyncMock(return_value=None),
     ):
         await build_ptc_graph_with_session(session=session, config=config)
@@ -67,9 +67,9 @@ async def test_two_turns_pass_identical_cached_summary():
     fake_agent.create_agent = MagicMock(side_effect=capture)
 
     with patch(
-        "ptc_agent.agent.graph.PTCAgent", return_value=fake_agent
+        "src.server.services.agent_build.PTCAgent", return_value=fake_agent
     ), patch(
-        "ptc_agent.agent.graph.fetch_user_data_counts",
+        "src.server.services.agent_build.fetch_user_data_counts",
         new=AsyncMock(return_value=None),
     ):
         await build_ptc_graph_with_session(session=session, config=config)
@@ -96,9 +96,9 @@ async def test_graph_redacts_the_owners_whole_vault_read_fresh():
     agent = MagicMock()
     vault = {'KEY': 'synthetic-rotated-value', 'UNREFERENCED': 'synthetic-agent-code-value'}
     with (
-        patch('ptc_agent.agent.graph.PTCAgent', return_value=agent),
-        patch('ptc_agent.agent.graph._read_workspace_naming', AsyncMock(return_value=Workspace('A'))),
-        patch('ptc_agent.agent.graph.fetch_user_data_counts', AsyncMock(return_value=None)),
+        patch('src.server.services.agent_build.PTCAgent', return_value=agent),
+        patch('src.server.services.agent_build._read_workspace_naming', AsyncMock(return_value=Workspace('A'))),
+        patch('src.server.services.agent_build.fetch_user_data_counts', AsyncMock(return_value=None)),
         patch(_VAULT_READ, AsyncMock(return_value=vault)) as secrets,
     ):
         await build_ptc_graph_with_session(
@@ -118,9 +118,9 @@ async def test_graph_does_not_continue_with_wrong_secrets_when_vault_read_fails(
 
     agent = MagicMock()
     with (
-        patch('ptc_agent.agent.graph.PTCAgent', return_value=agent),
-        patch('ptc_agent.agent.graph._read_workspace_naming', AsyncMock(return_value=Workspace('A'))),
-        patch('ptc_agent.agent.graph.fetch_user_data_counts', AsyncMock(return_value=None)),
+        patch('src.server.services.agent_build.PTCAgent', return_value=agent),
+        patch('src.server.services.agent_build._read_workspace_naming', AsyncMock(return_value=Workspace('A'))),
+        patch('src.server.services.agent_build.fetch_user_data_counts', AsyncMock(return_value=None)),
         patch(_VAULT_READ, AsyncMock(side_effect=RuntimeError('vault unavailable'))),
         pytest.raises(RuntimeError, match='vault unavailable'),
     ):

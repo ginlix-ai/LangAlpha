@@ -49,7 +49,6 @@ _LAZY_IMPORTS = {
     "SandboxBackend": ".backends",
     "SessionProvider": ".graph",
     "build_ptc_graph": ".graph",
-    "build_ptc_graph_with_session": ".graph",
     "SubagentCompiler": ".subagents",
     "SubagentDefinition": ".subagents",
     "SubagentRegistry": ".subagents",
@@ -78,7 +77,6 @@ __all__ = [
     # Graph factory
     "SessionProvider",
     "build_ptc_graph",
-    "build_ptc_graph_with_session",
     # Utilities
     "configure_logging",
     "SubagentCompiler",

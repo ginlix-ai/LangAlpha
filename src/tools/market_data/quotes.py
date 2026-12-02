@@ -30,7 +30,7 @@ from src.data_client.ginlix_data.pagination import follow_cursor
 from src.data_client.market_data_provider import snapshot_key
 from src.observability import stamp_tool_provider
 from src.server.services.cache.quote_cache_service import QuoteCacheService
-from src.utils.market_hours import ET
+from src.packs.finance.market_hours import ET
 from market_protocol import AssetClass, InstrumentRef, MarketPhase, display_spelling, to_legacy_api
 
 from ._shared import _get_user_id, _mark_failure, _mark_no_data

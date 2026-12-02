@@ -48,6 +48,22 @@ def test_a_folder_on_disk_is_a_pack_only_by_the_same_rule(name, ok):
     assert packs._is_pack_name(name) is ok
 
 
+def test_a_config_naming_no_packs_runs_finance():
+    """The config model holds no packs key of its own; the loader reads it."""
+    from src.config.models import InfrastructureConfig
+
+    assert "packs" not in InfrastructureConfig.model_fields
+    assert packs.packs_listed({}) == ("finance",)
+    assert packs.packs_listed({"packs": []}) == ()
+    assert packs.packs_listed({"packs": ["finance"]}) == ("finance",)
+
+
+@pytest.mark.parametrize("listed", ["finance", [1], {"finance": True}])
+def test_a_packs_key_that_is_no_list_of_names_is_refused(listed):
+    with pytest.raises(PackError, match="list of pack names"):
+        packs.packs_listed({"packs": listed})
+
+
 def test_a_pack_listed_twice_is_refused(deploy):
     with pytest.raises(PackError, match="twice"):
         deploy("finance", "finance")

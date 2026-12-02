@@ -11,7 +11,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from src.data_client.instrument_clock import clock_for
-from src.utils.market_hours import current_trading_date
+from src.packs.finance.market_hours import current_trading_date
 
 _US = clock_for(None)
 expected_latest_daily_date = _US.expected_latest_daily_date

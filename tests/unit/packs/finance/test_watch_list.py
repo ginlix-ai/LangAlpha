@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.utils.market_watch import add_symbols, get_watchlist, remove_symbols, watch_key
+from src.packs.finance.watch_list import add_symbols, get_watchlist, remove_symbols, watch_key
 
-_MOD = "src.utils.market_watch"
+_MOD = "src.packs.finance.watch_list"
 
 
 def _fake_cache(initial=None):

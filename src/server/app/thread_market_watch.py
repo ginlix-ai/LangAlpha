@@ -20,7 +20,7 @@ from src.server.services.market_targets.changes import targets_changed
 from src.server.services.market_targets.listing import watch_spelling
 from src.server.services.shared_workspaces.access import thread_access
 from src.server.utils.api import CurrentUserId
-from src.utils.market_watch import get_watchlist
+from src.packs.finance.watch_list import get_watchlist
 
 # The threads' logger, so these lines are routed and filtered as they were.
 logger = logging.getLogger("src.server.app.threads")

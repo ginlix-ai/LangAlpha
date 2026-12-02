@@ -398,7 +398,7 @@ async def test_a_call_between_turns_is_recorded_as_the_turns_account(spend):  # 
         stack.enter_context(patch("src.server.services.workspace_manager.WorkspaceManager.get_instance",
                                   return_value=MagicMock(get_session_for_workspace=AsyncMock(return_value=MagicMock(sandbox=None)))))
         stack.enter_context(patch("src.server.services.thread_agent.AgentInputs.read", new=AsyncMock(return_value=inputs)))
-        stack.enter_context(patch("ptc_agent.agent.graph.build_ptc_graph_with_session", new=AsyncMock(return_value=graph)))
+        stack.enter_context(patch("src.server.services.agent_build.build_ptc_graph_with_session", new=AsyncMock(return_value=graph)))
         stack.enter_context(patch(f"{tm.__name__}.get_checkpointer", return_value=MagicMock()))
         stack.enter_context(patch(f"{tm.__name__}.turn_base_checkpoint_id", new=AsyncMock(return_value="cp-1")))
         stack.enter_context(patch(f"{tm.__name__}._previous_run", new=AsyncMock(return_value=None)))

@@ -81,7 +81,7 @@ from src.server.utils.multimodal_context import (
     drop_gone_metadata,
 )
 
-from ptc_agent.agent.graph import build_ptc_graph_with_session
+from src.server.services.agent_build import build_ptc_graph_with_session
 from src.server.services.home_placement import HomeTurnStart
 from ptc_agent.agent.middleware.compaction.brief import BRIEF_CONFIG_KEY
 from ptc_agent.agent.middleware.credit_gate import run_with_credit_gate

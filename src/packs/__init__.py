@@ -23,7 +23,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from src.config.settings import get_packs
+from src.config.core import get_infrastructure_config
 
 if TYPE_CHECKING:
     from fastapi import APIRouter
@@ -295,6 +295,22 @@ def available_packs() -> Mapping[str, Pack]:
         if _is_pack_name(path.parent.name)
     )
     return MappingProxyType({name: _load_pack(name) for name in names})
+
+
+def get_packs() -> tuple[str, ...]:
+    """The product areas this deployment runs, as ``src/packs`` folder names:
+    ``config.yaml``'s ``packs`` list, read here rather than by the config
+    model, which knows nothing of packs."""
+    return packs_listed(get_infrastructure_config().model_extra or {})
+
+
+def packs_listed(config: Mapping[str, Any]) -> tuple[str, ...]:
+    """The ``packs`` list of a config mapping. Finance where it names none,
+    so a config.yaml written before the key runs as it did."""
+    named = config.get("packs", ["finance"])
+    if not isinstance(named, list) or not all(isinstance(name, str) for name in named):
+        raise PackError(f"config.yaml's packs is a list of pack names, not {named!r}")
+    return tuple(named)
 
 
 @cache

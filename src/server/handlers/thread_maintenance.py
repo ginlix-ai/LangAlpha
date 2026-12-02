@@ -165,7 +165,7 @@ async def _thread_agent(
     )
     from src.server.utils.error_sanitization import sandbox_unreachable_detail
     from src.server.services.workspace_manager import WorkspaceManager
-    from ptc_agent.agent.graph import build_ptc_graph_with_session
+    from src.server.services.agent_build import build_ptc_graph_with_session
     from ptc_agent.agent.backends.sandbox import SandboxBackend
     from ptc_agent.core.paths import SandboxLayout
 

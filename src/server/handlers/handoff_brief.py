@@ -166,7 +166,7 @@ async def brief_for_turn(
     server's digest. The turn keeps what it is handed, so a retry of it, and
     a regenerate or an edit just after it (``brief_kept_at_head``), reads it
     rather than pay for it again."""
-    from ptc_agent.agent.graph import build_ptc_graph_with_session
+    from src.server.services.agent_build import build_ptc_graph_with_session
     from src.server.database.conversation import get_thread_auth_meta
     from src.server.handlers.thread_maintenance import ThreadAgent, _resolver
 

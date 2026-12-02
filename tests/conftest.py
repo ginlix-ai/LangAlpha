@@ -49,12 +49,10 @@ os.environ["APP_ENV"] = ""
 # (``tests/unit/packs/deployment.py``).
 _test_packs = os.environ.get("LANGALPHA_TEST_PACKS")
 if _test_packs is not None:
-    import src.config.settings as _settings  # noqa: E402
     import src.packs as _packs  # noqa: E402
 
     _session_packs = tuple(name.strip() for name in _test_packs.split(",") if name.strip())
-    _settings.get_packs = lambda: _session_packs
-    _packs.get_packs = _settings.get_packs
+    _packs.get_packs = lambda: _session_packs
     _packs.load_packs.cache_clear()
 
 # Tests build the agent the server builds: with what the configured packs add

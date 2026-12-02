@@ -528,7 +528,7 @@ def _watched_as(config: PriceTriggerConfig) -> str:
 
 def _thread_cache_keys(thread_id: str) -> tuple[str, ...]:
     """The thread's market-watch list."""
-    from src.utils.market_watch import watch_key
+    from src.packs.finance.watch_list import watch_key
 
     return (watch_key(thread_id),)
 

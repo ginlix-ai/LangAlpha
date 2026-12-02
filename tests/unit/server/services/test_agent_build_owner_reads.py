@@ -15,7 +15,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
 from ptc_agent.agent import agent as agent_module
 from ptc_agent.agent.agent import PTCAgent
-from ptc_agent.agent.graph import build_ptc_graph_with_session
+from src.server.services.agent_build import build_ptc_graph_with_session
 from ptc_agent.agent.middleware.runtime_context.epoch import Workspace
 from ptc_agent.config.agent import AgentConfig, LLMConfig
 from ptc_agent.config.core import (
@@ -105,9 +105,9 @@ async def test_the_graph_redacts_the_owners_vault_and_reads_the_senders_profile_
     session = MagicMock(mcp_tool_summary="summary")
     agent = MagicMock()
     with (
-        patch("ptc_agent.agent.graph.PTCAgent", return_value=agent),
-        patch("ptc_agent.agent.graph._read_workspace_naming", AsyncMock(return_value=Workspace("A"))),
-        patch("ptc_agent.agent.graph.fetch_user_data_counts", AsyncMock(return_value=None)) as counts,
+        patch("src.server.services.agent_build.PTCAgent", return_value=agent),
+        patch("src.server.services.agent_build._read_workspace_naming", AsyncMock(return_value=Workspace("A"))),
+        patch("src.server.services.agent_build.fetch_user_data_counts", AsyncMock(return_value=None)) as counts,
         patch(
             "src.server.database.user_vault_secrets.get_user_secrets_decrypted",
             AsyncMock(return_value={"KEY": "synthetic-owner-value"}),
