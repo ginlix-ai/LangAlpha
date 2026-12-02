@@ -642,18 +642,47 @@ function navigatorCores() {
   return Math.max(2, (globalThis.navigator?.hardwareConcurrency || 4))
 }
 
+const DIGEST_SKIP = new Set(['node_modules', '.git', '__pycache__', '.venv'])
+
 /**
- * Names the migrations this tree carries. A launch compares it with the digest
- * of the last set that ran against the data folder: a difference is an upgrade,
- * and an upgrade is what gets a snapshot to fall back on.
+ * Names the migrations this tree carries, the base's and every pack's. A launch
+ * compares it with the digest of the last set that ran against the data folder:
+ * a difference is an upgrade, and an upgrade is what gets a snapshot to fall
+ * back on. A pack chain is any `migrations/versions` beside a `pack.py`, at any
+ * depth, so a pack under another root the bundled config names is covered
+ * without reading that config; covering a chain the runner would not run costs
+ * nothing, missing one skips the snapshot. Packs are ordered by the POSIX path
+ * of their folder and hashed under it, so the digest is the same on any machine
+ * and two packs with the same revisions differ. A tree with no pack chain has
+ * its base chain's digest, so an install sees no upgrade that is not there.
  */
-function migrationsDigest(app) {
-  const versions = path.join(app, 'migrations', 'versions')
+export function migrationsDigest(app) {
   const hash = createHash('sha256')
-  for (const name of readdirSync(versions).filter((f) => f.endsWith('.py')).sort()) {
-    hash.update(name)
-    hash.update(readFileSync(path.join(versions, name)))
+  const chain = (versions, prefix) => {
+    for (const name of readdirSync(versions).filter((f) => f.endsWith('.py')).sort()) {
+      hash.update(prefix + name)
+      hash.update(readFileSync(path.join(versions, name)))
+    }
   }
+  chain(path.join(app, 'migrations', 'versions'), '')
+
+  const packs = []
+  const walk = (dir, rel) => {
+    const entries = readdirSync(dir, { withFileTypes: true })
+    const hasPack = rel !== '' && entries.some((e) => e.name === 'pack.py' && e.isFile())
+    if (hasPack && existsSync(path.join(dir, 'migrations', 'versions'))) packs.push(rel)
+    for (const entry of entries) {
+      // A symlink is neither a directory here nor followed. A chain's own
+      // folder holds no pack, so it is not entered.
+      if (!entry.isDirectory() || entry.name.startsWith('.') || DIGEST_SKIP.has(entry.name)) continue
+      if (entry.name === 'migrations') continue
+      walk(path.join(dir, entry.name), rel ? `${rel}/${entry.name}` : entry.name)
+    }
+  }
+  walk(app, '')
+  // The prefix holds a slash, which no base file name has, so a pack's
+  // revision never stands in for a base one, nor one pack's for another's.
+  for (const rel of packs.sort()) chain(path.join(app, ...rel.split('/'), 'migrations', 'versions'), `packs/${rel}/`)
   return hash.digest('hex')
 }
 

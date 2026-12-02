@@ -779,17 +779,19 @@ stack is up.
 - **The encryption key is generated once** into a 0600 file and never replaced, with a
   damaged file reported rather than regenerated: a new key would make every saved provider
   key unreadable.
-- **Migrations run on every launch.** Some of them commit outside the run's transaction
-  (`autocommit_block`), so a failure partway cannot roll back. When a tree's migrations
-  differ from the last set that ran (`migrationsDigest`), the data folder is copied first,
-  by clone where the filesystem can, and a failure puts it back and says so. A launch that
-  finds that copy still there knows an upgrade was cut off and restores it before anything
-  else.
+- **Migrations run on every launch**, the base's chain and then each pack's
+  (`python -m src.packs.migrate upgrade`). Some of them commit outside the run's
+  transaction (`autocommit_block`), so a failure partway cannot roll back. When a tree's
+  migrations, a pack's included, differ from the last set that ran (`migrationsDigest`),
+  the data folder is copied first, by clone where the filesystem can, and a failure puts
+  it back and says so. A launch that finds that copy still there knows an upgrade was cut
+  off and restores it before anything else.
 - **Data a newer release migrated is refused** before any migration runs, with nothing
-  changed: the database's `alembic_version` names a revision this tree's migrations do not
-  have (`REVISION_CHECK` in `stack/plan.js`). Otherwise an older app opened on that data
-  fails partway through `alembic upgrade` with "Can't locate revision". Checked only when the
-  migrations changed since the last run, or for a database the app does not manage.
+  changed: the base's or a pack's version table names a revision this tree's chains do
+  not have (the runner's `unknown`, exit 3; `REVISION_CHECK_ARGS` in `stack/plan.js`).
+  Otherwise an older app opened on that data fails partway through the upgrade with
+  "Can't locate revision". Checked only when the migrations changed since the last run,
+  or for a database the app does not manage.
 - **Another Postgres major's data folder is refused**, off `PG_VERSION`, before anything
   touches it. There is no upgrade path yet: moving the bundle to a new major needs one, and
   until it has one such a build cannot open an existing install's data.
