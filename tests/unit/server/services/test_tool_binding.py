@@ -415,7 +415,7 @@ class TestOrderApprovalMap:
         assert inputs_from_row(garbled).order_approval["live"] is True
 
     def test_a_catalog_row_accepted_under_a_stale_agreement_asks(self):
-        """The catalog read hands the joined level and agreement over raw, and
+        """The catalog read hands the level and agreement over raw, and
         ``inputs_from_row`` is where they are judged: an acceptance of an
         agreement that is no longer current grants nothing past approving
         each order."""
@@ -450,15 +450,17 @@ class TestOrderApprovalMap:
             "probe_kicked_at": None,
             "created_at": now,
             "updated_at": now,
+        }
+        permission = {
             "trading_level": "autonomous",
             "trading_agreement_version": TRADING_AGREEMENT_VERSION - 1,
         }
-        stale = inputs_from_row(_catalog_row_to_dict(raw))
+        stale = inputs_from_row(_catalog_row_to_dict(raw, permission))
         assert stale.trading is TradingPermission.APPROVE_EACH
         assert stale.order_approval == UNTOUCHED
         current = inputs_from_row(
             _catalog_row_to_dict(
-                {**raw, "trading_agreement_version": TRADING_AGREEMENT_VERSION}
+                raw, {**permission, "trading_agreement_version": TRADING_AGREEMENT_VERSION}
             )
         )
         assert current.trading is TradingPermission.AUTONOMOUS

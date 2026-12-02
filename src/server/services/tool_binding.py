@@ -27,7 +27,7 @@ The groups, the governed tools and the curation are the running packs'
 Approval is a separate axis, not a rung. It rides on the governed tools
 rather than on the group, keyed by the mode each acts in, and the running
 packs' approval scheme answers it (``ApprovalScheme``): the user's standing,
-which every catalog read joins onto the row, bounds the row's per-mode
+which every catalog read adds to the row, bounds the row's per-mode
 switches (``order_approval``), and ``inputs_from_row`` resolves both, once.
 With no scheme no row carries a switch, and nothing is asked.
 
@@ -170,7 +170,7 @@ class BindingInputs:
     #: direct path cannot exist for such a row however it or its group is
     #: configured.
     relayable: bool = True
-    #: The owner's standing, resolved from what the catalog read joined on.
+    #: The owner's standing, resolved from what the catalog read added.
     #: Kept beside ``order_approval``, which is already resolved under it, so
     #: a reader that names the level cannot pair it with another read's
     #: switches. None with no approval scheme.
@@ -193,9 +193,9 @@ def inputs_from_row(row: Mapping[str, object] | None) -> BindingInputs:
     if not row:
         return BindingInputs()
     overrides = row.get("tool_binding") or {}
-    # The one place the joined standing is judged, so every reader of it, the
-    # catalog echo included, reads the answer the switches were resolved
-    # under.
+    # The one place the standing the read added is judged, so every reader
+    # of it, the catalog echo included, reads the answer the switches were
+    # resolved under.
     scheme = connector_families.approval_scheme()
     trading = scheme.level_of(row) if scheme is not None else None
     return BindingInputs(

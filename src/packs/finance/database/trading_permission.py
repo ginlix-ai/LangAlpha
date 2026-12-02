@@ -30,6 +30,26 @@ async def get_trading_permission_row(
             return await cur.fetchone()
 
 
+async def catalog_fields(cur, user_id: str) -> dict[str, Any]:
+    """The owner's trading permission as stored, on each of their MCP catalog
+    rows (``ServerPart.mcp_row_fields``).
+
+    Read with the catalog so every reader that judges an order off a row
+    judges it under the level of that moment; the per-call gate re-reads the
+    row for this. Passed through raw: ``inputs_from_row`` is the one place
+    the agreement is judged. ``cur`` returns rows as dicts.
+    """
+    await cur.execute(
+        "SELECT level, agreement_version FROM trading_permissions WHERE user_id = %s",
+        (user_id,),
+    )
+    row = await cur.fetchone()
+    return {
+        "trading_level": row["level"] if row else None,
+        "trading_agreement_version": row["agreement_version"] if row else None,
+    }
+
+
 async def set_trading_permission(
     user_id: str, level: TradingPermission, agreement_version: int | None
 ) -> dict[str, Any]:

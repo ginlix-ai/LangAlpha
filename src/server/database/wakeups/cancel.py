@@ -15,11 +15,11 @@ from src.server.database.wakeups.contract import (
     WAKEUP_COLUMNS,
     CancelledBy,
     Outcome,
-    attempt_sql,
     canonical_uuid,
     cols,
     is_uuid,
     jobs_of_sql,
+    kind_columns_sql,
     normalize,
     open_sql,
     unread_fire_sql,
@@ -66,8 +66,8 @@ async def _cancel_locked(
     cur, where: str, params: Dict[str, Any], *, by: CancelledBy
 ) -> List[Tuple[Dict[str, Any], Outcome]]:
     """Cancel the rows ``where`` selects, in the caller's transaction; each
-    row as it now stands with what the cancel did to it, an order's with
-    ``attempt``.
+    row as it now stands, with the columns the running kinds add, and what
+    the cancel did to it.
 
     The rows are locked first and then their notice jobs, so no claim, hold
     or rider stamp can slip between reading a job's state and deciding on
@@ -80,7 +80,7 @@ async def _cancel_locked(
         raise ValueError(f"unknown canceller {by!r}")
     await cur.execute(
         f"""
-        SELECT {cols("w")}, {attempt_sql("w")}, NOW() AS now
+        SELECT {cols("w")}{kind_columns_sql("w")}, NOW() AS now
         FROM wakeups w
         WHERE {where}
         ORDER BY w.wakeup_id
@@ -146,10 +146,10 @@ async def _cancel_locked(
     out = []
     for row in rows:
         wid = str(row["wakeup_id"])
-        if wid in after:
-            current = {**after[wid], "attempt": row["attempt"]}
-        else:
-            current = {k: v for k, v in row.items() if k != "now"}
+        # The UPDATE returns the row's own columns, and the kinds' come
+        # from the read.
+        current = {k: v for k, v in row.items() if k != "now"}
+        current.update(after.get(wid, {}))
         out.append((normalize(current), decided[wid]))
     return out
 
@@ -250,13 +250,13 @@ async def cancel_open(
 
 async def user_cancels(thread_id: str) -> List[Dict[str, Any]]:
     """The cancels on a thread by the user or the setting, in the order they
-    happened, each order's with ``attempt``: every one, since the agent's
+    happened, each with the kinds' columns: every one, since the agent's
     history, not this table, says which it was told of."""
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
-                SELECT {cols("w")}, {attempt_sql("w")} FROM wakeups w
+                SELECT {cols("w")}{kind_columns_sql("w")} FROM wakeups w
                 WHERE w.conversation_thread_id = %s
                   AND w.cancelled_by IN ('user', 'setting_off')
                 ORDER BY w.cancelled_at, w.created_at

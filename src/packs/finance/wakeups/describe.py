@@ -5,7 +5,8 @@ clock a price's times read on, and what a fired price adds.
 The base (``src.tools.wakeups.describe``) builds each line and asks these
 through the kind's handler; a fire's notice (``notices.py``) words its price
 with the same phrase. An order's row carries ``attempt``, the order it
-watches, as every read of the table returns it (``attempt_sql``).
+watches, as every read of the table returns it while finance runs
+(``attempt_column`` in ``kinds.py``).
 """
 
 from __future__ import annotations

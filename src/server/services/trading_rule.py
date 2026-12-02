@@ -53,8 +53,8 @@ def trading_rule(resolved: ResolvedMCP | None) -> TradingRule | None:
                 continue
             if tool not in plan.direct:
                 continue
-            # Every row comes from one catalog read, which joins the same
-            # level on, so the plans cannot name two.
+            # Every row comes from one catalog read, which adds the same
+            # level to each, so the plans cannot name two.
             level = plan.trading
             if order.approval:
                 asking.add(server)

@@ -75,11 +75,11 @@ REAL_MONEY_MODES = tuple(m.value for m in OrderMode if m is not OrderMode.PAPER)
 
 
 def level_of(row: Mapping[str, object] | None) -> TradingPermission:
-    """The level a catalog read joined onto ``row``.
+    """The level a catalog read added to ``row``.
 
-    The one place the joined level is judged, so every reader of it, the
-    catalog echo included, reads the answer the switches were resolved under.
-    A row read without the join carries neither column, and asks.
+    The one place that level is judged, so every reader of it, the catalog
+    echo included, reads the answer the switches were resolved under. A row
+    read without it carries neither column, and asks.
     """
     if not row:
         return DEFAULT_TRADING_PERMISSION

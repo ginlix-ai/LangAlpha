@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from fastapi import APIRouter
 
     from harness.agent.parts import AgentPart
+    from src.server.database.home_fold import PackFold
     from src.server.database.runs.alerts import OutboxAlert
     from src.server.handlers.chat.pack_context import ChatTurnContext
     from src.server.services.artifacts.anchors import AnchorRenderer
@@ -227,6 +228,19 @@ class ServerPart:
     rather than as names nothing declares
     (``src.server.services.profile_files``). No pack adds a base file, and no
     two packs on disk one name.
+
+    ``mcp_row_fields`` reads what the pack adds to each of a user's MCP
+    catalog rows, on the catalog read's own cursor and inside its
+    transaction (``src.server.database.mcp_servers``): one read per catalog
+    read, whose keys every row of it carries. No two running packs may give
+    one key.
+
+    ``home_fold`` returns what the pack's tables do when a former Home folds
+    into Home (``src.server.database.home_fold``): what runs before anything
+    moves, the statements that move its rows, and the tables it leaves on the
+    retired row. A running pack's runs in the fold's transaction; every pack
+    on disk is asked for the tables it accounts for, since its tables are in
+    the schema whether or not it runs.
     """
 
     http: Callable[[], HttpPart] | None = None
@@ -252,6 +266,8 @@ class ServerPart:
     chat_context_keys: tuple[str, ...] = ()
     user_data: Callable[[], UserData] | None = None
     profile_files: tuple[str, ...] = ()
+    mcp_row_fields: Callable[[Any, str], Awaitable[Mapping[str, Any]]] | None = None
+    home_fold: Callable[[], PackFold] | None = None
 
 
 @dataclass(frozen=True)

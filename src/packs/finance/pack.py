@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         Level,
         Preset,
     )
+    from src.server.database.home_fold import PackFold
     from src.server.handlers.chat.pack_context import ChatTurnContext
     from src.server.models.automation import PriceTriggerConfig
     from src.server.services.artifacts.anchors import AnchorRenderer
@@ -561,6 +562,21 @@ def _user_data() -> UserData:
     return FinanceUserData()
 
 
+async def _mcp_row_fields(cur: Any, user_id: str) -> Mapping[str, Any]:
+    """The owner's trading permission, which an order off any of their
+    connections is judged under."""
+    from src.packs.finance.database.trading_permission import catalog_fields
+
+    return await catalog_fields(cur, user_id)
+
+
+def _home_fold() -> PackFold:
+    """Chart layers follow a former Home into Home; order attempts stay."""
+    from src.packs.finance.database.home_fold import FOLD
+
+    return FOLD
+
+
 async def _stop_price_monitor() -> None:
     from src.server.services.price_monitor import PriceMonitorService
 
@@ -611,5 +627,7 @@ PACK = Pack(
         # ``profile_files.PORTFOLIO_FILE`` and ``WATCHLIST_FILE``, spelled out
         # so the pack loads without them.
         profile_files=("portfolio.json", "watchlist.json"),
+        mcp_row_fields=_mcp_row_fields,
+        home_fold=_home_fold,
     ),
 )

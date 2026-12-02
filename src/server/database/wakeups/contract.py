@@ -60,7 +60,7 @@ _COLUMN_NAMES = (
 
 def cols(alias: str = "") -> str:
     """The row's columns, qualified when the statement joins a table that
-    shares some of their names (``order_attempts`` has ``status``)."""
+    shares some of their names."""
     prefix = f"{alias}." if alias else ""
     return ", ".join(prefix + name for name in _COLUMN_NAMES)
 
@@ -177,18 +177,14 @@ def unread_fire_sql(o: str, w: str) -> str:
     return f"({o}.payload->>'notice' = 'fire' AND {_seq_sql(o)} > {w}.delivered_seq)"
 
 
-def attempt_sql(w: str) -> str:
-    """The order attempt the wakeup ``w`` watches, as JSON, aliased ``attempt``:
-    every reader of an order wakeup describes the order it watches, so each
-    read carries it rather than reading it after."""
-    return (
-        "(SELECT jsonb_build_object("
-        "'attempt_id', a.attempt_id, 'vendor', a.vendor, 'mode', a.mode, 'action', a.action,"
-        " 'server', a.server, 'tool', a.tool, 'order_json', a.order_json,"
-        " 'status', a.status, 'vendor_order_id', a.vendor_order_id,"
-        " 'filled_qty', a.filled_qty, 'avg_fill_price', a.avg_fill_price)"
-        f" FROM order_attempts a WHERE a.attempt_id = {w}.attempt_id) AS attempt"
-    )
+def kind_columns_sql(w: str) -> str:
+    """The columns the running kinds add to a read of the wakeup ``w``
+    (``WakeupKind.read_column``), each after a comma, to follow the row's own
+    columns; empty for none. Every reader of a kind's row describes it with
+    them, so each read carries them rather than reading them after."""
+    from src.tools.wakeups import kinds
+
+    return "".join(f", {column}" for column in kinds.read_columns(w))
 
 
 def ordering_key(thread_id: str) -> str:

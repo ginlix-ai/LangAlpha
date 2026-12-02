@@ -127,6 +127,12 @@ class WakeupKind:
     read). A row past its window shows ``expired_state``.
     ``legacy`` serves the kind's rows from before wakeups.
 
+    ``read_column`` gives a column every read of the table carries for the
+    kind's rows, from the table's alias in the read: a select-list item with
+    its own name, such as what a row of the pack's own table says about the
+    row. Only a running kind's is read, so a deployment where its pack does
+    not run reads none of the pack's tables, and its rows come without it.
+
     A fire's notice: ``notice`` builds the kind's part of it from the row and
     the notice's name, ``prefetch`` reads what its line needs first (within
     ``timeout``, None when it cannot), and ``wake_line`` words it from the
@@ -155,6 +161,7 @@ class WakeupKind:
     what: Callable[[Mapping[str, Any], str, bool], str] | None = None
     zone: Callable[[Mapping[str, Any], datetime], Zone | None] | None = None
     fired_detail: Callable[[Mapping[str, Any]], str] | None = None
+    read_column: Callable[[str], str] | None = None
 
 
 def offered() -> tuple[str, ...]:
@@ -256,6 +263,18 @@ def handler(kind: str) -> WakeupKind | None:
 def runs(kind: str) -> bool:
     """Whether the pack that fires ``kind`` runs here."""
     return kind in registry().running
+
+
+def read_columns(alias: str) -> tuple[str, ...]:
+    """The running kinds' columns for a read of the table aliased ``alias``,
+    in ``pack_kinds`` order, each once however many kinds give it."""
+    reg = registry()
+    columns: list[str] = []
+    for kind in reg.running:
+        make = reg.handlers[kind].read_column
+        if make is not None and (column := make(alias)) not in columns:
+            columns.append(column)
+    return tuple(columns)
 
 
 def sweeps() -> tuple[tuple[str, Callable[[], Awaitable[Mapping[str, int]]]], ...]:

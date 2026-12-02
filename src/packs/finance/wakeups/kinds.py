@@ -188,6 +188,20 @@ def _price_fired(row: Mapping[str, Any]) -> str:
     return price_fired(row)
 
 
+def attempt_column(w: str) -> str:
+    """The order attempt the wakeup ``w`` watches, as JSON, aliased
+    ``attempt``: every reader of an order wakeup describes the order it
+    watches."""
+    return (
+        "(SELECT jsonb_build_object("
+        "'attempt_id', a.attempt_id, 'vendor', a.vendor, 'mode', a.mode, 'action', a.action,"
+        " 'server', a.server, 'tool', a.tool, 'order_json', a.order_json,"
+        " 'status', a.status, 'vendor_order_id', a.vendor_order_id,"
+        " 'filled_qty', a.filled_qty, 'avg_fill_price', a.avg_fill_price)"
+        f" FROM order_attempts a WHERE a.attempt_id = {w}.attempt_id) AS attempt"
+    )
+
+
 class _PriceTargets:
     """The price targets from before wakeups, served as price wakeups until
     the last of them drains."""
@@ -242,5 +256,6 @@ def handlers() -> Mapping[str, WakeupKind]:
             wake_line=_order_line,
             body=_order_body,
             what=_order_what,
+            read_column=attempt_column,
         ),
     }
