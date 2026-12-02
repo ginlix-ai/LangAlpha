@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
+from src.config.product import get_product
 from src.config.urls import host_class
 from src.server.models.computer import (
     ComputerSSHPairingError,
@@ -55,7 +56,7 @@ PAIRING_TTL_S = 15 * 60
 # Not the prefix a pairing stored as one JSON string had, so a worker still
 # reading those during a deploy finds no pairing rather than the wrong type.
 _KEY_PREFIX = "ssh:pairing-v2:"
-PRODUCT = "LangAlpha"
+PRODUCT = get_product().name
 EXPIRED = f"This command has expired. Copy a new one from {PRODUCT} and run it again."
 # The error code of a pairing whose script stopped on the machine.
 SCRIPT_FAILED = "script_failed"

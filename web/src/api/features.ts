@@ -1,17 +1,34 @@
 /**
  * Feature-flag endpoints.
  * `getFeatures` returns the whole envelope: the effective per-user flag list
- * and, from a server new enough to say, the packs it runs. `setFeatureOverride`
+ * and, from a server new enough to say, the packs it runs and the product it
+ * is. `setFeatureOverride`
  * writes (or clears with null) a user override and returns the full refreshed
  * flag list.
  */
 import { api } from '@/api/client';
 import type { FeatureState } from '@/types/api';
 
+/** The product's pages; null where it has none. */
+export interface ProductLinks {
+  docs: string | null;
+  download: string | null;
+}
+
+/** The product the server is, from its config: the name people read and its pages. */
+export interface ProductInfo {
+  name: string;
+  links: ProductLinks;
+  /** The app's path to open on; null leaves it to the packs. */
+  opening: string | null;
+}
+
 export interface FeaturesResponse {
   features: FeatureState[];
   /** The packs the server runs, in its order; absent from a server older than the field. */
   packs?: string[];
+  /** Absent from a server older than the field. */
+  product?: ProductInfo;
 }
 
 export async function getFeatures(): Promise<FeaturesResponse> {

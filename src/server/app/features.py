@@ -4,9 +4,12 @@ The catalog and resolution semantics live in ``src/config/features.py``;
 this router only exposes the resolved per-user state and validates writes.
 """
 
+from dataclasses import asdict
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from src.config.product import get_product
 from src.packs import load_packs
 from src.server.services.features import (
     FeatureNotOverridableError,
@@ -26,10 +29,25 @@ class FeatureListResponse(BaseModel):
     features: list[FeatureState]
 
 
+class ProductLinksInfo(BaseModel):
+    docs: str | None
+    download: str | None
+
+
+class ProductInfo(BaseModel):
+    """What the app names the product and links to, from config.yaml's
+    ``product`` block, so a build and the server it talks to agree."""
+
+    name: str
+    links: ProductLinksInfo
+    opening: str | None
+
+
 class FeaturesResponse(FeatureListResponse):
     # The app's bundle may carry packs this server does not run; it offers
     # only the ones named here, so none of its pages calls a route that is absent.
     packs: list[str]
+    product: ProductInfo
 
 
 class FeatureOverrideRequest(BaseModel):
@@ -39,9 +57,15 @@ class FeatureOverrideRequest(BaseModel):
 @router.get("/features", response_model=FeaturesResponse)
 async def get_features(x_user_id: CurrentUserId):
     """Resolved feature flags for the current user, and the packs this server runs."""
+    product = get_product()
     return FeaturesResponse(
         features=await list_user_features(x_user_id),
         packs=[pack.name for pack in load_packs()],
+        product=ProductInfo(
+            name=product.name,
+            links=ProductLinksInfo(**asdict(product.links)),
+            opening=product.opening,
+        ),
     )
 
 
