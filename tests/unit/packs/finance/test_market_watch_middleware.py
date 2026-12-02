@@ -28,7 +28,7 @@ from market_protocol import MarketPhase
 def body_store(monkeypatch):
     """Silence the lazy body-store write (no DB in unit tests); assertable."""
     mock = AsyncMock()
-    monkeypatch.setattr("src.server.database.provenance_bodies.store_result_body", mock)
+    monkeypatch.setattr("src.server.database.provenance_bodies.store_result_bodies", mock)
     return mock
 
 
@@ -732,10 +732,14 @@ async def test_provenance_body_stored_once_per_block(body_store, recording_handl
 
     stamp = _stamp_of(recording_handler.seen[0])
     body_store.assert_awaited_once_with(
-        hashlib.sha256(stamp.encode("utf-8")).hexdigest(),
-        stamp,
-        len(stamp.encode("utf-8")),
-        "text/plain; charset=utf-8",
+        [
+            (
+                hashlib.sha256(stamp.encode("utf-8")).hexdigest(),
+                stamp,
+                len(stamp.encode("utf-8")),
+                "text/plain; charset=utf-8",
+            )
+        ]
     )
 
 

@@ -10,6 +10,7 @@ import structlog
 
 from ptc_agent.agent.backends import FilesystemBackend
 from ptc_agent.agent.backends.results import RouteRefused
+from ptc_agent.agent.host import host
 from ptc_agent.agent.backends.read_window import (
     DEFAULT_READ_LINES,
     MAX_READ_CHARS,
@@ -81,9 +82,11 @@ async def _record_creator(workspace_dir: str, normalized_path: str) -> None:
     workspace folder, where comments on the file go by default.
 
     Never raises: the write already happened, and a file with no creator only
-    falls through to the next destination.
+    falls through to the next destination, as every file does on a host that
+    keeps no artifact records.
     """
-    if not normalized_path.lower().endswith(_ARTIFACT_SUFFIXES):
+    records = host().artifacts
+    if records is None or not normalized_path.lower().endswith(_ARTIFACT_SUFFIXES):
         return
     folder = workspace_dir.rstrip("/") + "/"
     if not normalized_path.startswith(folder):
@@ -93,15 +96,6 @@ async def _record_creator(workspace_dir: str, normalized_path: str) -> None:
     if any(part.startswith(".") for part in path.split("/")[:-1]):
         return
     try:
-        from src.server.services.served_paths import (
-            is_always_hidden_path,
-            may_be_artifact,
-        )
-
-        # A dependency unpacked under vendor/ or node_modules/ may go out with a
-        # page that loads it, but it is not a file the agent made for anyone.
-        if is_always_hidden_path(path) or not may_be_artifact(path):
-            return
         from langgraph.config import get_config
 
         configurable = get_config().get("configurable") or {}
@@ -109,9 +103,7 @@ async def _record_creator(workspace_dir: str, normalized_path: str) -> None:
         thread_id = configurable.get("thread_id")
         if not workspace_id or not thread_id:
             return
-        from src.server.database.artifacts import record_creator
-
-        await record_creator(
+        await records.record_creator(
             workspace_id=str(workspace_id), path=path, thread_id=str(thread_id)
         )
     except Exception as e:

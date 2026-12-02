@@ -445,6 +445,7 @@ class BackgroundSubagentOrchestrator:
         if alert_senders and await self._awaits_answer(config):
             alert_senders = frozenset()
         return await utils.build_message_checker(
+            self.middleware.registry.report_inbox,
             thread_id,
             own_run_id=config_own_run_id(config),
             alert_senders=alert_senders,

@@ -18,6 +18,7 @@ from ptc_agent.agent.backends.results import EditTextResult, RouteRefused
 from ptc_agent.agent.backends.sandbox import SandboxBackend
 from ptc_agent.agent.backends.store_cache import RequestScopedStoreCache
 from ptc_agent.agent.backends.text_grep import compile_grep, grep_texts
+from ptc_agent.agent.host import host
 from src.observability.private_errors import failure
 
 logger = structlog.get_logger(__name__)
@@ -100,24 +101,24 @@ async def namespace_write_lock(
     """Hold ``namespace`` against every other writer of it, in any worker.
 
     A Postgres store is shared by every server worker, so this also takes an
-    advisory lock on the app database, held until the write inside has
+    advisory lock on the host's database, held until the write inside has
     committed. A wait past the limit raises ``TimeoutError``, as a stuck store
-    does, so a writer answers the two alike.
+    does, so a writer answers the two alike. With no database on the host
+    only the in-process lock is held, as for a store of one process.
     """
     from langgraph.store.postgres import AsyncPostgresStore
 
     async with lock_for_namespace(namespace):
-        if not isinstance(store, AsyncPostgresStore):
+        database = host().store_lock
+        if database is None or not isinstance(store, AsyncPostgresStore):
             yield
             return
         from psycopg.errors import LockNotAvailable
 
-        from src.server.database.pool import get_db_connection
-
         # After the in-process lock, so a worker queues at most one connection
         # per namespace here, and on the app pool: a waiter on the store's own
         # pool would hold a connection the holder's reads and writes need.
-        async with get_db_connection() as conn, conn.transaction():
+        async with database.connection() as conn, conn.transaction():
             try:
                 await conn.execute(f"SET LOCAL lock_timeout = '{_WRITE_LOCK_WAIT}'")
                 await conn.execute(

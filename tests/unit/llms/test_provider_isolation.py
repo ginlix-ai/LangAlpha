@@ -552,7 +552,7 @@ def _market():
                                   side_effect=lambda *_a, **_k: ("REGULAR_HOURS", NOW)))
         stack.enter_context(patch("src.tools.market_data.quote_format.venue_phase",
                                   return_value=MarketPhase.REGULAR))
-        stack.enter_context(patch("src.server.database.provenance_bodies.store_result_body", AsyncMock()))
+        stack.enter_context(patch("src.server.database.provenance_bodies.store_result_bodies", AsyncMock()))
         yield
 
 

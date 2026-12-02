@@ -6,10 +6,13 @@ loads, so loading the host imports nothing it lends.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from typing import Any
 
 from ptc_agent.agent.host import Host
+from ptc_agent.agent.provenance.trace import RelayBatch
 
 
 class _CommandLedger:
@@ -41,4 +44,108 @@ class _CommandLedger:
             return True
 
 
-HOST = Host(commands=_CommandLedger())
+class _ProvenanceStore:
+    """The provenance body store and the relay's held sources."""
+
+    async def store_bodies(
+        self, items: Sequence[tuple[str, str, int, str | None]]
+    ) -> None:
+        from src.server.database.provenance_bodies import store_result_bodies
+
+        await store_result_bodies(items)
+
+    def relay_metered(self) -> bool:
+        from src.server.services.egress.platform_accounts import (
+            platform_accounts_configured,
+        )
+
+        return platform_accounts_configured()
+
+    async def collect_relayed(self, user_id: str, call_id: str) -> RelayBatch:
+        from src.server.database.relayed_sources import collect
+
+        return await collect(user_id, call_id)
+
+    async def relay_settling(
+        self, user_id: str, call_ids: Sequence[str]
+    ) -> set[str]:
+        from src.server.database.relayed_sources import settling
+        from src.server.services.egress.relay import WALL_CLOCK_S
+
+        # A hold older than the relay's wall clock has no live reply left to
+        # settle it; the sweep charges it.
+        return await settling(user_id, call_ids, WALL_CLOCK_S)
+
+
+class _StoreLock:
+    """The app pool's connections."""
+
+    def connection(self) -> AbstractAsyncContextManager[Any]:
+        from src.server.database.pool import get_db_connection
+
+        return get_db_connection()
+
+
+class _ReportsPending:
+    """What ThreadStatus lists as set to report back."""
+
+    async def first_pending(
+        self,
+        thread_id: str,
+        user_id: str | None,
+        *,
+        analysts: bool,
+        kinds: Collection[str],
+        since: datetime | None,
+        ended_since: datetime | None,
+    ) -> str | None:
+        from src.tools.thread_status.tool import pending_work
+
+        return await pending_work(
+            thread_id,
+            user_id,
+            analysts=analysts,
+            kinds=kinds,
+            since=since,
+            ended_since=ended_since,
+        )
+
+
+class _UsageRecords:
+    """The computer usage runs the sandbox meter keeps."""
+
+    async def record_oom_kill(self, provider: str, sandbox_id: str) -> Any:
+        from src.server.database.computer_runs import record_oom_kill
+
+        return await record_oom_kill(provider, sandbox_id)
+
+
+class _ArtifactRecords:
+    """The artifact records comments on a workspace's files go by."""
+
+    async def record_creator(
+        self, *, workspace_id: str, path: str, thread_id: str
+    ) -> Any:
+        from src.server.database.artifacts import record_creator
+        from src.server.services.served_paths import (
+            is_always_hidden_path,
+            may_be_artifact,
+        )
+
+        # A dependency unpacked under vendor/ or node_modules/ may go out with
+        # a page that loads it, but it is not a file the agent made for anyone.
+        if is_always_hidden_path(path) or not may_be_artifact(path):
+            return None
+        return await record_creator(
+            workspace_id=workspace_id, path=path, thread_id=thread_id
+        )
+
+
+HOST = Host(
+    commands=_CommandLedger(),
+    provenance=_ProvenanceStore(),
+    store_lock=_StoreLock(),
+    reports_pending=_ReportsPending(),
+    usage=_UsageRecords(),
+    artifacts=_ArtifactRecords(),
+)

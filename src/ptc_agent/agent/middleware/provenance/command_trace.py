@@ -15,9 +15,8 @@ Sources the egress relay held for a code run's or a command's paid calls
 stand in for the trace entries those calls left (:func:`collect_relayed`),
 keyed by the call id the tool puts on its artifact or the command's job ref.
 
-This module owns the ``src.server.database`` imports for the relay's sources,
-as ``body_store`` owns the body store's; a command's row is read from the
-host's ledger.
+A command's row is read from the host's ledger, and the relay's sources from
+its provenance store.
 """
 
 from __future__ import annotations
@@ -147,14 +146,16 @@ async def read_command_trace(thread_id: str, command_id: str) -> CommandTrace:
 async def collect_relayed(user_id: str, call_id: str) -> RelayBatch:
     """The relay's held sources for ``user_id``'s ``call_id``, taken once;
     nothing on a failed read, which leaves the sandbox trace to stand, and no
-    read at all where no server is metered, since nothing holds any."""
+    read at all where no server is metered, since nothing holds any, or with
+    no store on the host, which leaves the trace to stand as a failed read
+    does."""
+    store = host().provenance
+    if store is None:
+        return RelayBatch()
     try:
-        from src.server.database.relayed_sources import collect
-        from src.server.services.egress.platform_accounts import platform_accounts_configured
-
-        if not platform_accounts_configured():
+        if not store.relay_metered():
             return RelayBatch()
-        return await collect(user_id, call_id)
+        return await store.collect_relayed(user_id, call_id)
     except Exception:
         logger.warning("[PROVENANCE] collecting relayed sources failed", exc_info=True)
         return RelayBatch()
@@ -170,21 +171,18 @@ async def await_relay_settled(user_id: str, call_ids: Sequence[str]) -> None:
     The wait holds up the model call, so one bound covers a notice's every
     command, and a hold older than the relay's wall clock is not waited on:
     no live reply can settle it, and the sweep charges it. A failed read
-    waits no longer."""
-    if not call_ids:
+    waits no longer, nor does a host with no store, where nothing is held."""
+    store = host().provenance
+    if not call_ids or store is None:
         return
     try:
-        from src.server.database.relayed_sources import settling
-        from src.server.services.egress.platform_accounts import platform_accounts_configured
-        from src.server.services.egress.relay import WALL_CLOCK_S
-
-        if not platform_accounts_configured():
+        if not store.relay_metered():
             return
         pending = list(dict.fromkeys(call_ids))
         # The bound covers the reads too: a read stalled on a busy pool would
         # otherwise hold the model call for as long as it takes.
         async with asyncio.timeout(_SETTLE_WAIT_S):
-            while pending := sorted(await settling(user_id, pending, WALL_CLOCK_S)):
+            while pending := sorted(await store.relay_settling(user_id, pending)):
                 await asyncio.sleep(_SETTLE_POLL_S)
     except TimeoutError:
         # Their sources, held after the taking, miss this read.

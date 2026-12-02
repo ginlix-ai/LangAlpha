@@ -1029,8 +1029,9 @@ class PTCAgent:
         main_only_middleware.append(plan_state)
         # After a final answer that left plan steps unfinished, one silent call
         # to mark what was done, unless something will report back to the
-        # thread and bring the agent to the plan later. Needs the thread to
-        # read what is pending. Mounted by the quiet guard below.
+        # thread and bring the agent to the plan later. Needs the thread, and
+        # a host that lists what is pending in it. Mounted by the quiet guard
+        # below.
         plan_close_out = (
             PlanCloseOutMiddleware.for_thread(
                 str(thread_id),

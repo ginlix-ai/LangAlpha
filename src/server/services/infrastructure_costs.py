@@ -27,6 +27,8 @@ import logging
 from typing import Dict, Any, Optional
 from pathlib import Path
 
+from src import llms
+
 logger = logging.getLogger(__name__)
 
 
@@ -40,8 +42,7 @@ def _load_legacy_pricing_from_manifest() -> Dict[str, Any]:
     """
     import json
 
-    # Get manifest path relative to this file
-    manifest_path = Path(__file__).parent.parent.parent / "llms" / "manifest" / "providers.json"
+    manifest_path = Path(llms.__file__).parent / "manifest" / "providers.json"
 
     if not manifest_path.exists():
         raise RuntimeError(

@@ -27,6 +27,7 @@ from src.config.env import USD_TO_CREDITS_RATE
 from src.config.settings import PLATFORM_SERVICE_URL
 from src.llms.pricing_utils import chunk_multiplier
 from src.server.database.runs import credit_ledger
+from src.server.services.infrastructure_costs import calculate_infrastructure_credits
 from src.server.services.shared_workspaces.holder import refuse_holder
 from src.server.services import platform_client
 
@@ -387,6 +388,10 @@ class PlatformCreditGatePort:
             logger.error("[CreditGate] capability body unusable: %s", resp.text[:200])
             return None
         return body
+
+    def tool_credits(self, usage: dict[str, int]) -> float:
+        """What a lane's tool-usage counts cost, in credits."""
+        return calculate_infrastructure_credits(usage).get("total_credits") or 0.0
 
     async def heartbeat(
         self, kind: credit_ledger.RunKind, run_ref: str, credits: float

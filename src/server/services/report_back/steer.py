@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
 from ptc_agent.agent.middleware.steering import ALL_KINDS, SteeredReport
@@ -86,8 +86,10 @@ _GROUP_BLOCKS = {
 
 
 class SteeredReportInbox:
-    """The server's report inbox for a thread's live turns. Never raises: a
-    failed read or write leaves the reports to their executors."""
+    """The server's report inbox for a thread's live turns. What a turn takes
+    and confirms never raises: a failed read or write leaves the reports to
+    their executors. The reads a waiting run asks who sent what raise, and
+    the run counts a failed one as nothing waiting."""
 
     # The runs it read reports for last, by when it began each read. Kept no
     # longer than a run's live calls need it, and only by this worker's run
@@ -114,6 +116,23 @@ class SteeredReportInbox:
         self._reports_read_at[run_id] = mark
         while len(self._reports_read_at) > self._READS_KEPT:
             self._reports_read_at.pop(next(iter(self._reports_read_at)))
+
+    async def pending_steer_senders(
+        self, thread_id: str, run_id: str | None
+    ) -> list[str]:
+        """Who sent the thread steers waiting that ``run_id`` would take in."""
+        from src.server.database.runs import outbox as outbox_db
+
+        return await outbox_db.pending_steer_senders(thread_id, run_id)
+
+    async def steerable_alert_senders(
+        self, thread_id: str, senders: Mapping[str, str]
+    ) -> set[str]:
+        """Which of ``senders`` have a notice parked for the thread's live
+        turn, each named by the alert type it stands for."""
+        from src.server.database.runs import outbox as outbox_db
+
+        return set(await outbox_db.steerable_alert_senders(thread_id, senders))
 
     def render_group(self, kind: str, contents: list[str]) -> str:
         """The one block the reports of ``kind`` one model call takes in read as."""

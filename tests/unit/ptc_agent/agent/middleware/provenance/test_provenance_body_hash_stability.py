@@ -1,6 +1,6 @@
 """Hash-stability of the content-addressed body store on the SAFE FREQUENT PATH.
 
-The body handed to ``store_result_body`` is the ``canonical`` string from
+The body handed to ``store_result_bodies`` is the ``canonical`` string from
 ``fingerprint_result_with_body(value)`` — the exact string hashed into
 ``result_sha256`` — after passing through ``_redact_body``. So for content carrying NO secret value and NO
 ``gxsa_/gxsr_`` sandbox token (fetched pages, search hits, SEC filings,
@@ -34,8 +34,8 @@ from ptc_agent.agent.provenance.types import RESULT_BODY_MAX_BYTES
 _WRITER_PATH = (
     "ptc_agent.agent.middleware.provenance.middleware.get_stream_writer"
 )
-# store_result_bodies is imported lazily inside _flush_bodies; the middleware
-# batches a turn's bodies into ONE call whose sole arg is a list of
+# The host's provenance store imports store_result_bodies when it writes; the
+# middleware batches a turn's bodies into ONE call whose sole arg is a list of
 # (sha, body, byte_len, content_type) tuples.
 _STORE_PATH = "src.server.database.provenance_bodies.store_result_bodies"
 
@@ -89,7 +89,7 @@ async def _run(middleware, request, result):
         _STORE_PATH, store
     ):
         await middleware.awrap_tool_call(request, handler)
-        # Drain the background flush inside the patch so the task's lazy
+        # Drain the background flush inside the patch so the host store's
         # store_result_bodies import resolves to the mock.
         await middleware._drain_body_flushes()
     return emitted, store
@@ -225,7 +225,7 @@ async def test_a_record_body_hashes_to_sha(carrier, record):
 @pytest.mark.asyncio
 async def test_a_large_document_full_body_hashes_to_sha(document):
     """A >64 KiB document: the middleware hands the FULL canonical body to the store
-    (the head/spill split happens INSIDE store_result_body), so the persisted body
+    (the head/spill split happens INSIDE store_result_bodies), so the persisted body
     still hashes to `sha`. The spilled full body is the verifier's ground truth."""
     big_text = "MD&A. " + ("Quarterly revenue grew across all segments. " * 4000)
     assert len(big_text.encode("utf-8")) > RESULT_BODY_MAX_BYTES

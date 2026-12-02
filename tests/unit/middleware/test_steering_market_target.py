@@ -24,6 +24,7 @@ from ptc_agent.agent.transcript.classify import (
     STEERING_TRIGGER,
     is_steering_trigger,
 )
+from src.server.services.report_back.steer import SteeredReportInbox
 
 _OUTBOX = "src.server.database.runs.outbox"
 
@@ -110,6 +111,7 @@ async def _senders(*, steers: list[str], alert: bool, market_alerts: bool):
         patch(f"{_OUTBOX}.steerable_alert_senders", new=has_alert),
     ):
         checker = await utils.build_message_checker(
+            SteeredReportInbox(),
             "t-1",
             own_run_id="run-A",
             alert_senders=_MARKET if market_alerts else frozenset(),
@@ -149,7 +151,9 @@ async def test_a_failing_alert_check_counts_as_nothing_waiting():
             new=AsyncMock(side_effect=RuntimeError("db down")),
         ),
     ):
-        checker = await utils.build_message_checker("t-1", alert_senders=_MARKET)
+        checker = await utils.build_message_checker(
+            SteeredReportInbox(), "t-1", alert_senders=_MARKET
+        )
         assert await checker() == []
 
 
@@ -161,6 +165,7 @@ def _orchestrator(
     mw.registry = MagicMock()
     mw.registry.has_pending_tasks.return_value = False
     mw.registry._tasks = {}
+    mw.registry.report_inbox = SteeredReportInbox()
     agent = MagicMock()
     agent.aupdate_state = AsyncMock()
     agent.aget_state = AsyncMock(return_value=MagicMock(interrupts=()))

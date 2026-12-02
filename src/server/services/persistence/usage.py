@@ -34,7 +34,7 @@ from typing import Dict, Any, Optional
 from uuid import uuid4
 from datetime import datetime, timezone
 
-from src.utils.tracking.infrastructure_costs import (
+from src.server.services.infrastructure_costs import (
     calculate_infrastructure_credits,
     format_infrastructure_usage
 )

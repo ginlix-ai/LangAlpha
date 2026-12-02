@@ -236,16 +236,6 @@ async def store_result_bodies(
                 )
 
 
-async def store_result_body(
-    sha256: str,
-    body: str,
-    true_byte_len: int,
-    content_type: str | None = None,
-) -> None:
-    """Single-body convenience wrapper over :func:`store_result_bodies`."""
-    await store_result_bodies([(sha256, body, true_byte_len, content_type)])
-
-
 async def fetch_result_bodies(conn, shas: list[str]) -> dict[str, dict]:
     """Fetch body rows for ``shas`` keyed by sha (inline/metadata only).
 

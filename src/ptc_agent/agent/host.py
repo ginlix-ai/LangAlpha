@@ -10,10 +10,13 @@ does without one.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, fields
 from datetime import datetime
 from typing import Any, Protocol, get_args, get_type_hints, runtime_checkable
+
+from ptc_agent.agent.provenance.trace import RelayBatch
 
 
 @runtime_checkable
@@ -53,12 +56,94 @@ class CommandLedger(Protocol):
         computer."""
 
 
+@runtime_checkable
+class ProvenanceStore(Protocol):
+    """Where the sources a turn shows are kept: the content-addressed bodies
+    a source's hash names, and the sources the egress relay held for paid
+    calls until a turn takes them."""
+
+    async def store_bodies(
+        self, items: Sequence[tuple[str, str, int, str | None]]
+    ) -> None:
+        """Keep ``(sha256, body, byte_len, content_type)`` bodies, each once
+        by its hash; raises when it cannot."""
+
+    def relay_metered(self) -> bool:
+        """Whether any server's paid calls go through the relay, without
+        which it holds no sources to collect or wait on."""
+
+    async def collect_relayed(self, user_id: str, call_id: str) -> RelayBatch:
+        """Take the sources the relay held for ``user_id``'s paid calls under
+        ``call_id``, once; raises when it cannot read them."""
+
+    async def relay_settling(
+        self, user_id: str, call_ids: Sequence[str]
+    ) -> set[str]:
+        """Which of ``call_ids`` still has a paid call that a live reply may
+        settle; raises when it cannot read them."""
+
+
+@runtime_checkable
+class StoreLock(Protocol):
+    """The application's database, where every writer of a Postgres
+    LangGraph store, in any worker, takes the namespace's lock."""
+
+    def connection(self) -> AbstractAsyncContextManager[Any]:
+        """A connection of the application's own pool, not the store's, for
+        a transaction holding an advisory lock."""
+
+
+@runtime_checkable
+class ReportsPending(Protocol):
+    """What is set to report back to a thread, as ThreadStatus lists it."""
+
+    async def first_pending(
+        self,
+        thread_id: str,
+        user_id: str | None,
+        *,
+        analysts: bool,
+        kinds: Collection[str],
+        since: datetime | None,
+        ended_since: datetime | None,
+    ) -> str | None:
+        """The first type among ``kinds`` with an item set to report back to
+        the thread (only those set since ``since``, and given
+        ``ended_since``, those that ended since then with the report still to
+        come); None when there is none. A type that cannot be read counts."""
+
+
+@runtime_checkable
+class UsageRecords(Protocol):
+    """The computer's usage runs."""
+
+    async def record_oom_kill(self, provider: str, sandbox_id: str) -> Any:
+        """Count a SIGKILLed command against the open run on that sandbox."""
+
+
+@runtime_checkable
+class ArtifactRecords(Protocol):
+    """The workspace's records of the files it shares."""
+
+    async def record_creator(
+        self, *, workspace_id: str, path: str, thread_id: str
+    ) -> Any:
+        """Name the thread the creator of the file at the workspace-relative
+        ``path``, unless one is named already, when the file may be an
+        artifact the user opens; raises when it cannot write."""
+
+
 @dataclass(frozen=True)
 class Host:
     """The services the application lends every agent this process builds;
     None where it lends none."""
 
     commands: CommandLedger | None = None
+    provenance: ProvenanceStore | None = None
+    store_lock: StoreLock | None = None
+    reports_pending: ReportsPending | None = None
+    usage: UsageRecords | None = None
+    artifacts: ArtifactRecords | None = None
 
 
 _host = Host()

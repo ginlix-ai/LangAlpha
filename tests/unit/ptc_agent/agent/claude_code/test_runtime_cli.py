@@ -1162,7 +1162,7 @@ class _Inbox:
         taken, self.waiting = self.waiting, []
         return taken
 
-    async def checker(self, thread_id, own_run_id=None, *, alert_senders=frozenset()):
+    async def checker(self, inbox, thread_id, own_run_id=None, *, alert_senders=frozenset()):
         """``build_message_checker``: who sent the steers waiting."""
 
         async def senders():

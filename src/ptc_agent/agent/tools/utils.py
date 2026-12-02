@@ -10,6 +10,7 @@ import structlog
 from ptc_agent.core.sandbox._shared import SANDBOX_TIMEOUT
 from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from ptc_agent.agent.backends.composite import IN_PROCESS_CHANNEL
+from ptc_agent.agent.host import host
 from src.observability import (
     mark_tool_failed,
     mark_tool_unavailable,
@@ -45,19 +46,18 @@ async def note_sandbox_exit(backend: Any, exit_code: int | None, failure: str | 
 
     Never raises or waits long: usage accounting must not break or slow the
     tool. A call that failed in the sandbox (a timeout kills the process too)
-    is not the code being OOM-killed, so it is skipped.
+    is not the code being OOM-killed, so it is skipped, as every exit is on a
+    host that keeps no usage records.
     """
-    if exit_code != OOM_KILL_EXIT_CODE or failure:
+    usage = host().usage
+    if usage is None or exit_code != OOM_KILL_EXIT_CODE or failure:
         return
     try:
         sandbox_id = backend.sandbox_id
         if sandbox_id is None:
             return
-        # Lazy: the CLI has no server database.
-        from src.server.database.computer_runs import record_oom_kill
-
         await asyncio.wait_for(
-            record_oom_kill(backend.provider, sandbox_id), timeout=_OOM_RECORD_TIMEOUT_S
+            usage.record_oom_kill(backend.provider, sandbox_id), timeout=_OOM_RECORD_TIMEOUT_S
         )
     except Exception as e:  # a call never fails for its accounting
         logger.debug("oom kill record failed: %s", e)

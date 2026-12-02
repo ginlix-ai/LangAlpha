@@ -151,6 +151,12 @@ class ReportInbox(Protocol):
         counted: bool = True,
         final: bool = False,
     ) -> None: ...
+    async def pending_steer_senders(
+        self, thread_id: str, run_id: str | None
+    ) -> list[str]: ...
+    async def steerable_alert_senders(
+        self, thread_id: str, senders: Mapping[str, str]
+    ) -> set[str]: ...
 
 
 class _HeldJobs(TypedDict):

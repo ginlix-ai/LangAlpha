@@ -105,6 +105,9 @@ class FakePort:
     ) -> None:
         self.releases.append((user_id, run_ref, generation))
 
+    def tool_credits(self, usage: dict) -> float:
+        return float(sum(usage.values()))
+
     async def heartbeat(self, kind: str, run_ref: str, credits: float):
         self.heartbeats.append((kind, run_ref, credits))
         if not self.heartbeat_results:

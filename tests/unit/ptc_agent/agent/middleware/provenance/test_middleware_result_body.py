@@ -26,9 +26,8 @@ from ptc_agent.agent.provenance.types import RESULT_BODY_MAX_BYTES
 _WRITER_PATH = (
     "ptc_agent.agent.middleware.provenance.middleware.get_stream_writer"
 )
-# store_result_bodies is imported lazily inside _flush_bodies via
-# `from src.server.database.provenance_bodies import store_result_bodies`, so the
-# patch target is the attribute on the source module. The middleware batches a
+# The host's provenance store imports store_result_bodies when it writes, so
+# the patch target is the attribute on the source module. The middleware batches a
 # turn's bodies into ONE call whose sole positional arg is a list of
 # (sha, body, byte_len, content_type) tuples.
 _STORE_PATH = "src.server.database.provenance_bodies.store_result_bodies"
@@ -69,7 +68,7 @@ async def _run(middleware, request, result, emitted, *, store=None):
     ):
         out = await middleware.awrap_tool_call(request, handler)
         # The flush is scheduled in the background; drain inside the patch so the
-        # task's lazy store_result_bodies import resolves to the mock above.
+        # host store's store_result_bodies import resolves to the mock above.
         await middleware._drain_body_flushes()
         return out
 
@@ -369,7 +368,7 @@ async def test_result_body_not_on_emitted_event(middleware):
 
 
 # ---------------------------------------------------------------------------
-# Redaction before store: the body handed to store_result_body is redacted, and
+# Redaction before store: the body handed to store_result_bodies is redacted, and
 # the SSE emit still fires. Store is best-effort — a raising store can't break
 # the turn.
 # ---------------------------------------------------------------------------
@@ -377,7 +376,7 @@ async def test_result_body_not_on_emitted_event(middleware):
 
 @pytest.mark.asyncio
 async def test_body_redacted_before_store_and_emit_unaffected():
-    """A known secret in the full body is redacted before store_result_body, and
+    """A known secret in the full body is redacted before store_result_bodies, and
     the provenance event still emits unchanged."""
     secret = "Bearer super-secret-token-value"
     mw = ProvenanceMiddleware(
@@ -413,7 +412,7 @@ async def test_body_redacted_before_store_and_emit_unaffected():
 
 @pytest.mark.asyncio
 async def test_store_failure_does_not_break_turn():
-    """store_result_body raising must not break the tool call or the SSE emit
+    """store_result_bodies raising must not break the tool call or the SSE emit
     (best-effort live write, like the agent.md writer-stamp sidecar)."""
     mw = ProvenanceMiddleware()
     store = AsyncMock(side_effect=RuntimeError("db down"))
@@ -436,7 +435,7 @@ async def test_store_failure_does_not_break_turn():
 
 @pytest.mark.asyncio
 async def test_store_skipped_when_no_body(middleware):
-    """file_read sets no result_body, so store_result_body is never called even
+    """file_read sets no result_body, so store_result_bodies is never called even
     though a provenance event is emitted."""
     store = AsyncMock()
     emitted = []

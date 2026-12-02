@@ -2,7 +2,7 @@
 whole when a service lacks what its protocol names, and absent services read
 as an agent with no application behind it."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
@@ -87,3 +87,34 @@ async def test_with_no_ledger_a_command_brings_no_trace(hosting):
     hosting(Host())
 
     assert await read_command_trace("t-1", "c-1") == CommandTrace()
+
+
+@pytest.mark.asyncio
+async def test_with_no_provenance_store_bodies_drop_and_the_relay_is_never_read(hosting):
+    """As a failed write and a failed read do: the sources still show, the
+    sandbox trace stands, and the model call waits on nothing."""
+    from ptc_agent.agent.middleware.provenance.body_store import store_body
+    from ptc_agent.agent.middleware.provenance.command_trace import (
+        await_relay_settled,
+        collect_relayed,
+    )
+    from ptc_agent.agent.provenance.trace import RelayBatch
+
+    hosting(Host())
+    stored, collected, settling = AsyncMock(), AsyncMock(), AsyncMock()
+    with (
+        patch("src.server.database.provenance_bodies.store_result_bodies", stored),
+        patch("src.server.database.relayed_sources.collect", collected),
+        patch("src.server.database.relayed_sources.settling", settling),
+        patch(
+            "src.server.services.egress.platform_accounts.platform_accounts_configured",
+            return_value=True,
+        ),
+    ):
+        await store_body("sha", "body", 4, "text/plain")
+        assert await collect_relayed("u-1", "call-a") == RelayBatch()
+        await await_relay_settled("u-1", ["call-a"])
+
+    stored.assert_not_awaited()
+    collected.assert_not_awaited()
+    settling.assert_not_awaited()

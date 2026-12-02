@@ -40,7 +40,7 @@ _SETTLE_POLL_S = 0.2
 
 
 def _per_unit(name: str) -> float:
-    from src.utils.tracking.infrastructure_costs import INFRASTRUCTURE_PRICING
+    from src.server.services.infrastructure_costs import INFRASTRUCTURE_PRICING
 
     return float((INFRASTRUCTURE_PRICING.get(name) or {}).get("credits_per_use") or 0)
 

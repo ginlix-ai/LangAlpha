@@ -45,6 +45,7 @@ from langchain_core.messages import AIMessage, RemoveMessage
 from langgraph.errors import GraphBubbleUp, NodeCancelledError, NodeTimeoutError
 from langgraph.types import Command
 
+from ptc_agent.agent.host import host
 from ptc_agent.agent.middleware.utils import run_ids, unstreamed
 from ptc_agent.agent.middleware.credit_gate import account_ends, credit_stops
 from ptc_agent.agent.middleware.repeat_guard import tool_rounds
@@ -260,20 +261,23 @@ class PlanCloseOutMiddleware(AgentMiddleware):
     @classmethod
     def for_thread(
         cls, thread_id: str, user_id: str | None, *, analysts: bool
-    ) -> PlanCloseOutMiddleware:
+    ) -> PlanCloseOutMiddleware | None:
         """Reads what is pending as ThreadStatus lists it, an Analyst still
         out among it for a Chief of Staff: what the request set, and of that
         what ended since the turn began with its report still to come. A
         task's report-back leaves its run unstamped, so one that ended
-        earlier may well have been told already, in this turn or another."""
-        # Imported here: the thread status tool reaches back into the
-        # middleware package.
-        from src.tools.thread_status.tool import pending_work
+        earlier may well have been told already, in this turn or another.
+
+        None where the host keeps no such list: unread, the work would count
+        as pending at every answer, so no close-out would ever be asked."""
+        reports = host().reports_pending
+        if reports is None:
+            return None
 
         async def work_pending(state: Any) -> bool:
             try:
                 return (
-                    await pending_work(
+                    await reports.first_pending(
                         thread_id,
                         user_id,
                         analysts=analysts,

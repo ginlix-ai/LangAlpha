@@ -2,9 +2,9 @@
 
 Both ``ProvenanceMiddleware`` and ``MarketWatchMiddleware`` persist result bodies
 to the global content-addressed store OFF their critical path. This module owns
-the ``src.server.database.provenance_bodies`` import, the bounded-concurrency task
-lifecycle, and exception consumption so neither middleware reimplements it. The
-task set is caller-owned (passed in), so each middleware instance keeps its own —
+the write to the host's store, the bounded-concurrency task lifecycle, and
+exception consumption so neither middleware reimplements it. The task set is
+caller-owned (passed in), so each middleware instance keeps its own, and
 concurrent subagents on a shared instance can't mix data.
 """
 
@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
+
+from ptc_agent.agent.host import host
 
 logger = logging.getLogger(__name__)
 
@@ -33,18 +35,18 @@ BODY_WRITE_WAIT_TIMEOUT = 10.0
 async def store_bodies(items: list[tuple]) -> None:
     """Batch-write ``(sha, body, byte_len, content_type)`` rows (never raises).
 
-    ``store_result_bodies`` dedupes by sha and upserts in one connection; a lost
-    body must not break the turn.
+    The store dedupes by sha; a lost body must not break the turn. With no
+    store on the host the bodies are dropped, as a failed write drops them:
+    the sources still show, their bodies unread.
     """
-    if not items:
+    store = host().provenance
+    if not items or store is None:
         return
     try:
-        from src.server.database.provenance_bodies import store_result_bodies
-
-        await store_result_bodies(items)
+        await store.store_bodies(items)
     except Exception as e:
         logger.warning(
-            "[PROVENANCE] store_result_bodies failed (%d items): %s", len(items), e
+            "[PROVENANCE] storing result bodies failed (%d items): %s", len(items), e
         )
 
 
@@ -52,12 +54,7 @@ async def store_body(
     sha256: str, body: str, byte_len: int, content_type: str
 ) -> None:
     """Write one body row to the content-addressed store (never raises)."""
-    try:
-        from src.server.database.provenance_bodies import store_result_body
-
-        await store_result_body(sha256, body, byte_len, content_type)
-    except Exception as e:
-        logger.warning("[PROVENANCE] store_result_body failed: %s", e)
+    await store_bodies([(sha256, body, byte_len, content_type)])
 
 
 def _consume(task: asyncio.Task[None]) -> None:

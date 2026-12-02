@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage
 from ptc_agent.agent.middleware.background_subagent.orchestrator import (
     BackgroundSubagentOrchestrator,
 )
+from src.server.services.report_back.steer import SteeredReportInbox
 
 
 # ---------------------------------------------------------------------------
@@ -368,7 +369,9 @@ class TestBuildMessageChecker:
 
         pending = AsyncMock(return_value=["user"])
         with patch(self._PENDING, new=pending):
-            checker = await build_message_checker("t-1", own_run_id="r-own")
+            checker = await build_message_checker(
+                SteeredReportInbox(), "t-1", own_run_id="r-own"
+            )
             assert await checker() == ["user"]
         pending.assert_awaited_once_with("t-1", "r-own")
 
@@ -379,7 +382,9 @@ class TestBuildMessageChecker:
         )
 
         with patch(self._PENDING, new=AsyncMock(side_effect=RuntimeError("db"))):
-            checker = await build_message_checker("t-1", own_run_id="r-own")
+            checker = await build_message_checker(
+                SteeredReportInbox(), "t-1", own_run_id="r-own"
+            )
             assert await checker() == []
 
     @pytest.mark.asyncio
@@ -388,4 +393,13 @@ class TestBuildMessageChecker:
             build_message_checker,
         )
 
-        assert await build_message_checker(None) is None
+        assert await build_message_checker(SteeredReportInbox(), None) is None
+
+    @pytest.mark.asyncio
+    async def test_no_inbox_no_checker(self):
+        """A registry the server set no inbox on has nothing sent into it."""
+        from ptc_agent.agent.middleware.background_subagent.utils import (
+            build_message_checker,
+        )
+
+        assert await build_message_checker(None, "t-1") is None

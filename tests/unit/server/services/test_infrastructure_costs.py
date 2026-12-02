@@ -1,4 +1,4 @@
-"""Tests for src/utils/tracking/infrastructure_costs.py — merged pricing table.
+"""Tests for src/server/services/infrastructure_costs.py: the merged pricing table.
 
 Capability pricing comes from src/tools/manifest/web_providers.json (per
 level); providers.json `infrastructure_pricing` only carries non-web
@@ -13,7 +13,7 @@ from src.tools.web.manifest import (
     get_capability,
     providers_with_capability,
 )
-from src.utils.tracking.infrastructure_costs import (
+from src.server.services.infrastructure_costs import (
     INFRASTRUCTURE_PRICING,
     _map_tool_to_service,
     calculate_infrastructure_credits,

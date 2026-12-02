@@ -63,7 +63,7 @@ def _market(prices: list[float]):
             )
         )
         stack.enter_context(
-            patch("src.server.database.provenance_bodies.store_result_body", AsyncMock())
+            patch("src.server.database.provenance_bodies.store_result_bodies", AsyncMock())
         )
         yield provider
 

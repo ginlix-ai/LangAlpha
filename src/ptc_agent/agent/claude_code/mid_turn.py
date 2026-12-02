@@ -122,7 +122,10 @@ class TurnSteering:
         if self._steering is None:
             return []
         checker = await build_message_checker(
-            config["configurable"]["thread_id"], own_run_id=config_own_run_id(config), alert_senders=self._alert_senders
+            self._steering.report_inbox,
+            config["configurable"]["thread_id"],
+            own_run_id=config_own_run_id(config),
+            alert_senders=self._alert_senders,
         )
         return await checker() if checker is not None else []
 

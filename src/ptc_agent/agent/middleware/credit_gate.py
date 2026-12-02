@@ -67,7 +67,6 @@ from langgraph.types import interrupt
 
 from ptc_agent.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 from src.config.env import USD_TO_CREDITS_RATE
-from src.utils.tracking.infrastructure_costs import calculate_infrastructure_credits
 
 logger = logging.getLogger(__name__)
 
@@ -412,7 +411,9 @@ class CreditGateState(_GateLoop):
     ledger row — and nothing about the reservation, which is the lease's.
     ``port.heartbeat(kind, run_ref, credits)`` returns True when the run's
     ledger row accepted the absolute spend value, False when the row is no
-    longer open, None on error.
+    longer open, None on error. ``port.tool_credits(usage)`` (optional)
+    prices the lane's tool-usage counts in credits; a port without it meters
+    the tokens alone.
     """
 
     run_ref: str
@@ -452,13 +453,11 @@ class CreditGateState(_GateLoop):
             credits = 0.0
             if self.tracker is not None:
                 credits += self.tracker.platform_usd_total() * USD_TO_CREDITS_RATE
-            if self.tool_tracker is not None:
+            tool_credits = getattr(self.port, "tool_credits", None)
+            if self.tool_tracker is not None and tool_credits is not None:
                 usage = self.tool_tracker.get_summary()
                 if usage:
-                    credits += float(
-                        calculate_infrastructure_credits(usage).get("total_credits")
-                        or 0.0
-                    )
+                    credits += float(tool_credits(usage) or 0.0)
         except Exception:
             if not self._spend_error_logged:
                 # Once per lane: the heartbeat re-reads every couple of
