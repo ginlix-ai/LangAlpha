@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_PACK_ROOTS, packFolders } from './packRoots.ts';
 
-// A pack's copy sits in `src/packs/<name>/locales/`, beside base's `src/locales/`:
+// A pack's copy sits in `<root>/<name>/locales/` (`src/packs/<name>/locales/`
+// for a pack in the default root), beside base's `src/locales/`:
 //
 //  - `<ns>/<locale>.json`: a namespace the pack owns, which `virtual:packs/locales`
 //    adds to the loaders in src/i18n.ts, so its keys are `ns:key` like a base one's.
@@ -88,9 +90,10 @@ export function mergeCatalog(sources: readonly { source: string; catalog: Tree }
 }
 
 /** Reads and checks the selected packs' locales, so a misplaced file fails the build before anything loads. */
-export function packLocales(srcDir: string, names: readonly string[]): PackLocales {
+export function packLocales(srcDir: string, names: readonly string[], roots: readonly string[] = DEFAULT_PACK_ROOTS): PackLocales {
   const src = path.resolve(srcDir);
   const web = path.dirname(src);
+  const homes = packFolders(web, roots);
   const shown = (file: string) => path.relative(web, file).split(path.sep).join('/');
   const base = path.join(src, 'locales');
   const baseNamespaces = new Set(['translation', ...folders(base)]);
@@ -106,7 +109,9 @@ export function packLocales(srcDir: string, names: readonly string[]): PackLocal
   };
 
   for (const pack of names) {
-    const dir = path.join(src, 'packs', pack, 'locales');
+    const home = homes.get(pack);
+    if (home === undefined) continue;
+    const dir = path.join(home, 'locales');
     if (!fs.existsSync(dir)) continue;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory() || entry.name === 'copy.json' || hidden(entry.name)) continue;

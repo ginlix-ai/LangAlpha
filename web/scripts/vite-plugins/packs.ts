@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Plugin, ViteDevServer } from 'vite';
 import { mergedCatalog, namespacesCode, packLocales, vitePath, type PackLocales } from './packLocales.ts';
+import { DEFAULT_PACK_ROOTS, packFolders, shownPath } from './packRoots.ts';
 
 // A pack adds to a table the app already has by putting a file at
-// `src/packs/<name>/slots/<slot>.ts(x)`. The base module that holds the table
+// `<root>/<name>/slots/<slot>.ts(x)`, where a root is one of `VITE_PACK_ROOTS`
+// (packRoots.ts; src/packs when unset). The base module that holds the table
 // imports `virtual:packs/<slot>`, which this plugin answers with the selected
 // packs' files for that slot, so each pack's part lands in the same chunk as the
 // table it joins and a build without the pack never sees its code. A pack's
@@ -23,7 +25,7 @@ const NAME = /^[a-z][a-z0-9_]*$/;
 const RESERVED = new Set(['base', 'runtime']);
 /** A slot is named like the part it fills (`settingsMeta`). */
 const SLOT = /^[a-z][a-zA-Z0-9]*$/;
-/** Folders under src/packs/ that hold base's side of the seam, not a pack. */
+/** A folder under src/packs/ that holds base's side of the seam, not a pack. */
 const NOT_PACKS = new Set(['slots']);
 const DECLARED = /declare module ['"]virtual:packs\/([^'"]+)['"]/g;
 
@@ -52,13 +54,26 @@ export function declaredSlots(srcDir: string): Set<string> {
   return slots;
 }
 
+/** The folder each of `names` sits in under `roots`; a name on no root is left out. */
+export function selectedFolders(srcDir: string, names: readonly string[], roots: readonly string[] = DEFAULT_PACK_ROOTS): Map<string, string> {
+  const found = packFolders(path.dirname(path.resolve(srcDir)), roots);
+  return new Map(names.flatMap((name) => (found.has(name) ? [[name, found.get(name)!] as const] : [])));
+}
+
 /**
  * The files in a pack's `slots/` that fill no declared slot. Only a declared
  * slot's file is ever imported, so a misspelled one would otherwise be left
  * out without a word. A test beside them is not a slot file.
  */
-export function straySlotFiles(srcDir: string, pack: string, declared: ReadonlySet<string>): string[] {
-  const dir = path.join(path.resolve(srcDir), 'packs', pack, 'slots');
+export function straySlotFiles(
+  srcDir: string,
+  pack: string,
+  declared: ReadonlySet<string>,
+  roots: readonly string[] = DEFAULT_PACK_ROOTS,
+): string[] {
+  const home = selectedFolders(srcDir, [pack], roots).get(pack);
+  if (home === undefined) return [];
+  const dir = path.join(home, 'slots');
   if (!fs.existsSync(dir)) return [];
   return fs
     .readdirSync(dir, { withFileTypes: true })
@@ -67,7 +82,7 @@ export function straySlotFiles(srcDir: string, pack: string, declared: ReadonlyS
       const slot = entry.isFile() ? /^(.+)\.tsx?$/.exec(entry.name)?.[1] : undefined;
       return !(slot && declared.has(slot));
     })
-    .map((entry) => `src/packs/${pack}/slots/${entry.name}`)
+    .map((entry) => `${shownPath(path.dirname(path.resolve(srcDir)), dir)}/${entry.name}`)
     .sort();
 }
 
@@ -107,7 +122,7 @@ function definesOf(names: readonly string[], locales: PackLocales): Record<strin
   };
 }
 
-/** What adding or removing a file under `src/packs/` changes in a dev server already running. */
+/** What adding or removing a file under a pack root changes in a dev server already running. */
 export type PackFileChange = { kind: 'slot'; slot: string } | { kind: 'locales' } | null;
 
 /** The file base declares its copy sites in, which the defines are read from. */
@@ -118,11 +133,22 @@ const COPY_SITES = ['slots', 'copySites.d.ts'];
  * part of their copy (a namespace folder or a catalog in it, a `+<ns>` fragment,
  * `copy.json`, or base's list of copy sites), or nothing the plugin reads.
  */
-export function packFileChange(srcDir: string, names: readonly string[], file: string): PackFileChange {
-  const parts = path.relative(path.join(path.resolve(srcDir), 'packs'), path.resolve(file)).split(path.sep);
-  if (parts.join('/') === COPY_SITES.join('/')) return { kind: 'locales' };
-  const [pack, area, ...rest] = parts;
-  if (!names.includes(pack) || rest.length === 0 || rest.length > 2) return null;
+export function packFileChange(
+  srcDir: string,
+  names: readonly string[],
+  file: string,
+  roots: readonly string[] = DEFAULT_PACK_ROOTS,
+): PackFileChange {
+  const full = path.resolve(file);
+  if (path.relative(path.join(path.resolve(srcDir), 'packs'), full).split(path.sep).join('/') === COPY_SITES.join('/')) {
+    return { kind: 'locales' };
+  }
+  const inside = [...selectedFolders(srcDir, names, roots).values()]
+    .map((home) => path.relative(home, full).split(path.sep))
+    .find((parts) => parts[0] !== '..' && !path.isAbsolute(parts.join(path.sep)));
+  if (!inside) return null;
+  const [area, ...rest] = inside;
+  if (rest.length === 0 || rest.length > 2) return null;
   if (area === 'slots') {
     const slot = rest.length === 1 ? /^(.+)\.tsx?$/.exec(rest[0])?.[1] : undefined;
     return slot && SLOT.test(slot) ? { kind: 'slot', slot } : null;
@@ -145,8 +171,8 @@ function invalidate(server: ViteDevServer, ids: readonly string[], files: readon
 }
 
 /** The folders holding the namespaces the selected packs own, for the copy-namespace check. */
-export function packNamespaceDirs(srcDir: string, names: readonly string[]): string[] {
-  return packLocales(srcDir, names).dirs;
+export function packNamespaceDirs(srcDir: string, names: readonly string[], roots: readonly string[] = DEFAULT_PACK_ROOTS): string[] {
+  return packLocales(srcDir, names, roots).dirs;
 }
 
 const listing = (imports: readonly { file: string }[]) => imports.map(({ file }) => file).join('\n');
@@ -164,31 +190,58 @@ function fragmentTargets(locales: PackLocales): Map<string, string[]> {
   return targets;
 }
 
-export function packs(srcDir: string, names: readonly string[]): Plugin {
-  const root = path.join(path.resolve(srcDir), 'packs');
+/**
+ * Tailwind lines for the selected packs outside src/, which the stylesheet's
+ * own `@source` lines (src/index.css) do not reach, written as that file
+ * excludes base's tests, previews and intro scenes.
+ */
+export function packSourceLines(srcDir: string, folders: ReadonlyMap<string, string>): string {
+  const src = path.resolve(srcDir);
+  const lines: string[] = [];
+  for (const home of folders.values()) {
+    const rel = path.relative(src, home).split(path.sep).join('/');
+    if (!rel.startsWith('../')) continue;
+    lines.push(
+      `@source '${rel}/**/*.{js,ts,jsx,tsx}';`,
+      `@source not '${rel}/**/__tests__/**';`,
+      `@source not '${rel}/**/*.test.{js,ts,jsx,tsx}';`,
+      `@source not '${rel}/**/__preview__/**';`,
+      `@source not '${rel}/introScenes/**';`,
+    );
+  }
+  return lines.length ? `\n/* The selected packs kept outside src/ (scripts/vite-plugins/packs.ts). */\n${lines.join('\n')}\n` : '';
+}
+
+/** The stylesheet whose `@source` lines say where Tailwind looks for classes. */
+const STYLESHEET = 'index.css';
+
+export function packs(srcDir: string, names: readonly string[], roots: readonly string[] = DEFAULT_PACK_ROOTS): Plugin {
   const seen = new Set<string>();
+  const folders = selectedFolders(srcDir, names, roots);
   for (const name of names) {
     if (!isPackName(name)) {
       throw new Error(`[packs] VITE_PACKS names "${name}", which is not a pack name: lower-case letters, digits and underscores, starting with a letter, and not "base" or "runtime"`);
     }
     if (seen.has(name)) throw new Error(`[packs] VITE_PACKS names "${name}" twice`);
     seen.add(name);
-    const dir = path.join(root, name);
-    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
-      throw new Error(`[packs] VITE_PACKS names "${name}", but there is no src/packs/${name}/ folder`);
+    if (!folders.has(name)) {
+      const where = roots.length === 1 ? `${roots[0].replace(/\/+$/, '')}/${name}/ folder` : `${name}/ folder in ${roots.join(', ') || 'no pack root'}`;
+      throw new Error(`[packs] VITE_PACKS names "${name}", but there is no ${where}`);
     }
   }
-  const strays = (declared: ReadonlySet<string>) => names.flatMap((name) => straySlotFiles(srcDir, name, declared));
+  const strays = (declared: ReadonlySet<string>) => names.flatMap((name) => straySlotFiles(srcDir, name, declared, roots));
   const stray = strays(declaredSlots(srcDir));
   if (stray.length) throw new Error(strayError(stray));
 
-  let locales = packLocales(srcDir, names);
+  let locales = packLocales(srcDir, names, roots);
+  const stylesheet = vitePath(path.join(path.resolve(srcDir), STYLESHEET));
+  const sources = packSourceLines(srcDir, folders);
   /** Each slot's files as its virtual module last listed them, for the dev server to notice one added or removed. */
   const slotListing = new Map<string, string>();
   const slotImports = (slot: string) => {
     const imports: { pack: string; local: string; file: string }[] = [];
     for (const pack of names) {
-      const file = slotFile(path.join(root, pack), slot);
+      const file = slotFile(folders.get(pack)!, slot);
       if (file) imports.push({ pack, local: `part${imports.length}`, file: file.split(path.sep).join('/') });
     }
     return imports;
@@ -207,6 +260,7 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
     },
     transform(code, id) {
       const file = vitePath(id.replace(/\?.*$/, ''));
+      if (sources && file === stylesheet) return { code: code + sources, map: null };
       const fragments = file.endsWith('.json') ? locales.fragments.get(file) : undefined;
       if (!fragments) return null;
       for (const fragment of fragments) this.addWatchFile(fragment);
@@ -221,7 +275,7 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
     // so the running server only says so.
     configureServer(server) {
       server.watcher.on('all', (event, file) => {
-        const change = packFileChange(srcDir, names, file);
+        const change = packFileChange(srcDir, names, file, roots);
         if (event === 'add' && path.basename(path.dirname(file)) === 'slots') {
           const stray = strays(declaredSlots(srcDir));
           if (stray.length) server.config.logger.error(strayError(stray));
@@ -234,7 +288,7 @@ export function packs(srcDir: string, names: readonly string[]): Plugin {
         }
         let next: PackLocales;
         try {
-          next = packLocales(srcDir, names);
+          next = packLocales(srcDir, names, roots);
         } catch (error) {
           server.config.logger.error(String(error instanceof Error ? error.message : error));
           return;

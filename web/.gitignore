@@ -43,5 +43,6 @@ dist-ssr
 # production builds the e2e suite serves on CI (E2E_BUILD)
 /dist-e2e/
 
-# the build with no pack that scripts/build-no-packs.mjs checks
+# the builds scripts/build-checked.mjs checks: no pack, and the sample alone
 /dist-no-packs/
+/dist-example/

@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { packFolders, REPO_PACK_ROOTS } from '../../../scripts/vite-plugins/packRoots';
 import enUSMain from '../en-US.json';
 import i18n from '@/i18n';
 import { enUS, lookup, zhCN } from '@/test/catalogs';
@@ -332,24 +333,28 @@ function catalogFolders(): string[] {
   const subfolders = (dir: string) =>
     readdirSync(dir).filter((f) => f !== '__tests__' && statSync(join(dir, f)).isDirectory()).map((f) => join(dir, f));
   const base = join(SRC_DIR, 'locales');
-  const packs = subfolders(join(SRC_DIR, 'packs'))
+  const packs = [...packFolders(REPO_ROOT, REPO_PACK_ROOTS).values()]
     .map((pack) => join(pack, 'locales'))
     .filter((dir) => existsSync(dir));
   return [base, ...subfolders(base), ...packs.flatMap(subfolders)];
 }
+
+/** A folder as the cases name it: under src/ without that prefix, otherwise from web/. */
+const shownFolder = (dir: string) => relative(dir.startsWith(`${SRC_DIR}/`) || dir === SRC_DIR ? SRC_DIR : REPO_ROOT, dir);
 
 describe('zh-CN covers en-US in every catalog file', () => {
   const folders = catalogFolders();
   const read = (file: string): unknown => JSON.parse(readFileSync(file, 'utf8'));
 
   it('finds base’s folders and the packs’ (sanity check)', () => {
-    const shown = folders.map((dir) => dir.replace(SRC_DIR + '/', ''));
+    const shown = folders.map(shownFolder);
     expect(shown).toContain('locales');
     expect(shown).toContain('packs/finance/locales/+translation');
     expect(shown).toContain('packs/finance/locales/dashboard');
+    expect(shown).toContain('examples/packs/example/locales/example');
   });
 
-  it.each(folders.map((dir) => [dir.replace(SRC_DIR + '/', ''), dir]))('%s', (_, dir) => {
+  it.each(folders.map((dir) => [shownFolder(dir), dir]))('%s', (_, dir) => {
     expect(existsSync(join(dir, 'zh-CN.json'))).toBe(true);
     expect(unresolvedInZh(read(join(dir, 'en-US.json')), read(join(dir, 'zh-CN.json')))).toEqual([]);
   });

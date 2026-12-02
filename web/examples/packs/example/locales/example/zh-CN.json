@@ -1,0 +1,11 @@
+{
+  "title": "阅读清单",
+  "description": "你让 Agent 留着稍后看的网页，最新的在前。",
+  "empty": "阅读清单还是空的。让 Agent 帮你加一个网页吧。",
+  "loadFailed": "阅读清单加载失败。",
+  "added": "添加于 {{date}}",
+  "remove": "移除",
+  "removeLabel": "从阅读清单中移除 {{title}}",
+  "removing": "正在移除…",
+  "removeFailed": "这个网页没能移除，请再试一次。"
+}

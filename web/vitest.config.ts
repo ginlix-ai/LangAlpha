@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import { reactPlugins } from './scripts/react-plugins.ts';
 import { monacoVersionDefine } from './scripts/monaco-version.ts';
 import { packs } from './scripts/vite-plugins/packs.ts';
+import { REPO_PACK_ROOTS } from './scripts/vite-plugins/packRoots.ts';
 import { brand } from './scripts/vite-plugins/brand.ts';
 
 // Date tests pin local-day boundaries, and on a UTC host (CI) the local and the
@@ -9,7 +10,11 @@ import { brand } from './scripts/vite-plugins/brand.ts';
 // splits them. An explicit TZ still wins, to try another zone.
 process.env.TZ ||= 'America/Los_Angeles';
 
-const TEST_FILES = ['src/**/*.test.{ts,tsx}'];
+// A pack kept outside src/ has its tests beside it, run whatever a build selects.
+const TEST_FILES = [
+  'src/**/*.test.{ts,tsx}',
+  ...REPO_PACK_ROOTS.filter((root) => !root.startsWith('src/')).map((root) => `${root}/**/*.test.{ts,tsx}`),
+];
 const EXCLUDE = ['e2e/**', 'node_modules/**'];
 
 // jsdom files a vm pool cannot run. There the global is a real jsdom Window:
@@ -39,8 +44,9 @@ const FORKS_FILES = [
 export default defineConfig({
   // Finance whatever VITE_PACKS says: the suite's fixtures are finance's, and
   // the no-pack product is checked by `pnpm build:no-packs` and its e2e run.
+  // Every root the repository keeps packs in, whatever VITE_PACK_ROOTS says.
   // The app's own art whatever VITE_BRAND_ASSETS says, for the same reason.
-  plugins: [packs(`${import.meta.dirname}/src`, ['finance']), brand(undefined, undefined, import.meta.dirname), ...reactPlugins()],
+  plugins: [packs(`${import.meta.dirname}/src`, ['finance'], REPO_PACK_ROOTS), brand(undefined, undefined, import.meta.dirname), ...reactPlugins()],
   define: monacoVersionDefine(import.meta.dirname),
   test: {
     globals: true,

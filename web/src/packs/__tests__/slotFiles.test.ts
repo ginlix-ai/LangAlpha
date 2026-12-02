@@ -3,7 +3,9 @@ import { afterAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { declaredSlots, isPackName, packs, straySlotFiles } from '../../../scripts/vite-plugins/packs';
+import { declaredSlots, isPackName, packFileChange, packs, straySlotFiles } from '../../../scripts/vite-plugins/packs';
+import { packLocales } from '../../../scripts/vite-plugins/packLocales';
+import { packFolders, REPO_PACK_ROOTS } from '../../../scripts/vite-plugins/packRoots';
 
 /**
  * A pack's slot files as the packs plugin finds them: each one fills a slot
@@ -12,25 +14,20 @@ import { declaredSlots, isPackName, packs, straySlotFiles } from '../../../scrip
  */
 
 const SRC = path.resolve(__dirname, '../..');
-const PACKS = path.join(SRC, 'packs');
-/** Base's side of the seam under src/packs/. */
-const BASE_DIRS = new Set(['slots', '__tests__']);
+/** Every pack in every root the repository keeps them in, and its folder. */
+const FOLDERS = packFolders(path.dirname(SRC), REPO_PACK_ROOTS);
 
-const packsOnDisk = () =>
-  fs
-    .readdirSync(PACKS, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !BASE_DIRS.has(entry.name))
-    .map((entry) => entry.name);
+const packsOnDisk = () => [...FOLDERS.keys()];
 
-/** Each pack's slot files, as `<pack>/<slot>`. */
+/** Each pack's slot files, without their extension. */
 function slotFilesOnDisk(): string[] {
-  return packsOnDisk().flatMap((pack) => {
-    const dir = path.join(PACKS, pack, 'slots');
+  return [...FOLDERS.values()].flatMap((home) => {
+    const dir = path.join(home, 'slots');
     if (!fs.existsSync(dir)) return [];
     return fs
       .readdirSync(dir)
       .flatMap((file) => /^([a-zA-Z0-9]+)\.tsx?$/.exec(file)?.[1] ?? [])
-      .map((slot) => `${pack}/${slot}`);
+      .map((slot) => path.join(dir, slot));
   });
 }
 
@@ -42,14 +39,15 @@ describe('the packs on disk', () => {
   it('put nothing in slots/ but a declared slot’s file', () => {
     const declared = declaredSlots(SRC);
     expect(declared.size).toBeGreaterThan(0);
-    expect(packsOnDisk().flatMap((pack) => straySlotFiles(SRC, pack, declared))).toEqual([]);
+    expect(packsOnDisk().flatMap((pack) => straySlotFiles(SRC, pack, declared, REPO_PACK_ROOTS))).toEqual([]);
   });
 
   it('have every slot file held to its slot’s part type in slotParts.test-d.ts', () => {
     const table = fs.readFileSync(path.join(__dirname, 'slotParts.test-d.ts'), 'utf8');
-    const rows = [...table.matchAll(/Fills<typeof import\('\.\.\/(\w+)\/slots\/(\w+)'\), typeof import\('virtual:packs\/(\w+)'\)>/g)];
+    const rows = [...table.matchAll(/Fills<typeof import\('([^']+)\/slots\/(\w+)'\), typeof import\('virtual:packs\/(\w+)'\)>/g)];
     expect(rows.filter(([, , file, slot]) => file !== slot).map(([row]) => row), 'rows that hold a file to another slot').toEqual([]);
-    expect(rows.map(([, pack, file]) => `${pack}/${file}`).sort(), 'one row per slot file').toEqual(slotFilesOnDisk().sort());
+    const held = rows.map(([, home, file]) => path.resolve(__dirname, home, 'slots', file));
+    expect(held.sort(), 'one row per slot file').toEqual(slotFilesOnDisk().sort());
   });
 });
 
@@ -107,5 +105,60 @@ describe('the packs plugin', () => {
     const src = tree(Object.fromEntries(names.map((name) => [`src/packs/${name}/index.ts`, ''])));
     expect(() => packs(src, ['fin_ance2'])).not.toThrow();
     for (const name of names.slice(1)) expect(() => packs(src, [name]), name).toThrow(`VITE_PACKS names "${name}", which is not a pack name`);
+  });
+
+  describe('with more than one pack root', () => {
+    const ROOTS = ['src/packs', 'extra'];
+    const FILES = {
+      'src/packs/p/slots/chat.ts': 'export default {};',
+      'extra/q/slots/chat.ts': 'export default {};',
+      'extra/q/locales/x/en-US.json': '{}',
+    };
+    const run = (plugin: ReturnType<typeof packs>, name: 'load' | 'transform', ...args: string[]) => {
+      const value = plugin[name];
+      const fn = (typeof value === 'function' ? value : value?.handler) as (this: unknown, ...a: string[]) => unknown;
+      return fn.call({ addWatchFile: () => {} }, ...args);
+    };
+
+    it('finds a pack in any root it is given, and in no other', () => {
+      const src = tree(FILES);
+      expect(() => packs(src, ['q'])).toThrow('VITE_PACKS names "q", but there is no src/packs/q/ folder');
+      const code = run(packs(src, ['p', 'q'], ROOTS), 'load', '\0virtual:packs/chat') as string;
+      const root = path.dirname(src);
+      expect(code).toContain(`{ pack: "p", part: part0 }, { pack: "q", part: part1 }`);
+      expect(code).toContain(JSON.stringify(path.join(root, 'extra/q/slots/chat.ts').split(path.sep).join('/')));
+    });
+
+    it('refuses a name two roots hold, naming both folders', () => {
+      const src = tree({ ...FILES, 'extra/p/slots/chat.ts': 'export default {};' });
+      expect(() => packs(src, ['q'], ROOTS)).toThrow('a pack named "p" is in both src/packs/p/ and extra/p/; keep one');
+    });
+
+    it('refuses a root that is no folder', () => {
+      expect(() => packs(tree(FILES), [], ['src/packs', 'nope'])).toThrow('VITE_PACK_ROOTS names "nope", which is no folder');
+    });
+
+    it('reads the copy, the stray slot files and the dev server’s file events of a pack in another root', () => {
+      const src = tree({ ...FILES, 'extra/q/slots/chatTool.ts': '' });
+      const root = path.dirname(src);
+      expect([...packLocales(src, ['q'], ROOTS).namespaces.keys()]).toEqual(['x']);
+      expect(straySlotFiles(src, 'q', declaredSlots(src), ROOTS)).toEqual(['extra/q/slots/chatTool.ts']);
+      const slot = path.join(root, 'extra/q/slots/chat.ts');
+      expect(packFileChange(src, ['q'], slot, ROOTS)).toEqual({ kind: 'slot', slot: 'chat' });
+      expect(packFileChange(src, ['q'], path.join(root, 'extra/q/locales/x/en-US.json'), ROOTS)).toEqual({ kind: 'locales' });
+      expect(packFileChange(src, ['q'], slot)).toBeNull();
+      expect(packFileChange(src, ['p'], slot, ROOTS)).toBeNull();
+    });
+
+    it('points Tailwind at a selected pack outside src/, and leaves the stylesheet alone otherwise', () => {
+      const src = tree(FILES);
+      const css = path.join(src, 'index.css');
+      expect(run(packs(src, ['p'], ROOTS), 'transform', '@source "./**";', css)).toBeNull();
+      const out = run(packs(src, ['p', 'q'], ROOTS), 'transform', '@source "./**";', `${css}?direct`) as { code: string };
+      expect(out.code.startsWith('@source "./**";\n')).toBe(true);
+      expect(out.code).toContain("@source '../extra/q/**/*.{js,ts,jsx,tsx}';");
+      expect(out.code).toContain("@source not '../extra/q/**/__tests__/**';");
+      expect(out.code).not.toContain('src/packs/p');
+    });
   });
 });

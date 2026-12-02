@@ -2,16 +2,20 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { NOT_PACKS, REPO_PACK_ROOTS } from '../../scripts/vite-plugins/packRoots';
 
-const SRC = path.resolve(__dirname, '..');
+const WEB = path.resolve(__dirname, '../..');
+/** The pack roots, relative to web/, each with a trailing slash. */
+const ROOTS = REPO_PACK_ROOTS.map((root) => `${root.replace(/\/+$/, '')}/`);
 
 /**
  * A pack is one product area among several the same app can carry, so shared
  * code never imports one and no pack imports another: a build without a pack
  * must not need to cut it out of other files. A pack reaches a shared table
- * through its slots (`src/packs/<name>/slots/`) instead.
+ * through its slots (`<root>/<name>/slots/`) instead.
  *
- * Every folder under `src/packs/` is a pack except base's side of the seam
+ * Every folder under a pack root (`src/packs/`, and the others in
+ * scripts/vite-plugins/packRoots.ts) is a pack except base's side of the seam
  * (`slots`, `__tests__`) and the loose files there. Finance also owns the
  * folders and files listed below, which predate its pack folder; a finance file
  * found outside them is claimed by adding it to one of the lists, which
@@ -55,38 +59,44 @@ const FINANCE_FILES = [
   'pages/Settings/panels/TradingPermissionSection',
 ];
 
-/** Base's side of the seam under `src/packs/`. */
-const BASE_DIRS = new Set(['slots', '__tests__']);
-
 const SOURCE = /\.(ts|tsx|js|jsx)$/;
 const TEST_CODE = /(^|\/)(__tests__|__preview__|test)\/|\.test\.(ts|tsx)$|\.test-d\.ts$/;
 
-/** Every file under `src`, relative to it with forward slashes. */
+/** Every file under `dir`, relative to web/ with forward slashes. */
 function filesUnder(dir: string, out: string[] = []): string[] {
+  if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) filesUnder(full, out);
-    else out.push(path.relative(SRC, full).split(path.sep).join('/'));
+    else out.push(path.relative(WEB, full).split(path.sep).join('/'));
   }
   return out;
 }
-const FILES = filesUnder(SRC);
+/** `src`, and every pack root outside it. */
+const FILES = [
+  ...filesUnder(path.join(WEB, 'src')),
+  ...ROOTS.filter((root) => !root.startsWith('src/')).flatMap((root) => filesUnder(path.join(WEB, root))),
+];
 
 const bare = (file: string) => file.replace(/\.(ts|tsx|js|jsx)$/, '').replace(/\/index$/, '');
 
-/** The pack a path under `src` belongs to, or null for base's. */
+/** The pack a path relative to web/ belongs to, or null for base's. */
 function ownerOf(file: string): string | null {
-  const pack = /^packs\/([^/]+)\//.exec(file)?.[1];
-  if (pack && !BASE_DIRS.has(pack)) return pack;
-  const module = bare(file);
+  for (const root of ROOTS) {
+    if (!file.startsWith(root)) continue;
+    const pack = /^([^/]+)\//.exec(file.slice(root.length))?.[1];
+    if (pack && !NOT_PACKS.has(pack)) return pack;
+  }
+  if (!file.startsWith('src/')) return null;
+  const module = bare(file.slice(4));
   const finance = FINANCE_DIRS.some((dir) => module === dir || module.startsWith(`${dir}/`)) || FINANCE_FILES.includes(module);
   return finance ? 'finance' : null;
 }
 
-/** A specifier or pattern as a path relative to `src`, or null for a package or URL. */
+/** A specifier or pattern as a path relative to web/, or null for a package or URL. */
 function resolve(spec: string, fromFile: string): string | null {
-  if (spec.startsWith('@/')) return spec.slice(2);
-  if (spec.startsWith('/src/')) return spec.slice(5);
+  if (spec.startsWith('@/')) return `src/${spec.slice(2)}`;
+  if (spec.startsWith('/')) return spec.slice(1);
   if (spec.startsWith('./') || spec.startsWith('../')) {
     const joined = path.posix.join(path.posix.dirname(fromFile), spec);
     return spec.endsWith('/') && !joined.endsWith('/') ? `${joined}/` : joined;
@@ -163,23 +173,27 @@ function crossings(text: string, file: string): string[] {
 describe('what imports a pack', () => {
   it('names finance paths that exist', () => {
     const missingDirs = FINANCE_DIRS.filter((dir) => {
-      const full = path.join(SRC, dir);
+      const full = path.join(WEB, 'src', dir);
       return !existsSync(full) || !statSync(full).isDirectory();
     });
-    const missingFiles = FINANCE_FILES.filter((file) => !['.ts', '.tsx'].some((ext) => existsSync(path.join(SRC, file + ext))));
+    const missingFiles = FINANCE_FILES.filter((file) => !['.ts', '.tsx'].some((ext) => existsSync(path.join(WEB, 'src', file + ext))));
     expect([...missingDirs, ...missingFiles]).toEqual([]);
   });
 
   it('is nothing: base imports no pack, and no pack imports another', () => {
     const found = FILES.filter((file) => SOURCE.test(file) && !TEST_CODE.test(file)).flatMap((file) =>
-      crossings(readFileSync(path.join(SRC, file), 'utf8'), file),
+      crossings(readFileSync(path.join(WEB, file), 'utf8'), file),
     );
     expect(found).toEqual([]);
+  });
+
+  it('reads every pack root, the sample outside src/ among them', () => {
+    expect(FILES.filter((file) => !file.startsWith('src/')).map(ownerOf)).toContain('example');
   });
 });
 
 describe('the import scan', () => {
-  const at = 'lib/someBase.ts';
+  const at = 'src/lib/someBase.ts';
 
   it('sees every import form reach a pack', () => {
     const forms = [
@@ -199,10 +213,14 @@ describe('the import scan', () => {
     expect(crossings("import { x } from '@/packs/merge'; import('@/packs/slots/chat');", at)).toEqual([]);
     expect(crossings("const all = import.meta.glob('../locales/*/*.json');", at)).toEqual([]);
     const own = "import { x } from '@/lib/utils'; import { y } from '@/pages/Dashboard/Dashboard'; import('@/packs/finance/wire');";
-    expect(crossings(own, 'packs/finance/chat/x.ts')).toEqual([]);
+    expect(crossings(own, 'src/packs/finance/chat/x.ts')).toEqual([]);
   });
 
-  it('refuses one pack importing another', () => {
-    expect(crossings("import { x } from '@/packs/finance/wire';", 'packs/other/slots/chat.ts')).toHaveLength(1);
+  it('refuses one pack importing another, in whichever root either sits', () => {
+    expect(crossings("import { x } from '@/packs/finance/wire';", 'src/packs/other/slots/chat.ts')).toHaveLength(1);
+    expect(crossings("import { x } from '@/packs/finance/wire';", 'examples/packs/example/slots/shell.tsx')).toHaveLength(1);
+    expect(crossings("import { x } from '@/pages/Dashboard/Dashboard';", 'examples/packs/example/ReadingList.tsx')).toHaveLength(1);
+    expect(crossings("import { x } from '../../../../examples/packs/example/api';", 'src/packs/finance/chat/x.ts')).toHaveLength(1);
+    expect(crossings("import { x } from '@/lib/utils'; import { y } from '../api';", 'examples/packs/example/slots/shell.tsx')).toEqual([]);
   });
 });

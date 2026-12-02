@@ -5,11 +5,14 @@
 //   VITE_PACKS= MODULE_MAP=map.json pnpm exec vite build --outDir out
 //   VITE_PACKS= node scripts/check-pack-boundary.mjs map.json out
 //
-// `pnpm build:no-packs` does both. The packs the build left out are those on
-// disk that `VITE_PACKS` does not name (unset is finance, empty is none), so
-// run this with the build's own `VITE_PACKS`. For each one the build must hold:
+// `pnpm build:no-packs` and `pnpm build:example` do both
+// (scripts/build-checked.mjs). The packs the build left out are those in its
+// pack roots that `VITE_PACKS` does not name (unset is finance, empty is none;
+// the roots are `VITE_PACK_ROOTS`, src/packs when unset), so run this with the
+// build's own `VITE_PACKS` and `VITE_PACK_ROOTS`. For each one the build must
+// hold:
 //
-//  - no module from its folder (`src/packs/<name>/`), and for finance none on
+//  - no module from its folder (`<root>/<name>/`), and for finance none on
 //    the lists the import ratchet keeps (src/__tests__/packBoundary.test.ts),
 //    which are read from that file so the two never disagree;
 //  - no read of a namespace it owns in any emitted file: a key with it, its
@@ -19,15 +22,13 @@
 //    the keys it adds to base's, the base strings it rewords), each one that
 //    base's own catalogs and code do not also hold.
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { namespaceReads } from './packNamespaceReads.ts'
+import { packFolders, packRoots } from './vite-plugins/packRoots.ts'
 
 const WEB = join(import.meta.dirname, '..')
 const SRC = join(WEB, 'src')
-const PACKS_DIR = join(SRC, 'packs')
-/** Folders under src/packs/ that are base's side of the seam, as the packs plugin reads it. */
-const NOT_PACKS = new Set(['slots', '__tests__'])
 /** Strings sampled from each catalog file, longest first: the long ones are the pack's own. */
 const PER_FILE = 25
 
@@ -41,8 +42,12 @@ if (!mapFile || !existsSync(mapFile) || !existsSync(outDir)) {
 const selected = process.env.VITE_PACKS === undefined
   ? ['finance']
   : process.env.VITE_PACKS.split(',').map((name) => name.trim()).filter(Boolean)
-const onDisk = readdirSync(PACKS_DIR).filter((name) => !NOT_PACKS.has(name) && statSync(join(PACKS_DIR, name)).isDirectory())
+/** Each pack in the build's roots and its folder. */
+const folders = packFolders(WEB, packRoots(process.env.VITE_PACK_ROOTS))
+const onDisk = [...folders.keys()]
 const absent = onDisk.filter((name) => !selected.includes(name))
+/** Each absent pack's folder as a module id starts, relative to web/. */
+const absentPrefixes = absent.map((pack) => ({ pack, prefix: `${relative(WEB, /** @type {string} */ (folders.get(pack))).split('\\').join('/')}/` }))
 
 const ratchet = readFileSync(join(SRC, '__tests__/packBoundary.test.ts'), 'utf8')
 /** @param {string} name */
@@ -57,10 +62,10 @@ const financeFiles = absent.includes('finance') ? financeLists.files : []
 
 /** The absent pack a module id (relative to web/) belongs to, or null. */
 function ownerOf(/** @type {string} */ id) {
+  const owner = absentPrefixes.find(({ prefix }) => id.startsWith(prefix))
+  if (owner) return owner.pack
   if (!id.startsWith('src/')) return null
   const mod = id.slice(4).replace(/\?.*$/, '')
-  const pack = /^packs\/([^/]+)\//.exec(mod)?.[1]
-  if (pack && absent.includes(pack)) return pack
   const bare = mod.replace(/\.(ts|tsx|js|jsx)$/, '').replace(/\/index$/, '')
   return financeDirs.some((dir) => mod.startsWith(`${dir}/`)) || financeFiles.includes(bare) ? 'finance' : null
 }
@@ -114,7 +119,7 @@ const telling = (/** @type {string} */ value) => /[\u4e00-\u9fff]{6}/.test(value
 
 /** A pack's own namespaces: the folders in its locales/ that are no fragment or rewording. */
 function ownedNamespaces(/** @type {string} */ pack) {
-  const locales = join(PACKS_DIR, pack, 'locales')
+  const locales = join(/** @type {string} */ (folders.get(pack)), 'locales')
   if (!existsSync(locales)) return []
   return readdirSync(locales, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && /^[^+=.]/.test(entry.name))
@@ -130,7 +135,7 @@ const absentNamespaces = absent.map((pack) => ({ pack, namespaces: ownedNamespac
 /** @type {{ pack: string; probe: string; from: string }[]} */
 const probes = []
 for (const pack of absent) {
-  const locales = join(PACKS_DIR, pack, 'locales')
+  const locales = join(/** @type {string} */ (folders.get(pack)), 'locales')
   if (!existsSync(locales)) continue
   for (const entry of readdirSync(locales, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue

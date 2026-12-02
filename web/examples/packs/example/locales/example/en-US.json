@@ -1,0 +1,11 @@
+{
+  "title": "Reading list",
+  "description": "Pages you asked the agent to keep for later, newest first.",
+  "empty": "Your reading list is empty. Ask the agent to add a page to it.",
+  "loadFailed": "The reading list could not be loaded.",
+  "added": "Added {{date}}",
+  "remove": "Remove",
+  "removeLabel": "Remove {{title}} from the reading list",
+  "removing": "Removing…",
+  "removeFailed": "That page could not be removed. Try again."
+}
