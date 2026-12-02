@@ -77,34 +77,28 @@ def test_every_pack_registers_its_outbox_executors():
 
 
 @pytest.mark.asyncio
-async def test_a_drain_stops_each_packs_turn_starters_with_the_servers_own():
+async def test_a_drain_stops_each_packs_turn_starters_after_the_servers_own():
     stopped: list[str] = []
 
-    async def stop_alerts() -> None:
-        stopped.append("alerts")
+    def stop(name: str):
+        async def stop_loop() -> None:
+            stopped.append(name)
+
+        return stop_loop
 
     async def stop_feeds() -> None:
         raise RuntimeError("already gone")
 
-    async def stop_digests() -> None:
-        stopped.append("digests")
-
-    listed = (
-        Pack(
-            name="one",
-            server=ServerPart(
-                turn_starters=(("Alerts", stop_alerts), ("Feeds", stop_feeds))
-            ),
-        ),
-        Pack(name="two"),
-        Pack(
-            name="three", server=ServerPart(turn_starters=(("Digests", stop_digests),))
-        ),
+    parts = (
+        ServerPart(turn_starters=(("Alerts", stop("alerts")), ("Feeds", stop_feeds))),
+        ServerPart(),
+        ServerPart(turn_starters=(("Digests", stop("digests")),)),
     )
     drainer, scheduler = AsyncMock(), AsyncMock()
+    drainer.stop.side_effect = stop("drainer")
+    scheduler.shutdown.side_effect = stop("scheduler")
 
     with (
-        patch("src.packs.load_packs", return_value=listed),
         patch(
             "src.server.services.hook_outbox.HookOutboxDrainer.get_instance",
             return_value=drainer,
@@ -114,12 +108,10 @@ async def test_a_drain_stops_each_packs_turn_starters_with_the_servers_own():
             return_value=scheduler,
         ),
     ):
-        await restart_drain._stop_turn_starters()
+        await restart_drain._stop_turn_starters(setup._drain_turn_starters(parts))
 
-    drainer.stop.assert_awaited_once()
-    scheduler.shutdown.assert_awaited_once()
     # One that fails to stop is logged, and the rest are still stopped.
-    assert stopped == ["alerts", "digests"]
+    assert stopped == ["drainer", "scheduler", "alerts", "digests"]
 
 
 def test_each_packs_turn_inputs_reach_its_agent_part_under_its_name():

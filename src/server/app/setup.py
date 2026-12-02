@@ -804,7 +804,9 @@ async def _lifespan(app: FastAPI):
     # running work for the next process to resume.
     from src.server.services.runs import restart_drain
 
-    restart_drain.start(asyncio.get_running_loop())
+    restart_drain.start(
+        asyncio.get_running_loop(), turn_starters=_drain_turn_starters(_pack_parts)
+    )
 
     # Turn-cancel nudge listener (v4 Phase 2.4e): a /cancel landing on
     # another worker signals this one's executor via pub/sub.
@@ -1402,6 +1404,20 @@ def _register_pack_executors(parts: tuple[ServerPart, ...]) -> None:
     for part in parts:
         for register in part.outbox_executors:
             register()
+
+
+def _drain_turn_starters(parts: tuple[ServerPart, ...]) -> tuple[tuple[str, Any], ...]:
+    """The loops a restart drain stops, in the order it stops them: the
+    server's own, then each pack's. A stop reads its loop's singleton when it
+    runs."""
+    from src.server.services.automation_scheduler import AutomationScheduler
+    from src.server.services.hook_outbox import HookOutboxDrainer
+
+    return (
+        ("HookOutboxDrainer", lambda: HookOutboxDrainer.get_instance().stop()),
+        ("AutomationScheduler", lambda: AutomationScheduler.get_instance().shutdown()),
+        *(starter for part in parts for starter in part.turn_starters),
+    )
 
 
 async def _enter_pack_services(parts: tuple[ServerPart, ...]) -> AsyncExitStack:

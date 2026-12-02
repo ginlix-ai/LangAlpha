@@ -217,7 +217,7 @@ async def cancel_workflow(
             # model call reading them may be confirming them right now. The
             # ending gives back the ones its checkpoint never read.
             from src.server.database.runs import outbox as outbox_db
-            from src.server.services.report_back.steer import (
+            from src.server.services.runs.settled import (
                 RUN_SETTLE_WAIT_S,
                 wait_run_settled,
             )
@@ -321,7 +321,7 @@ async def _await_task_holds(thread_id: str, task_id: str) -> None:
     from src.server.database.pool import get_db_connection
     from src.server.database.runs import outbox as outbox_db
     from src.server.database.runs import subagent_runs as sr_db
-    from src.server.services.report_back.steer import (
+    from src.server.services.runs.settled import (
         RUN_SETTLE_WAIT_S,
         wait_run_settled,
     )
@@ -385,7 +385,7 @@ async def stop_subagent_task_for_agent(
     the run leaves @@@@in_progress@@@@. Raises on a ledger or transport failure.
     """
     from src.server.database.runs import subagent_runs as sr_db
-    from src.server.services.report_back.steer import wait_run_settled
+    from src.server.services.runs.settled import wait_run_settled
 
     active = await sr_db.get_active_task_run(thread_id, task_id)
     if active is None:

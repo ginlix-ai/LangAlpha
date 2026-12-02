@@ -606,7 +606,7 @@ async def _cancel_with_steers(
     wait = wait if wait is not None else AsyncMock(return_value=settled)
     with ExitStack() as stack:
         stack.enter_context(
-            patch("src.server.services.report_back.steer.wait_run_settled", wait)
+            patch("src.server.services.runs.settled.wait_run_settled", wait)
         )
         for p in patches:
             stack.enter_context(p)
@@ -1007,7 +1007,7 @@ async def test_task_cancel_waits_for_the_run_holding_the_users_messages(held, wa
             )
         )
         stack.enter_context(
-            patch("src.server.services.report_back.steer.wait_run_settled", wait)
+            patch("src.server.services.runs.settled.wait_run_settled", wait)
         )
         stack.enter_context(
             patch("src.server.database.runs.outbox.list_returned_task_steers", listed)
