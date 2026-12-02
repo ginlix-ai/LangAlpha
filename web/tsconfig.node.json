@@ -28,6 +28,7 @@
     "scripts/check-critical-path.mjs",
     "scripts/check-pack-boundary.mjs",
     "scripts/build-no-packs.mjs",
+    "scripts/product-env.mjs",
     "e2e/global-setup.js"
   ]
 }

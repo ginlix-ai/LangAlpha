@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import { reactPlugins } from './scripts/react-plugins.ts';
 import { monacoVersionDefine } from './scripts/monaco-version.ts';
 import { packs } from './scripts/vite-plugins/packs.ts';
+import { brand } from './scripts/vite-plugins/brand.ts';
 
 // Date tests pin local-day boundaries, and on a UTC host (CI) the local and the
 // UTC date agree, so a bug that mixes them up passes there. A zone west of UTC
@@ -38,7 +39,8 @@ const FORKS_FILES = [
 export default defineConfig({
   // Finance whatever VITE_PACKS says: the suite's fixtures are finance's, and
   // the no-pack product is checked by `pnpm build:no-packs` and its e2e run.
-  plugins: [packs(`${import.meta.dirname}/src`, ['finance']), ...reactPlugins()],
+  // The app's own art whatever VITE_BRAND_ASSETS says, for the same reason.
+  plugins: [packs(`${import.meta.dirname}/src`, ['finance']), brand(undefined, undefined, import.meta.dirname), ...reactPlugins()],
   define: monacoVersionDefine(import.meta.dirname),
   test: {
     globals: true,

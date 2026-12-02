@@ -34,12 +34,13 @@ export const SUPPORT_EMAIL: string | null =
     .map((email) => email.trim())
     .find(Boolean) ?? null;
 
-/** Where to get the desktop app. The page offers both editions, the hosted one
+/** Where to get the desktop app, from `VITE_DOWNLOAD_URL`. The page offers both editions, the hosted one
  *  and the one that connects to a self-hosted server, so one link serves every build. */
-export const DESKTOP_DOWNLOAD_URL = 'https://langalpha.ai/download';
+export const DESKTOP_DOWNLOAD_URL: string = import.meta.env.VITE_DOWNLOAD_URL || 'https://langalpha.ai/download';
 
-/** The documentation site: getting started, self-hosting, the CLI and the concepts behind the app. */
-export const DOCS_URL = 'https://docs.langalpha.ai';
+/** The documentation site, from `VITE_DOCS_URL`: getting started, self-hosting, the CLI and the concepts
+ *  behind the app. The app links pages under it by their paths there (`/changelog/`). */
+export const DOCS_URL: string = import.meta.env.VITE_DOCS_URL || 'https://docs.langalpha.ai';
 
 /** The docs page that weighs the hosted platform against a self-hosted install. */
 export const HOSTED_OR_SELF_HOSTED_URL = `${DOCS_URL}/get-started/hosted-or-self-hosted/`;

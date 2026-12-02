@@ -16,8 +16,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion, type Variants 
 import { DURATION, EASE_REVEAL, SPRING_INDICATOR, TWEEN } from '@/lib/motion';
 import { useTheme } from '@/contexts/ThemeContext';
 import { cn } from '@/lib/utils';
-import logoLight from '@/assets/img/logo.svg';
-import logoDark from '@/assets/img/logo-dark.svg';
+import { logoOnDark, logoOnLight } from '@/config/brandAssets';
 import './wizard.css';
 
 interface WizardShellProps {
@@ -105,7 +104,7 @@ export function WizardShell({ progress, exit, footer, stepKey, stepIndex, childr
  */
 export function WizardTopBar({ progress, exit }: { progress?: ReactNode; exit?: ReactNode }) {
   const { theme } = useTheme();
-  const logo = theme === 'light' ? logoDark : logoLight;
+  const logo = theme === 'light' ? logoOnLight : logoOnDark;
   return (
     <header
       data-chrome="drag"

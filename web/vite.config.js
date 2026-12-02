@@ -7,6 +7,7 @@ import { framePolicy } from './scripts/vite-plugins/framePolicy.ts'
 import { packNamespaceDirs, packs, selectedPacks } from './scripts/vite-plugins/packs.ts'
 import { accountPortalOrigin } from './src/lib/framePolicy.ts'
 import { authPreconnect } from './scripts/vite-plugins/authPreconnect.ts'
+import { brand } from './scripts/vite-plugins/brand.ts'
 import { localePreload } from './scripts/locale-preload.ts'
 import { moduleMap } from './scripts/vite-plugins/moduleMap.ts'
 import { monacoVersionDefine } from './scripts/monaco-version.ts'
@@ -44,6 +45,9 @@ export default defineConfig(({ command, mode }) => {
     define: monacoVersionDefine(import.meta.dirname),
     plugins: [
       packs(src, packNames),
+      // The product's title and art: VITE_BRAND_ASSETS names a folder of logos,
+      // the app's own where it names none.
+      brand(env.VITE_BRAND_ASSETS, env.VITE_BRAND_NAME, import.meta.dirname),
       ...reactPlugins(),
       versionManifest(),
       skipEntryPreload(),

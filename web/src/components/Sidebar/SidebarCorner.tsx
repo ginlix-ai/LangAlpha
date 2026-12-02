@@ -3,8 +3,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import logoLight from '../../assets/img/logo.svg';
-import logoDark from '../../assets/img/logo-dark.svg';
+import { logoOnDark, logoOnLight } from '@/config/brandAssets';
 import { useTheme } from '../../contexts/ThemeContext';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { NAV_ITEMS } from '@/components/nav/navItems';
@@ -117,7 +116,7 @@ export function SidebarCorner({ hidden, onToggleHidden, peek, cornerRef }: {
           onClick={() => navigate(opening)}
           aria-label={label ? t(label) : undefined}
         >
-          <img src={theme === 'light' ? logoDark : logoLight} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain' }} />
+          <img src={theme === 'light' ? logoOnLight : logoOnDark} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain' }} />
           <span className="sidebar-wordmark title-font">{BRAND_NAME}</span>
         </button>
       )}

@@ -6,10 +6,7 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { APP_ENTRY_PATH, isPlatformMode } from '@/config/hostMode';
-// Named for the ink, not the theme: logo.svg is drawn in white for a dark page,
-// logo-dark.svg in near-black for a light one.
-import logoOnDark from '../../assets/img/logo.svg';
-import logoOnLight from '../../assets/img/logo-dark.svg';
+import { logoOnDark, logoOnLight } from '@/config/brandAssets';
 
 interface ShareUnavailableProps {
   /** `unavailable` is the uniform 404; `membersOnly` a signed-out visitor of a
