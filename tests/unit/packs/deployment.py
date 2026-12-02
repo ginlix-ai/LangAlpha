@@ -5,7 +5,8 @@
 the test names and installs their agent parts as a process does where it
 starts. Everything the server derives from the packs is keyed on them, so
 nothing else needs resetting. ``installing`` installs agent parts alone, for
-a test of the agent rather than of a deployment.
+a test of the agent rather than of a deployment, and ``hosting`` another host
+of the agents, such as ``Host()`` for an agent with no application behind it.
 
 The root ``conftest.py`` registers this module as a plugin, so every test
 can ask for these fixtures by name.
@@ -39,23 +40,26 @@ import pytest
 
 import src.packs as packs
 from ptc_agent.agent import parts
+from ptc_agent.agent.host import Host, host, install_host
 from src.packs import Pack
+from src.server.agent_runtime import install_agent_runtime
 
 
 @contextmanager
 def _running(names: tuple[str, ...], on_disk: Sequence[Pack] | None) -> Iterator[None]:
     with pytest.MonkeyPatch.context() as mp:
-        before = parts.installed(), parts.absent()
+        before = parts.installed(), parts.absent(), host()
         if on_disk is not None:
             made = MappingProxyType({pack.name: pack for pack in on_disk})
             mp.setattr(packs, "available_packs", lambda: made)
         mp.setattr(packs, "get_packs", lambda: names)
         packs.load_packs.cache_clear()
         try:
-            parts.install(packs.agent_parts(), absent=packs.absent_agent_parts())
+            install_agent_runtime()
             yield
         finally:
             parts.install(before[0], absent=before[1])
+            install_host(before[2])
             mp.undo()
             packs.load_packs.cache_clear()
 
@@ -93,6 +97,14 @@ def installing() -> Iterator[Callable[..., None]]:
     before = parts.installed(), parts.absent()
     yield parts.install
     parts.install(before[0], absent=before[1])
+
+
+@pytest.fixture
+def hosting() -> Iterator[Callable[[Host], None]]:
+    """``install_host`` for one test, then the session's host again."""
+    before = host()
+    yield install_host
+    install_host(before)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

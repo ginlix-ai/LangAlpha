@@ -15,8 +15,9 @@ Sources the egress relay held for a code run's or a command's paid calls
 stand in for the trace entries those calls left (:func:`collect_relayed`),
 keyed by the call id the tool puts on its artifact or the command's job ref.
 
-This module owns the ``src.server.database`` imports for commands' and the
-relay's sources, as ``body_store`` owns the body store's.
+This module owns the ``src.server.database`` imports for the relay's sources,
+as ``body_store`` owns the body store's; a command's row is read from the
+host's ledger.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
+from ptc_agent.agent.host import host
 from ptc_agent.agent.middleware.steering import since_model_response
 from ptc_agent.agent.provenance.trace import RelayBatch
 from ptc_agent.agent.transcript.classify import is_run_boundary_message
@@ -122,11 +124,12 @@ class CommandTrace:
 
 async def read_command_trace(thread_id: str, command_id: str) -> CommandTrace:
     """What ``command_id``'s row stores; empty for a command of another
-    thread, one with no trace, or a failed read."""
+    thread, one with no trace, a failed read, or no ledger to read."""
+    ledger = host().commands
+    if ledger is None:
+        return CommandTrace()
     try:
-        from src.server.database.runs.command_runs import get_thread_command
-
-        row = await get_thread_command(thread_id, command_id, with_trace=True)
+        row = await ledger.command(thread_id, command_id, with_trace=True)
     except Exception:
         logger.warning(
             "[PROVENANCE] reading command %s's trace failed", command_id, exc_info=True

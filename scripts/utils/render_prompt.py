@@ -403,10 +403,9 @@ def render_diff(args: argparse.Namespace, *, use_color: bool) -> str:
 def main() -> None:
     # The prompts are the product's, so they carry what its packs add,
     # subagents among them.
-    from ptc_agent.agent.parts import install
-    from src.packs import absent_agent_parts, agent_parts
+    from src.server.agent_runtime import install_agent_runtime
 
-    install(agent_parts(), absent=absent_agent_parts())
+    install_agent_runtime()
     parser = build_parser()
     args = parser.parse_args()
 

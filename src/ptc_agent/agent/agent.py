@@ -184,6 +184,7 @@ from ptc_agent.core.mcp_registry import MCPRegistry
 from ptc_agent.core.sandbox import PTCSandbox
 from ptc_agent.core.sandbox.livefs_mount import CallContext, HistoryFiles
 from ptc_agent.agent.tools.command_handoff import HandOff
+from ptc_agent.agent.host import host
 from ptc_agent.agent.tools.command_wake import TaskWake, ThreadWake
 
 from ptc_agent.agent.turn import build_model_resilience_middleware, turn_model
@@ -561,9 +562,9 @@ class PTCAgent:
         )
 
         # The main agent's Bash and ExecuteCode hand a command still running at
-        # their wait to the thread, which needs a thread, a user and a
-        # workspace to record it under; without them a call waits until its
-        # command ends, as a subagent's does.
+        # their wait to the thread, which needs the host's command ledger and a
+        # thread, a user and a workspace to record it under; without them a
+        # call waits until its command ends, as a subagent's does.
         away = turn_context.home_away if turn_context else None
         hand_off = (
             HandOff(
@@ -585,7 +586,7 @@ class PTCAgent:
                     else {}
                 ),
             )
-            if thread_id and user_id and folder_workspace_id
+            if host().commands is not None and thread_id and user_id and folder_workspace_id
             else None
         )
 

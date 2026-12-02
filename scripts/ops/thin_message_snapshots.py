@@ -535,13 +535,12 @@ async def run(args: argparse.Namespace, conninfo: str) -> int:
             await app_pool.open()
             # Stored lines are keyed by the config the server reads (the
             # compaction threshold), so coverage is judged under it too.
-            from ptc_agent.agent.parts import install
             from ptc_agent.config import ConfigContext, load_from_files
-            from src.packs import absent_agent_parts, agent_parts
             from src.server import runtime
+            from src.server.agent_runtime import install_agent_runtime
 
             # The server's config names the subagents its packs add.
-            install(agent_parts(), absent=absent_agent_parts())
+            install_agent_runtime()
             runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
         async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
             await conn.execute(

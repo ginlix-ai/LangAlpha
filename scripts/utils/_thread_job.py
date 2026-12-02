@@ -67,10 +67,9 @@ async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
             # A job that builds an agent builds the one the server would.
             # Installed before the config loads, since the parts decide
             # which subagents it may enable.
-            from ptc_agent.agent.parts import install
-            from src.packs import absent_agent_parts, agent_parts
+            from src.server.agent_runtime import install_agent_runtime
 
-            install(agent_parts(), absent=absent_agent_parts())
+            install_agent_runtime()
             from ptc_agent.config import ConfigContext, load_from_files
 
             runtime.agent_config = await load_from_files(context=ConfigContext.SDK)

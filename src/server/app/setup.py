@@ -52,9 +52,9 @@ from ptc_agent.core.sandbox.platform_secrets import PlatformSecretError
 from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.services.computer_errors import NeedsComputer
 from ptc_agent.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
-from ptc_agent.agent.parts import install as install_agent_parts
-from src.packs import HttpPart, ServerPart, absent_agent_parts, agent_parts, load_packs
+from src.packs import HttpPart, ServerPart, load_packs
 from src.server import runtime
+from src.server.agent_runtime import install_agent_runtime
 from src.server.services.automations.lifecycle import trigger_types as automation_trigger_types
 from src.server.database.runs.alerts import table as outbox_alert_table
 from src.server.services.artifacts.anchors import registry as comment_anchor_registry
@@ -1377,8 +1377,8 @@ class MalformedIdDiagnosticMiddleware:
 _pack_parts: tuple[ServerPart, ...] = tuple(
     pack.server for pack in load_packs() if pack.server is not None
 )
-# And to every agent this process builds.
-install_agent_parts(agent_parts(), absent=absent_agent_parts())
+# And to every agent this process builds, with the server as their host.
+install_agent_runtime()
 # The kinds the packs add, read now so one that clashes with a base kind
 # stops the start rather than the first wakeup or automation, and a pack whose
 # wakeup handlers do not match its kinds stops it before the first sweep; the

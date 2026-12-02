@@ -29,6 +29,7 @@ from typing import Any
 
 import structlog
 
+from ptc_agent.agent.host import host
 from ptc_agent.agent.limits import pending_read, read_a_running_thread
 from ptc_agent.agent.parts import AgentPart, JobOutbox, OutboxPublished
 from ptc_agent.agent.parts import installed as installed_parts
@@ -652,11 +653,12 @@ async def _write_row(
     hand_off: HandOff, call: CommandCall, running: Running, computer_id: str
 ) -> bool:
     ref = running.ref
+    ledger = host().commands
+    if ledger is None:
+        # Nowhere to record it, so the call keeps it as an unrecorded job.
+        return False
     try:
-        # Lazy: a build with no server behind it never hands off.
-        from src.server.database.runs.command_runs import record_handoff
-
-        await record_handoff(
+        await ledger.record_handoff(
             command_id=ref.command_id,
             thread_id=hand_off.thread_id,
             user_id=hand_off.user_id,
@@ -695,11 +697,13 @@ async def _write_row(
 
 
 async def _row_exists(thread_id: str, command_id: str) -> bool:
-    """Whether the command's row is there; False when the read fails too."""
+    """Whether the command's row is there; False when the read fails too,
+    or there is no ledger to read."""
+    ledger = host().commands
+    if ledger is None:
+        return False
     try:
-        from src.server.database.runs.command_runs import get_thread_command
-
-        return await get_thread_command(thread_id, command_id) is not None
+        return await ledger.command(thread_id, command_id) is not None
     except Exception:  # noqa: BLE001 - unknown reads as unrecorded
         return False
 
@@ -769,22 +773,13 @@ async def _after_turn(computer_id: str | None, *, wakeups: bool) -> str:
 
     The watcher stops it an hour after the turn only on a computer the idle
     sweep would stop. A computer that cannot be read keeps the hour, the
-    text every computer got before the sweep spared any.
+    text every computer got before the sweep spared any, as does one with no
+    ledger to ask.
     """
+    ledger = host().commands
     try:
-        # Lazy: a build with no server behind it never hands off.
-        from src.server.database.computer import get_computer
-        from src.server.services.idle_policy import spared_by_idle_sweep
-
-        computer = await get_computer(computer_id) if computer_id else None
-        if computer is not None:
-            try:
-                spared = spared_by_idle_sweep(computer)
-            except ValueError:
-                # No provider knows its kind, so the sweep never stops it.
-                spared = True
-            if spared:
-                return _RUNS_ON
+        if ledger is not None and computer_id and await ledger.spared_by_idle_sweep(computer_id):
+            return _RUNS_ON
     except Exception as e:  # noqa: BLE001 - the hour is the safe thing to say
         logger.warning("Could not read a handed-off command's computer", error=str(e))
     return _WAKEUP_CHECK if wakeups else _STOPPED_AFTER_THE_HOUR

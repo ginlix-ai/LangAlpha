@@ -8,7 +8,7 @@ Verifies:
 4. End-to-end flow: sandbox.skills_manifest -> SkillsMiddleware known_skills
 
 Usage:
-    uv run python scripts/test_skill_discovery.py
+    uv run python scripts/utils/test_skill_discovery.py
 """
 
 import asyncio
@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 # Add project root to path so we can import from src/
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
@@ -26,7 +26,10 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 async def load_config():
     from ptc_agent.config.loaders import load_from_files
+    from src.server.agent_runtime import install_agent_runtime
 
+    # The config is the server's, so it names the subagents its packs add.
+    install_agent_runtime()
     return await load_from_files()
 
 
