@@ -18,7 +18,7 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
     TransportLostError,
 )
 from ptc_agent.agent.middleware.credit_gate import CreditStopError
-from src.server.contracts.status import CREDIT_STOP_ERROR_TYPE, RESTART_STOP_ERROR_TYPE
+from ptc_agent.agent.wire import CREDIT_STOP_ERROR_TYPE, RESTART_STOP_ERROR_TYPE
 
 # Declared spellings for the two terminals something downstream matches on: the
 # retention contract greps "transport_lost", and the credit resume query and the

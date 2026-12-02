@@ -22,7 +22,7 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
     TIME_LIMIT_CANCEL,
     BackgroundTaskRegistry,
 )
-from src.server.contracts.status import RESTART_STOP_ERROR_TYPE
+from ptc_agent.agent.wire import RESTART_STOP_ERROR_TYPE
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
 

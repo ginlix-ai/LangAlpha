@@ -86,7 +86,7 @@ from ptc_agent.agent.transcript.pointer import ReachOnly, aexport_transcript, tr
 from src.config.settings import get_compaction_timeout
 from src.llms.cache_markers import ttl_seconds
 from src.llms.claude_code import ClaudeTurnFailed, PlanStopped
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 if TYPE_CHECKING:
     from ptc_agent.agent.backends.sandbox import SandboxBackend

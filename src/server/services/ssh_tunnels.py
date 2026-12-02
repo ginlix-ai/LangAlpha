@@ -32,7 +32,7 @@ from ptc_agent.core.sandbox.providers.ssh import (
     generate_client_key,
     set_gateway_loader,
 )
-from src.server.database.encryption import encryption_configured
+from src.config.encryption import encryption_configured
 from src.server.database.ssh_tunnels import ensure_gateway_key
 
 DEFAULT_PORT = 2022

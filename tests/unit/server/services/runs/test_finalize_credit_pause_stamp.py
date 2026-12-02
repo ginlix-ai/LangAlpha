@@ -14,10 +14,8 @@ import pytest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Interrupt
 
-from src.server.contracts.status import (
-    INTERRUPT_REASON_CREDIT_PAUSE,
-    classify_interrupts,
-)
+from ptc_agent.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+from src.server.contracts.status import classify_interrupts
 from src.server.database.runs.lifecycle import ProducerRecord
 from src.server.services.automation_outcomes import run_failure_message
 from src.server.services.runs.finalization import (

@@ -326,7 +326,7 @@ async def test_forward_error_uses_the_declared_spelling_not_the_class_name():
     "task stopped" copy was unreachable in every locale.
     """
     from ptc_agent.agent.middleware.credit_gate import CreditStopError
-    from src.server.contracts.status import CREDIT_STOP_ERROR_TYPE
+    from ptc_agent.agent.wire import CREDIT_STOP_ERROR_TYPE
 
     registry = BackgroundTaskRegistry()
     task = await _register(registry)

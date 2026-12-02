@@ -83,10 +83,10 @@ from src.server.services.preview_base import (
     preview_proxy_requirements,
 )
 from src.server.utils.pg_sanitize import drop_non_finite
+from src.utils.error_text import single_line
 from src.server.utils.error_sanitization import (
     COMPUTER_UNREACHABLE_HEADER,
     sandbox_failure_http,
-    single_line,
 )
 
 # Phase 1: install fork-safe class-level instrumentor patches BEFORE FastAPI(...)
@@ -1206,9 +1206,7 @@ async def _lifespan(app: FastAPI):
     # pool used to be closed only when a workspace manager existed, so some
     # shutdown paths leaked it.
     try:
-        from src.server.services.workspace_status_pubsub import (
-            close_status_pubsub_pool,
-        )
+        from src.utils.cache.pubsub_pool import close_status_pubsub_pool
 
         await close_status_pubsub_pool()
     except Exception as e:

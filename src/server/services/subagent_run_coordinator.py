@@ -20,7 +20,8 @@ from ptc_agent.agent.middleware.background_subagent.registry import TaskRunRejec
 from ptc_agent.config.agent import RunModel
 
 from src.server.contracts.run_times import epoch_ms
-from src.server.contracts.status import REPORT_BACK_STATUSES, TaskStopOutcome
+from ptc_agent.agent.wire import REPORT_BACK_STATUSES
+from src.server.contracts.status import TaskStopOutcome
 from src.server.database import replay_facts as facts_db
 from src.server.database.runs import subagent_runs as sr_db
 

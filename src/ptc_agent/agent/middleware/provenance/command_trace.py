@@ -25,14 +25,14 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, get_args
+from typing import Any
 
 from langchain_core.messages import HumanMessage
 
 from ptc_agent.agent.middleware.steering import since_model_response
 from ptc_agent.agent.provenance.trace import RelayBatch
 from ptc_agent.agent.transcript.classify import is_run_boundary_message
-from src.server.models.chat import CommandReport
+from ptc_agent.agent.wire import COMMAND_REPORT_KIND
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +63,6 @@ RelaySettleWait = Callable[[Sequence[str]], Awaitable[None]]
 _SETTLE_WAIT_S = 3.0
 _SETTLE_POLL_S = 0.2
 
-(_COMMAND_REPORT_KIND,) = get_args(CommandReport.model_fields["kind"].annotation)
-
 
 def _steered_commands(message: Any) -> list[str]:
     kwargs = getattr(message, "additional_kwargs", None) or {}
@@ -76,7 +74,7 @@ def _steered_commands(message: Any) -> list[str]:
         source = entry.get("report_source") if isinstance(entry, Mapping) else None
         if (
             isinstance(source, Mapping)
-            and source.get("kind") == _COMMAND_REPORT_KIND
+            and source.get("kind") == COMMAND_REPORT_KIND
             and source.get("command_id")
         ):
             found.append(str(source["command_id"]))

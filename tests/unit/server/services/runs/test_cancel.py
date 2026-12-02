@@ -210,7 +210,7 @@ async def test_listener_stops_a_run_whose_intent_no_nudge_delivered():
     pubsub.get_message = nothing_arrives
     client = MagicMock(pubsub=MagicMock(return_value=pubsub))
     with (
-        patch("src.server.services.workspace_status_pubsub.get_shared_pubsub_client", AsyncMock(return_value=client)),
+        patch("src.utils.cache.pubsub_pool.get_shared_pubsub_client", AsyncMock(return_value=client)),
         patch("src.server.services.runs.executor.LocalRunExecutor.get_instance", return_value=btm),
         patch("src.server.database.runs.lifecycle.cancel_requested_runs", AsyncMock(return_value={"r-1"})) as stamped,
     ):
@@ -239,7 +239,7 @@ async def test_listener_stops_a_task_run_whose_intent_no_nudge_delivered():
     pubsub.get_message = nothing_arrives
     client = MagicMock(pubsub=MagicMock(return_value=pubsub))
     with (
-        patch("src.server.services.workspace_status_pubsub.get_shared_pubsub_client", AsyncMock(return_value=client)),
+        patch("src.utils.cache.pubsub_pool.get_shared_pubsub_client", AsyncMock(return_value=client)),
         patch("src.server.services.runs.executor.LocalRunExecutor.get_instance", return_value=btm),
         patch("src.server.database.runs.lifecycle.cancel_requested_runs", AsyncMock(return_value=set())),
         patch("src.server.services.background_registry_store.BackgroundRegistryStore.get_instance", return_value=store),

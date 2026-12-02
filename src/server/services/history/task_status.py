@@ -16,7 +16,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from src.server.contracts.run_times import epoch_ms
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 if TYPE_CHECKING:
     from ptc_agent.config.agent import RunModel

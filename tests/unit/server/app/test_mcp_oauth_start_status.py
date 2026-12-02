@@ -22,7 +22,7 @@ from mcp.shared.auth import OAuthMetadata
 from src.server.app import mcp_oauth as mod
 from src.server.services.mcp_oauth import connect
 from src.server.services.mcp_oauth.connect import McpOAuthError, McpServerMoved
-from src.server.utils.egress_guard import PinnedTarget
+from src.utils.egress_guard import PinnedTarget
 
 
 def _request():

@@ -59,7 +59,7 @@ def _fetching(calls: list[str], *, delay: float = 0.05, unknown=frozenset()):
 
     return (
         patch.object(firecrawl_catalog, "_fetch", _fetch),
-        patch("src.server.utils.egress_guard.pin_public_url", _pin),
+        patch("src.utils.egress_guard.pin_public_url", _pin),
         patch("src.server.services.egress.relay.get_relay_client", lambda: None),
     )
 

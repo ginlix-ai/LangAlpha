@@ -7,6 +7,10 @@ including HITL serialization and summarization helpers.
 import pytest
 from pydantic import ValidationError
 
+from ptc_agent.agent.wire import (
+    _format_rejection_message,
+    rejection_feedback,
+)
 from src.server.models.chat import (
     ChatMessage,
     ChatRequest,
@@ -15,8 +19,6 @@ from src.server.models.chat import (
     HITLResponse,
     SubagentMessageRequest,
     TTSRequest,
-    _format_rejection_message,
-    rejection_feedback,
     serialize_hitl_response_map,
     summarize_hitl_response_map,
 )

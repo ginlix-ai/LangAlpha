@@ -65,8 +65,8 @@ from langchain.agents.middleware.types import AgentMiddleware, AgentState
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
+from ptc_agent.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 from src.config.env import USD_TO_CREDITS_RATE
-from src.server.contracts.status import INTERRUPT_REASON_CREDIT_PAUSE
 from src.utils.tracking.infrastructure_costs import calculate_infrastructure_credits
 
 logger = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ class CreditStopError(Exception):
 
     Reaches the background writer's generic exception handler, so the run
     settles terminal with ``error_type: credit_stop``
-    (:data:`~src.server.contracts.status.CREDIT_STOP_ERROR_TYPE`) in its
+    (:data:`~ptc_agent.agent.wire.CREDIT_STOP_ERROR_TYPE`) in its
     failure payload — the marker the parent's resume-time injection looks for.
     """
 

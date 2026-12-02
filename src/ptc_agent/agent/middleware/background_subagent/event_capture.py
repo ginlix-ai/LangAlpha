@@ -28,7 +28,7 @@ from langgraph.types import Command
 from ptc_agent.agent.middleware.background_subagent.middleware import current_background_tool_call_id
 from ptc_agent.agent.middleware.background_subagent.registry import BackgroundTaskRegistry
 from src.llms.reasoning_payload import is_unfinished_reply
-from src.server.utils.content_normalizer import normalize_text_content
+from src.llms.content_normalizer import normalize_text_content
 
 logger = structlog.get_logger(__name__)
 

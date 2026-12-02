@@ -55,7 +55,7 @@ from src.server.services.mcp_oauth.redirects import (
     sanitize_web_origin,
 )
 from src.server.database.mcp_oauth import ConnectionStatus
-from src.server.utils.egress_guard import EgressBlockedError, PinnedTarget
+from src.utils.egress_guard import EgressBlockedError, PinnedTarget
 from tests.unit.packs.deployment import runs
 
 USER_ID = "user-connect-1"
@@ -300,7 +300,7 @@ def phase1(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(connect, "_register_client", _register_client)
     monkeypatch.setattr(connect, "get_catalog_server", _get_catalog_server)
     monkeypatch.setattr(connect, "oauth_http_client", _fake_http_client)
-    monkeypatch.setattr("src.server.utils.egress_guard.pin_public_url", _pin)
+    monkeypatch.setattr("src.utils.egress_guard.pin_public_url", _pin)
     return env
 
 

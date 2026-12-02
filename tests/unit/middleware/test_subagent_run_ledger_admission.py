@@ -31,7 +31,7 @@ from ptc_agent.agent.middleware.background_subagent.subagent import (
 )
 from ptc_agent.agent.middleware.credit_gate import CreditStopError
 from ptc_agent.config.agent import Admitted, RunOn
-from src.server.contracts.status import CREDIT_STOP_ERROR_TYPE
+from ptc_agent.agent.wire import CREDIT_STOP_ERROR_TYPE
 
 
 class FakeOwner:

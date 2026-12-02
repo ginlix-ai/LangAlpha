@@ -180,7 +180,7 @@ class TestSubscriptionLoop:
     async def test_goes_live_and_routes_a_real_frame(self, listener, monkeypatch):
         client, pubsub = _pubsub([_pmessage("th-1", "hello")])
         monkeypatch.setattr(
-            "src.server.services.workspace_status_pubsub.get_shared_pubsub_client",
+            "src.utils.cache.pubsub_pool.get_shared_pubsub_client",
             AsyncMock(return_value=client),
         )
         sub = listener.attach("th-1")
@@ -204,7 +204,7 @@ class TestSubscriptionLoop:
         # An ack we didn't ask for is not proof of the registration we need.
         client, _ = _pubsub([], ack_pattern="thread:wake:th-1")
         monkeypatch.setattr(
-            "src.server.services.workspace_status_pubsub.get_shared_pubsub_client",
+            "src.utils.cache.pubsub_pool.get_shared_pubsub_client",
             AsyncMock(return_value=client),
         )
         monkeypatch.setattr(
@@ -224,7 +224,7 @@ class TestSubscriptionLoop:
         # disconnecting, so idleness alone can't be trusted.
         client, pubsub = _pubsub([], pong=False)
         monkeypatch.setattr(
-            "src.server.services.workspace_status_pubsub.get_shared_pubsub_client",
+            "src.utils.cache.pubsub_pool.get_shared_pubsub_client",
             AsyncMock(return_value=client),
         )
         mod = "src.server.services.report_back.handoff.wake_listener."
@@ -247,7 +247,7 @@ class TestSubscriptionLoop:
         self, listener, monkeypatch
     ):
         monkeypatch.setattr(
-            "src.server.services.workspace_status_pubsub.get_shared_pubsub_client",
+            "src.utils.cache.pubsub_pool.get_shared_pubsub_client",
             AsyncMock(return_value=None),
         )
         listener.start()

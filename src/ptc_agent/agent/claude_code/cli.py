@@ -36,7 +36,7 @@ from ptc_agent.agent.claude_code.tools_bridge import SERVER, ToolResults, allow_
 from ptc_agent.agent.middleware.comment_guidance import CommentGuidanceMiddleware
 from ptc_agent.agent.middleware.file_operations.multimodal import MAX_CONTENT_BYTES
 from src.llms.claude_code import ClaudeCodeTarget, ClaudeTurnFailed
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 #: How much of the CLI's stderr a failed start passes on.
 STARTUP_REASON_LINES = 5

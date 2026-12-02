@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from src.tools.web.inhouse.guard import (
+from src.utils.guarded_fetch import (
     BlockedAddressError,
     GuardedAsyncTransport,
     UnresolvableHost,
@@ -17,7 +17,7 @@ from src.tools.web.inhouse.guard import (
     _resolve,
     fetch_capped,
 )
-from src.tools.web.inhouse import guard
+from src.utils import guarded_fetch
 
 
 class TestIpClassification:
@@ -90,7 +90,7 @@ class TestTransportGuard:
     async def test_dns_rebinding_blocked(self):
         """A public hostname that resolves to a private IP is rejected."""
         transport = GuardedAsyncTransport()
-        with patch("src.tools.web.inhouse.guard._resolve", return_value=["10.1.2.3"]):
+        with patch("src.utils.guarded_fetch._resolve", return_value=["10.1.2.3"]):
             with pytest.raises(BlockedAddressError, match="private/reserved"):
                 await transport.handle_async_request(self._request("http://evil.example/pdf"))
 
@@ -98,7 +98,7 @@ class TestTransportGuard:
     async def test_public_host_delegates(self):
         """A public target is passed through to the real transport layer."""
         sentinel = httpx.Response(200, content=b"ok")
-        with patch("src.tools.web.inhouse.guard._resolve", return_value=["93.184.216.34"]), patch.object(
+        with patch("src.utils.guarded_fetch._resolve", return_value=["93.184.216.34"]), patch.object(
             httpx.AsyncHTTPTransport, "handle_async_request", return_value=sentinel
         ) as delegated:
             transport = GuardedAsyncTransport()
@@ -117,7 +117,7 @@ class TestTransportGuard:
     async def test_the_checked_address_is_the_one_dialed(self, url, address, dialed):
         """Handed the hostname, the connection would resolve it again, and a
         second answer could name a private address."""
-        with patch("src.tools.web.inhouse.guard._resolve", return_value=[address]), patch.object(
+        with patch("src.utils.guarded_fetch._resolve", return_value=[address]), patch.object(
             httpx.AsyncHTTPTransport, "handle_async_request", return_value=httpx.Response(200)
         ) as delegated:
             await GuardedAsyncTransport().handle_async_request(self._request(url))
@@ -139,7 +139,7 @@ class TestTransportGuard:
                 raise httpx.ConnectError("refused", request=request)
             return httpx.Response(200, request=request)
 
-        with patch("src.tools.web.inhouse.guard._resolve", return_value=["2606:4700:4700::1111", "93.184.216.34", "93.184.216.34"]), patch.object(
+        with patch("src.utils.guarded_fetch._resolve", return_value=["2606:4700:4700::1111", "93.184.216.34", "93.184.216.34"]), patch.object(
             httpx.AsyncHTTPTransport, "handle_async_request", connect
         ):
             response = await GuardedAsyncTransport().handle_async_request(self._request("https://example.com/a.png"))
@@ -152,7 +152,7 @@ class TestTransportGuard:
         async def refuse(self, request):  # noqa: ANN001
             raise httpx.ConnectError("refused", request=request)
 
-        with patch("src.tools.web.inhouse.guard._resolve", return_value=["93.184.216.34", "93.184.216.35"]), patch.object(
+        with patch("src.utils.guarded_fetch._resolve", return_value=["93.184.216.34", "93.184.216.35"]), patch.object(
             httpx.AsyncHTTPTransport, "handle_async_request", refuse
         ):
             with pytest.raises(httpx.ConnectError):
@@ -160,7 +160,7 @@ class TestTransportGuard:
 
     @pytest.mark.asyncio
     async def test_a_host_that_does_not_resolve_says_so(self):
-        with patch("src.tools.web.inhouse.guard._resolve", side_effect=socket.gaierror("no such host")):
+        with patch("src.utils.guarded_fetch._resolve", side_effect=socket.gaierror("no such host")):
             with pytest.raises(UnresolvableHost):
                 await GuardedAsyncTransport().handle_async_request(self._request("http://nowhere.example/"))
 
@@ -173,7 +173,7 @@ class TestTransportGuard:
                 return httpx.Response(302, headers={"location": "http://169.254.169.254/"}, request=request)
             return httpx.Response(200, content=b"secret", request=request)
 
-        with patch("src.tools.web.inhouse.guard._resolve", side_effect=lambda h: ["93.184.216.34"] if h == "example.com" else [h]), patch.object(
+        with patch("src.utils.guarded_fetch._resolve", side_effect=lambda h: ["93.184.216.34"] if h == "example.com" else [h]), patch.object(
             httpx.AsyncHTTPTransport, "handle_async_request", fake_super
         ):
             async with httpx.AsyncClient(transport=GuardedAsyncTransport(), follow_redirects=True) as client:
@@ -200,7 +200,7 @@ class TestConnectionReuse:
         server = await asyncio.start_server(serve, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
         try:
-            with patch.object(guard, "_resolve", return_value=["127.0.0.1"]), patch.object(guard, "_ip_is_blocked", return_value=False):
+            with patch.object(guarded_fetch, "_resolve", return_value=["127.0.0.1"]), patch.object(guarded_fetch, "_ip_is_blocked", return_value=False):
                 async with httpx.AsyncClient(transport=GuardedAsyncTransport()) as client:
                     for host in ("a.example.com", "b.example.com"):
                         assert (await client.get(f"http://{host}:{port}/")).text == "ok"
@@ -214,7 +214,7 @@ class TestConnectionReuse:
 class TestFetchCappedRedirects:
     @staticmethod
     def _serving(monkeypatch, respond):
-        monkeypatch.setattr(guard, "GuardedAsyncTransport", lambda: httpx.MockTransport(respond))
+        monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(respond))
 
     @pytest.mark.asyncio
     async def test_a_redirect_body_is_never_read(self, monkeypatch):
@@ -253,8 +253,8 @@ class TestFetchDeadline:
         async def forever(_url, _cap):
             await asyncio.sleep(60)
 
-        monkeypatch.setattr(guard, "_fetch_capped", forever)
-        monkeypatch.setattr(guard, "FETCH_DEADLINE", 0.05)
+        monkeypatch.setattr(guarded_fetch, "_fetch_capped", forever)
+        monkeypatch.setattr(guarded_fetch, "FETCH_DEADLINE", 0.05)
 
         with pytest.raises(httpx.TimeoutException):
             await fetch_capped("https://example.com/a.png", lambda _body: 100)

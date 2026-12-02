@@ -8,7 +8,7 @@ lowercase is the shape that put two authorities on one request.
 
 from __future__ import annotations
 
-from src.server.utils.egress_guard import (
+from src.utils.egress_guard import (
     MCP_PROTOCOL_HEADERS,
     RESERVED_HEADERS,
     RESERVED_REQUEST_HEADERS,

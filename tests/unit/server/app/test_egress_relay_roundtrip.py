@@ -43,7 +43,7 @@ from ptc_agent.config.core import MCPServerConfig
 from ptc_agent.core.tool_generator import ToolFunctionGenerator
 from src.server.services.egress.relay_jwt import mint_relay_jwt
 from src.server.services.mcp_oauth.lifecycle import AccessToken
-from src.server.utils.egress_guard import PinnedTarget
+from src.utils.egress_guard import PinnedTarget
 from tests.conftest import create_test_app
 
 # ---------------------------------------------------------------------------

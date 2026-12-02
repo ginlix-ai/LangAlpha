@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from src.server.contracts.status import (
+from ptc_agent.agent.wire import (
     CREDIT_STOP_ERROR_TYPE,
     INTERRUPT_REASON_CREDIT_PAUSE,
 )
@@ -40,7 +40,7 @@ def _ts_const(path: Path, name: str) -> str:
 
 
 def test_the_web_app_mirrors_the_credit_stop_spelling():
-    """status.py names this file as the mirror; this is the only thing checking.
+    """wire.py names this file as the mirror; this is the only thing checking.
 
     The pin is textual, so ``_ts_const`` asserts the literal is still findable
     rather than letting a refactor that hides it pass against nothing."""

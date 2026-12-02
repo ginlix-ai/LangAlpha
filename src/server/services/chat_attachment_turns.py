@@ -33,7 +33,7 @@ from src.server.services.persistence.transfer import (
     sandbox_pulls_from_store,
     transfer_timeout_s,
 )
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.server.utils.multimodal_context import (
     inline_attachment,
     parse_multimodal_contexts,

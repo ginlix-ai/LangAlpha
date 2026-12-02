@@ -13,7 +13,7 @@ from src.server.database import computer as computer_db
 from src.server.services.llm.claude_code import claude_code_refusal
 from src.server.services.llm.payers import plan_display_name, source_payer
 from src.server.services.oauth_health import subscription_token_refusal
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 # Chat-stream failures fall into two buckets and the user-facing remedy is
 # different for each:

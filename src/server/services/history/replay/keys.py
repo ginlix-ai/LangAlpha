@@ -55,12 +55,14 @@ def projection_sources() -> list[Path]:
             # Helpers that shape the projected text and payloads. The
             # sanitizer is here so a scrubbing fix reaches lines stored before
             # it, the credit payload so a field it hides stays hidden.
-            _SRC / "server/utils/error_sanitization.py",
-            _SRC / "server/utils/content_normalizer.py",
+            _SRC / "utils/error_text.py",
+            _SRC / "llms/content_normalizer.py",
             _SRC / "server/utils/text_phase.py",
             _SRC / "server/database/provenance.py",
             _SRC / "server/services/runs/credit_usage.py",
             _SRC / "server/contracts/status.py",
+            # The spellings status.py classifies with.
+            _SRC / "ptc_agent/agent/wire.py",
             _SRC / "server/contracts/run_times.py",
             _SRC / "server/contracts/turn_kinds.py",
             _SRC / "llms/content_utils.py",

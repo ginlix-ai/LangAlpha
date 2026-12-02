@@ -63,7 +63,7 @@ from src.server.services.mcp_oauth.lifecycle import (
     current_access_token,
     mark_connection_needs_reauth,
 )
-from src.server.utils.egress_guard import (
+from src.utils.egress_guard import (
     EgressBlockedError,
     PinnedTarget,
     pin_public_url,

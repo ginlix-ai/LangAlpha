@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 
 @pytest.mark.parametrize(

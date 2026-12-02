@@ -44,10 +44,8 @@ from ptc_agent.agent.tools.plan import (
 from ptc_agent.agent.transcript.classify import STEERING_MARKERS, human_kind
 from src.llms.claude_code import PLAN_NOTICE_KEY, QUEUE_EVENT_TYPE
 from src.llms.content_utils import extract_content_with_type
-from src.server.utils.content_normalizer import normalize_text_content
-from src.server.utils.error_sanitization import (
-    sanitize_error_text as _sanitize_error_text,
-)
+from src.llms.content_normalizer import normalize_text_content
+from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 from src.server.utils.text_phase import agreed_phase, block_phase
 
 if TYPE_CHECKING:

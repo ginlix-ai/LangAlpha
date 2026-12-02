@@ -42,7 +42,7 @@ from ptc_agent.agent.middleware.runtime_context.durable import (
 from ptc_agent.agent.middleware.runtime_context.state import state_get
 from ptc_agent.agent.middleware.runtime_context.turn import COMMENT_GUIDANCE_ROW_KIND, TURN_ROW_KIND
 from ptc_agent.agent.transcript.classify import is_run_boundary_message
-from src.server.models.chat import GuidancePart as Part
+from ptc_agent.agent.wire import GuidancePart as Part
 
 Reading = Literal["chat", "file"]
 #: The parts a send may need beyond the base and the reading, as the send

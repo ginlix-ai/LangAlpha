@@ -43,7 +43,7 @@ import hashlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any, NamedTuple
 
 from langchain.agents.middleware.types import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import ToolMessage
@@ -67,9 +67,7 @@ from ptc_agent.agent.middleware.runtime_context.surface import (
 )
 from ptc_agent.agent.middleware.runtime_context.templates import render_template
 from ptc_agent.agent.middleware.runtime_context.turn_context import ForkNotice, HomeAway
-
-if TYPE_CHECKING:
-    from src.server.models.chat import Device
+from ptc_agent.agent.wire import Device
 
 logger = logging.getLogger(__name__)
 

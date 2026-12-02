@@ -10,11 +10,10 @@ adding one meant editing every signature between them.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from datetime import datetime
 
-if TYPE_CHECKING:
-    from src.server.models.chat import Device
+from ptc_agent.agent.wire import Device
 
 
 @dataclass(frozen=True, slots=True)

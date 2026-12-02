@@ -26,7 +26,7 @@ from ptc_agent.agent.middleware.runtime_context.turn import (
     TURN_TIME_LIMIT_KEY,
 )
 
-from src.server.utils.content_normalizer import (
+from src.llms.content_normalizer import (
     normalize_text_content,
     is_thinking_status_signal,
 )
@@ -59,9 +59,7 @@ from src.config.settings import (
 )
 from opentelemetry.trace import Status, StatusCode
 from src.observability.tracing import tracer as _otel_tracer
-from src.server.utils.error_sanitization import (
-    sanitize_error_text as _sanitize_error_text,
-)
+from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 
 logger = logging.getLogger(__name__)
 

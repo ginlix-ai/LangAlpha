@@ -40,11 +40,11 @@ from src.server.database.home_workspace import STAND_IN_COMPUTER
 
 from ptc_agent.config.agent import RunModel
 from src.server.database import pool
-from src.server.contracts.status import (
+from ptc_agent.agent.wire import (
     REPORT_BACK_STATUSES,
     RESTART_STOP_ERROR_TYPE,
-    TERMINAL_STATUSES,
 )
+from src.server.contracts.status import TERMINAL_STATUSES
 from src.server.utils.pg_sanitize import SafeJson, normalize_uuid
 
 logger = logging.getLogger(__name__)

@@ -192,7 +192,7 @@ async def steers_cannot_resume(thread_id: str, task_id: str) -> str | None:
     from ptc_agent.agent.middleware.background_subagent.task import (
         WORKFLOW_SUBAGENT_TYPE,
     )
-    from src.server.contracts.status import CREDIT_STOP_ERROR_TYPE
+    from ptc_agent.agent.wire import CREDIT_STOP_ERROR_TYPE
     from src.server.database.runs import subagent_runs as sr_db
 
     task = await sr_db.get_task(thread_id, task_id)

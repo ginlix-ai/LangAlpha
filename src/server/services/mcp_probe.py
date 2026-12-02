@@ -51,7 +51,7 @@ from src.server.services.mcp_oauth.http import (
     pinned_request,
 )
 from src.server.services.mcp_oauth.tokens import PROTOCOL_VERSION
-from src.server.utils.egress_guard import (
+from src.utils.egress_guard import (
     EgressBlockedError,
     pin_public_url,
     strip_configured_headers,

@@ -701,7 +701,7 @@ async def trigger_compaction(
         # CancelledError (user Stop / client disconnect) is handled by the
         # @cancellation_as_http wrapper, which sees it after the mutation
         # fence releases.
-        from src.server.utils.error_sanitization import sanitize_error_text
+        from src.utils.error_text import sanitize_error_text
 
         logger.exception(f"Error triggering compaction for thread {thread_id}: {e}")
         raise HTTPException(

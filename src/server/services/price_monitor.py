@@ -1106,7 +1106,7 @@ class PriceMonitorService:
         message only delays a change until the timed reload re-reads the table.
         """
         from src.server.services.market_targets.signals import TARGETS_CHANGED_CHANNEL
-        from src.server.services.workspace_status_pubsub import get_shared_pubsub_client
+        from src.utils.cache.pubsub_pool import get_shared_pubsub_client
 
         while not self._shutdown_event.is_set():
             pubsub = None

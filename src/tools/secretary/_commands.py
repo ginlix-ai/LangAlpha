@@ -64,7 +64,7 @@ def decline_handoff_command(response: dict, tool_call_id: str) -> Command:
     A bare decline read to the model as leave to do the work itself, though
     the user declined where it would go, not that it should be done here.
     """
-    from src.server.models.chat import rejection_feedback
+    from ptc_agent.agent.wire import rejection_feedback
 
     decisions = response.get("decisions") or [{}]
     feedback = rejection_feedback(decisions[0].get("message"))

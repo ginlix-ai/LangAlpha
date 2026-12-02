@@ -16,7 +16,7 @@ from ptc_agent.agent.middleware.background_subagent.outcomes import Outcome
 from ptc_agent.agent.parts import AgentPart, merge_by_part
 from ptc_agent.agent.parts import installed as installed_parts
 from src.llms.content_utils import ReasoningSpacer
-from src.server.utils.content_normalizer import normalize_text_content
+from src.llms.content_normalizer import normalize_text_content
 
 logger = structlog.get_logger(__name__)
 

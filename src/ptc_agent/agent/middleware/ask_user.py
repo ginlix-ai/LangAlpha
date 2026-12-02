@@ -13,7 +13,7 @@ from langchain_core.tools import BaseTool
 from langgraph.types import Command, interrupt
 
 from ptc_agent.agent.tools.turn_tool import turn_tool
-from src.server.models.chat import rejection_feedback
+from ptc_agent.agent.wire import rejection_feedback
 
 TOOL_NAME = "AskUserQuestion"
 

@@ -120,7 +120,7 @@ def _redis_client() -> Any | None:
 async def _queue_for_slot(
     client: Any, key: str, *, limit: int, stale_after: int, queue_timeout: int
 ) -> str | None:
-    from src.server.utils.slot_guard import acquire_slot_member
+    from src.utils.cache.slot_guard import acquire_slot_member
 
     deadline = time.monotonic() + queue_timeout
     delay = _QUEUE_BASE_DELAY_S
@@ -195,7 +195,7 @@ async def code_run_slot(
         yield slot_id
     finally:
         if slot_id:
-            from src.server.utils.slot_guard import release_slot_member
+            from src.utils.cache.slot_guard import release_slot_member
 
             try:
                 await release_slot_member(client, key, slot_id)

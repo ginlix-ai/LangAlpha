@@ -23,7 +23,7 @@ from src.server.services.file_grants import (
     narrowed_file_grant,
     verify_grant_viewer,
 )
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.server.utils.html_policy import html_document_csp
 from src.server.utils.http_headers import content_disposition
 from fastapi.responses import Response

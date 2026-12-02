@@ -28,10 +28,10 @@ from ptc_agent.core.sandbox.runtime import STREAM_CHUNK_BYTES
 from ptc_agent.core.paths import logged_path
 from src.server.utils.uploads import read_capped
 from src.utils.storage import is_storage_enabled
+from src.utils.error_text import single_line
 from src.server.utils.error_sanitization import (
     COMPUTER_UNREACHABLE_HEADER,
     sandbox_failure_http,
-    single_line,
 )
 from src.server.utils.http_headers import content_disposition
 from fastapi.responses import Response, StreamingResponse

@@ -21,13 +21,9 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
-if TYPE_CHECKING:
-    # Defined on the request model, which the agent package already imports
-    # elsewhere: defining it here instead would make the request model import
-    # the middleware package, whose import reaches back into that model.
-    from src.server.models.chat import Device
+from ptc_agent.agent.wire import Device
 
 logger = logging.getLogger(__name__)
 

@@ -48,7 +48,7 @@ from ptc_agent.agent.middleware.background_subagent.workflow.validation import (
     validate_dispatch,
 )
 from src.config.models import WorkflowOrchestrationConfig
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 logger = structlog.get_logger(__name__)
 

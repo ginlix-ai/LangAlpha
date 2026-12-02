@@ -1041,7 +1041,7 @@ class TestChangeNudge:
 
         with (
             patch(
-                "src.server.services.workspace_status_pubsub.get_shared_pubsub_client",
+                "src.utils.cache.pubsub_pool.get_shared_pubsub_client",
                 AsyncMock(return_value=client),
             ),
             patch.object(svc, "request_targets_reload") as request,
@@ -1067,7 +1067,7 @@ class TestChangeNudge:
             return None
 
         with patch(
-            "src.server.services.workspace_status_pubsub.get_shared_pubsub_client",
+            "src.utils.cache.pubsub_pool.get_shared_pubsub_client",
             _client,
         ):
             await asyncio.wait_for(svc._target_signal_loop(), timeout=2)

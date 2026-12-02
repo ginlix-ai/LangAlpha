@@ -40,10 +40,10 @@ from src.server.services.workspace_layout import (
     layout_from_binding,
 )
 from src.server.services.workspace_manager import WorkspaceManager
+from src.utils.error_text import single_line
 from src.server.utils.error_sanitization import (
     sandbox_failure_http,
     sandbox_unreachable_detail,
-    single_line,
 )
 
 logger = logging.getLogger(__name__)

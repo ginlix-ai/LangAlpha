@@ -19,7 +19,7 @@ from ptc_agent.agent.middleware.background_subagent.outcomes import (
 )
 from ptc_agent.agent.middleware.background_subagent.task import bare_task_id, resume_call
 from ptc_agent.agent.tools.turn_tool import input_schema
-from src.server.contracts.status import (
+from ptc_agent.agent.wire import (
     AGENT_STOP_ERROR_TYPE,
     CREDIT_STOP_ERROR_TYPE,
     REPORT_BACK_STATUSES,

@@ -529,10 +529,8 @@ class RecoveryScanner:
             return "cancelled", None, None, newest, stamp
 
         if pending_interrupts:
-            from src.server.contracts.status import (
-                INTERRUPT_REASON_CREDIT_PAUSE,
-                classify_interrupts,
-            )
+            from ptc_agent.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
+            from src.server.contracts.status import classify_interrupts
 
             reason, pause_message = classify_interrupts(pending_interrupts)
             # Stamped as the owner's finalize stamps it, so settling the

@@ -1075,7 +1075,7 @@ async def start_sign_in(
     # The authorize URL is opened by the user's browser, not by us — but it
     # must still be a public HTTPS endpoint, or the flow becomes an open
     # redirector into private address space.
-    from src.server.utils.egress_guard import pin_public_url
+    from src.utils.egress_guard import pin_public_url
 
     authorize_endpoint = str(as_metadata.authorization_endpoint)
     try:

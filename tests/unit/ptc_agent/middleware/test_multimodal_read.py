@@ -21,7 +21,7 @@ from ptc_agent.agent.middleware.file_operations.multimodal import (
     _is_visual_request,
     attach_to_tool_result,
 )
-from src.tools.web.inhouse import guard
+from src.utils import guarded_fetch
 
 
 def _pdf_bytes(pages: int = 1) -> bytes:
@@ -162,7 +162,7 @@ class TestTheWriteSideNeverJudgesTheModel:
             )
 
         monkeypatch.setattr(
-            guard, "GuardedAsyncTransport", lambda: httpx.MockTransport(handler)
+            guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(handler)
         )
         mw = MultimodalMiddleware(sandbox=_Sandbox(served))
         result = await mw.awrap_tool_call(self._read(file_path), self._handler)
@@ -184,7 +184,7 @@ class TestContentSizeCap:
             return httpx.Response(200, content=b"x" * 4096)
 
         monkeypatch.setattr(
-            guard, "GuardedAsyncTransport", lambda: httpx.MockTransport(handler)
+            guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(handler)
         )
 
         result = await mw._handle_url_content(
@@ -225,7 +225,7 @@ class TestContentSizeCap:
         """The URL is model-chosen, so echoing the guard's message back — it names
         the resolved address — turns Read into a DNS-to-IP probe steerable by
         anything the agent reads."""
-        from src.tools.web.inhouse.guard import BlockedAddressError
+        from src.utils.guarded_fetch import BlockedAddressError
 
         class _Blocking(httpx.AsyncBaseTransport):
             async def handle_async_request(self, request):
@@ -235,7 +235,7 @@ class TestContentSizeCap:
                 )
 
         mw = MultimodalMiddleware(sandbox=_Sandbox())
-        monkeypatch.setattr(guard, "GuardedAsyncTransport", _Blocking)
+        monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", _Blocking)
 
         result = await mw._handle_url_content(
             "http://x.corp/a.png", _ack(), "call-1"
@@ -387,7 +387,7 @@ class TestContentIsTypedByItsBytes:
         it sent every one of them down the image path."""
         mw = MultimodalMiddleware(sandbox=_Sandbox())
         monkeypatch.setattr(
-            guard,
+            guarded_fetch,
             "GuardedAsyncTransport",
             lambda: httpx.MockTransport(
                 lambda request: httpx.Response(200, content=_pdf_bytes())
@@ -410,7 +410,7 @@ class TestContentIsTypedByItsBytes:
         Image.new("RGB", (2, 2), "blue").save(buf, format="BMP")
         mw = MultimodalMiddleware(sandbox=_Sandbox())
         monkeypatch.setattr(
-            guard,
+            guarded_fetch,
             "GuardedAsyncTransport",
             lambda: httpx.MockTransport(
                 lambda request: httpx.Response(200, content=buf.getvalue())
@@ -645,7 +645,7 @@ class TestPdfPageWindows:
     async def test_a_url_pdf_is_windowed_too(self, monkeypatch):
         url = "https://files.example.com/report.pdf"
         monkeypatch.setattr(
-            guard,
+            guarded_fetch,
             "GuardedAsyncTransport",
             lambda: httpx.MockTransport(
                 lambda request: httpx.Response(200, content=_numbered_pdf(30))

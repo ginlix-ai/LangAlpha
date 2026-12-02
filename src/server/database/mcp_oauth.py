@@ -22,7 +22,7 @@ from typing import Any, Sequence
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from src.server.database.encryption import get_encryption_key as _get_encryption_key
+from src.config.encryption import get_encryption_key as _get_encryption_key
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)

@@ -12,7 +12,7 @@ import time
 from contextlib import asynccontextmanager
 
 from src.server.services.egress import RelayError, RelayRejection
-from src.server.utils.slot_guard import acquire_slot_member, release_slot_member
+from src.utils.cache.slot_guard import acquire_slot_member, release_slot_member
 
 logger = logging.getLogger(__name__)
 

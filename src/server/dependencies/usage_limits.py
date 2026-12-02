@@ -90,7 +90,7 @@ def _burst_key(user_id: str) -> str:
 
 async def _check_burst_guard(user_id: str, max_concurrent: int) -> dict:
     """Admit by ZSET cardinality; returns the held slot_id on success."""
-    from src.server.utils.slot_guard import acquire_slot_member
+    from src.utils.cache.slot_guard import acquire_slot_member
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
@@ -134,7 +134,7 @@ async def release_burst_slot(
     if not slot_id:
         return
 
-    from src.server.utils.slot_guard import release_slot_member
+    from src.utils.cache.slot_guard import release_slot_member
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()

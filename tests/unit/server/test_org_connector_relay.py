@@ -108,7 +108,7 @@ class _AuthService:
 
 
 def _pinned(url: str = CRM.url):
-    from src.server.utils.egress_guard import PinnedTarget
+    from src.utils.egress_guard import PinnedTarget
 
     host = url.split("/")[2]
     ip = "93.184.216.34"
@@ -649,7 +649,7 @@ async def _prepared_with(grant, connectors, auth, pin):
 
 @pytest.mark.asyncio
 async def test_a_destination_the_relay_refuses_costs_no_credential_request():
-    from src.server.utils.egress_guard import pin_public_url
+    from src.utils.egress_guard import pin_public_url
 
     private = OrgConnector(
         id="c-in", name="inhouse", url="https://10.255.255.1/mcp", auth="shared",

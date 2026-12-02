@@ -22,7 +22,7 @@ from uuid import uuid4
 from ptc_agent.core.paths import SANDBOX_ROOTS, SandboxLayout, strip_previous_dir_name
 from ptc_agent.core.sandbox.file_version import FileStamp, line_size, version_line
 from ptc_agent.core.sandbox.runtime import SandboxTransientError
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 
 logger = logging.getLogger(__name__)
 

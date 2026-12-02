@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Dict, Literal, Optional
 
+from ptc_agent.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 from src.server.contracts.status import (
     GATEWAY_OUTAGE_META,
-    INTERRUPT_REASON_CREDIT_PAUSE,
     is_restart_interrupted,
     is_suspension_stop,
     is_user_stop,
@@ -30,7 +30,7 @@ from src.server.models.automation import (
 )
 from src.server.services import automation_delivery
 from src.server.services.account import ACCOUNT_SUSPENDED
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 logger = logging.getLogger(__name__)
 

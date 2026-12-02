@@ -41,7 +41,7 @@ from ptc_agent.agent.tools.computer_reach import (
 from ptc_agent.agent.tools.file_ops import is_memo_text_path
 from ptc_agent.core.project_context import project_bound
 from ptc_agent.core.sandbox.files import FileOverCap
-from src.tools.web.inhouse.guard import (
+from src.utils.guarded_fetch import (
     BlockedAddressError,
     OverCap,
     UnexpectedEncoding,

@@ -50,7 +50,7 @@ from src.server.services.mcp_oauth.lifecycle import (
     ensure_fresh_access_token,
 )
 from src.server.services.vendor_terms import TERMS_REQUIRED
-from src.server.utils.egress_guard import RESERVED_HEADERS
+from src.utils.egress_guard import RESERVED_HEADERS
 
 if TYPE_CHECKING:
     from ptc_agent.config.core import MCPServerConfig

@@ -23,7 +23,7 @@ from ptc_agent.agent.middleware.background_subagent.outcomes import (
     Outcome,
     SubagentTimeLimitError,
 )
-from src.server.contracts.status import AGENT_STOP_ERROR_TYPE
+from ptc_agent.agent.wire import AGENT_STOP_ERROR_TYPE
 from ptc_agent.agent.middleware.background_subagent.tools import (
     _delivered_result_text,
     create_task_output_tool,

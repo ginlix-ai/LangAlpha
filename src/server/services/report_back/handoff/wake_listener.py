@@ -303,9 +303,7 @@ class ThreadWakeListener:
                 ping_deadline = now + _PING_TIMEOUT_S
 
     async def _run(self) -> None:
-        from src.server.services.workspace_status_pubsub import (
-            get_shared_pubsub_client,
-        )
+        from src.utils.cache.pubsub_pool import get_shared_pubsub_client
 
         pattern = thread_wake_pattern()
         while not self._stopping.is_set():

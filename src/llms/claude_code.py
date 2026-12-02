@@ -350,7 +350,7 @@ def rows_available() -> bool:
     sandbox only where the backend does.
     """
     from src.config.features import is_feature_enabled_system
-    from src.server.database.encryption import encryption_configured
+    from src.config.encryption import encryption_configured
 
     return (
         is_feature_enabled_system(FEATURE)

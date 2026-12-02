@@ -50,7 +50,7 @@ from src.server.services.store_multipart import (
 )
 from src.server.services.sweep_loop import JitteredSweeper
 from src.server.services.thread_folders import ThreadFolderGate
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.utils.concurrency import cancel_and_join
 from src.utils.storage import get_signed_url, is_storage_enabled
 

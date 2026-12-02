@@ -385,14 +385,14 @@ class TestAPortThatIsNotAPort:
     )
     @pytest.mark.asyncio
     async def test_it_is_refused_as_egress(self, url):
-        from src.server.utils.egress_guard import EgressBlockedError, pin_public_url
+        from src.utils.egress_guard import EgressBlockedError, pin_public_url
 
         with pytest.raises(EgressBlockedError):
             await pin_public_url(url)
 
     @pytest.mark.asyncio
     async def test_an_unparseable_url_is_refused_the_same_way(self):
-        from src.server.utils.egress_guard import EgressBlockedError, pin_public_url
+        from src.utils.egress_guard import EgressBlockedError, pin_public_url
 
         with pytest.raises(EgressBlockedError):
             await pin_public_url("https://[bad/icon.png")

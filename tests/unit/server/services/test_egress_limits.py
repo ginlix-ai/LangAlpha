@@ -22,7 +22,7 @@ from src.server.services.egress.limits import (
     RelayLimited,
     acquire_slot,
 )
-from src.server.utils import slot_guard
+from src.utils.cache import slot_guard
 
 GRANT_A = "grant-egress-a"
 GRANT_B = "grant-egress-b"

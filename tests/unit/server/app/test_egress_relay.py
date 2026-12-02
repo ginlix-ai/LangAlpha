@@ -46,8 +46,8 @@ from src.server.services.egress.limits import RelayLimited
 from src.server.services.egress.relay import close_relay_client, get_relay_client
 from src.server.services.egress.relay_jwt import mint_relay_jwt
 from src.server.services.mcp_oauth.lifecycle import AccessToken
-from src.server.utils.egress_guard import PinnedTarget
-from src.server.utils.egress_guard import pin_public_url as real_pin_public_url
+from src.utils.egress_guard import PinnedTarget
+from src.utils.egress_guard import pin_public_url as real_pin_public_url
 from tests.conftest import create_test_app
 
 #: A brokerage grant's policy is finance's; with no finance its host is refused.
@@ -1720,7 +1720,7 @@ class TestStreaming:
         # Two terminal consumers read this stream and the sandbox one caps
         # itself; the relay's bound exists so the host half is not the weaker
         # of the pair. Pinned together so they cannot drift apart silently.
-        from src.ptc_agent.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
+        from ptc_agent.core.sandbox.mcp_client_runtime import _REPLY_MAX_BYTES
         from src.server.services.egress.relay import MAX_RESPONSE_BYTES
 
         assert MAX_RESPONSE_BYTES == _REPLY_MAX_BYTES
@@ -1979,7 +1979,7 @@ class TestSsrfPosture:
             return [PUBLIC_IP]
 
         with (
-            patch("src.server.utils.egress_guard.resolve_public_ips", _resolve),
+            patch("src.utils.egress_guard.resolve_public_ips", _resolve),
             patch(
                 "src.server.services.egress.relay.pin_public_url",
                 real_pin_public_url,

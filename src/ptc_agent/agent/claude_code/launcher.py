@@ -63,8 +63,8 @@ from ptc_agent.agent.claude_code.machine_token import TOKEN_FD_ENV
 from ptc_agent.agent.claude_code.plan import PlanLog, SignedIn
 from ptc_agent.core.claude_code_managed import local_managed
 from src.llms.claude_code import ClaudeTurnFailed
-from src.server.database.encryption import get_encryption_key
-from src.server.utils.error_sanitization import sanitize_error_text, single_line
+from src.config.encryption import get_encryption_key
+from src.utils.error_text import sanitize_error_text, single_line
 
 #: Inherited from the worker because a process needs them to start or to
 #: reach the API from where the worker sits (its proxy and CA); nothing that

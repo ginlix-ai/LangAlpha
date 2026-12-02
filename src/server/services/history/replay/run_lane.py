@@ -50,7 +50,7 @@ from src.server.services.history.task_status import (
     TERMINAL_TASK_STATUSES,
     resolve_task_details,
 )
-from src.server.utils.content_normalizer import normalize_text_content
+from src.llms.content_normalizer import normalize_text_content
 
 logger = logging.getLogger(__name__)
 

@@ -49,7 +49,7 @@ def claude_code_failure(e: ClaudeTurnFailed, model: str) -> HTTPException:
     status its answer carried."""
     from src.server.services.llm.claude_code import claude_code_refusal
     from src.server.services.runs.stream_errors import classify_stream_exception
-    from src.server.utils.error_sanitization import sanitize_error_text
+    from src.utils.error_text import sanitize_error_text
 
     refusal = claude_code_refusal(e, model)
     if refusal is not None:

@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from src.server.auth import owner_requests
-from src.server.database.encryption import encryption_configured
+from src.config.encryption import encryption_configured
 from src.server.models.setup_settings import (
     SaveKeysRequest,
     SaveSandboxRequest,

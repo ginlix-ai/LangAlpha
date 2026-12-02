@@ -30,7 +30,7 @@ from langchain_core.messages import HumanMessage
 from src.llms.error_classification import extract_status_code, is_retryable_error
 from src.llms.llm import LLM, create_llm_from_custom
 from src.server.services.llm import clients, egress, thread_model
-from src.server.utils.egress_guard import EgressResolutionError, resolve_public_ips_sync
+from src.utils.egress_guard import EgressResolutionError, resolve_public_ips_sync
 
 PUBLIC = "93.184.215.14"
 PUBLIC_V6 = "2606:2800:21f:cb07:6820:80da:af6b:8b2c"

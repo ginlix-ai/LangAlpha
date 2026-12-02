@@ -40,7 +40,7 @@ import httpx2
 from fastapi import Response
 
 from src.server.services.mcp_oauth.http import OAuthHopBlocked, pinned_stream_client
-from src.server.utils.egress_guard import EgressBlockedError, pin_public_url
+from src.utils.egress_guard import EgressBlockedError, pin_public_url
 from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)

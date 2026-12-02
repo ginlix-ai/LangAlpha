@@ -16,6 +16,12 @@ from pydantic import (
     model_validator,
 )
 
+from ptc_agent.agent.wire import (
+    CommandReportKind,
+    Device,
+    GuidancePart,
+    _format_rejection_message,
+)
 from src.server.models.additional_context import AdditionalContext
 from src.server.models.chart_view import ChartViews
 from src.server.models.chart_layer import PublishedLayer
@@ -31,10 +37,6 @@ ArtifactCommentId = Annotated[str, AfterValidator(uuid_text)]
 
 # Comments one chat send may carry.
 MAX_ARTIFACT_COMMENTS_PER_SEND = 50
-
-#: The layout the web app was in when the user sent a turn: ``phone`` below a
-#: 768 px viewport width, ``desktop`` at or above.
-Device = Literal["phone", "desktop"]
 
 
 class ShownComment(BaseModel):
@@ -60,11 +62,6 @@ class ShownComment(BaseModel):
     #: on without opening the file, which a shared chat cannot.
     label: Optional[str] = None
     quote: Optional[str] = None
-
-
-#: What the agent's guidance for a send of comments says beyond how to answer
-#: any, which ``ptc_agent/agent/middleware/comment_guidance.py`` words.
-GuidancePart = Literal["computer", "pictures", "chart"]
 
 
 class ShownSend(BaseModel):
@@ -155,33 +152,6 @@ class HITLResponse(BaseModel):
         default=None,
         description="Verdict per order attempt id, for an order_approval interrupt",
     )
-
-
-REJECTED_WITH_FEEDBACK = "User rejected this action with the following feedback: "
-REJECTED_WITHOUT_FEEDBACK = "User rejected this action. No specific feedback was provided."
-
-
-def _format_rejection_message(user_feedback: Optional[str]) -> str:
-    """The tool message the agent reads after a rejection.
-
-    Worded for any interrupted action, not only a plan: the same resume path
-    now carries a declined order, and telling the model its "plan" was
-    rejected when it asked to place an order sends it off rewriting a plan it
-    never had.
-    """
-    if user_feedback and user_feedback.strip():
-        return REJECTED_WITH_FEEDBACK + user_feedback.strip()
-    return REJECTED_WITHOUT_FEEDBACK
-
-
-def rejection_feedback(message: Optional[str]) -> str:
-    """What the user wrote when rejecting, from a message the resume path
-    reworded, for a tool that words its own result: quoting the reworded
-    message back puts the no-feedback sentence in the user's mouth."""
-    message = (message or "").strip()
-    if message == REJECTED_WITHOUT_FEEDBACK:
-        return ""
-    return message.removeprefix(REJECTED_WITH_FEEDBACK).strip()
 
 
 def serialize_hitl_response_map(
@@ -421,7 +391,7 @@ class CommandReport(BaseModel):
     the chart-layer card an inline call's result gets.
     """
 
-    kind: Literal["command_report"]
+    kind: CommandReportKind
     command_id: str
     tool: Literal["Bash", "ExecuteCode"]
     description: Optional[str] = None

@@ -42,8 +42,8 @@ from urllib.parse import parse_qsl, urljoin, urlparse
 
 import httpx
 
-from src.server.utils.egress_guard import EgressBlockedError, resolve_public_ips
-from src.tools.web.inhouse.guard import GuardedAsyncTransport
+from src.utils.egress_guard import EgressBlockedError, resolve_public_ips
+from src.utils.guarded_fetch import GuardedAsyncTransport
 
 logger = logging.getLogger(__name__)
 

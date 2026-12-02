@@ -30,11 +30,11 @@ from ptc_agent.core.paths import drive_comment_folder, drive_file_path
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import ClaimedComment
 from src.server.database.artifacts.records import RecordKind
+from ptc_agent.agent.wire import GuidancePart
 from src.server.models.chat import (
     ChatMessage,
     ChatRequest,
     ContentItem,
-    GuidancePart,
     ShownComment,
     ShownSend,
 )

@@ -35,7 +35,7 @@ from src.server.services.runs.pending_input import (
     untaken_input_metadata,
     untaken_input_stamp,
 )
-from src.server.utils.error_sanitization import sanitize_error_text
+from src.utils.error_text import sanitize_error_text
 
 __all__ = [
     "RunCoordinator",

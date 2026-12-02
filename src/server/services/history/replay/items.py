@@ -14,9 +14,7 @@ from src.server.services.history.replay import legacy
 from src.server.services.history.replay import stopped
 from src.server.services.history.replay.lanes import MAIN_LANE, agent_lane
 from src.server.services.runs.credit_usage import build_credit_usage_data
-from src.server.utils.error_sanitization import (
-    sanitize_error_text as _sanitize_error_text,
-)
+from src.utils.error_text import sanitize_error_text as _sanitize_error_text
 
 
 def _user_message_item(

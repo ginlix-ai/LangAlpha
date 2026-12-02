@@ -26,7 +26,7 @@ from src.config.logging_config import configure_logging
 from src.config.settings import get_conversation_pool_max
 from src.observability.event_log import write_event
 from src.server.database import ssh_tunnels as tunnels_db
-from src.server.database.encryption import encryption_configured
+from src.config.encryption import encryption_configured
 from src.server.database.pool import get_db_connection, get_or_create_pool
 from src.server.ssh_gateway import admission
 from src.server.ssh_gateway.admission import Admission

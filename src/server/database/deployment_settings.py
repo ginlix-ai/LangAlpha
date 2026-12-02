@@ -11,7 +11,7 @@ from collections.abc import Mapping
 
 from psycopg.errors import ExternalRoutineInvocationException
 
-from src.server.database.encryption import encryption_configured, get_encryption_key
+from src.config.encryption import encryption_configured, get_encryption_key
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)

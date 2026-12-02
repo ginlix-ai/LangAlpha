@@ -51,7 +51,7 @@ from src.server.services.mcp_oauth.lifecycle import (
     ensure_fresh_access_token,
 )
 from src.server.services.writer_guard import advisory_key
-from src.server.utils.egress_guard import EgressBlockedError, PinnedTarget
+from src.utils.egress_guard import EgressBlockedError, PinnedTarget
 from tests.unit.packs.deployment import runs
 
 CONNECTION_ID = "11111111-2222-3333-4444-555555555555"

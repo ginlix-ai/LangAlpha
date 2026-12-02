@@ -16,10 +16,10 @@ from ptc_agent.agent.middleware.image_capture import CAPTURE_TIMEOUT_SECONDS
 from ptc_agent.core.sandbox.unreachable import unanswered_code
 from src.config.settings import get_checkpoint_flush_timeout
 from src.llms.claude_code import computer_lost
+from ptc_agent.agent.wire import INTERRUPT_REASON_CREDIT_PAUSE
 from src.server.contracts.status import (
     COMPUTER_LOST_REASON,
     GATEWAY_OUTAGE_META,
-    INTERRUPT_REASON_CREDIT_PAUSE,
     RESTART_INTERRUPTED_META,
     RESTART_REASON_META,
     bills_subagents,

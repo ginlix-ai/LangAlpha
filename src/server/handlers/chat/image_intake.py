@@ -22,7 +22,7 @@ from ptc_agent.agent.middleware.file_operations.image_fit import (
     identify_image,
 )
 from ptc_agent.agent.middleware.file_operations.multimodal import MAX_CONTENT_BYTES
-from src.tools.web.inhouse.guard import (
+from src.utils.guarded_fetch import (
     BlockedAddressError,
     OverCap,
     UnexpectedEncoding,

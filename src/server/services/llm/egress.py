@@ -40,7 +40,7 @@ import openai
 from fastapi import HTTPException
 
 from src.llms.llm import CONNECTION_PARAM_KEYS, ENDPOINT_PARAM_KEYS, param_levels
-from src.server.utils.egress_guard import (
+from src.utils.egress_guard import (
     EgressBlockedError,
     EgressResolutionError,
     resolve_public_ips,

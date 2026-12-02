@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.server.contracts.status import AGENT_STOP_ERROR_TYPE, CREDIT_STOP_ERROR_TYPE
+from ptc_agent.agent.wire import AGENT_STOP_ERROR_TYPE, CREDIT_STOP_ERROR_TYPE
 from src.server.services import cancel_dispatch
 from src.server.services.report_back import task_steer
 

@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from src.server.utils.egress_guard import is_public_address
+from src.utils.egress_guard import is_public_address
 
 
 class BlockedAddressError(httpx.RequestError):

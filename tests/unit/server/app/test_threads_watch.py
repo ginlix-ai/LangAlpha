@@ -103,7 +103,7 @@ async def test_watch_forwards_every_wake_on_one_subscription(
     with as_owner(THREADS_MOD), patch(
         "src.utils.cache.redis_cache.get_cache_client", return_value=cache
     ), patch(
-        "src.server.services.workspace_status_pubsub.get_shared_pubsub_client",
+        "src.utils.cache.pubsub_pool.get_shared_pubsub_client",
         AsyncMock(return_value=client),
     ), patch.object(wake, "WAKE_KEEPALIVE_INTERVAL", 0.05), patch.object(
         wake, "WAKE_MAX_WATCH_DURATION", 2.0

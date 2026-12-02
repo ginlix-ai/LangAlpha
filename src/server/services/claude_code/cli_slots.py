@@ -20,7 +20,7 @@ from typing import Any
 from ptc_agent.core.claude_code_clis import CLIS_MAX, CliCount, CliQueue
 from ptc_agent.core.sandbox.providers._ssh_transport import SlotWaitTimeout
 from src.llms.claude_code import CliWait
-from src.server.utils.slot_guard import SlotAdmission, acquire_slot_member, release_slot_member, renew_slot_member
+from src.utils.cache.slot_guard import SlotAdmission, acquire_slot_member, release_slot_member, renew_slot_member
 from src.utils.cache.redis_cache import get_cache_client
 
 from .hosted import computer_clis

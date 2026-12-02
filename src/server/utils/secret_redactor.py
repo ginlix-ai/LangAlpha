@@ -137,7 +137,7 @@ def scrub_outbound_text(text: str, vault_secrets: dict[str, str] | None = None) 
     of text that leaves for a third party (Sentry, LangSmith, the team's
     Slack). ``vault_secrets`` adds the values of the user the text is about
     (``get_vault_secrets_for_redaction``), which no pattern recognizes."""
-    from src.server.utils.error_sanitization import sanitize_error_text
+    from src.utils.error_text import sanitize_error_text
 
     return get_redactor().redact(sanitize_error_text(text), vault_secrets=vault_secrets)
 

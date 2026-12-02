@@ -40,7 +40,7 @@ from src.server.database.computer import (
     get_computer_for_workspace,
     get_computers_for_user,
 )
-from src.server.database.encryption import encryption_configured
+from src.config.encryption import encryption_configured
 from src.server.database.ssh_keys import (
     get_user_ssh_private_key,
     get_user_ssh_public_key,

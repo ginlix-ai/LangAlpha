@@ -197,7 +197,7 @@ async def shared_credential(
     import httpx
 
     from src.config.settings import PLATFORM_SERVICE_URL
-    from src.server.utils.egress_guard import RESERVED_HEADERS
+    from src.utils.egress_guard import RESERVED_HEADERS
     from src.server.utils.http_client import get_http_client
 
     if not platform_client.platform_gating_active():

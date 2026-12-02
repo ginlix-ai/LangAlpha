@@ -56,7 +56,7 @@ from src.server.services.workspace_files import (
     previous_dir_names_of,
     to_client_path,
 )
-from src.server.utils.error_sanitization import single_line
+from src.utils.error_text import single_line
 from src.server.utils.http_headers import content_disposition
 from src.server.utils.secret_redactor import (
     get_redactor,

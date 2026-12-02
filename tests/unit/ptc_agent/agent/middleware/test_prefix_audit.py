@@ -41,7 +41,7 @@ from ptc_agent.agent.transcript.classify import human_kind
 from src.server.handlers.chat import request_prep
 from src.server.handlers.chat.image_intake import inline_image_urls
 from src.server.models.chat import ChatMessage, ChatRequest, ContentItem
-from src.tools.web.inhouse import guard
+from src.utils import guarded_fetch
 from tests.unit.ptc_agent.agent.prefix_stability import (
     Wire,
     all_breaks,
@@ -231,7 +231,7 @@ async def test_an_image_given_by_url_is_read_once(monkeypatch):
     def serve(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=behind[str(request.url)])
 
-    monkeypatch.setattr(guard, "GuardedAsyncTransport", lambda: httpx.MockTransport(serve))
+    monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(serve))
     wire = Wire(
         [reply(1, tool=("get_data", {"query": "a"})), reply(2, text="A chart."), reply(3, text="Same chart.")],
         served=lambda url: behind[url],
