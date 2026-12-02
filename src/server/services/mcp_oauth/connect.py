@@ -49,6 +49,7 @@ from mcp.shared.auth import (
 )
 
 from src.config.env import MCP_CLIENT_METADATA_URL
+from src.config.product import get_product
 from src.server.database.egress_grants import apply_consent_to_active_grants
 from src.server.database.mcp_config_version import bump_user_workspaces_mcp_version
 from src.server.database.mcp_descriptions import drop_descriptions
@@ -103,8 +104,6 @@ logger = logging.getLogger(__name__)
 STATE_TTL_SECONDS = 600
 _STATE_KEY_PREFIX = "mcp:oauth:state:"
 _INFLIGHT_KEY_PREFIX = "mcp:oauth:inflight:"
-
-CLIENT_NAME = "LangAlpha"
 
 # The MCP endpoint probe advertises a protocol version so servers answer with
 # era-appropriate WWW-Authenticate hints.
@@ -1049,7 +1048,7 @@ async def start_sign_in(
         grant_types = ["authorization_code", "refresh_token"]
         scope = get_client_metadata_scopes(www_scope, prm, as_metadata, grant_types)
         client_metadata = OAuthClientMetadata(
-            client_name=CLIENT_NAME,
+            client_name=get_product().name,
             redirect_uris=[redirect_uri],  # type: ignore[list-item]
             grant_types=grant_types,
             response_types=["code"],

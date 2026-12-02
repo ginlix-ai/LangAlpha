@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Mapping, Optional
 
+from src.config.product import get_product
 from src.server.contracts.notices import Notice, PushKind, SettleNews
 from src.server.contracts.turn_kinds import BACKGROUND_ORIGINS, RunOrigin, run_origin
 from src.server.database import push_devices as push_db
@@ -35,7 +36,6 @@ from src.server.services.shared_workspaces.access import thread_access, verdict
 logger = logging.getLogger(__name__)
 
 TITLE_LIMIT = 80
-FALLBACK_TITLE = "LangAlpha"
 
 #: The surfaces the web app draws; any other surface a turn ran on is a chat
 #: app, which answers the user itself.
@@ -62,7 +62,7 @@ _STARTED_BODIES = {
 def push_title(title: Optional[str]) -> str:
     title = (title or "").strip()
     if not title:
-        return FALLBACK_TITLE
+        return get_product().name
     if len(title) > TITLE_LIMIT:
         return title[: TITLE_LIMIT - 1].rstrip() + "…"
     return title

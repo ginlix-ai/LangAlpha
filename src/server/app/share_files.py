@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import Response, StreamingResponse
 
 from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from src.config.product import get_product
 from src.server.app.share_access import SharedFileTarget, resolve_shared_files
 from src.server.app.share_pages import unavailable_response
 from src.server.app.workspace_files._shared import (
@@ -409,7 +410,8 @@ async def serve_shared_file(
         False, description="PDF only: draw an 'N / total' footer in the page margin."
     ),
     branding: bool = Query(
-        True, description="PDF only: stamp 'LangAlpha · <date>' in the footer."
+        True,
+        description=f"PDF only: stamp '{get_product().name} · <date>' in the footer.",
     ),
 ) -> Response:
     """Serve a shared thread's workspace file inline with a sandboxed CSP.

@@ -80,6 +80,7 @@ from harness.core.sandbox.runtime import (
     SandboxProvider,
     SandboxTransientError,
 )
+from src.config.product import get_product
 
 __all__ = [
     "ClientKeyLoader",
@@ -126,7 +127,9 @@ _REQUIRED_TOOLS_DARWIN = (
     "install",
     "mktemp",
 )
-MUSL_UNSUPPORTED = "This computer runs musl (for example Alpine Linux), which LangAlpha's runtime doesn't support yet."
+MUSL_UNSUPPORTED = (
+    f"This computer runs musl (for example Alpine Linux), which {get_product().name}'s runtime doesn't support yet."
+)
 #: Defines is_musl, whether this Linux runs on musl: the probe and the Claude
 #: Code CLI's installer both tell it this way.
 IS_MUSL_SH = (

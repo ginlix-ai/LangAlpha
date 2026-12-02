@@ -45,6 +45,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
 from harness.core.sandbox.providers import MACHINE_KINDS
+from src.config.product import get_product
 from src.config.settings import (
     get_cli_approval_hold_seconds,
     get_cli_approval_max_pending,
@@ -305,7 +306,7 @@ def _pending(approval: store.Approval) -> HTTPException:
     return _refusal(
         403,
         "approval_pending",
-        "Waiting for the user to approve this in the LangAlpha app",
+        f"Waiting for the user to approve this in the {get_product().name} app",
         approval_id=approval.approval_id,
         expires_at=approval.expires_at.isoformat(),
     )

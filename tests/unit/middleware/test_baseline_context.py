@@ -1547,7 +1547,11 @@ class TestRendering:
         )
         template = HOME_MACHINE if role == "chief_of_staff" else ANALYST_MACHINE
         expected = [
-            template.format(phrase=MACHINE_PHRASES[machine], root="/Users/me/a&lt;b")
+            template.format(
+                phrase=MACHINE_PHRASES[machine],
+                root="/Users/me/a&lt;b",
+                product="LangAlpha",
+            )
         ]
         if machine.endswith("_mac"):
             expected.append(MAC_TOOLS)
@@ -1567,6 +1571,7 @@ class TestRendering:
                     ANALYST_MACHINE.format(
                         phrase=MACHINE_PHRASES["personal_mac"],
                         root="/Users/me/langalpha",
+                        product="LangAlpha",
                     ),
                     MAC_TOOLS,
                 ],
@@ -1578,7 +1583,7 @@ class TestRendering:
                     MOVED.format(
                         subject="This workspace",
                         old=MACHINE_PHRASES["own_mac"],
-                        new=HOSTED,
+                        new=HOSTED.format(product="LangAlpha"),
                     )
                 ],
             ),
@@ -1593,7 +1598,9 @@ class TestRendering:
                         new="another computer",
                     ),
                     ANALYST_MACHINE.format(
-                        phrase=MACHINE_PHRASES["own"], root="/home/me/langalpha"
+                        phrase=MACHINE_PHRASES["own"],
+                        root="/home/me/langalpha",
+                        product="LangAlpha",
                     ),
                 ],
             ),

@@ -19,6 +19,7 @@ from harness.core.sandbox.providers.ssh_errors import (
     SSHFolderMarked,
 )
 from harness.core.sandbox.runtime import SandboxTransientError
+from src.config.product import get_product
 
 # A file, not ``.langalpha``: that is the runtime's folder in the home, and a
 # home holding it must not read as some computer's root.
@@ -299,7 +300,7 @@ def folder_marked_message(path: str, host: str) -> str:
     """The refusal of a folder another computer marked. The client offers the
     take-over itself, so a build without the offer reads it as whole."""
     return (
-        f"{path} on {host} is the folder of a LangAlpha computer this account "
+        f"{path} on {host} is the folder of a {get_product().name} computer this account "
         "does not have, perhaps one from another account or an earlier "
         "install. Choose a new or empty folder."
     )

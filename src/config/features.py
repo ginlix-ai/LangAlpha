@@ -45,6 +45,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, Mapping, NamedTuple
 
 from src.config import settings
+from src.config.product import get_product
 from src.config.settings import get_infrastructure_config
 
 if TYPE_CHECKING:
@@ -398,7 +399,7 @@ _OWN: dict[str, FeatureSpec] = {
         label="Claude Code mode",
         description=(
             "Runs your Claude threads through Claude Code on your own Claude "
-            "plan. It signs in with a setup token made for LangAlpha. Claude "
+            f"plan. It signs in with a setup token made for {get_product().name}. Claude "
             "Code runs on your own computers, and where this "
             "server offers it, also on cloud computers, with your setup token. "
             "Choose where it runs in Settings under Model access."
@@ -417,7 +418,7 @@ _OWN: dict[str, FeatureSpec] = {
         label="Claude sign-in (legacy)",
         description=(
             "Uses a Claude Pro or Max plan through a sign-in to your Claude "
-            "account, with LangAlpha calling Claude directly. Claude Code mode "
+            f"account, with {get_product().name} calling Claude directly. Claude Code mode "
             "replaces it."
         ),
         enabled=True,

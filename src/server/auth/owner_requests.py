@@ -20,9 +20,11 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from src.config.product import get_product
+
 OWNER_SECRET_ENV = "LANGALPHA_OWNER_SECRET"
 OWNER_HEADER = "x-langalpha-owner"
-REFUSAL = "This server takes a request with no token only from the LangAlpha app."
+REFUSAL = f"This server takes a request with no token only from the {get_product().name} app."
 
 
 def is_owner(scope: Mapping[str, Any]) -> bool:

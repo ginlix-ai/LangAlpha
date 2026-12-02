@@ -35,6 +35,7 @@ from harness.core.sandbox.providers._ssh_transport import TRANSPORT_ERRORS, Link
 from harness.core.sandbox.providers.ssh import MUSL_UNSUPPORTED
 from harness.core.sandbox.providers.ssh_errors import connect_failure
 from harness.core.sandbox.runtime import SandboxTransientError
+from src.config.product import get_product
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn
 from src.server.database import claude_code_plan
@@ -789,7 +790,8 @@ class MachineHome:
     @staticmethod
     def _write_failed(retryable: bool) -> OAuthRefusal:
         return OAuthRefusal(
-            502, "write_failed", "LangAlpha could not save the token on this computer. Try again.", retryable=retryable,
+            502, "write_failed", f"{get_product().name} could not save the token on this computer. Try again.",
+            retryable=retryable,
         )
 
     async def _discard(self, staged: str) -> None:
@@ -847,7 +849,7 @@ class MachineHome:
             logger.warning(f"[claude_code] token removal failed on computer_id={self.computer_id}: {type(e).__name__}")
             await forget_answer(self.computer_id)
             raise OAuthRefusal(
-                502, "remove_failed", "LangAlpha could not remove the token from this computer. Try again.",
+                502, "remove_failed", f"{get_product().name} could not remove the token from this computer. Try again.",
                 retryable=True,
             ) from None
         try:

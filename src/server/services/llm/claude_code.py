@@ -31,6 +31,7 @@ from src.llms.claude_code import (
     rows_available,
 )
 from src.llms.error_classification import iter_exception_chain
+from src.config.product import get_product
 from src.config.settings import get_claude_code_config
 from src.server.database.claude_code_hosted import (
     CLAUDE_CODE_TURN, CLI_COMPUTER, CLOUD_TURN, STORED_TURN, live_cloud_turns,
@@ -131,7 +132,8 @@ SUBAGENT_PLAN_REFUSAL_NO_RESET = (
 _PLATFORM_OFF = {
     "needs_bigger_computer": (
         "Claude Code runs on Medium or larger cloud computers, and {where} is smaller. Change its spec or upgrade "
-        "your LangAlpha plan, or choose to run Claude Code on your own computers in Settings under Model access."
+        f"your {get_product().name} plan, or choose to run Claude Code on your own computers in Settings under "
+        "Model access."
     ),
 }
 #: Home can't move to another computer, so its words for a computer too

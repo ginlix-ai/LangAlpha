@@ -45,6 +45,7 @@ from harness.agent.middleware.runtime_context.restate import (
 from harness.agent.middleware.runtime_context.state import as_dict
 from harness.agent.roles import AgentRole
 from harness.agent.tools.context_file_policy import visible
+from src.config.product import get_product
 
 # Rendered in a fixed order so the block is byte-identical for equal inputs.
 MEMORY_TIERS: tuple[str, ...] = ("user", "workspace")
@@ -122,7 +123,7 @@ MACHINE_PHRASES = {
 }
 ANALYST_MACHINE = (
     "This computer is {phrase}. Everything else on it is the user's: their "
-    "files, apps, settings and sign-ins. LangAlpha's part of it is `{root}`, "
+    "files, apps, settings and sign-ins. {product}'s part of it is `{root}`, "
     "which holds this workspace and its siblings, and `~/.langalpha`, the "
     "Python and tools your commands run with, where `pip install` puts "
     "packages. Keep your work inside those two, and open or change anything "
@@ -131,7 +132,7 @@ ANALYST_MACHINE = (
 )
 HOME_MACHINE = (
     "Home is on {phrase}. Everything else on it is the user's: their files, "
-    "apps, settings and sign-ins. LangAlpha's part of it is `{root}`, which "
+    "apps, settings and sign-ins. {product}'s part of it is `{root}`, which "
     "holds Home and the workspace folders, and `~/.langalpha`, the Python and "
     "tools your commands run with, where `pip install` puts packages. Keep "
     "your work inside those two, and open or change anything of the user's "
@@ -151,7 +152,11 @@ MOVED = (
     "{subject} moved from {old}, to {new}, so what <workspace> says about the "
     "computer it left no longer applies."
 )
-HOSTED = "a Linux sandbox LangAlpha runs"
+HOSTED = "a Linux sandbox {product} runs"
+
+
+def _product() -> str:
+    return escape(get_product().name, quote=False)
 
 
 def machine_lines(workspace: Workspace, role: AgentRole) -> list[str]:
@@ -160,7 +165,13 @@ def machine_lines(workspace: Workspace, role: AgentRole) -> list[str]:
     if phrase is None:
         return []
     template = HOME_MACHINE if role == "chief_of_staff" else ANALYST_MACHINE
-    lines = [template.format(phrase=phrase, root=escape(workspace.root, quote=False))]
+    lines = [
+        template.format(
+            phrase=phrase,
+            root=escape(workspace.root, quote=False),
+            product=_product(),
+        )
+    ]
     if workspace.machine.endswith("_mac"):
         lines.append(MAC_TOOLS)
     return lines
@@ -181,7 +192,11 @@ def moved_lines(frozen: Workspace, current: Workspace, role: AgentRole) -> list[
             MOVED.format(
                 subject="Home" if role == "chief_of_staff" else "This workspace",
                 old=MACHINE_PHRASES[frozen.machine],
-                new="another computer" if current.machine else HOSTED,
+                new=(
+                    "another computer"
+                    if current.machine
+                    else HOSTED.format(product=_product())
+                ),
             )
         )
     return lines + machine_lines(current, role)

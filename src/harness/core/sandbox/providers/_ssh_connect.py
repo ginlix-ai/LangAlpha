@@ -26,6 +26,7 @@ from harness.core.sandbox.providers.ssh_errors import (
     SSHConnectError,
     SSHMachineBusy,
 )
+from src.config.product import get_product
 
 logger = structlog.get_logger(__name__)
 
@@ -352,7 +353,7 @@ def _tunnel_error(target: SSHTarget, exc: asyncssh.ChannelOpenError) -> SSHConne
     if exc.reason == GATEWAY_PAIRED_ELSEWHERE:
         return SSHConnectError(
             "paired_elsewhere",
-            f"{name} is now connected to another LangAlpha account or server. "
+            f"{name} is now connected to another {get_product().name} account or server. "
             "Reconnect it to use it here.",
         )
     if exc.reason == GATEWAY_NOT_CONNECTED:

@@ -23,6 +23,7 @@ from harness.core.sandbox.providers.ssh_errors import (
     connect_failure,
 )
 from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from src.config.product import get_product
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import activity, browser_settings
 from src.server.services.activity import Action
@@ -821,7 +822,7 @@ async def remove_computer(
     delete_files: bool = Query(
         False,
         description=(
-            "On an ssh computer, also delete LangAlpha's files from its machine: "
+            f"On an ssh computer, also delete {get_product().name}'s files from its machine: "
             "the folders of the workspaces deleted with it, its folders in the root, "
             "and the runtime in ~/.langalpha when no other computer uses it"
         ),

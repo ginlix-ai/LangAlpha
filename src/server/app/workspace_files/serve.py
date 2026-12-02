@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Header, HTTPException, Query
 
 from src.config.env import SERVER_LOOPBACK_URL
+from src.config.product import get_product
 from src.server.preview_proxy.page_bridge import (
     Variant,
     bridge_for,
@@ -409,7 +410,8 @@ async def serve_workspace_file_endpoint(
         False, description="PDF only: draw an 'N / total' footer in the page margin."
     ),
     branding: bool = Query(
-        True, description="PDF only: stamp 'LangAlpha · <date>' in the footer."
+        True,
+        description=f"PDF only: stamp '{get_product().name} · <date>' in the footer.",
     ),
     sec_fetch_dest: Annotated[str | None, Header(include_in_schema=False)] = None,
 ) -> Response:
