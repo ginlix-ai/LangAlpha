@@ -10,6 +10,9 @@ agent through ``build_ptc_graph`` with no part installed and the default host,
 over a stub sandbox and an empty MCP registry, and runs a turn on a fake model
 that reads a memory file and answers. A refused import fails the test even
 where the code caught it, naming the module and the line that asked for it.
+The same refusal holds while every module in ``PUBLIC_MODULES`` is imported,
+so the list names only modules that exist and the package root stays clear of
+the layers above.
 """
 
 from __future__ import annotations
@@ -22,11 +25,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_TURN = r'''
-import asyncio
+_REFUSE = r'''
 import importlib.abc
 import json
-import posixpath
 import sys
 import traceback
 
@@ -47,6 +48,11 @@ class Refuse(importlib.abc.MetaPathFinder):
 
 
 sys.meta_path.insert(0, Refuse())
+'''
+
+_TURN = _REFUSE + r'''
+import asyncio
+import posixpath
 
 
 async def turn():
@@ -120,10 +126,25 @@ print(json.dumps({"refused": refused, "messages": messages, "error": error}))
 '''
 
 
-def _run_turn() -> dict:
+_PUBLIC = _REFUSE + r'''
+import importlib
+
+import ptc_agent
+
+failed = {}
+for name in ptc_agent.PUBLIC_MODULES:
+    try:
+        importlib.import_module(name)
+    except Exception as e:
+        failed[name] = f"{type(e).__name__}: {e}"
+print(json.dumps({"refused": refused, "public": list(ptc_agent.PUBLIC_MODULES), "failed": failed}))
+'''
+
+
+def _run(script: str) -> dict:
     env = {**os.environ, "PYTHON_DOTENV_DISABLED": "1"}
     done = subprocess.run(
-        [sys.executable, "-c", _TURN],
+        [sys.executable, "-c", script],
         cwd=REPO_ROOT,
         env=env,
         capture_output=True,
@@ -135,7 +156,7 @@ def _run_turn() -> dict:
 
 
 def test_an_agent_runs_a_turn_with_nothing_above_the_harness():
-    result = _run_turn()
+    result = _run(_TURN)
 
     assert not result["refused"], (
         "The harness imported what sits above it; have the caller pass in "
@@ -149,3 +170,15 @@ def test_an_agent_runs_a_turn_with_nothing_above_the_harness():
         "type": "AIMessage",
         "content": "Your note says to rebalance in March.",
     }
+
+
+def test_every_public_module_imports_with_nothing_above_the_harness():
+    """``PUBLIC_MODULES`` names modules that exist, so the list cannot rot,
+    and none of them, the package root first, imports what sits above."""
+    result = _run(_PUBLIC)
+
+    assert result["public"] and not result["failed"], result["failed"]
+    assert not result["refused"], (
+        "A public module imported what sits above the harness: "
+        f"{result['refused']}"
+    )

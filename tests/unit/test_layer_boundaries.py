@@ -1,10 +1,21 @@
-"""Ratchets on two import boundaries: the agent harness and the finance area.
+"""Ratchets on the import boundaries: the agent harness, its public surface,
+and the finance area.
 
 The harness (the agent library and what it stands on) is meant to be usable
 with no server beside it, so nothing in it should import the server, the
 server-backed tools or the data clients. Finance is one product area among
 several the same base can carry, so nothing outside it should import it: a
 build without finance must not need to cut it out of generic files.
+
+The agent package names the modules the layers above may import
+(``PUBLIC_MODULES`` in ``ptc_agent/__init__.py``); the rest are its own. The
+server, tools and packs still reach into those, and
+``HARNESS_INTERNAL_IMPORTS`` counts it by importer and by area of the package,
+so it cannot grow. A row shrinks when a facade or a public module takes the
+place of deep imports, and is then lowered. Adding a module to
+``PUBLIC_MODULES`` is a decision about the package's contract, not a way to
+make a count go down. Tests and scripts are not counted: tests reach
+internals on purpose, and scripts are operators' tools.
 
 The harness boundary holds, with no exception: a crossing found there is a
 design to fix, never a row to add. Have the caller pass in what the harness
@@ -37,6 +48,53 @@ HARNESS_ROOTS = ("ptc_agent", "llms", "config", "utils", "observability")
 
 #: What the harness must not reach, by the first package under ``src``.
 ABOVE_HARNESS = ("server", "tools", "data_client", "packs")
+
+#: The agent package, whose public surface ``HARNESS_INTERNAL_IMPORTS`` holds.
+AGENT_PACKAGE = "ptc_agent"
+
+#: The layers whose imports into the package's own modules are counted.
+SURFACE_IMPORTERS = ("server", "tools", "packs")
+
+#: (importer, area of the agent package) -> imports of modules not in
+#: ``PUBLIC_MODULES``. An area is the package's first two levels
+#: (``core.sandbox``, ``agent.middleware``).
+HARNESS_INTERNAL_IMPORTS: Counter[tuple[str, str]] = Counter({
+    ("packs", "agent.limits"): 1,
+    ("packs", "agent.middleware"): 16,
+    ("packs", "agent.pending_calls"): 1,
+    ("packs", "agent.provenance"): 4,
+    ("packs", "agent.state"): 1,
+    ("packs", "agent.subagents"): 2,
+    ("packs", "agent.turn"): 1,
+    ("packs", "core.sandbox"): 2,
+    ("server", "agent.agent"): 2,
+    ("server", "agent.backends"): 22,
+    ("server", "agent.claude_code"): 40,
+    ("server", "agent.filesystem_routes"): 1,
+    ("server", "agent.limits"): 1,
+    ("server", "agent.main_state"): 1,
+    ("server", "agent.memo"): 7,
+    ("server", "agent.middleware"): 112,
+    ("server", "agent.prompts"): 5,
+    ("server", "agent.provenance"): 5,
+    ("server", "agent.state"): 1,
+    ("server", "agent.subagents"): 17,
+    ("server", "agent.tools"): 9,
+    ("server", "agent.transcript"): 24,
+    ("server", "core.claude_code_clis"): 5,
+    ("server", "core.claude_code_managed"): 3,
+    ("server", "core.mcp_composite"): 1,
+    ("server", "core.mcp_sanitize"): 15,
+    ("server", "core.mcp_schema"): 1,
+    ("server", "core.path_fold"): 4,
+    ("server", "core.sandbox"): 111,
+    ("tools", "agent.backends"): 2,
+    ("tools", "agent.limits"): 1,
+    ("tools", "agent.middleware"): 11,
+    ("tools", "agent.pending_calls"): 1,
+    ("tools", "agent.tools"): 2,
+    ("tools", "agent.transcript"): 1,
+})
 
 #: Finance, as paths under ``src``; a directory ends in ``/``. A finance file
 #: found later is claimed by adding it here, which turns the generic files
@@ -124,16 +182,19 @@ def _sources() -> dict[str, Path]:
     }
 
 
+def _module_of(rel: str) -> str:
+    """The dotted module a file under ``src`` is (a package's ``__init__`` is
+    the package)."""
+    parts = rel[: -len(".py")].split("/")
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
 @functools.cache
 def _modules() -> dict[str, str]:
     """Dotted module name (no ``src.`` prefix) -> file under ``src``."""
-    modules = {}
-    for rel in _sources():
-        parts = rel[: -len(".py")].split("/")
-        if parts[-1] == "__init__":
-            parts.pop()
-        modules[".".join(parts)] = rel
-    return modules
+    return {_module_of(rel): rel for rel in _sources()}
 
 
 def _resolve(dotted: str) -> str | None:
@@ -219,6 +280,32 @@ def test_the_harness_imports_nothing_above_it():
         "The harness runs with no server beside it, so it imports nothing "
         "above it; have the caller pass in what this needs, give it through "
         f"an agent part, or read it from the host: {dict(found)}"
+    )
+
+
+def test_the_layers_above_reach_no_further_into_the_agent_package():
+    from ptc_agent import PUBLIC_MODULES
+
+    found: Counter[tuple[str, str]] = Counter()
+    for rel in _sources():
+        importer = rel.split("/")[0]
+        if importer not in SURFACE_IMPORTERS:
+            continue
+        for reached in _imports(rel):
+            areas = {
+                ".".join(module.split(".")[1:3])
+                for module in map(_module_of, reached)
+                if module.split(".")[0] == AGENT_PACKAGE
+                and module not in PUBLIC_MODULES
+            }
+            for area in areas:
+                found[(importer, area)] += 1
+    _compare(
+        found,
+        HARNESS_INTERNAL_IMPORTS,
+        "HARNESS_INTERNAL_IMPORTS",
+        "import what the area offers through a public module, or give the area "
+        "a facade; widening PUBLIC_MODULES is a contract decision of its own",
     )
 
 
