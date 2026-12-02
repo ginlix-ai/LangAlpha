@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from data_client.edgar_access import edgar_identity
+from data_client.edgar_access import edgar_headers
 
 _FULL_INDEX = "https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{quarter}/form.gz"
 # A form.idx line: form type, company name (cut at 60 characters), CIK, date filed, file name.
@@ -57,7 +57,7 @@ def _fetch_filers(year: int, quarter: int, *, current: bool) -> list[list[str]]:
     """Every name a 13F-HR filer used in EDGAR's full index for the quarter, as [CIK (as digits), name] pairs, the
     latest filed first; [] for the current quarter before EDGAR lists its index."""
     url = _FULL_INDEX.format(year=year, quarter=quarter)
-    with httpx.Client(timeout=120, headers={"User-Agent": edgar_identity()}, follow_redirects=True) as http:
+    with httpx.Client(timeout=120, headers=edgar_headers(), follow_redirects=True) as http:
         resp = http.get(url)
     if current and resp.status_code == 404:
         return []

@@ -6,21 +6,65 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_IDENTITY = "OpenSource user@example.com"
+_MISSING = ("EDGAR_IDENTITY is not set to a usable name and email: SEC asks every client to name itself as its "
+            "User-Agent, in ASCII and not at a placeholder domain, so no EDGAR request is sent without one")
+# Domains reserved so they never reach anyone (RFC 2606, RFC 6761): an address there is a placeholder, never a contact.
+_RESERVED_TLDS = frozenset({"test", "example", "invalid", "localhost"})
+_EXAMPLE_DOMAINS = ("example.com", "example.net", "example.org")
+_EMAIL_DOMAIN = re.compile(r"@([A-Za-z0-9.-]+)")
+_warned = False
 
 
-def edgar_identity() -> str:
-    """EDGAR_IDENTITY, the name and email SEC asks every client to send. Unset or empty, it is set to the
-    open-source default with a warning, so edgartools and every direct request send the same one."""
-    identity = os.environ.get("EDGAR_IDENTITY")
-    if not identity:
-        logger.warning("EDGAR_IDENTITY is not set: SEC asks every client to name itself with a name and an email "
-                       "(\"Jane Doe jane@example.com\"), and may block requests without one")
-        identity = os.environ["EDGAR_IDENTITY"] = DEFAULT_IDENTITY
-    return identity
+def _placeholder(identity: str) -> bool:
+    """Whether an email in *identity* is at a reserved domain: a reserved top-level domain, or an example domain or
+    a subdomain of one."""
+    for domain in _EMAIL_DOMAIN.findall(identity):
+        domain = domain.strip(".").lower()
+        if domain.rsplit(".", 1)[-1] in _RESERVED_TLDS or any(
+            domain == example or domain.endswith("." + example) for example in _EXAMPLE_DOMAINS
+        ):
+            return True
+    return False
+
+
+class EdgarIdentityMissing(RuntimeError):
+    """EDGAR_IDENTITY is not set, so a direct sec.gov request is not sent."""
+
+
+def edgar_identity() -> str | None:
+    """EDGAR_IDENTITY, the name and email SEC asks every client to send as its User-Agent, stripped and written back
+    so edgartools sends the same header; None when it is unset, blank, not ASCII (no HTTP header can carry it) or at
+    a reserved domain. Then the variable is removed, so edgartools refuses with its own IdentityNotSetError instead
+    of sending it: no request goes out under a placeholder. The first miss logs a warning."""
+    global _warned
+    identity = (os.environ.get("EDGAR_IDENTITY") or "").strip()
+    if identity and identity.isascii() and identity.isprintable() and not _placeholder(identity):
+        os.environ["EDGAR_IDENTITY"] = identity
+        return identity
+    os.environ.pop("EDGAR_IDENTITY", None)
+    if not _warned:
+        _warned = True
+        logger.warning(_MISSING)
+    return None
+
+
+def apply_edgar_identity() -> None:
+    """Settle EDGAR_IDENTITY for edgartools before it reads EDGAR: written back stripped when usable, removed
+    otherwise, so edgartools never sends a placeholder."""
+    edgar_identity()
+
+
+def edgar_headers() -> dict[str, str]:
+    """The headers of a direct sec.gov request: the declared User-Agent. Raises EdgarIdentityMissing when
+    EDGAR_IDENTITY is not set."""
+    identity = edgar_identity()
+    if identity is None:
+        raise EdgarIdentityMissing(_MISSING)
+    return {"User-Agent": identity}
 
 
 def engine_available() -> bool:

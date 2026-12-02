@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from data_client.edgar_access import edgar_identity, filing_url, unknown_company
+from data_client.edgar_access import apply_edgar_identity, filing_url, unknown_company
 
 
 def _row(r: dict[str, Any]) -> dict[str, Any]:
@@ -32,7 +32,7 @@ def _read(symbol: str, limit: int, offset: int) -> dict[str, Any] | None:
     from edgar_engine.cache import SubmissionCache
     from edgar_engine.ownership import notice_rows
 
-    edgar_identity()
+    apply_edgar_identity()
     try:
         got = get_form144_notices(symbol, limit=limit, offset=offset, submissions=SubmissionCache())
     except Exception as exc:

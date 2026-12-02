@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from data_client import edgar_13f, edgar_13f_filers, edgar_form144
-from data_client.edgar_access import engine_available
+from data_client.edgar_access import edgar_identity, engine_available
 from data_client.fmp import get_fmp_client
 from data_client.fmp import ownership as fmp_ownership
 from market_protocol.enums import AssetClass
@@ -61,7 +61,8 @@ def _vendor_symbol(instrument_key: str) -> str:
 
 
 def _require_engine(unavailable: str) -> None:
-    if not engine_available():
+    """Refuse a read EDGAR cannot serve here: no edgar_engine, or no EDGAR_IDENTITY to send SEC."""
+    if not engine_available() or edgar_identity() is None:
         raise SourceError("client_unavailable", unavailable)
 
 
