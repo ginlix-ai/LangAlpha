@@ -7,13 +7,13 @@
 
 llm:
   # Model name from src/llms/manifest/models.json
-  name: "claude-opus-5-5"
-  background: "claude-sonnet-5-5"
-  compaction: "" # blank → the model the turn runs
-  fetch: ""         # blank → the background model
+  name: 'claude-opus-5-5'
+  background: 'claude-sonnet-5-5'
+  compaction: '' # blank → the model the turn runs
+  fetch: '' # blank → the background model
   fallback:
-    - "deepseek-flash"
-    - "glm-5.3"
+    - 'deepseek-flash'
+    - 'glm-5.3'
 
 sandbox:
   # Provider selection: "daytona" or "e2b" (cloud), or "docker" (local).
@@ -34,17 +34,17 @@ sandbox:
 
   # Daytona cloud sandbox configuration
   daytona:
-    base_url: "https://app.daytona.io/api"
+    base_url: 'https://app.daytona.io/api'
     auto_stop_interval: 1800 # seconds idle before Daytona stops the sandbox; the server stops it 10 minutes earlier (20 min), so a return pays a ~2 s start
     auto_archive_interval: 604800 # 7 days in seconds — keep workspaces "stopped" (fast restart) longer before moving to cold storage
     auto_delete_interval: 7776000 # 90 days in seconds — total lifetime before a dormant sandbox is garbage-collected
     host_unavailable_rebuild_after_minutes: 60 # rebuild a computer from its backup once its sandbox's host has refused starts, or left it mid-start or mid-stop, this long (the old sandbox is kept); 0 always waits
     create_timeout_seconds: 180 # how long a new sandbox may take to come up; one given up on is found by name and deleted
-    python_version: "3.12"
+    python_version: '3.12'
 
     # Hash will be automatically appended based on dependencies
     snapshot_enabled: true # Recommended: Enable snapshot-based sandbox creation
-    snapshot_name: "langalpha" # Base name for snapshot (hash will be appended)
+    snapshot_name: 'langalpha' # Base name for snapshot (hash will be appended)
     snapshot_auto_create: true # build a tier's snapshot on first use if missing (takes minutes); false requires `make daytona-snapshots`
 
   # E2B cloud sandbox configuration. Needs E2B_API_KEY; archive is not
@@ -52,7 +52,7 @@ sandbox:
   e2b:
     auto_stop_interval: 1500 # seconds idle before E2B pauses the sandbox; the server pauses it 10 minutes earlier (15 min). A pause keeps memory and processes, and resumes in about a second
     max_timeout: 3600 # longest continuous run your plan allows (Hobby 3600, Pro 86400); caps every timeout
-    template_name: "langalpha" # prefix of the per-tier templates: <template_name>-<tier>-<hash>
+    template_name: 'langalpha' # prefix of the per-tier templates: <template_name>-<tier>-<hash>
     template_auto_create: true # build a tier's template on first use if missing (takes minutes); false requires `make e2b-templates`
     # false makes ports answer only the preview proxy (needs PREVIEW_PROXY_BASE_URL).
     # A computer keeps the value it was created with, so turning this back on
@@ -121,10 +121,10 @@ sandbox:
   # Docker local sandbox configuration
   # Ignored when provider is "daytona" or "e2b". Override with DOCKER_SANDBOX_* env vars.
   docker:
-    image: "langalpha-sandbox:latest" # Build with: docker build -f Dockerfile.sandbox -t langalpha-sandbox:latest .
-    memory_limit: "4g"
+    image: 'langalpha-sandbox:latest' # Build with: docker build -f Dockerfile.sandbox -t langalpha-sandbox:latest .
+    memory_limit: '4g'
     cpu_count: 2.0
-    network_mode: "bridge" # "bridge" (default) or "none" for full isolation
+    network_mode: 'bridge' # "bridge" (default) or "none" for full isolation
     dev_mode: false # true = bind-mount host dir (fast local dev, files shared instantly)
     # host_work_dir: "/tmp/langalpha-sandbox-work"  # Required when dev_mode is true
     # volumes:  # Extra mounts in "host:container[:ro]" format
@@ -163,7 +163,7 @@ mcp:
   servers:
     # A no-op override, here so the shape is in front of you. Flip it to
     # false and price_data stops launching on the next restart.
-    - name: "price_data"
+    - name: 'price_data'
       enabled: true
 
     # Adding a server of your own looks like this:
@@ -192,7 +192,7 @@ filesystem:
   # Changing this value triggers automatic workspace migration: existing workspaces will
   # back up files to PostgreSQL and recreate their sandbox with the new working directory
   # on next reconnect (tracked via sandbox_config_hash in workspaces.config JSONB).
-  working_directory: "/home/workspace"
+  working_directory: '/home/workspace'
 
   # allowed_directories and denied_directories are auto-derived from working_directory:
   #   allowed: [working_directory, "/tmp"]
@@ -205,12 +205,12 @@ storage:
   # Cloud storage provider for image/chart/file uploads and avator
   # All credentials and settings are loaded from .env file
   # Options: s3, r2, oss, none (to disable uploads)
-  provider: "s3"
+  provider: 's3'
 
 logging:
   # Logging configuration
-  level: "INFO" # DEBUG, INFO, WARNING, ERROR, CRITICAL
-  file: "logs/ptc.log"
+  level: 'INFO' # DEBUG, INFO, WARNING, ERROR, CRITICAL
+  file: 'logs/ptc.log'
 
 agent:
   background_auto_wait: false
@@ -244,9 +244,9 @@ subagents:
 # Automatically compacts conversation context when approaching token limits
 compaction:
   enabled: true # Enable/disable context compaction
-  token_threshold: 120000 # Trigger full compaction when messages exceed this token count
-  keep_tokens: 20000 # Newest history a summary keeps word for word, in the model's tokens
-  claude_keep_tokens: 32000 # The same for Claude, whose tokens hold about 1.6x less text
+  token_threshold: 5000 # Trigger full compaction when messages exceed this token count
+  keep_tokens: 1500 # Newest history a summary keeps word for word, in the model's tokens
+  claude_keep_tokens: 2000 # The same for Claude, whose tokens hold about 1.6x less text
   # A model whose provider does not compact the conversation writes its own
   # summary from its cached request. The summary model reading the transcript
   # is the fallback, and writes it instead when a separate compaction model is
@@ -292,11 +292,11 @@ search_api: tavily
 # Web crawling with SafeCrawlerWrapper for circuit breaker and fault tolerance.
 # Backend: "scrapling" uses tiered HTTP→browser→stealth fetching.
 crawler:
-  backend: "router" # Options: "scrapling", "router" (adds PDF/YouTube/X extraction)
+  backend: 'router' # Options: "scrapling", "router" (adds PDF/YouTube/X extraction)
   # Stage-level concurrency caps (replace the old max_concurrent_crawls).
   # Tier 1 (curl_cffi) is cheap, Tier 2/3 (browsers) bound RAM at ~400MB each.
-  http_concurrency: 20    # Max concurrent Tier-1 HTTP fetches
-  browser_concurrency: 6  # Max concurrent Tier-2/3 browser fetches (~2.4GB RAM ceiling)
+  http_concurrency: 20 # Max concurrent Tier-1 HTTP fetches
+  browser_concurrency: 6 # Max concurrent Tier-2/3 browser fetches (~2.4GB RAM ceiling)
   page_timeout: 60000 # Page load timeout in ms (overall, all tiers)
 
   # Circuit breaker settings — applied to both per-host and global infra breakers.
