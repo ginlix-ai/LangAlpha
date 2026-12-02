@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand';
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -46,7 +47,7 @@ export default function ShareUnavailable({ variant = 'unavailable', onRetry }: S
       className="flex flex-col items-center justify-center min-h-screen gap-4 px-4 text-center"
       style={{ backgroundColor: 'var(--color-bg-page)' }}
     >
-      <img src={logo} alt="LangAlpha" className="h-8 opacity-60" />
+      <img src={logo} alt={BRAND_NAME} className="h-8 opacity-60" />
       <h1 className="text-lg font-semibold title-font" style={{ color: 'var(--color-text-primary)' }}>
         {variant === 'failed' ? t('shareLink.loadFailedTitle')
           : variant === 'membersOnly' ? t('shareLink.membersOnlyTitle') : t('shareLink.unavailableTitle')}

@@ -1,5 +1,5 @@
 /**
- * The messages between an app the user's agent built and the LangAlpha page
+ * The messages between an app the user's agent built and the app's page
  * framing it. The app holds no credential: it asks, and this page reads what
  * it asks for as the signed-in user, inside the scopes the user granted. The
  * dashboard kit (`dashboard-page/references/kit.js`) is the app side.

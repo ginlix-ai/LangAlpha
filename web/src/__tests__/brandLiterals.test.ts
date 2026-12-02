@@ -24,52 +24,10 @@ const KEEPS: Record<string, [count: number, why: string]> = {
 };
 
 /**
- * Source literals not yet read from `config/brand.ts`: text drawn in code, the
- * fallbacks beside `t()` calls whose catalog value already says `{{brand}}`,
- * and comments. They move to the brand module in a later pass; until then the
- * table only shrinks.
+ * Source literals not yet read from `config/brand.ts`. Empty: a new one is a
+ * `{{brand}}` in copy or a `BRAND_NAME` in code, not a row here.
  */
-const WAITING: Record<string, number> = {
-  'api/vendorTerms.ts': 1,
-  'components/PageLoading/PageLoading.tsx': 1,
-  'components/Sidebar/SidebarCorner.tsx': 1,
-  'components/ui/langalpha-fab.tsx': 1,
-  'components/ui/wizard.tsx': 1,
-  'lib/appBridge/protocol.ts': 1,
-  'lib/desktopNotifications/notifications.ts': 1,
-  'lib/modelPayer.ts': 1,
-  'pages/Automations/utils/status.ts': 1,
-  'pages/ChatAgent/components/ExportPreviewModal.tsx': 1,
-  'pages/ChatAgent/components/ReconnectDialog.tsx': 3,
-  'pages/ChatAgent/components/ReinstallDialog.tsx': 1,
-  'pages/ChatAgent/components/RemoveComputerDialog.tsx': 4,
-  'pages/ChatAgent/components/analystHandoff/AnalystMark.tsx': 1,
-  'pages/ChatAgent/components/chatView/mainAgent.ts': 1,
-  'pages/ChatAgent/components/computerParts.tsx': 1,
-  'pages/ChatAgent/components/providerUi.ts': 1,
-  'pages/ChatAgent/components/remoteControlSetup.tsx': 8,
-  'pages/ChatAgent/components/sshSetup.tsx': 1,
-  'pages/ChatAgent/components/startFailure.ts': 1,
-  'pages/ChatAgent/components/viewers/html/BridgedFrame.tsx': 1,
-  'pages/ChatAgent/hooks/useComputerActions.ts': 2,
-  'pages/ChatAgent/utils/api/computers.ts': 1,
-  'pages/Dashboard/CustomDashboard.tsx': 1,
-  'pages/Dashboard/hooks/useDashboardSource.ts': 1,
-  'pages/Legal/Legal.tsx': 3,
-  'pages/Login/LoginPage.tsx': 1,
-  'pages/Onboarding/engine/introScenes/shareParts.tsx': 1,
-  'pages/Settings/panels/modelAccess/ClaudeCodeHostedChoice.tsx': 1,
-  'pages/Settings/panels/modelAccess/ClaudeCodePlanOutChoice.tsx': 1,
-  'pages/Settings/panels/modelAccess/ClaudeCodeSteps.tsx': 1,
-  'pages/Setup/answers/defaultChoices.ts': 1,
-  'pages/Setup/answers/parts.tsx': 1,
-  'pages/Setup/mac/ThisMacPairing.tsx': 1,
-  'pages/Setup/mac/ThisMacStep.tsx': 1,
-  'pages/SharedChat/ShareTopBar.tsx': 1,
-  'pages/SharedChat/ShareUnavailable.tsx': 1,
-  'pages/SharedChat/SharedChatView.tsx': 2,
-  'types/api.ts': 4,
-};
+const WAITING: Record<string, number> = {};
 
 const TEXT = /\.(ts|tsx|js|jsx|mjs|json|css|html|md|svg)$/;
 const TEST_CODE = /(^|\/)(__tests__|__preview__|test)\/|\.test\.(ts|tsx|js|jsx)$|\.d\.ts$/;

@@ -1,5 +1,5 @@
 /**
- * Terms of Service a data vendor asks each user to accept before LangAlpha
+ * Terms of Service a data vendor asks each user to accept before the app
  * sets up an account with it for them. The server marks a vendor pending the
  * first time the agent needs it for a user who has not accepted; the app puts
  * the terms to the user on whatever page is open.

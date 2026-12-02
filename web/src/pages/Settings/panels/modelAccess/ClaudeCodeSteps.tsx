@@ -186,7 +186,7 @@ function MediumProgress({ change }: { change: ComputerSpecChange }) {
 
 /**
  * Signing in to Claude, in this sheet: the token's own ways in, under the box
- * the user ticks to let LangAlpha store it, as /setup asks (`askConsent`).
+ * the user ticks to let the app store it, as /setup asks (`askConsent`).
  * Claude Code is turned on first where it is off, since the server takes no
  * token while it is.
  */

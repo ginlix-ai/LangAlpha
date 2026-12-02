@@ -18,7 +18,7 @@ import { useChangeAnswers } from './flow';
 import type { SetupAnswers } from './setupSteps';
 
 /** The answers' tags, in this deployment's words: self-hosted names the
- *  server's models and computers rather than LangAlpha's, and in the desktop
+ *  server's models and computers rather than the product's, and in the desktop
  *  app the server is the reader's own computer. */
 function answerTags(t: (key: string) => string, answers: SetupAnswers, inDesktopApp: boolean): [string, string] {
   const models = answers.models === 'langalpha_models' && !isPlatformMode ? 'serverModels' : answers.models;

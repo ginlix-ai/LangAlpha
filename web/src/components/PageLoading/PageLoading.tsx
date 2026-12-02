@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import shellParts from 'virtual:packs/shell';
@@ -47,7 +48,7 @@ function buildByteWalk(word: string, dwell: number): string[] {
   return frames;
 }
 
-const BYTE_WALK = buildByteWalk('LangAlpha', 6);
+const BYTE_WALK = buildByteWalk(BRAND_NAME, 6);
 const BYTE_WALK_STYLE = { '--pl-frames': String(BYTE_WALK.length) } as React.CSSProperties;
 
 interface PageLoadingProps {

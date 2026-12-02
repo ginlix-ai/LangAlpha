@@ -142,7 +142,7 @@ function useAppSource(app: AppDashboard | null): DashboardSource {
 }
 
 /**
- * A page kept on the server: the latest version, framed from LangAlpha with
+ * A page kept on the server: the latest version, framed from the app with
  * the computer off. A turn that changes its files cuts a new version, and the
  * grant lasts hours and is renewed, so nothing on screen waits on the computer.
  */

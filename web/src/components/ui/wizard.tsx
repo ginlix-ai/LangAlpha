@@ -6,6 +6,7 @@
  * titlebar on the macOS desktop shell: it carries the drag and clears the
  * window buttons (see `.wizard-topbar` in wizard.css).
  */
+import { BRAND_NAME } from '@/config/brand';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { Check } from 'lucide-react';
 import { LanguageToggle } from '@/components/LanguageToggle';
@@ -113,7 +114,7 @@ export function WizardTopBar({ progress, exit }: { progress?: ReactNode; exit?: 
       <div className="flex min-w-0 items-center gap-2 justify-self-start">
         <img src={logo} alt="" className="h-6 w-6 shrink-0 object-contain" />
         <span className="wizard-wordmark title-font truncate text-[0.9375rem] font-semibold text-(--color-text-primary)">
-          LangAlpha
+          {BRAND_NAME}
         </span>
       </div>
       <div className="justify-self-center">{progress}</div>

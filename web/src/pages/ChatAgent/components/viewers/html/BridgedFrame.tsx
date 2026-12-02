@@ -96,7 +96,7 @@ interface BridgedFrameProps {
   /** The document on screen, or about to be, fired its `load`: what it fetches to draw is in. */
   onLoad?: () => void;
   /**
-   * Answer the LangAlpha kit (`lib/appBridge`) for the owner, so a page built
+   * Answer the app bridge kit (`lib/appBridge`) for the owner, so a page built
    * on it shows their data here as on their Dashboard. `grantKey` is the
    * file's `/a/` code, which keys what the owner let it read. `active` is the
    * bridge's: false while the frame is mounted out of sight.

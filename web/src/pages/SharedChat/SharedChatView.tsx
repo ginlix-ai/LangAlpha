@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Link } from 'react-router';
 import { ArrowLeft, PanelRight } from 'lucide-react';
@@ -623,7 +624,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
               to="/"
               className="p-2 rounded-md transition-colors shrink-0"
               style={{ color: 'var(--color-text-primary)' }}
-              title="Back to LangAlpha"
+              title={`Back to ${BRAND_NAME}`}
               onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--color-border-muted)'; }}
               onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = ''; }}
             >
@@ -721,7 +722,7 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
                       <span className="text-xs px-1" style={{ color: 'var(--color-text-tertiary)' }}>
                         Powered by{' '}
                         <Link to="/" className="hover:underline" style={{ color: 'var(--color-accent-primary)' }}>
-                          LangAlpha
+                          {BRAND_NAME}
                         </Link>
                       </span>
                       <button

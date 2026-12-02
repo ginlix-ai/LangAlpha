@@ -65,7 +65,7 @@ export function needsAttention(a: Automation): boolean {
 /**
  * Why an automation wants a person, which decides what it is called and what
  * it offers. A rejected key and a run of failures both switch it off, so
- * either is resumed. A usage limit, the LangAlpha plan's, the Claude plan's or
+ * either is resumed. A usage limit, the app plan's, the Claude plan's or
  * another subscription's, never switches it off: a schedule carries on and a one-shot alert
  * ends, and the reader gets the choice any failed run gets, another try, or a
  * pause while there is still one to pause.

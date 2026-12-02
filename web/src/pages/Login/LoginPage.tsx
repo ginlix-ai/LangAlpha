@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand';
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Mail, Link2 } from 'lucide-react';
@@ -263,7 +264,7 @@ function LoginPage() {
         <div className="login-page__auth-inner">
         <div className="login-page__card-header">
           <LogoIcon className="login-page__logo-icon" />
-          <h1 className="login-page__title">LangAlpha</h1>
+          <h1 className="login-page__title">{BRAND_NAME}</h1>
         </div>
 
         {view === 'method' && (

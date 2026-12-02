@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@/config/brand';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -117,7 +118,7 @@ export function SidebarCorner({ hidden, onToggleHidden, peek, cornerRef }: {
           aria-label={label ? t(label) : undefined}
         >
           <img src={theme === 'light' ? logoDark : logoLight} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain' }} />
-          <span className="sidebar-wordmark title-font">LangAlpha</span>
+          <span className="sidebar-wordmark title-font">{BRAND_NAME}</span>
         </button>
       )}
       <SidebarToggle hidden={hidden} onToggle={onToggleHidden} hover={peek.toggleHover} />
