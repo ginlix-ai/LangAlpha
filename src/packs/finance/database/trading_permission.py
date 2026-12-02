@@ -7,10 +7,9 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from src.server.database.mcp_config_version import bump_user_versions
 from src.packs.finance.database.order_attempts import refuse_unasked_attempts
-from src.server.database.pool import get_db_connection
-from src.server.database.user_lock import lock_user_writes
+from src.server.pack_api.db import get_db_connection, lock_user_writes
+from src.server.pack_api.mcp_catalog import bump_user_versions
 from src.server.services.trading_permission import REAL_MONEY_MODES, TradingPermission
 
 logger = logging.getLogger(__name__)

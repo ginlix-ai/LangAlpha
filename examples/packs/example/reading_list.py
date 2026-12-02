@@ -2,7 +2,8 @@
 
 The store the server already holds needs no table and no migration, which
 suits a sample. Its routes, its tool and its profile file all come through
-here.
+here, so an add or a delete from either tells the user's open tabs the same
+way.
 """
 
 from __future__ import annotations
@@ -16,12 +17,31 @@ from datetime import UTC, datetime
 from typing import Any
 
 from harness.agent.wire import store_label
-from src.server import runtime
+from src.server.pack_api.feed import publish_pack_event
+from src.server.pack_api.runtime import long_term_store
 
 #: The most a list reads back, and how long a store call may take, as the
 #: base's store routes bound theirs (``src/server/app/_store_helpers.py``).
 MAX_ITEMS = 500
 TIMEOUT_S = 2.0
+
+#: The most items a list holds; an add past it is refused.
+LIMIT = 50
+
+#: The pack's name, the namespace of its events and refusal codes.
+PACK = "example"
+
+#: The event the user's open tabs get on an add or a delete, as
+#: ``example.reading_list_changed``.
+CHANGED_EVENT = "reading_list_changed"
+
+
+class ListFull(RuntimeError):
+    """The list already holds ``LIMIT`` items."""
+
+
+class NotAddable(ValueError):
+    """The page cannot go on the list as given; the words say why."""
 
 
 class StoreMissing(RuntimeError):
@@ -49,9 +69,10 @@ def namespace(user_id: str) -> tuple[str, ...]:
 
 
 def _store() -> Any:
-    if runtime.store is None:
+    store = long_term_store()
+    if store is None:
         raise StoreMissing("this server has no long-term store for the reading list")
-    return runtime.store
+    return store
 
 
 async def _bounded[T](call: Awaitable[T]) -> T:
@@ -76,6 +97,21 @@ def is_item_id(value: str) -> bool:
 
 
 async def add_item(user_id: str, url: str, title: str) -> ReadingItem:
+    """Put a page on the list. Raises ``NotAddable`` for a page that is not
+    an http or https address or has no title, and ``ListFull`` at ``LIMIT``.
+
+    Two adds at once can each read the list one short of the limit and both
+    land, which a sample's list can bear. A pack whose limit matters makes the
+    count and the write one step: a conditional insert into its own table, or
+    both under a lock from ``pack_api.cache``.
+    """
+    url, title = url.strip(), title.strip()
+    if not url.startswith(("http://", "https://")):
+        raise NotAddable(f"{url!r} is not an http or https address")
+    if not title:
+        raise NotAddable("the title is empty")
+    if len(await list_items(user_id)) >= LIMIT:
+        raise ListFull(f"the reading list already holds {LIMIT} items")
     item = ReadingItem(
         id=uuid.uuid4().hex,
         url=url,
@@ -84,6 +120,7 @@ async def add_item(user_id: str, url: str, title: str) -> ReadingItem:
     )
     value = {k: v for k, v in asdict(item).items() if k != "id"}
     await _bounded(_store().aput(namespace(user_id), item.id, value))
+    await publish_pack_event(user_id, PACK, CHANGED_EVENT, change="added", item_id=item.id)
     return item
 
 
@@ -100,4 +137,5 @@ async def delete_item(user_id: str, item_id: str) -> bool:
     if await _bounded(store.aget(namespace(user_id), item_id)) is None:
         return False
     await _bounded(store.adelete(namespace(user_id), item_id))
+    await publish_pack_event(user_id, PACK, CHANGED_EVENT, change="deleted", item_id=item_id)
     return True

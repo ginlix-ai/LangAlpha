@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.server.models.chart_layer import element_label, layer_number, point_text
-from src.server.services.artifacts.anchors import (
+from src.server.pack_api.anchors import (
     AnchorRenderer,
     FilePlace,
     Parts,

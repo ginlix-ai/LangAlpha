@@ -27,14 +27,15 @@ def make_add_reading_item(user_id: str | None) -> Any:
         """
         if user_id is None:
             return "Not added: this conversation has no user to keep a reading list for."
-        url, title = url.strip(), title.strip()
-        if not url.startswith(("http://", "https://")):
-            return f"Not added: {url!r} is not an http or https address."
-        if not title:
-            return "Not added: the title is empty."
         try:
             item = await reading_list.add_item(user_id, url, title)
-        except (reading_list.StoreMissing, reading_list.StoreSlow) as e:
+        except reading_list.ListFull as e:
+            return f"Not added: {e}; the user removes one in the app to add another."
+        except (
+            reading_list.NotAddable,
+            reading_list.StoreMissing,
+            reading_list.StoreSlow,
+        ) as e:
             return f"Not added: {e}."
         return f"Added {item.title!r} to the reading list."
 

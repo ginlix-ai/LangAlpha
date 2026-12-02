@@ -1,11 +1,14 @@
 """The sample pack: its routes and its tool keep one reading list in the
-store, its profile file shows it, and beside finance its tool follows
-finance's.
+store, refuse past its limit with the pack's own code, and tell the user's
+feed of each change; its profile file shows the list, and beside finance its
+tool follows finance's.
 
 Run with ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example``.
 """
 
 from __future__ import annotations
+
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -17,6 +20,8 @@ from src.packs.example.tool import make_add_reading_item
 from src.packs.example.user_data import READING_LIST_FILE
 from src.server import runtime
 from src.server.agent_files.db_json_route import UserDataValidationError
+from src.server.ports.thread_lifecycle_feed import EVENT_VERSION
+from src.server.services import pack_feed
 from src.server.services.profile_files import profile_files
 from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
@@ -31,6 +36,28 @@ def store(monkeypatch) -> InMemoryStore:
     made = InMemoryStore()
     monkeypatch.setattr(runtime, "store", made)
     return made
+
+
+@pytest.fixture(autouse=True)
+def published(monkeypatch) -> AsyncMock:
+    """What reaches the user feed's publish, past the pack API's checks."""
+    sent = AsyncMock()
+    monkeypatch.setattr(pack_feed, "publish_user_event", sent)
+    return sent
+
+
+def _changed(change: str, item_id: str) -> dict:
+    return {
+        "v": EVENT_VERSION,
+        "type": "example.reading_list_changed",
+        "change": change,
+        "item_id": item_id,
+    }
+
+
+async def _fill(store: InMemoryStore) -> None:
+    for n in range(reading_list.LIMIT):
+        await _put(store, f"{n:032x}", f"2026-01-01T00:00:{n % 60:02d}+00:00")
 
 
 async def _put(store: InMemoryStore, key: str, added_at: str) -> None:
@@ -75,7 +102,7 @@ async def test_the_list_is_read_newest_first(store):
 
 @pytest.mark.pack("example")
 @pytest.mark.asyncio
-async def test_an_item_is_deleted_once_and_then_is_not_found(store):
+async def test_an_item_is_deleted_once_and_then_is_not_found(store, published):
     await _put(store, GONE, "2026-01-01T00:00:00+00:00")
 
     async with _client() as client:
@@ -84,6 +111,58 @@ async def test_an_item_is_deleted_once_and_then_is_not_found(store):
 
     assert (first.status_code, second.status_code) == (204, 404)
     assert await reading_list.list_items(USER) == []
+    # Once, for the delete that found the item.
+    published.assert_awaited_once_with(USER, _changed("deleted", GONE))
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_a_page_is_added_by_its_address_and_the_user_is_told(store, published):
+    async with _client() as client:
+        added = await client.post(
+            "/api/v1/example/reading-list", json={"url": "https://example.com/a"}
+        )
+
+    assert added.status_code == 201
+    body = added.json()
+    assert (body["url"], body["title"]) == ("https://example.com/a", "https://example.com/a")
+    published.assert_awaited_once_with(USER, _changed("added", body["id"]))
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_an_add_past_the_limit_is_refused_with_the_packs_code(store, published):
+    await _fill(store)
+
+    async with _client() as client:
+        refused = await client.post(
+            "/api/v1/example/reading-list",
+            json={"url": "https://example.com/one-more", "title": "One more"},
+        )
+
+    assert refused.status_code == 409
+    assert refused.json() == {
+        "detail": {
+            "code": "example.list_full",
+            "message": "Your reading list is full. Remove one to add another.",
+            "limit": reading_list.LIMIT,
+        }
+    }
+    assert len(await reading_list.list_items(USER)) == reading_list.LIMIT
+    published.assert_not_awaited()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_route_refuses_an_address_that_is_not_a_web_page(store, published):
+    async with _client() as client:
+        refused = await client.post(
+            "/api/v1/example/reading-list", json={"url": "file:///etc", "title": "x"}
+        )
+
+    assert refused.status_code == 400
+    assert await reading_list.list_items(USER) == []
+    published.assert_not_awaited()
 
 
 @pytest.mark.pack("example")
@@ -104,7 +183,7 @@ async def test_one_user_neither_reads_nor_deletes_anothers_item(store):
 
 @pytest.mark.pack("example")
 @pytest.mark.asyncio
-async def test_the_tool_adds_the_row_the_routes_read(store):
+async def test_the_tool_adds_the_row_the_routes_read(store, published):
     tool = make_add_reading_item(USER)
 
     said = await tool.ainvoke({"url": "https://example.com/a", "title": "A"})
@@ -113,15 +192,34 @@ async def test_the_tool_adds_the_row_the_routes_read(store):
         items = (await client.get("/api/v1/example/reading-list")).json()["items"]
     assert said == "Added 'A' to the reading list."
     assert [(i["url"], i["title"]) for i in items] == [("https://example.com/a", "A")]
+    published.assert_awaited_once_with(USER, _changed("added", items[0]["id"]))
 
 
 @pytest.mark.pack("example")
 @pytest.mark.asyncio
-async def test_the_tool_refuses_an_address_that_is_not_a_web_page(store):
+async def test_the_tool_refuses_an_address_that_is_not_a_web_page(store, published):
     said = await make_add_reading_item(USER).ainvoke({"url": "file:///etc", "title": "x"})
 
-    assert said.startswith("Not added:")
+    assert said == "Not added: 'file:///etc' is not an http or https address."
     assert await reading_list.list_items(USER) == []
+    published.assert_not_awaited()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_tool_refuses_past_the_limit_in_its_own_words(store, published):
+    await _fill(store)
+
+    said = await make_add_reading_item(USER).ainvoke(
+        {"url": "https://example.com/one-more", "title": "One more"}
+    )
+
+    assert said == (
+        f"Not added: the reading list already holds {reading_list.LIMIT} items; "
+        "the user removes one in the app to add another."
+    )
+    assert len(await reading_list.list_items(USER)) == reading_list.LIMIT
+    published.assert_not_awaited()
 
 
 @pytest.mark.pack("example")

@@ -19,8 +19,7 @@ from typing import Any, Collection, Dict, List, Literal, Optional, Sequence, Tup
 
 from psycopg.rows import dict_row
 
-from src.server.database.pool import get_db_connection
-from src.server.utils.pg_sanitize import SafeJson
+from src.server.pack_api.db import SafeJson, get_db_connection
 
 logger = logging.getLogger(__name__)
 

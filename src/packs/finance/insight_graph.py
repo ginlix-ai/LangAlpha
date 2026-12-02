@@ -37,8 +37,7 @@ from src.tools.market_data.tool import (
     screen_stocks,
 )
 from src.tools.sec.tool import get_sec_filing
-from src.tools.web.fetch import web_fetch_tool
-from src.tools.web.search import get_web_search_tool
+from src.server.pack_api.web import get_web_search_tool, web_fetch_tool
 
 INSIGHT_RESEARCH_PROMPT = (
     "You research financial markets for a market brief. Use WebSearch for news "

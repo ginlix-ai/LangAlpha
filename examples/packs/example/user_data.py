@@ -13,14 +13,15 @@ from typing import Any
 
 from harness.agent.parts import CallContext
 from src.packs.example import reading_list
-from src.server.agent_files.db_json_route import (
+from src.server.pack_api.user_data import (
     DbJsonFile,
     Plan,
+    ProfileFile,
     ReadUnavailable,
     UserDataValidationError,
+    render_payload,
+    stamp_version,
 )
-from src.server.services import user_data_io as io
-from src.server.services.profile_files import ProfileFile, render_payload
 
 READING_LIST_FILE = "reading_list.json"
 
@@ -53,7 +54,7 @@ class ReadingListFile(ProfileFile[Items, None, None]):
             raise ReadUnavailable(str(e)) from e
 
     def render(self, rows: Items) -> tuple[str, str]:
-        payload = io.stamp_version({"items": [asdict(item) for item in rows]})
+        payload = stamp_version({"items": [asdict(item) for item in rows]})
         return render_payload(payload)
 
     async def parse(self, user_id: str, call: CallContext, content: str, served: str | None) -> None:

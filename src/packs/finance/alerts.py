@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from src.packs.finance.database.market_targets import HOOK_TYPE, MARKET_TARGET_OWED_SQL, ordering_key
-from src.server.database.runs.alerts import OutboxAlert
+from src.server.pack_api.alerts import OutboxAlert
 
 
 # Called through the module, so a patched function is the one called; and

@@ -13,12 +13,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, List
 
-from src.tools.wakeups.kinds import SetCall, SetEntry, WakeupKind
+from src.server.pack_api.wakeup_kinds import SetCall, SetEntry, WakeupKind
 
 if TYPE_CHECKING:
-    from src.server.database.wakeups.cancel import CancelOutcome
-    from src.server.models.wakeup import WakeupOut
-    from src.server.services.wakeups.message import WakeNotice
+    from src.server.pack_api.wakeup_firing import WakeNotice
+    from src.server.pack_api.wakeup_listing import CancelOutcome, WakeupOut
 
 # The sweeper's logger: these lines are its pass's, so its filters and error
 # grouping keep matching them.

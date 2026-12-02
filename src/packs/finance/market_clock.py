@@ -37,7 +37,7 @@ from src.tools.market_data.utils import (
     US_MARKET_OPEN,
     US_PRE_MARKET_OPEN,
 )
-from src.utils.timezone_utils import zone_or_none
+from src.server.pack_api.clock import zone_or_none
 
 logger = logging.getLogger(__name__)
 

@@ -286,11 +286,9 @@ def test_a_reading_reaches_the_kind_s_line(deploy):
 @pytest.fixture
 def wakeup_db(monkeypatch):
     from src.tools.wakeups import tool
-    from tests.unit.tools.wakeups.conftest import FakeWakeups
+    from tests.unit.tools.wakeups.conftest import fake_wakeup_table
 
-    fake = FakeWakeups()
-    monkeypatch.setattr(tool.arm_db, "arm_wakeups", fake.arm)
-    monkeypatch.setattr(tool.read_db, "list_pending", fake.list_pending)
+    fake = fake_wakeup_table(monkeypatch)
     monkeypatch.setattr(tool, "_flag_on", AsyncMock(return_value=True))
     return fake
 

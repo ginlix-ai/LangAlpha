@@ -40,6 +40,16 @@ database layer and the contracts, and holds the same way.
 ``DATABASE_UPWARD`` holds the database layer's imports of what sits above it
 in the finance table's shape, so it only shrinks, and
 ``PORTS_THROUGH_DATABASE`` a port's imports of a database file listed there.
+
+A pack reaches the server through ``src/server/pack_api`` (its
+``PUBLIC_MODULES``, and ``ALSO_PUBLIC`` beside it), so the base can move the
+code behind a name without breaking a pack it never sees, and takes from a
+pack API module only the names its ``__all__`` lists. ``PACK_BASE_IMPORTS``
+counts a pack's other imports of the base by pack and area in the finance
+table's shape, so it only shrinks; finance's imports of ``FINANCE_PATHS`` are
+finance importing finance and are not counted. A pack outside ``src`` imports
+nothing under ``src`` but the surface, the harness's public modules and its
+own code, with no exception, and the base never imports the pack API.
 """
 
 from __future__ import annotations
@@ -167,6 +177,26 @@ FINANCE_PATHS = (
 #: from it may rely on: the harness's public modules, and no other pack.
 OUTSIDE_PACK_ROOTS = (REPO_ROOT / "examples" / "packs",)
 
+#: The base a pack imports, by the first package under ``src``.
+PACK_BASE = ("server", "tools", "utils", "config", "llms", "observability", "data_client")
+
+#: The server's surface for packs, as a path under ``src``.
+PACK_API = "server/pack_api/"
+
+#: (pack, area of the base) -> the import statements in the pack's files that
+#: reach a base module other than the pack API's, ``ALSO_PUBLIC`` or, for
+#: finance, ``FINANCE_PATHS``. An area is the package and, in the server and
+#: the tools, its first subpackage. What they import is shaped by one product
+#: area and left off the pack API so as not to make it contract; a count
+#: falls as that code moves into its pack.
+PACK_BASE_IMPORTS: Counter[tuple[str, str]] = Counter({
+    ("finance", "config"): 5,
+    ("finance", "llms"): 2,
+    ("finance", "server.models"): 8,
+    ("finance", "server.services"): 5,
+    ("finance", "tools.wakeups"): 3,
+})
+
 #: generic file -> imports of finance modules.
 FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/app/artifacts/records.py": 1,
@@ -263,19 +293,27 @@ def _modules() -> dict[str, str]:
     return {_module_of(rel): rel for rel in _sources()}
 
 
-def _resolve(dotted: str) -> str | None:
-    """The file a dotted name lands in, or ``None`` outside ``src``.
+def _split(dotted: str) -> tuple[str | None, str]:
+    """The file a dotted name lands in (``None`` outside ``src``), and the
+    rest of the name past that module.
 
     ``from pkg import name`` may name a submodule or an attribute, so the name
     is tried whole first and then shortened to the module that holds it.
     """
     dotted = dotted.removeprefix("src.")
     modules = _modules()
+    rest: list[str] = []
     while dotted:
         if dotted in modules:
-            return modules[dotted]
-        dotted, _, _ = dotted.rpartition(".")
-    return None
+            return modules[dotted], ".".join(reversed(rest))
+        dotted, _, last = dotted.rpartition(".")
+        rest.append(last)
+    return None, ""
+
+
+def _resolve(dotted: str) -> str | None:
+    """The file a dotted name lands in, or ``None`` outside ``src``."""
+    return _split(dotted)[0]
 
 
 @functools.cache
@@ -450,34 +488,283 @@ def test_nothing_outside_finance_imports_finance():
     )
 
 
-def test_a_pack_outside_src_reaches_the_harness_only_through_its_public_modules():
-    from harness import PUBLIC_MODULES
+def _pack_surface() -> frozenset[str]:
+    """The base modules a pack may import, as files under ``src``."""
+    from src.server.pack_api import ALSO_PUBLIC, PUBLIC_MODULES
 
-    packs = {
+    modules = _modules()
+    return frozenset(
+        modules[name.removeprefix("src.")] for name in (*PUBLIC_MODULES, *ALSO_PUBLIC)
+    )
+
+
+@functools.cache
+def _seam_exports() -> dict[str, frozenset[str]]:
+    """Each pack API module, as a file under ``src``, -> the names its
+    ``__all__`` lists, read from its source."""
+    from src.server.pack_api import PUBLIC_MODULES
+
+    modules = _modules()
+    exports = {}
+    for name in PUBLIC_MODULES:
+        rel = modules[name.removeprefix("src.")]
+        tree = ast.parse(_sources()[rel].read_text(), filename=rel)
+        exports[rel] = frozenset(
+            listed
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
+            for listed in ast.literal_eval(node.value)
+        )
+    return exports
+
+
+def _unexported(target: str, rest: str) -> bool:
+    """Whether an import takes from a pack API module a name its ``__all__``
+    does not list: what the module itself imports, such as the server module
+    behind it, is not the module's to offer."""
+    exports = _seam_exports().get(target)
+    return exports is not None and bool(rest) and rest.split(".")[0] not in exports
+
+
+@functools.cache
+def _pack_names() -> frozenset[str]:
+    """Every pack on disk, under ``src`` or an outside root."""
+    return frozenset(
         path.parent.name
         for root in (SRC / "packs", *OUTSIDE_PACK_ROOTS)
         for path in root.glob("*/pack.py")
-    }
+    )
+
+
+def _base_area(target: str) -> str | None:
+    """The area of the base a file under ``src`` is in, or None outside it."""
+    parts = _module_of(target).split(".")
+    if parts[0] not in PACK_BASE:
+        return None
+    return ".".join(parts[:2]) if parts[0] in ("server", "tools") else parts[0]
+
+
+def _outside_pack_findings(source: str, rel: str, packs: frozenset[str]) -> list[str]:
+    """The imports of a pack outside ``src`` that reach anything under ``src``
+    (or the harness's old name) but the pack surface, the harness's public
+    modules and the pack's own code, and the names it takes from a pack API
+    module that the module does not export. ``rel`` is the file under its
+    pack root, so its first part is the pack."""
+    from harness import PUBLIC_MODULES
+
+    own = rel.split("/")[0]
+    surface = _pack_surface()
+    found = []
+    for names in _imported(source, f"packs/{rel}"):
+        for dotted in names:
+            parts = dotted.removeprefix("src.").split(".")
+            if parts[0] == "packs" and len(parts) > 1 and parts[1] in packs:
+                if parts[1] != own:
+                    found.append(f"{rel}: {dotted}")
+                continue
+            target, rest = _split(dotted)
+            if target is None:
+                # The standard library or a dependency.
+                continue
+            public = target in surface or (
+                parts[0] == AGENT_PACKAGE and _module_of(target) in PUBLIC_MODULES
+            )
+            if not public or _unexported(target, rest):
+                found.append(f"{rel}: {dotted}")
+    return found
+
+
+def _pack_crossings(source: str, rel: str) -> tuple[Counter[str], list[str]]:
+    """For a file of a pack under ``src``: its import statements that reach a
+    base module beyond the pack surface, by area, and the names it takes from
+    a pack API module that the module does not export."""
+    pack = rel.split("/")[1]
+    surface = _pack_surface()
+    areas: Counter[str] = Counter()
+    unexported = []
+    for names in _imported(source, rel):
+        reached = set()
+        for dotted in names:
+            target, rest = _split(dotted)
+            if target is None or target == rel:
+                continue
+            if _unexported(target, rest):
+                unexported.append(f"{rel}: {dotted}")
+            reached.add(target)
+        for area in {
+            area
+            for target in reached
+            if not (pack == "finance" and _is_finance(target))
+            and target not in surface
+            and (area := _base_area(target)) is not None
+        }:
+            areas[area] += 1
+    return areas, unexported
+
+
+#: Imports a pack must not make, with the pack API module's own name held to
+#: its ``__all__``.
+_REFUSED_PACK_IMPORTS = (
+    "from src.server.pack_api.runtime import _runtime",
+    "from src.server.pack_api.db import Any",
+    "from src.server.pack_api.runtime import Any",
+)
+
+#: What a pack may import, to show the checks pass the surface itself.
+_ALLOWED_PACK_IMPORTS = (
+    "from src.server.pack_api.db import get_db_connection",
+    "from src.server.pack_api import db",
+    "import src.server.pack_api.db",
+    "from src.server.pack_api.runtime import long_term_store",
+    "from src.packs import Pack",
+)
+
+
+@pytest.mark.parametrize("source", _REFUSED_PACK_IMPORTS)
+def test_a_pack_takes_from_a_pack_api_module_only_what_it_exports(source):
+    _areas, unexported = _pack_crossings(source, "packs/finance/probe.py")
+    assert unexported
+    assert _outside_pack_findings(source, "example/probe.py", _pack_names())
+
+
+@pytest.mark.parametrize("source", _ALLOWED_PACK_IMPORTS)
+def test_a_pack_imports_the_pack_api_by_the_names_it_lists(source):
+    assert _pack_crossings(source, "packs/finance/probe.py") == (Counter(), [])
+    assert not _outside_pack_findings(source, "example/probe.py", _pack_names())
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import ptc_agent.agent.middleware.utils",
+        "from ptc_agent import PTCAgent",
+        "import ptc_agent",
+        "from src.observability import tracing",
+        "import src.observability.tracing",
+        "from harness.agent.middleware import utils",
+        "from src.server import runtime",
+        "from src.server.pack_api import PUBLIC_MODULES",
+        "from src.packs.finance import pack",
+        "from src.data_client import registry",
+    ],
+)
+def test_a_pack_outside_src_is_refused_what_is_not_on_its_surface(source):
+    assert _outside_pack_findings(source, "example/probe.py", _pack_names())
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import fastapi",
+        "from harness.agent.wire import store_label",
+        "from src.packs.example import reading_list",
+        "from . import reading_list",
+        "from .reading_list import PACK",
+        "from src.config.features import FeatureSpec",
+    ],
+)
+def test_a_pack_outside_src_may_import_its_surface_and_its_own_code(source):
+    assert not _outside_pack_findings(source, "example/probe.py", _pack_names())
+
+
+def test_a_packs_import_of_observability_is_counted():
+    areas, _ = _pack_crossings("from src.observability import tracing", "packs/finance/probe.py")
+    assert areas == Counter({"observability": 1})
+
+
+def test_a_pack_outside_src_reaches_only_the_pack_api_and_the_harness_public_modules():
+    packs = _pack_names()
     scanned, found = 0, []
     for root in OUTSIDE_PACK_ROOTS:
         for path in sorted(root.rglob("*.py")):
-            rel = path.relative_to(root).as_posix()
-            own = rel.split("/")[0]
             scanned += 1
-            for names in _imported(path.read_text(), f"packs/{rel}"):
-                for dotted in names:
-                    parts = dotted.removeprefix("src.").split(".")
-                    if parts[0] == AGENT_PACKAGE:
-                        target = _resolve(".".join(parts))
-                        if target is None or _module_of(target) not in PUBLIC_MODULES:
-                            found.append(f"{rel}: {dotted}")
-                    elif parts[0] == "packs" and len(parts) > 1 and parts[1] in packs - {own}:
-                        found.append(f"{rel}: {dotted}")
+            found += _outside_pack_findings(
+                path.read_text(), path.relative_to(root).as_posix(), packs
+            )
     assert scanned, f"no pack source under {OUTSIDE_PACK_ROOTS}"
     assert not found, (
-        "A pack imports the harness's public modules (PUBLIC_MODULES) and no "
-        f"other pack: {found}"
+        "A pack imports the server through src/server/pack_api (its "
+        "PUBLIC_MODULES and ALSO_PUBLIC, and of each module the names its "
+        "__all__ lists), the harness's public modules (PUBLIC_MODULES in "
+        f"harness), its own code and nothing else under src: {found}"
     )
+
+
+def test_packs_reach_the_server_through_its_pack_api():
+    found: Counter[tuple[str, str]] = Counter()
+    unexported: list[str] = []
+    for rel, path in _sources().items():
+        parts = rel.split("/")
+        if parts[0] != "packs" or len(parts) < 3:
+            continue
+        areas, taken = _pack_crossings(path.read_text(), rel)
+        found.update({(parts[1], area): n for area, n in areas.items()})
+        unexported += taken
+    assert not unexported, (
+        "a pack takes from a pack API module only the names its __all__ "
+        f"lists, never what the module itself imports: {unexported}"
+    )
+    _compare(
+        found,
+        PACK_BASE_IMPORTS,
+        "PACK_BASE_IMPORTS",
+        "import it from src/server/pack_api; if the name is not there and a "
+        "pack with nothing to do with markets could want it, add it to the "
+        "seam module for what the pack is doing",
+    )
+
+
+def test_the_base_does_not_import_the_pack_api():
+    found = sorted(
+        f"src/{rel} -> src/{target}"
+        for rel in _sources()
+        if not rel.startswith("packs/")
+        for reached in _imports(rel)
+        for target in reached
+        if target.startswith(PACK_API)
+    )
+    assert not found, (
+        "src/server/pack_api is the server's surface for packs; the base "
+        f"imports the module behind the name instead: {found}"
+    )
+
+
+def test_every_pack_api_module_is_listed_and_exports_what_it_names():
+    import importlib
+
+    from src.server.pack_api import ALSO_PUBLIC, PUBLIC_MODULES
+
+    package = SRC / PACK_API
+    on_disk = {
+        f"src.{_module_of(path.relative_to(SRC).as_posix())}"
+        for path in package.glob("*.py")
+        if path.name != "__init__.py"
+    }
+    assert on_disk == set(PUBLIC_MODULES), (
+        "PUBLIC_MODULES in src/server/pack_api lists its modules: "
+        f"unlisted {sorted(on_disk - set(PUBLIC_MODULES))}, "
+        f"missing {sorted(set(PUBLIC_MODULES) - on_disk)}"
+    )
+    # Reading the lists imports nothing, so the package imports none of its
+    # modules.
+    assert not _imports(f"{PACK_API}__init__.py")
+
+    modules = _modules()
+    missing = [name for name in ALSO_PUBLIC if name.removeprefix("src.") not in modules]
+    assert not missing, f"ALSO_PUBLIC names no module under src: {missing}"
+
+    unexported = []
+    for name in PUBLIC_MODULES:
+        module = importlib.import_module(name)
+        exported = getattr(module, "__all__", None)
+        if not exported:
+            unexported.append(f"{name}: no __all__")
+            continue
+        unexported += [
+            f"{name}.{attr}" for attr in exported if not hasattr(module, attr)
+        ]
+    assert not unexported, f"a pack API module names what it does not export: {unexported}"
 
 
 def test_contracts_import_nothing_above_them():

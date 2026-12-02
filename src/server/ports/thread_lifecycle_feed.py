@@ -14,17 +14,22 @@ client's stream-cap reconnect, never by the reconcile.
 (``services.notices``): a settle judged news, in the push's own words,
 for the desktop app to show. It has no snapshot form either; a lost one is a
 missed notice.
+
+A pack's own events ride the same channel, typed ``<pack>.<name>``
+(``build_pack_event``), and are as best-effort as the thread events.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from typing import Any, AsyncIterator, Dict, Optional
 
 from src.server.contracts.notices import Notice, SettleNews
+from src.server.contracts.pack_names import NAME_PART
 from src.server.contracts.status import to_public
 from src.server.database.conversation import thread_reach
 from src.server.contracts.thread_lifecycle import interrupt_reason_for
@@ -112,6 +117,26 @@ def build_lifecycle_event(
     if notification is not None:
         event["notification"] = asdict(notification)
     return event
+
+
+def build_pack_event(pack: str, name: str, fields: Mapping[str, Any]) -> Dict[str, Any]:
+    """A pack's own event, typed ``<pack>.<name>``.
+
+    No base type has a dot, so a pack's type never meets one of the base's,
+    and a client that does not know the type ignores the event. The feed sets
+    ``v`` and ``type``; the rest is the pack's.
+    """
+    for what, value in (("pack", pack), ("event", name)):
+        if not isinstance(value, str) or not NAME_PART.fullmatch(value):
+            raise ValueError(
+                f"a feed event's {what} name is a lower-case identifier, not {value!r}"
+            )
+    reserved = sorted({"v", "type"} & set(fields))
+    if reserved:
+        raise ValueError(
+            f"a pack's feed event cannot set {', '.join(reserved)}: the feed sets them"
+        )
+    return {"v": EVENT_VERSION, "type": f"{pack}.{name}", **fields}
 
 
 def build_notification_event(

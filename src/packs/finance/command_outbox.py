@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     from harness.core.sandbox.jobs.protocol import Outbox
     from src.server.models.chart_layer import CommandOutbox, PublishedLayer
-    from src.server.services.commands.outbox import OutboxStore
+    from src.server.pack_api.commands import OutboxStore
 
 
 @dataclass(frozen=True)

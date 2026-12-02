@@ -19,13 +19,13 @@ from uuid import uuid4
 
 from psycopg.types.json import Json
 
-from src.server.agent_files.db_json_route import UserDataValidationError
 from src.packs.finance.database import portfolio as portfolio_db
 from src.packs.finance.database import watchlist as watchlist_db
-from src.server.database.pool import get_db_connection
 from src.server.models.user import normalize_instrument_type, normalize_symbol
-from src.server.services.user_data_io import (
+from src.server.pack_api.db import get_db_connection
+from src.server.pack_api.user_data import (
     EMPTY_VERSION,
+    UserDataValidationError,
     check_max_len,
     coerce_decimal,
     coerce_str,

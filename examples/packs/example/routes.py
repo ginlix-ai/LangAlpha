@@ -1,4 +1,5 @@
-"""The reading list's routes: the web page reads it and removes items."""
+"""The reading list's routes: the web page reads it, adds to it and removes
+items."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
 from src.packs.example import reading_list
-from src.server.utils.api import CurrentUserId
+from src.server.pack_api.http import CurrentUserId, pack_refusal
 
 router = APIRouter(prefix="/api/v1/example/reading-list", tags=["Example"])
 
@@ -22,6 +23,12 @@ class ReadingItemResponse(BaseModel):
 
 class ReadingListResponse(BaseModel):
     items: list[ReadingItemResponse]
+
+
+class AddReadingItemRequest(BaseModel):
+    url: str
+    #: Left out, the page is listed under its address.
+    title: str | None = None
 
 
 def _unavailable(error: reading_list.StoreMissing | reading_list.StoreSlow) -> HTTPException:
@@ -41,6 +48,28 @@ async def get_reading_list(user_id: CurrentUserId) -> ReadingListResponse:
     return ReadingListResponse(
         items=[ReadingItemResponse(**asdict(item)) for item in items]
     )
+
+
+@router.post("", response_model=ReadingItemResponse, status_code=201)
+async def add_reading_item(
+    request: AddReadingItemRequest, user_id: CurrentUserId
+) -> ReadingItemResponse:
+    try:
+        item = await reading_list.add_item(user_id, request.url, request.title or request.url)
+    except reading_list.ListFull as e:
+        # The pack's own code: the app words it, and a client that does not
+        # know it shows the message.
+        raise pack_refusal(
+            reading_list.PACK,
+            "list_full",
+            "Your reading list is full. Remove one to add another.",
+            limit=reading_list.LIMIT,
+        ) from e
+    except reading_list.NotAddable as e:
+        raise HTTPException(status_code=400, detail=f"Not added: {e}.") from e
+    except (reading_list.StoreMissing, reading_list.StoreSlow) as e:
+        raise _unavailable(e) from e
+    return ReadingItemResponse(**asdict(item))
 
 
 @router.delete("/{item_id}", status_code=204)

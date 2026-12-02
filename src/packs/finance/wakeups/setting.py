@@ -2,7 +2,10 @@
 for a call's entries of it before the tool arms them.
 
 Collaborators are called through their modules (``price_reading``,
-``order_wakeups``, ``read_db``) so a test that stubs one reaches this path.
+``order_wakeups``, ``wakeup_setting``) so a test that stubs a name on one
+reaches this path. ``wakeup_setting`` binds the base's ``list_pending`` when it
+imports, so a stub of the base's database module alone does not reach the
+count of pending wakeups here.
 """
 
 from __future__ import annotations
@@ -10,13 +13,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Optional
 
-from src.server.database.wakeups import read as read_db
-from src.server.database.wakeups.arm import WakeupSpec
+from src.server.pack_api import wakeup_setting
+from src.server.pack_api.wakeup_kinds import SetCall, SetEntry
+from src.server.pack_api.wakeup_setting import MAX_PENDING, Refused, WakeupSpec
 from src.server.services.wakeups import price_reading
 from src.tools.wakeups import orders as order_wakeups
 from src.tools.wakeups import price as price_wakeups
-from src.tools.wakeups.kinds import SetCall, SetEntry
-from src.tools.wakeups.schedule import MAX_PENDING, Refused
 from src.tools.wakeups.wording import BUILD_TOOL_RESULTS
 
 
@@ -84,7 +86,7 @@ class _WatchRoom:
 
     async def _count(self) -> None:
         if self._left is None:
-            pending = await read_db.list_pending(self._thread_id)
+            pending = await wakeup_setting.list_pending(self._thread_id)
             self._left = MAX_PENDING - len(pending)
             self._followed = {str(w["attempt_id"]) for w in pending if w.get("attempt_id")}
 

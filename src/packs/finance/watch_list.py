@@ -7,7 +7,7 @@ import re
 from market_protocol import display_spelling
 
 from src.config.settings import get_market_watch_max_symbols, get_redis_ttl_market_watch
-from src.utils.cache.redis_cache import get_cache_client
+from src.server.pack_api.cache import get_cache_client
 
 logger = logging.getLogger(__name__)
 

@@ -8,7 +8,7 @@ from src.packs import HttpPart, Pack, ServerPart
 from src.packs.example.agent import AGENT
 
 if TYPE_CHECKING:
-    from src.server.services.user_data_parts import UserData
+    from src.server.pack_api.user_data import UserData
 
 
 def _http() -> HttpPart:

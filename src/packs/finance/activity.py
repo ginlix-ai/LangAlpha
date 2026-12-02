@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from src.packs.finance.database.portfolio import get_user_portfolio
-from src.tools.secretary.activity import one_line
+from src.server.pack_api.activity import one_line
 
 HOLDINGS = 20
 

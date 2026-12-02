@@ -9,7 +9,7 @@ from src.packs.finance.database import portfolio as portfolio_db
 from src.packs.finance.database import watchlist as watchlist_db
 
 if TYPE_CHECKING:
-    from src.server.agent_files.db_json_route import DbJsonFile
+    from src.server.pack_api.user_data import DbJsonFile
 
 
 class FinanceUserData:

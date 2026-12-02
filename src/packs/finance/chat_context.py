@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.server.handlers.chat.pack_context import ChatTurnContext
+from src.server.pack_api.chat import ChatTurnContext
 from src.server.utils.chart_selection_context import (
     build_chart_selection_reminder,
     parse_chart_selection_contexts,

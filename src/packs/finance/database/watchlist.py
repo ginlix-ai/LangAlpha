@@ -13,10 +13,8 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from src.server.database.pool import get_db_connection
-from src.server.database.user_lock import lock_user_profile
 from src.server.models.user import normalize_symbol
-from src.server.utils.db import UpdateQueryBuilder
+from src.server.pack_api.db import UpdateQueryBuilder, get_db_connection, lock_user_profile
 
 logger = logging.getLogger(__name__)
 

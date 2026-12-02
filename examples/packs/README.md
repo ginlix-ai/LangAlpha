@@ -10,11 +10,15 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
 - `plugins/example_reading/`: that bundle, a skill. A bundle in a pack's own
   `plugins/` folder is the pack's, and the pack's agent part names it.
 - `reading_list.py`: rows in the server's LangGraph store, so the pack needs
-  no table or migration.
+  no table or migration. Each add or delete tells the user's open tabs with
+  the pack's own feed event, `example.reading_list_changed`.
+- `routes.py`: the list's routes. An add past the list's limit is refused
+  with the pack's own code, `example.list_full`.
 
-A pack imports the harness only through its public modules (`PUBLIC_MODULES`
-in `src/harness/__init__.py`) and no other pack; `tests/unit/test_layer_boundaries.py`
-holds this sample to that.
+A pack imports the server only through `src/server/pack_api/`, the harness
+only through its public modules (`PUBLIC_MODULES` in `src/harness/__init__.py`)
+and no other pack; `tests/unit/test_layer_boundaries.py` holds this sample to
+that. `src/packs/CONTRACT.txt` lists everything those surfaces offer.
 
 The web side of the sample is `web/examples/packs/example/`.
 

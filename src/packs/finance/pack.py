@@ -16,8 +16,12 @@ if TYPE_CHECKING:
 
     from collections.abc import Mapping, Sequence
 
-    from src.server.database.runs.alerts import OutboxAlert
-    from src.server.services.connector_families import (
+    from src.server.models.automation import PriceTriggerConfig
+    from src.server.pack_api.alerts import OutboxAlert
+    from src.server.pack_api.anchors import AnchorRenderer
+    from src.server.pack_api.chat import ChatTurnContext
+    from src.server.pack_api.commands import CommandOutboxTaker
+    from src.server.pack_api.connectors import (
         ApprovalScheme,
         ConnectorFamily,
         Curation,
@@ -26,15 +30,11 @@ if TYPE_CHECKING:
         Level,
         Preset,
     )
-    from src.server.database.home_fold import PackFold
-    from src.server.handlers.chat.pack_context import ChatTurnContext
-    from src.server.models.automation import PriceTriggerConfig
-    from src.server.services.artifacts.anchors import AnchorRenderer
-    from src.server.services.commands.outbox import CommandOutboxTaker
+    from src.server.pack_api.home_fold import PackFold
+    from src.server.pack_api.mcp import ResolvedMCP
+    from src.server.pack_api.user_data import UserData
+    from src.server.pack_api.wakeup_kinds import WakeupKind
     from src.server.services.egress.order_ledger import OrderAttemptLedger
-    from src.server.services.mcp_config import ResolvedMCP
-    from src.server.services.user_data_parts import UserData
-    from src.tools.wakeups.kinds import WakeupKind
 
 logger = logging.getLogger(__name__)
 
@@ -367,7 +367,7 @@ class _Brokerages:
 
     def presets(self) -> Mapping[str, Preset]:
         from src.server.services.brokerages import BROKERAGES
-        from src.server.services.connector_families import Preset
+        from src.server.pack_api.connectors import Preset
 
         return {
             b.name: Preset(
