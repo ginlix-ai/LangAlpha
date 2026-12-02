@@ -259,8 +259,12 @@ export function RunStatus({
       className={cn(RUN_STATUS, danger && 'text-(--color-icon-danger)')}
     >
       {glyph && <RunGlyph kind={glyph} />}
-      <span>{words}</span>
-      {children}
+      {/* The clock is smaller and mono, so centered as a box its digits sit
+          off the words' line; the two share a baseline, the glyph stays centered. */}
+      <span className="inline-flex items-baseline gap-1">
+        <span>{words}</span>
+        {children}
+      </span>
     </span>
   );
 }
