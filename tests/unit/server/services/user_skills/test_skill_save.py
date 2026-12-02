@@ -11,7 +11,7 @@ import pytest
 
 from src.server.database.user_skills import SkillSyncLockBusy
 from src.server.services.user_skills import reconcile as R
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 
 WHERE = "/home/workspace/acme/.agents/skills/demo"
 

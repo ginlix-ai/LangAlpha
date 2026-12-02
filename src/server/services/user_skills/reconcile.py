@@ -42,7 +42,7 @@ from harness.core.project_context import ProjectContext, current_project
 from harness.core.sandbox import skill_sync
 from harness.core.sandbox.skill_sync import SkillSyncError
 
-from src.server.services.workspace_layout import (
+from src.server.ports.workspace_layout import (
     WorkspaceLayoutUnavailable,
     resolve_workspace_layout,
 )

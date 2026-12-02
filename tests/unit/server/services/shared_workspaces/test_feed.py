@@ -17,7 +17,7 @@ from typing import Optional
 
 import pytest
 
-from src.server.services import thread_lifecycle_feed as feed_mod
+from src.server.ports import thread_lifecycle_feed as feed_mod
 from src.server.services.shared_workspaces import feed
 from src.server.services.shared_workspaces.feed import (
     ACCESS_ENDED_EVENT,

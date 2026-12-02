@@ -42,7 +42,7 @@ from typing import Any, Final
 from redis.exceptions import RedisError
 
 from src.config.settings import get_cli_approval_approved_ttl
-from src.server.services.thread_lifecycle_feed import publish_user_event
+from src.server.ports.thread_lifecycle_feed import publish_user_event
 from src.server.ports.workspace_status_pubsub import subscribe_to_channel
 from src.utils.cache.redis_cache import get_cache_client
 

@@ -20,7 +20,7 @@ from harness.config.core import FilesystemConfig
 from src.server.services.computer_manager import ComputerBinding, ComputerManager
 
 _PROVISIONING = "src.server.services.computer_manager._provisioning"
-_LAYOUT = "src.server.services.workspace_layout"
+_LAYOUT = "src.server.ports.workspace_layout"
 
 COMPUTER_ID = "11111111-1111-4111-8111-111111111111"
 ORIGIN_ID = "22222222-2222-4222-8222-222222222222"

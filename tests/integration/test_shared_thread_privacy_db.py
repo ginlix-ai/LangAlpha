@@ -207,7 +207,7 @@ async def test_a_feed_event_is_addressed_from_the_database_when_published(
     from types import SimpleNamespace
 
     from src.server.database.conversation import thread_reach
-    from src.server.services import thread_lifecycle_feed
+    from src.server.ports import thread_lifecycle_feed
     from src.server.services.shared_workspaces import feed
     from src.server.services.shared_workspaces.feed import Reach, SharedFeed
 

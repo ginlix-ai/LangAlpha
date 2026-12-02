@@ -1304,7 +1304,7 @@ class TestTheBackendsFolder:
                 ("src.server.database.workspace_folders.workspace_folder_in_use", hold),
                 ("src.server.database.workspace.get_workspace", read_row),
                 # The turn's project is its own read (see resolve_project_context).
-                ("src.server.services.workspace_layout.resolve_project_context",
+                ("src.server.ports.workspace_layout.resolve_project_context",
                  AsyncMock(return_value=PROJECT)),
             ):
                 stack.enter_context(patch(target, new))

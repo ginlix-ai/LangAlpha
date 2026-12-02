@@ -31,7 +31,7 @@ from fastapi.responses import Response
 
 from src.server.database.home_workspace import is_unbound
 from src.server.database.workspace import get_workspace as db_get_workspace
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 from src.server.utils.secret_redactor import (
     get_redactor,
     get_vault_secrets_for_redaction,

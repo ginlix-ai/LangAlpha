@@ -25,7 +25,7 @@ from src.server.database.runs.hook_jobs import (
     is_unchanged_quiet,
 )
 from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
-from src.server.services.thread_lifecycle_feed import (
+from src.server.ports.thread_lifecycle_feed import (
     build_notification_event,
     publish_user_event_strict,
 )

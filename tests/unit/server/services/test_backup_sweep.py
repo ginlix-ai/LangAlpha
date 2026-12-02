@@ -28,7 +28,7 @@ from src.server.services.persistence.transfer import (
     ScanRules,
     SweepResult,
 )
-from src.server.services.workspace_layout import layout_from_binding
+from src.server.ports.workspace_layout import layout_from_binding
 
 COMPUTER = "comp-1"
 SANDBOX_ID = "sb-live"

@@ -38,7 +38,7 @@ on:
       - src/server/services/warm_files.py
       - src/server/services/workspace_file_containment.py
       - src/server/services/workspace_files.py
-      - src/server/services/workspace_layout.py
+      - src/server/ports/workspace_layout.py
       - src/server/services/workspace_manager.py
       - src/server/utils/multimodal_context.py
       - src/server/utils/secret_redactor.py

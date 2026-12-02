@@ -750,7 +750,8 @@ async def _lifespan(app: FastAPI):
     from src.server.services import automation_executor
     from src.server.services.report_back import steer_executor, subagent
     from src.server.services.report_back.handoff import core as handoff_core
-    from src.server.services import automation_settlement, idle_compaction, notices, thread_lifecycle_feed
+    from src.server.services import automation_settlement, idle_compaction, notices
+    from src.server.ports import thread_lifecycle_feed
     from src.server.services.features import register_feature_off_hook
     from src.server.services.hook_outbox import HookOutboxDrainer
     from src.server.services.push import notify as push_notify

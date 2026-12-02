@@ -48,7 +48,7 @@ from src.server.services.automation_outcomes import (
     run_failure_message,
     schedule_action,
 )
-from src.server.services.thread_lifecycle_feed import publish_automation_wait
+from src.server.ports.thread_lifecycle_feed import publish_automation_wait
 from src.server.services.webhook_client import WebhookClient
 
 logger = logging.getLogger(__name__)

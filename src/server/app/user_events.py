@@ -47,8 +47,8 @@ from src.server.database.conversation.viewer_threads import shared_lifecycle_row
 from src.server.database.runs.running_work import count_running
 from src.server.services import cli_approvals, vendor_terms
 from src.server.services.shared_workspaces.feed import REACH_EVENT, SharedFeed
-from src.server.services.thread_lifecycle import project_lifecycle
-from src.server.services.thread_lifecycle_feed import (
+from src.server.contracts.thread_lifecycle import project_lifecycle
+from src.server.ports.thread_lifecycle_feed import (
     LIFECYCLE_EVENT,
     subscribe_to_user_events,
     user_events_channel,

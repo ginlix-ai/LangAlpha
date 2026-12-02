@@ -83,7 +83,7 @@ def folder(monkeypatch):
         yield state.layout
 
     monkeypatch.setattr(
-        "src.server.services.workspace_layout.held_workspace_layout", held
+        "src.server.ports.workspace_layout.held_workspace_layout", held
     )
     monkeypatch.setattr(_bringup, "held_workspace_layout", held)
     return state

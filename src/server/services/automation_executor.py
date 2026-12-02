@@ -36,7 +36,7 @@ from src.server.database.runs.hook_jobs import AUTOMATION_HANDOFF_HOOK, automati
 from src.server.services.runs import restart_drain
 from src.server.services.runs.admission import BUSY_STATES
 from src.server.services.shared_workspaces.turn import TurnIdentity, carried_recorded_as
-from src.server.services.thread_lifecycle_feed import publish_automation_wait
+from src.server.ports.thread_lifecycle_feed import publish_automation_wait
 from src.server.services.turn_runtime import TurnRoute, turn_route
 from src.server.services.webhook_client import WebhookClient
 from src.observability.tracing import hash_id as _obs_hash_id, tracer as _otel_tracer

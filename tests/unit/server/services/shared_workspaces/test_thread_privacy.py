@@ -15,7 +15,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.server.database.conversation import thread_reach
-from src.server.services import thread_lifecycle_feed as feed_mod
+from src.server.ports import thread_lifecycle_feed as feed_mod
 from src.server.services.shared_workspaces import feed, thread_visibility
 from src.server.services.shared_workspaces.feed import Reach, SharedFeed
 

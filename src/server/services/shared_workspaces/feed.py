@@ -30,7 +30,7 @@ from src.server.database import shared_workspaces as db
 from src.server.services import account
 from src.server.services.shared_workspaces import access
 from src.server.services.shared_workspaces.viewer import as_seen_by
-from src.server.services.thread_lifecycle_feed import (
+from src.server.ports.thread_lifecycle_feed import (
     EVENT_VERSION,
     PRIVATE_TO_KEY,
     SENDER_KEY,

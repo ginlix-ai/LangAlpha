@@ -38,7 +38,7 @@ from src.server.services.share_audience import (
 from src.server.services.served_paths import ShareScope, shared_path_visible
 from src.server.services.workspace_file_containment import contained_relative_path
 from src.server.services.workspace_files import previous_dir_names_of
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 from src.utils.error_text import single_line
 
 logger = logging.getLogger(__name__)

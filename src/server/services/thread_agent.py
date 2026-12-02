@@ -152,7 +152,7 @@ class AgentInputs:
         from src.server.services.forks.start import ThreadStart
         from src.server.services.livefs.history_files import private_thread_history
         from src.server.services.turn_profile import with_pack_profile
-        from src.server.services.workspace_layout import resolve_project_context
+        from src.server.ports.workspace_layout import resolve_project_context
         from src.server.services.workspace_manager import WorkspaceManager
 
         tool_view = WorkspaceManager.get_instance().tool_view(session, workspace_id)

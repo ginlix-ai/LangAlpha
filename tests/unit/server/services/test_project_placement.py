@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.server.database.workspace_binding import get_project_binding
-from src.server.services.workspace_layout import placement_from_binding
+from src.server.ports.workspace_layout import placement_from_binding
 
 ROOT = "/home/workspace"
 WS = "7f1c2a4e-9b3d-4c5e-8f60-1a2b3c4d5e6f"
@@ -84,7 +84,7 @@ async def test_the_binding_read_returns_the_previous_names():
 
 @pytest.mark.asyncio
 async def test_the_turn_project_carries_the_previous_names(monkeypatch):
-    from src.server.services import workspace_layout
+    from src.server.ports import workspace_layout
 
     placement = placement_from_binding(WS, _binding(), root=ROOT)
     monkeypatch.setattr(

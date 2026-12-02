@@ -165,7 +165,7 @@ async def generate_thread_title(
 
     # Best-effort feed hint so sidebars replace the raw-query fallback live
     # (dispatched threads have no mounted view to learn the title otherwise).
-    from src.server.services.thread_lifecycle_feed import publish_thread_title
+    from src.server.ports.thread_lifecycle_feed import publish_thread_title
 
     workspace_id = str(updated["workspace_id"])
     try:

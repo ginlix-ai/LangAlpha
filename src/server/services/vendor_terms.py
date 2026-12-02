@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Final, TypeVar
 from redis.exceptions import RedisError
 
 from src.server.services.egress.errors import AccountUnavailable
-from src.server.services.thread_lifecycle_feed import publish_user_event
+from src.server.ports.thread_lifecycle_feed import publish_user_event
 from src.utils.cache.redis_cache import get_cache_client
 
 if TYPE_CHECKING:

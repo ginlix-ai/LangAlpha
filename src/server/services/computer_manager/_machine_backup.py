@@ -39,7 +39,7 @@ from src.server.services.persistence.transfer import (
     scan_cap_bytes,
     sweep_projects,
 )
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 from src.utils.storage import is_storage_enabled
 
 from src.server.services.computer_manager._types import ComputerBinding

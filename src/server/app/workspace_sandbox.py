@@ -42,7 +42,7 @@ from src.server.services.workspace_files import (
     reached_workspace_on_computer,
     sandbox_if_running,
 )
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 from src.server.utils.error_sanitization import sandbox_failure_http
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.models.computer_cause import StartCause

@@ -17,7 +17,7 @@ import pytest
 from harness.core.paths import SandboxLayout
 from harness.core.project_context import ProjectContext
 from src.server.services.user_skills import reconcile as R
-from src.server.services.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
 
 ROOT = "/home/workspace"
 WS = "ws-1"

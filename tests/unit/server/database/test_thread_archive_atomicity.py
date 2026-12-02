@@ -13,7 +13,7 @@ import pytest
 
 from src.server.contracts.status import RAW_TERMINAL_SNAPSHOT_STATUSES
 from src.server.database.conversation.threads_write import update_thread_fields
-from src.server.services.thread_lifecycle import project_lifecycle
+from src.server.contracts.thread_lifecycle import project_lifecycle
 
 
 def _updated_row(**over):

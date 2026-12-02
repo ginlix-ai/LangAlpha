@@ -20,7 +20,7 @@ from src.server.database.automation_executions import list_settled_since
 from src.server.database.conversation.threads_read import get_recent_threads_for_user
 from src.server.database.workspace import get_workspaces_for_user
 from src.server.services import user_data_parts
-from src.server.services.thread_lifecycle import project_lifecycle
+from src.server.contracts.thread_lifecycle import project_lifecycle
 from src.tools.secretary.utils import ComputerPlacement, PlacedComputer
 from src.server.contracts.wakeup_clock import Zone, user_zone_of, zone_name
 

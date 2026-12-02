@@ -83,7 +83,7 @@ async def _capture_from_held_folder(
         is_top_level,
         workspace_folder_in_use,
     )
-    from src.server.services.workspace_layout import resolve_project_placement
+    from src.server.ports.workspace_layout import resolve_project_placement
 
     try:
         async with workspace_folder_in_use(workspace_id):

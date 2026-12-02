@@ -1412,7 +1412,7 @@ async def _start_owned(thread, text, request, fork=None):
             new=AsyncMock(),
         ),
         patch(
-            "src.server.services.thread_lifecycle_feed.publish_run_started",
+            "src.server.ports.thread_lifecycle_feed.publish_run_started",
             new=AsyncMock(),
         ),
     ):

@@ -23,7 +23,7 @@ from src.server.services.livefs import cache
 from src.server.services.persistence import restore
 from src.server.services.persistence.file import FilePersistenceService
 from src.server.services.persistence.transfer import DEFERRED_MARKER
-from src.server.services.workspace_layout import held_workspace_layout
+from src.server.ports.workspace_layout import held_workspace_layout
 
 if TYPE_CHECKING:
     from src.server.database.conversation import ThreadPrefixes

@@ -15,7 +15,7 @@ import pytest
 
 from src.server.app import user_events
 from src.server.contracts.notices import Notice
-from src.server.services import thread_lifecycle_feed
+from src.server.ports import thread_lifecycle_feed
 
 _FEED_SRC = Path(thread_lifecycle_feed.__file__)
 _ENDPOINT_SRC = Path(user_events.__file__)

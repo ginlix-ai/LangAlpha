@@ -57,7 +57,7 @@ from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import browser_settings, browser_view, toolset
 from src.server.services.computer_usage.events import note_start_path
 from src.server.services.computer_usage.causes import computer_cause
-from src.server.services.workspace_layout import (
+from src.server.ports.workspace_layout import (
     held_workspace_layout,
     layout_from_binding,
     WorkspaceLayoutUnavailable,

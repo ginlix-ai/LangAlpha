@@ -35,7 +35,7 @@ from src.server.services.workspace_file_containment import (
     contained_sandbox_path,
     is_within,
 )
-from src.server.services.workspace_layout import (
+from src.server.ports.workspace_layout import (
     WorkspaceLayoutUnavailable,
     layout_from_binding,
 )

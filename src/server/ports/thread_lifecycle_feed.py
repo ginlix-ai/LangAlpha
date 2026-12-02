@@ -27,14 +27,14 @@ from typing import Any, AsyncIterator, Dict, Optional
 from src.server.contracts.notices import Notice, SettleNews
 from src.server.contracts.status import to_public
 from src.server.database.conversation import thread_reach
-from src.server.services.thread_lifecycle import interrupt_reason_for
+from src.server.contracts.thread_lifecycle import interrupt_reason_for
 from src.server.ports.workspace_status_pubsub import (
     ChannelWaitFn,
     subscribe_to_channel,
 )
 from src.utils.cache.redis_cache import get_cache_client
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("src.server.services.thread_lifecycle_feed")
 
 EVENT_VERSION = 1
 
