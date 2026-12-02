@@ -585,7 +585,8 @@ class TestAPersonalPromptIsUntouched:
             "## User Vault Secrets",
             "The user's other workspaces on this computer sit beside this one",
             "A `proactive_questions` preference in the user's profile",
-            "### The investor mandate",
+            # The mandate section is finance's, on the user tier.
+            *(["### The investor mandate"] if runs("finance") else []),
         ):
             assert pointer in prompt
         assert ".agents/members" not in prompt and "member_context" not in prompt

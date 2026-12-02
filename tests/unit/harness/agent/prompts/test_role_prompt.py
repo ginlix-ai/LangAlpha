@@ -7,6 +7,7 @@ model then follows both.
 """
 
 from harness.agent.prompts import get_loader
+from tests.unit.packs.deployment import runs
 
 _BASE = dict(current_time="2026-10-03 11:00 ET")
 
@@ -42,7 +43,8 @@ def test_no_shared_section_tells_the_chief_of_staff_to_keep_a_workspace_index():
         "one line for what the task produced and where",
         "`agent.md` is about the workspace",
         "What this workspace is doing",
-        "project_q2_rebalance_thesis.md",
+        # The analyst's example memory files are finance's.
+        *(["project_q2_rebalance_thesis.md"] if runs("finance") else []),
     ):
         assert analyst_only in analyst
         assert analyst_only not in chief

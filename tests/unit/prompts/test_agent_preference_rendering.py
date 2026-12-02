@@ -100,11 +100,9 @@ class TestEachValueSelectsGuidance:
             "give the quick answer and offer the full research rather than starting it unasked"
             in section
         )
-        assert (
-            "When they ask outright for that work, such as a valuation or a report, do it."
-            in section
-        )
+        assert re.search(r"When they ask outright for that work, such as [^.]+, do it\.", section)
 
+    @pytest.mark.pack("finance")
     def test_thorough_research_is_for_market_questions(self):
         section = _section(_render({"research_depth": "thorough"}))
         assert (
@@ -199,10 +197,7 @@ class TestChiefOfStaff:
             "offer the hand-off to an analyst, or the full research, rather than starting it unasked"
             in section
         )
-        assert (
-            "such as a valuation or a report, do it or hand it off as `<role>` says."
-            in section
-        )
+        assert re.search(r"such as [^.]+, do it or hand it off as `<role>` says\.", section)
 
     def test_adaptive_sends_an_analyst_s_work_to_the_analyst(self):
         section = _section(

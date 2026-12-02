@@ -46,7 +46,9 @@ process installs them, so a fault below stops it there:
   {% endfor %}
   ```
 
-  The part's file carries its own gate and its blank lines. The slots:
+  The part's file carries its own gate and its blank lines. A loop may end in
+  an `{% else %}` holding the text a deployment reads when no part fills the
+  slot. The slots:
 
   | Slot | Where |
   |---|---|
@@ -56,13 +58,22 @@ process installs them, so a fault below stops it there:
   | `visualizations.surfaces` | A paragraph closing the visualizations section, after the choice of surface |
   | `baseline_identity.fields` | A line of the identity list in `envelope/baseline_identity.md.j2`, after the person's own lines and before `</user_identity>`, in shared workspaces too |
   | `user_profile.sections` | Sections of the profile block in `components/user_profile.md.j2`, after the agent preferences and before the main agent's automations; the part's `ProfilePart.template_vars` are its variables |
+  | `memory.user_examples` | An example file name under `.agents/user/memory/` in the memory section's layout, after the index |
+  | `memory.workspace_examples` | An example file name under `.agents/memory/` in the analyst's layout, after the index |
+  | `memory.user_mandate` | A section on a `user` memory, after the memory types and the dates line, outside a shared workspace |
+  | `memory.not_saved_first` | A bullet of what not to save in memory, before the news bullet |
+  | `memory.not_saved_last` | A bullet of what not to save in memory, after the news bullet |
+  | `chief_of_staff.examples` | The rows of the Chief of Staff's examples table; with no part filling it, the template's own two rows |
 
 - **Variables.** `AgentPart.prompt_defaults` adds defaults beside
   `../config/prompts.yaml`'s, read by every render, and `prompt_vars` the
   values of one build, which the agent and the subagent compiler pass beside
   their own. A name either one already sets is refused. Finance's
   `finance_enabled`, `market_watch_enabled`, `chart_annotation_enabled` and
-  `order_skill` are its own (`src/packs/finance/agent.py`), and so is
+  `order_skill` are its own (`src/packs/finance/agent.py`), and so are
+  `memory_terms`, `preference_terms` and `chief_of_staff_terms`, the words
+  the sentences of `components/memory.md.j2`, `agent_preferences.md.j2` and
+  `chief_of_staff.md.j2` read in place of their plain defaults, and
   `agent_focus`, what the agent does, which follows the product's identity
   on the prompt's first line. That identity, `product_identity`, is the
   loader's own, read from the product (`src/config/product.py`), so no part
@@ -71,8 +82,8 @@ process installs them, so a fault below stops it there:
   `prompt_sources`, or a deploy that changes only that file does not read as
   one to a pinned thread (`../release.py`).
 
-With no part installed every slot renders nothing and the rest of each
-template is unchanged.
+With no part installed every slot renders nothing but its `{% else %}`, and
+the rest of each template is unchanged.
 
 ## Two guidance levels: lean and detailed
 

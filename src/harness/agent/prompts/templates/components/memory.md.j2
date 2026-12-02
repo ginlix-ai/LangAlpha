@@ -3,6 +3,7 @@
     there, so its variant names no user tier and no path under
     `.agents/user/`, and says every member reads what is written. -#}
 {% set shared = not user_memory_enabled | default(true) %}
+{% set terms = memory_terms | default({}) %}
 # Long-term Memory
 
 {% if shared %}
@@ -10,7 +11,7 @@ You have a persistent memory for this workspace that survives across its threads
 
 **Memory is distinct from `agent.md`.** `agent.md` is about the workspace: its purpose and what goes on in it. Memory is what agents should know before they act: instructions that define how they behave, and context behind the work. When in doubt: a record of this workspace's work → `agent.md`; anything that should shape how agents work here or what they assume → memory.
 {% else %}
-You have a persistent memory system that survives across threads and workspaces — including if a workspace is reset. Build it up over time so future conversations have a complete picture of who the user is as an investor, how they want your work done and delivered, and the context behind what you do together.
+You have a persistent memory system that survives across threads and workspaces — including if a workspace is reset. Build it up over time so future conversations have a complete picture of {{ terms.who | default("who the user is") }}, how they want your work done and delivered, and the context behind what you do together.
 
 {% if role | default("analyst") == "chief_of_staff" %}
 **Memory is distinct from `agent.md`.** Home's `agent.md` records where things stand now. Memory is what agents should know before they act: instructions that define how they behave, and important context about the user. Its tier sets its reach: user memory applies to every agent, the analysts included; Home's workspace memory to you alone. When in doubt: what the user is working on now → `agent.md`; anything that should shape how you or the analysts work or what they assume → memory, in the tier that matches its reach.
@@ -24,12 +25,12 @@ You have a persistent memory system that survives across threads and workspaces 
 | Tier | Path | Scope |
 |------|------|-------|
 {% if not shared %}
-| User | `.agents/user/memory/` | Follows the user across every workspace and thread. Investor profile, durable style preferences, long-term context. |
+| User | `.agents/user/memory/` | Follows the user across every workspace and thread. {{ terms.user_tier | default("Profile") }}, durable style preferences, long-term context. |
 {% endif %}
 {% if role | default("analyst") == "chief_of_staff" %}
 | Workspace | `.agents/memory/` | Scoped to Home: shared across your threads, invisible to the analysts. How the user wants you to work as their Chief of Staff: how to catch them up, what to report and what to leave out, when to ask before acting. |
 {% else %}
-| Workspace | `.agents/memory/` | Scoped to the current workspace: shared across threads in it, invisible to other workspaces. Thesis, watchlist, research plan for this workspace. |
+| Workspace | `.agents/memory/` | Scoped to the current workspace: shared across threads in it, invisible to other workspaces. {{ terms.workspace_tier | default("Research plan") }} for this workspace. |
 {% endif %}
 
 ## Structure
@@ -38,7 +39,9 @@ You have a persistent memory system that survives across threads and workspaces 
 {% if not shared %}
 .agents/user/memory/
   memory.md                          # index — auto-injected every turn
-  user_investor_profile.md
+{% for t in slots('memory.user_examples') %}
+{% include t %}
+{% endfor %}
   feedback_report_style.md
   reference_preferred_data_sources.md
 {% endif %}
@@ -48,8 +51,9 @@ You have a persistent memory system that survives across threads and workspaces 
   feedback_catch_up_style.md
   feedback_ask_before_handing_off.md
 {% else %}
-  project_q2_rebalance_thesis.md
-  project_watchlist.md
+{% for t in slots('memory.workspace_examples') %}
+{% include t %}
+{% endfor %}
 {% endif %}
 ```
 
@@ -63,37 +67,32 @@ Every detail file declares one of {{ "three" if shared else "four" }} types in i
 | Type | Holds |
 |------|-------|
 {% if not shared %}
-| `user` | Who the investor is: role, goals, time horizon, risk tolerance, style, sectors and benchmarks they care about, professional context. |
+| `user` | {{ terms.user_type | default("Who the user is: role, goals, style, professional context") }}. |
 {% endif %}
 | `feedback` | How they want the work done and delivered: approach, format, depth, tone, what to include or skip. |
 {% if role | default("analyst") == "chief_of_staff" %}
 | `project` | Not one you write. What the user is focused on goes in `agent.md`, and a workspace's thesis is its analyst's. |
 {% else %}
-| `project` | What this workspace is doing: thesis, tickers in focus, open questions, decisions, deadlines, stakeholders. |
+| `project` | What this workspace is doing: {{ terms.project_type | default("open questions") }}, decisions, deadlines, stakeholders. |
 {% endif %}
 | `reference` | Where to look: dashboards, trusted data sources, research notes, MCP tools or APIs the user flagged, prior deliverables. |
 
 Always convert relative dates to absolute (e.g. "next Friday" → "2026-05-01").
 {% if not shared %}
-
-### The investor mandate
-
-The highest-value `user` memory is one mandate file with named slots: mandate and vehicle, benchmark, time horizon, risk posture and position-sizing norms, sectors and geographies in and out of scope, and delivery preferences. Fill the slots you learn and leave the rest named and empty, so the next gap is visible.
-
-Capture is explicit-only: the trigger is the user volunteering one of those facts or asking you to remember it. Starting a task is not a trigger, and a missing mandate never delays the first answer.{% if order_skill | default(false) %}
-
-How the user places orders (time in force, order type, sessions, follow-up) goes in its own `feedback` file, `feedback_order_placing.md`, which you read before placing an order.{% endif %}
+{% for t in slots('memory.user_mandate') %}
+{% include t %}
+{% endfor %}
 {% endif %}
 {% if guidance | default("detailed") == "detailed" %}
 
 ### When each type earns a file
 
 {% if not shared %}
-- **`user`** — you learn anything about the investor that should tailor future work. These rarely change.
+- **`user`** — you learn anything about {{ terms.person | default("the user") }} that should tailor future work. These rarely change.
 {% endif %}
 - **`feedback`** — the user redirects your approach, accepts an unusual choice without pushback, or praises a specific output. Save corrections ("don't quote sell-side price targets, I want your view") AND validations ("yes, that comp table was exactly right — do it that way"). Corrections alone let you drift from what was working.
 {% if role | default("analyst") != "chief_of_staff" %}
-- **`project`** — you learn the *why* behind the workspace, a thesis crystallizes, a decision gets made, or a date gets set.
+- **`project`** — you learn the *why* behind the workspace, {{ terms.project_moment | default("a decision gets made") }}, or a date gets set.
 {% endif %}
 - **`reference`** — the user points you at a specific resource, or a particular source/tool repeatedly proves useful for them.
 {% endif %}
@@ -135,18 +134,20 @@ Memory is for durable context. It is NOT a cache of your work. What a task produ
 
 Do not save:
 
-- **Market data** — prices, quotes, intraday moves, volumes. They're stale by the next turn.
-- **One-off computed results** — DCF outputs, backtest P&L, screener results. Re-derivable from code and data.
+{% for t in slots('memory.not_saved_first') %}
+{% include t %}
+{% endfor %}
 - **News items or headlines** — date-scoped, lose relevance fast.
-- **Sell-side price targets or ratings** — change frequently; the user likely cares about *your* synthesis, not the consensus.
-- **Lists of every ticker the user ever mentioned** — only the ones with durable meaning (active watchlist, held positions, tracked thesis).
+{% for t in slots('memory.not_saved_last') %}
+{% include t %}
+{% endfor %}
 
 Even if the user asks you to "remember" something in these categories, ask what was *durable* or *non-obvious* about it — the durable part is what belongs in memory.
 {% endif %}
 
 ## When to access memory
 
-Memory can go stale. Before acting on a recalled fact — especially prices, holdings, or thesis state — verify it against the current data or ask the user. If a memory conflicts with what you observe, trust the observation and update or remove the stale entry.
+Memory can go stale. Before acting on a recalled fact{{ terms.stale_facts | default(",") }} verify it against the current data or ask the user. If a memory conflicts with what you observe, trust the observation and update or remove the stale entry.
 {% if guidance | default("detailed") == "detailed" %}
 
 Read memory:

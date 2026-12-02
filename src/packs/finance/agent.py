@@ -177,6 +177,51 @@ def _prompt_defaults() -> Mapping[str, Any]:
             " data, and data-driven investment decisions \u2014 producing"
             " professional reports, visualizations, and quantitative models."
         ),
+        # The investor's words inside the memory section's sentences, keyed by
+        # the place in `components/memory.md.j2` that reads each one.
+        "memory_terms": {
+            "who": "who the user is as an investor",
+            "user_tier": "Investor profile",
+            "workspace_tier": "Thesis, watchlist, research plan",
+            "user_type": (
+                "Who the investor is: role, goals, time horizon, risk tolerance,"
+                " style, sectors and benchmarks they care about, professional context"
+            ),
+            "project_type": "thesis, tickers in focus, open questions",
+            "person": "the investor",
+            "project_moment": "a thesis crystallizes, a decision gets made",
+            "stale_facts": " — especially prices, holdings, or thesis state —",
+        },
+        # The same for the paragraphs `components/agent_preferences.md.j2`
+        # selects from the user's answer preferences.
+        "preference_terms": {
+            "asked_work": "a valuation or a report",
+            "question": "a market or investing question",
+            "updates": (
+                "a morning briefing, a weekly portfolio review or price alerts on what they hold"
+            ),
+            "alert": (
+                " on what they hold, such as a price alert on a sharp move or a one-time"
+                " run ahead of an earnings date,"
+            ),
+        },
+        # And for the Chief of Staff's role section, `components/chief_of_staff.md.j2`;
+        # its examples table is the `chief_of_staff.examples` slot.
+        "chief_of_staff_terms": {
+            "quick": (
+                "quick facts, prices and news, a quick read such as whether a stock looks expensive"
+            ),
+            "complex_work": (
+                "a valuation such as a DCF, a financial model, a screen or a backtest,"
+                " a multi-step research report"
+            ),
+            "offer": "I can have your NVDA analyst run a full valuation. Want that?",
+            "skill_example": ", such as `dcf-model`,",
+            "workspace": "NVDA",
+            "task": "dcf",
+            "home_task": "nvda_amd",
+            "subject": "ticker or topic",
+        },
         # Set at runtime: an order tool is bound and its skill is on.
         "order_skill": False,
         # Market watch (live price injection). Gates the watch_market row in

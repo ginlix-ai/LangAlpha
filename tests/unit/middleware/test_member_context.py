@@ -10,6 +10,7 @@ reaches the thread's state, which every member reads.
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from typing import Any
 
@@ -35,6 +36,8 @@ from harness.agent.middleware.member_context.context import (
 )
 from harness.agent.middleware.runtime_context import RowCarrierMiddleware
 from harness.agent.middleware.runtime_context.carrier import compose_request
+from harness.agent.middleware.runtime_context.profile import answer_preferences
+from harness.agent.middleware.runtime_context.templates import render_template
 from harness.agent.middleware.sender_naming import SenderNamingMiddleware
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, name_senders, named
 from harness.core.paths import WorkspaceLayout
@@ -117,7 +120,18 @@ async def _middleware(
     return MemberContextMiddleware(member, mount=mount)
 
 
-BLOCK = """<system-reminder>
+#: The work the light paragraph gives as its example, which the deployment's
+#: packs word, so the block is checked whole in every deployment.
+ASKED_WORK = re.search(
+    r"such as (.+?), do it\.",
+    render_template(
+        "components/agent_preferences.md.j2",
+        preferences=answer_preferences({"research_depth": "light"}),
+        member="Ana",
+    ),
+).group(1)
+
+BLOCK = f"""<system-reminder>
 <member_context>
 Ana wrote every member message from here on, and this is Ana's own context, which the harness gives you only on their messages. The other members read everything you write in this thread: use it only as far as Ana's request needs, and keep it out of workspace memory, agent.md, notes and every other file.
 
@@ -126,7 +140,7 @@ Ana wrote every member message from here on, and this is Ana's own context, whic
 Follow these preferences of Ana's when you answer them:
 - **tone**: terse, no emoji
 
-By default Ana wants a light answer: answer from what you can check in a few quick steps, and lead with the conclusion. When a question would take real research, give the quick answer and offer the full research rather than starting it unasked. When they ask outright for that work, such as a valuation or a report, do it.
+By default Ana wants a light answer: answer from what you can check in a few quick steps, and lead with the conclusion. When a question would take real research, give the quick answer and offer the full research rather than starting it unasked. When they ask outright for that work, such as {ASKED_WORK}, do it.
 
 Fit how you hand back an answer to the work behind it. A simple question gets a reply in the chat as soon as you have the answer. When an answer has substance, Ana prefers these formats, most preferred first:
 
