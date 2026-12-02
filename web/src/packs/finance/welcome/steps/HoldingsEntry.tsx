@@ -119,7 +119,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
   }
 
   function fail(key: string, values: Record<string, string>, err: unknown) {
-    const reason = apiErrorReason(err);
+    const reason = apiErrorReason(err, t);
     const message = t(key, values);
     const said = reason ? `${message} ${reason}` : message;
     // A write still out when the user went on from this turn fails after the

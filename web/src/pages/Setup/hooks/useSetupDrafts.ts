@@ -53,7 +53,7 @@ export function useSaveErrorCopy() {
   const { t } = useTranslation();
   return (error: unknown): string => {
     if (apiErrorStatus(error) === 503) return t('setup:errors.noEncryptionKey');
-    return apiErrorDetailMessage(error) ?? t('setup:errors.saveFailed');
+    return apiErrorDetailMessage(error, t) ?? t('setup:errors.saveFailed');
   };
 }
 

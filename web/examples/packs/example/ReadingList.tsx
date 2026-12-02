@@ -1,16 +1,19 @@
-import { useRef } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
+import { formatApiErrorDetail } from '@/api/errors';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { SkeletonBar } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/use-toast';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { relativeTime } from '@/lib/format';
+import { isImeComposing } from '@/lib/ime';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import type { ReadingItem } from './api';
-import { useReadingList, useRemoveReadingItem } from './useReadingList';
+import { useAddReadingItem, useReadingList, useRemoveReadingItem } from './useReadingList';
 
 /** The address's host, or the address itself when it does not parse. */
 function hostOf(url: string): string {
@@ -77,7 +80,60 @@ function ReadingRow({ item }: { item: ReadingItem }) {
   );
 }
 
-/** /example: the pages the agent kept for the user, which they can remove. */
+/**
+ * Adds a page by its address. A refusal reads through base's formatter, so a
+ * full list shows in the words the pack's `refusals` slot gives its code, and
+ * a refusal with a plain detail shows the server's sentence.
+ */
+function AddPage() {
+  const { t } = useTranslation();
+  const fieldId = useId();
+  const [url, setUrl] = useState('');
+  const add = useAddReadingItem();
+  const address = url.trim();
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!address || add.isPending) return;
+    add.mutate({ url: address }, { onSuccess: () => setUrl('') });
+  };
+  return (
+    <form onSubmit={onSubmit} className="mb-4 flex flex-col gap-1.5">
+      <label htmlFor={fieldId} className="sr-only">
+        {t('example:addLabel')}
+      </label>
+      <div className="flex items-center gap-2">
+        <Input
+          id={fieldId}
+          value={url}
+          onChange={(event) => {
+            setUrl(event.target.value);
+            if (add.isError) add.reset();
+          }}
+          // The Enter that commits an input method's text is not a submit.
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && isImeComposing(event)) event.preventDefault();
+          }}
+          placeholder={t('example:addPlaceholder')}
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          className="h-8"
+        />
+        <Button type="submit" variant="outline" size="sm" className="shrink-0 gap-1.5" disabled={!address || add.isPending}>
+          <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+          {add.isPending ? t('example:adding') : t('example:add')}
+        </Button>
+      </div>
+      {add.error ? (
+        <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>
+          {formatApiErrorDetail(add.error, t)}
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
+/** /example: the pages kept for the user to read, which they can add to and remove. */
 function ReadingList() {
   const { t } = useTranslation();
   const pageRef = useRef<HTMLDivElement>(null);
@@ -100,6 +156,7 @@ function ReadingList() {
               {t('example:description')}
             </p>
           </div>
+          <AddPage />
           {error && !items ? (
             <p role="alert" className="text-sm" style={{ color: 'var(--color-loss)' }}>
               {t('example:loadFailed')}

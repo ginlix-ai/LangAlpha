@@ -10,16 +10,19 @@ export interface ReadingItem {
   added_at: string;
 }
 
-/** The reading list's query keys, so a removal refreshes every read of it. */
-export const readingListKeys = {
-  all: ['example', 'readingList'] as const,
-  list: () => [...readingListKeys.all, 'list'] as const,
-};
-
 /** The user's reading list, newest first, in the server's order. */
 export async function getReadingList(): Promise<ReadingItem[]> {
   const { data } = await api.get<{ items: ReadingItem[] }>('/api/v1/example/reading-list');
   return data.items;
+}
+
+/**
+ * Adds a page. A full list is refused with the pack's own code
+ * (`example.list_full`), which base shows in the words `slots/refusals.ts` gives.
+ */
+export async function addReadingItem(body: { url: string; title?: string }): Promise<ReadingItem> {
+  const { data } = await api.post<ReadingItem>('/api/v1/example/reading-list', body);
+  return data;
 }
 
 /** Removes one item. A 404 means it is already gone, which is what was asked. */

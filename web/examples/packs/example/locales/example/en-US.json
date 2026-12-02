@@ -1,8 +1,12 @@
 {
   "title": "Reading list",
-  "description": "Pages you asked the agent to keep for later, newest first.",
+  "description": "Pages to read later, newest first. Add one here, or ask the agent to.",
   "empty": "Your reading list is empty. Ask the agent to add a page to it.",
   "loadFailed": "The reading list could not be loaded.",
+  "addLabel": "Page address",
+  "addPlaceholder": "https://…",
+  "add": "Add",
+  "adding": "Adding…",
   "added": "Added {{date}}",
   "remove": "Remove",
   "removeLabel": "Remove {{title}} from the reading list",

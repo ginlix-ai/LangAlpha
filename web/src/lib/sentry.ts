@@ -122,6 +122,8 @@ export function initSentry(entryUrl: string, isStaleBuildError: (error: unknown)
       pendingAbsorbed = [];
       for (const block of pendingEdgeBlocks) sendEdgeBlock(mod, block);
       pendingEdgeBlocks = [];
+      for (const caught of pendingCaught) sendCaught(mod, caught);
+      pendingCaught = [];
     }).catch(() => {
       // An ad blocker refusing the chunk or the ingest host is the user's call.
     });
@@ -180,6 +182,29 @@ function sendEdgeBlock(mod: SentryModule, { kind, method, route, rayId }: EdgeBl
 /** For errors React caught in a boundary, which never reach the global handler. */
 export function captureException(error: unknown): void {
   sentry?.captureException(error);
+}
+
+type Caught = { error: unknown; tags: Readonly<Record<string, string>> };
+// Caught errors met before the SDK arrived, sent once it does: a table merged
+// at module load reports before the SDK can have loaded.
+let pendingCaught: Caught[] = [];
+
+/**
+ * An error the app caught and went on past, which no global handler sees: a
+ * pack's feed handler that failed, or a pack's entry a table dropped. The
+ * caller reports each once, since what fails on every event would otherwise
+ * send an event each time, and the tags say what failed.
+ */
+export function reportCaughtError(error: unknown, tags: Readonly<Record<string, string>>): void {
+  if (sentry) sendCaught(sentry, { error, tags });
+  else pendingCaught.push({ error, tags });
+}
+
+function sendCaught(mod: SentryModule, { error, tags }: Caught): void {
+  mod.withScope((scope) => {
+    scope.setTags(tags);
+    mod.captureException(error);
+  });
 }
 
 /**

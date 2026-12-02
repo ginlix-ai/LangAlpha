@@ -72,7 +72,7 @@ export function OrgConnectorsSection() {
       else setBusy(null);
     } catch (err) {
       setBusy(null);
-      toast({ variant: 'destructive', title: t('organization.connectors.signInFailed'), description: formatApiErrorDetail(err) });
+      toast({ variant: 'destructive', title: t('organization.connectors.signInFailed'), description: formatApiErrorDetail(err, t) });
     }
   };
   const signOut = async (c: OrgConnector) => {
@@ -81,7 +81,7 @@ export function OrgConnectorsSection() {
       await signOutOrgConnector(c.id);
       await queryClient.invalidateQueries({ queryKey: queryKeys.mcp.orgConnectors() });
     } catch (err) {
-      toast({ variant: 'destructive', title: t('organization.connectors.signOutFailed'), description: formatApiErrorDetail(err) });
+      toast({ variant: 'destructive', title: t('organization.connectors.signOutFailed'), description: formatApiErrorDetail(err, t) });
     } finally {
       setBusy(null);
     }

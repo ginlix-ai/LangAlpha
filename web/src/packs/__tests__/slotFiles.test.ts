@@ -49,6 +49,17 @@ describe('the packs on disk', () => {
     const held = rows.map(([, home, file]) => path.resolve(__dirname, home, 'slots', file));
     expect(held.sort(), 'one row per slot file').toEqual(slotFilesOnDisk().sort());
   });
+
+  it('import types alone in a refusals file, which loads under api/errors.ts', () => {
+    const valueImports = slotFilesOnDisk()
+      .filter((file) => path.basename(file) === 'refusals')
+      .flatMap((file) => {
+        const source = fs.readFileSync(fs.existsSync(`${file}.ts`) ? `${file}.ts` : `${file}.tsx`, 'utf8');
+        return [...source.matchAll(/^\s*(?:import|export)\b(?!\s+type\b)[^;]*?\bfrom\s+['"][^'"]+['"]|^\s*import\s+['"][^'"]+['"]/gm)]
+          .map(([line]) => `${path.relative(SRC, file)}: ${line.trim()}`);
+      });
+    expect(valueImports).toEqual([]);
+  });
 });
 
 describe('the packs plugin', () => {

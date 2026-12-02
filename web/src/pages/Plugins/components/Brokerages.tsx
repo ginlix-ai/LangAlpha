@@ -95,7 +95,7 @@ export function Brokerages() {
       toast({
         variant: 'destructive',
         title: t('plugins:servers.deleteFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     }
   }

@@ -318,7 +318,7 @@ export function useFileEdit({ tabId, workspaceId, selectedFile, setFileContent, 
         setSaveError(t('filePanel:fileChangedSinceEdit'));
         return;
       }
-      setSaveError(describeAway(err) ?? apiErrorReason(err) ?? t('filePanel:saveFailed'));
+      setSaveError(describeAway(err) ?? apiErrorReason(err, t) ?? t('filePanel:saveFailed'));
     } finally {
       release();
       // A save that is no longer the current one must not report the panel idle:

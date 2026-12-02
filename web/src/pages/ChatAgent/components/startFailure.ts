@@ -105,7 +105,7 @@ export function restartRefusal(err: unknown, t: Translate, action: 'reinstall' |
       ),
     };
   }
-  const server = apiErrorDetailMessage(err);
+  const server = apiErrorDetailMessage(err, t);
   switch (apiErrorObject(err)?.code) {
     case 'folder_owned':
       // The server's sentence names the computer, which only it knows.
@@ -125,7 +125,7 @@ export function restartRefusal(err: unknown, t: Translate, action: 'reinstall' |
   if (apiErrorStatus(err) === 503) {
     return { takeOver: null, message: t('computer.restartRefused.unanswered', "The machine didn't answer. Check that it's on and connected, then try again.") };
   }
-  const reason = apiErrorReason(err);
+  const reason = apiErrorReason(err, t);
   if (reason) return { takeOver: null, message: reason };
   return {
     takeOver: null,

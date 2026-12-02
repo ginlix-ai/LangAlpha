@@ -153,7 +153,7 @@ export function SubagentNew({
           const fieldErrors = subagentFieldErrors(err);
           const unplaced = fieldErrors.filter((e) => !PLACED_FIELDS.has(e.field));
           setErrors(fieldErrors);
-          if (fieldErrors.length === 0) setFailure(formatApiErrorDetail(err));
+          if (fieldErrors.length === 0) setFailure(formatApiErrorDetail(err, t));
           else if (unplaced.length > 0) setFailure(unplaced.map((e) => e.message).join(' '));
         },
       },

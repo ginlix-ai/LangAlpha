@@ -391,7 +391,7 @@ export function useComputerActions() {
       toast({
         variant: 'destructive',
         title: t('computer.filesBackup.failed', "Couldn't change file backup"),
-        description: apiErrorReason(err) ?? undefined,
+        description: apiErrorReason(err, t) ?? undefined,
       });
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.computers.lists() }),

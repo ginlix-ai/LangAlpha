@@ -342,7 +342,7 @@ export function useMcpOauthActions({
     try {
       vendor = brokerageForUrl(request.url, await queryClient.fetchQuery(brokeragesQuery));
     } catch (err) {
-      reportNotStarted(request, err, formatApiErrorDetail(err));
+      reportNotStarted(request, err, formatApiErrorDetail(err, t));
       return;
     }
     proceed({ ...request, vendor });
@@ -559,7 +559,7 @@ export function useMcpOauthActions({
             // name, a cap), which the API's words already say.
             apiErrorStatus(err) === 409 && !pending
             ? t('plugins:oauth.serverMoved')
-            : formatApiErrorDetail(err),
+            : formatApiErrorDetail(err, t),
       );
     }
   }
@@ -575,7 +575,7 @@ export function useMcpOauthActions({
       toast({
         variant: 'destructive',
         title: t('plugins:oauth.disconnectFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     }
   }
@@ -617,7 +617,7 @@ export function useMcpOauthActions({
       toast({
         variant: 'destructive',
         title: t('plugins:oauth.refreshFailed'),
-        description: formatApiErrorDetail(err),
+        description: formatApiErrorDetail(err, t),
       });
     } finally {
       setRefreshingName(null);

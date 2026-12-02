@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { QueryClient } from '@tanstack/react-query';
 import type { NavItem } from '@/components/nav/navItems';
 import type { DesktopMenuCommand } from '@/lib/desktop';
 import type { Anchor } from '../types';
@@ -39,6 +40,22 @@ export interface PackMenuCommand {
 /** A pack's answers to its gates, each `undefined` while it is still being worked out. */
 export type PackGates = Readonly<Record<string, boolean | undefined>>;
 
+/** What a pack's feed handler has to hand. */
+export interface FeedEventContext {
+  queryClient: QueryClient;
+}
+
+/**
+ * A pack's answer to one of its own events on the user feed: the whole
+ * `thread_lifecycle` frame, `type` and `v` included. An event to act on once,
+ * not state: the feed has no replay, so what it refreshes must also be read
+ * on the next load. It may be async; a rejection is reported as a throw is.
+ */
+export type FeedEventHandler = (
+  event: Readonly<Record<string, unknown>>,
+  context: FeedEventContext,
+) => void | Promise<unknown>;
+
 /** What a pack adds to the app shell, from `src/packs/<name>/slots/shell.tsx`. */
 export interface ShellPart {
   routes?: readonly PackRoute[];
@@ -67,6 +84,12 @@ export interface ShellPart {
    * any pack the loader draws its label alone.
    */
   loadingWall?: readonly string[];
+  /**
+   * The pack's own user feed events, by their full type, `<pack>.<name>`.
+   * They run in the feed client, which loads with the shell, so a handler
+   * imports what it refreshes (a query key) and never a page.
+   */
+  feedEvents?: Readonly<Record<string, FeedEventHandler>>;
 }
 
 /** Every pack's gates, keyed by pack. */

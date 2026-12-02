@@ -44,7 +44,7 @@ export function useSkillActions() {
     toast({
       variant: 'destructive',
       title: t(titleKey),
-      description: formatApiErrorDetail(err),
+      description: formatApiErrorDetail(err, t),
     });
   }
 

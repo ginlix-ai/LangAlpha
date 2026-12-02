@@ -1,5 +1,9 @@
 {
   "sidebar": {
     "example": "Reading list"
+  },
+  "readingList": {
+    "full": "Your reading list is full. Remove one to add another.",
+    "fullAt": "Your reading list is full at {{limit}} pages. Remove one to add another."
   }
 }

@@ -1,3 +1,4 @@
+import { reportCaughtError } from '@/lib/sentry';
 import { BASE_OWNER, PackClash, type Anchor } from './types';
 
 /** A pack's entry for an ordered table, with where it goes. */
@@ -47,6 +48,35 @@ export function mergeLookup<T>(
     }
   }
   return merged;
+}
+
+/**
+ * Each pack's entries of a table base keeps none of, keyed `<pack>.<name>`.
+ * A key outside the declaring pack's own names is a `PackClash`, so a pack can
+ * take neither a name base reads nor another pack's. These tables load with
+ * the app shell, where a throw would blank the whole app for one pack's slip,
+ * so a production build drops that entry and reports it; a development build
+ * or a test throws, as `mergeFields` does.
+ */
+export function mergeNamespaced<T>(
+  table: string,
+  packs: readonly { pack: string; entries: Readonly<Record<string, T>> | undefined }[],
+): Readonly<Record<string, T>> {
+  const own = packs.map(({ pack, entries }) => {
+    const kept: Record<string, T> = {};
+    for (const [key, entry] of Object.entries(entries ?? {})) {
+      if (key.startsWith(`${pack}.`) && key.length > pack.length + 1) {
+        kept[key] = entry;
+        continue;
+      }
+      const clash = new PackClash(`${table}: ${pack} declares "${key}", which is not one of its own "${pack}.<name>" keys`);
+      if (import.meta.env.DEV) throw clash;
+      console.error(clash);
+      reportCaughtError(clash, { pack, pack_table: table });
+    }
+    return { pack, entries: kept };
+  });
+  return mergeLookup(table, {}, own);
 }
 
 function indexFor(keys: readonly string[], place: Anchor, table: string, key: string, pack: string): number {

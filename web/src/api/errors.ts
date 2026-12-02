@@ -1,6 +1,7 @@
 /**
  * API client and fetch error normalization helpers.
  */
+import { packRefusalWords, type Translate } from './refusals/words';
 
 /**
  * The raw `detail` an API client or fetch failure carries, whatever its shape (string,
@@ -34,12 +35,17 @@ export function apiErrorCoded(err: unknown, code: string): Record<string, unknow
 
 /**
  * Extract the `message` from a structured object-shaped `detail` (e.g. the
- * platform's 429 quota payload `{ message, type, current, limit, remaining }`).
+ * platform's 429 quota payload `{ message, type, current, limit, remaining }`),
+ * or a pack's words for its own refusal code in the reader's language.
  * Returns null for string/array/absent details so callers can fall back to
- * their own copy.
+ * their own copy. A caller with a `t` passes it, so words formatted during
+ * render follow a language switch.
  */
-export function apiErrorDetailMessage(err: unknown): string | null {
-  const message = apiErrorObject(err)?.message;
+export function apiErrorDetailMessage(err: unknown, t?: Translate): string | null {
+  const detail = apiErrorObject(err);
+  const worded = packRefusalWords(detail, t);
+  if (worded) return worded;
+  const message = detail?.message;
   return typeof message === 'string' && message ? message : null;
 }
 
@@ -79,15 +85,16 @@ export function apiValidationErrors(err: unknown): ApiValidationError[] {
  * Reads `err.response.data.detail`. A validation list is flattened to
  * `loc.path: msg` joined with `'; '` so the UI never renders
  * `[object Object]`. A structured object detail (e.g. the platform quota
- * payload) surfaces its `message` field. Falls back to `err.message` then a
- * generic label.
+ * payload) surfaces its `message` field, or a pack's words for its code.
+ * Falls back to `err.message` then a generic label. A caller with a `t`
+ * passes it, as for `apiErrorDetailMessage`.
  */
-export function formatApiErrorDetail(err: unknown): string {
+export function formatApiErrorDetail(err: unknown, t?: Translate): string {
   const invalid = apiValidationErrors(err);
   if (invalid.length > 0) {
     return invalid.map((e) => (e.loc ? `${e.loc}: ${e.message}` : e.message)).join('; ');
   }
-  const objectMessage = apiErrorDetailMessage(err);
+  const objectMessage = apiErrorDetailMessage(err, t);
   if (objectMessage) return objectMessage;
   const detail = apiErrorDetail(err);
   if (typeof detail === 'string' && detail) return detail;
@@ -100,9 +107,9 @@ export function formatApiErrorDetail(err: unknown): string {
  * with its own sentence wants only this: the client's own message ("Request
  * failed with status code 500") restates the failure rather than explaining it.
  */
-export function apiErrorReason(err: unknown): string | null {
+export function apiErrorReason(err: unknown, t?: Translate): string | null {
   if (apiErrorDetail(err) == null) return null;
-  const reason = formatApiErrorDetail(err);
+  const reason = formatApiErrorDetail(err, t);
   return reason === (err as { message?: unknown })?.message ? null : reason;
 }
 

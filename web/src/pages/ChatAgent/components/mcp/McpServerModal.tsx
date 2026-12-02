@@ -270,7 +270,7 @@ export function McpServerModal({
     try {
       setTestResult(await onDiscover(body));
     } catch (err) {
-      setTestResult({ status: 'error', tools: [], error: formatApiErrorDetail(err) });
+      setTestResult({ status: 'error', tools: [], error: formatApiErrorDetail(err, t) });
     } finally {
       setTesting(false);
     }

@@ -164,7 +164,7 @@ function usePageSource(page: PageDashboard | null): DashboardSource {
   const keep = useMutation({
     mutationFn: () => setKept(qc, artifactId, true),
     onError: (err) =>
-      toast({ variant: 'destructive', title: t('customDashboard:keepFailed'), description: apiErrorReason(err) ?? undefined }),
+      toast({ variant: 'destructive', title: t('customDashboard:keepFailed'), description: apiErrorReason(err, t) ?? undefined }),
   });
 
   const seq = record.data?.latest_seq ?? 0;

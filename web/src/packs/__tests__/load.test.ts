@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LayoutDashboard } from 'lucide-react';
 import type { ChatPart, ChatPanelsPart, ChatToolsPart } from '../slots/chat';
 import type { FilePanelPart, PackLauncher, PackTabKind } from '../slots/filePanel';
-import { mergeLookup, mergeSlot } from '../merge';
+import { mergeLookup, mergeNamespaced, mergeSlot } from '../merge';
 import { PackClash } from '../types';
 import type { ShellPart } from '../slots/shell';
 import type { PackSection, PackSetting, SettingsMetaPart, SettingsPart } from '../slots/settings';
@@ -27,6 +27,7 @@ import type { AutomationsPart, TriggerView } from '../slots/automations';
 import type { AutomationCardsPart } from '../slots/automationCards';
 import type { BridgePart, MethodEntry } from '../slots/bridge';
 import type { BridgeProtocolPart, PackBridgeScope } from '../slots/bridgeProtocol';
+import type { RefusalsPart } from '../slots/refusals';
 
 /**
  * Every table a pack joins is merged when its module loads, so importing them
@@ -38,7 +39,7 @@ const SLOTS = [
   'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
   'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus', 'wakeups', 'paletteKinds', 'palette',
   'menubar', 'desktopSettings', 'automationTriggers', 'automationForms', 'automations', 'automationCards', 'introMarks',
-  'bridgeProtocol', 'bridge',
+  'bridgeProtocol', 'bridge', 'refusals',
 ] as const;
 
 afterEach(() => {
@@ -98,8 +99,10 @@ describe('the selected packs', () => {
         import('@/lib/appBridge/protocol'),
         import('@/lib/appBridge/methods'),
         import('@/pages/ChatAgent/components/thumbDownCategories'),
+        import('@/lib/threadLifecycle/feedClient'),
+        import('@/api/refusals/words'),
       ]),
-    ).resolves.toHaveLength(48);
+    ).resolves.toHaveLength(50);
   });
 
   it('register a scene for every intro step', async () => {
@@ -157,6 +160,41 @@ describe('mergeLookup', () => {
   });
 });
 
+describe('mergeNamespaced', () => {
+  it("joins each pack's own keys", () => {
+    expect(mergeNamespaced('t', [{ pack: 'p', entries: { 'p.a': 1 } }, { pack: 'q', entries: { 'q.a': 2 } }, { pack: 'r', entries: undefined }]))
+      .toEqual({ 'p.a': 1, 'q.a': 2 });
+  });
+
+  it("refuses a key outside the pack's own names: base's, another pack's, or its bare prefix", () => {
+    for (const key of ['run_started', 'q.a', 'pa.b', 'p.']) {
+      expect(() => mergeNamespaced('t', [{ pack: 'p', entries: { [key]: 1 } }]))
+        .toThrow(`t: p declares "${key}", which is not one of its own "p.<name>" keys`);
+    }
+  });
+
+  it('drops such a key in a production build and reports it, keeping the rest', async () => {
+    vi.resetModules();
+    const reportCaughtError = vi.fn();
+    vi.doMock('@/lib/sentry', () => ({ reportCaughtError }));
+    vi.stubEnv('DEV', false);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { mergeNamespaced: merge } = await import('../merge');
+      expect(merge('t', [{ pack: 'p', entries: { 'p.a': 1, 'q.a': 2 } }, { pack: 'q', entries: { 'q.b': 3 } }]))
+        .toEqual({ 'p.a': 1, 'q.b': 3 });
+      const clash = new PackClash('t: p declares "q.a", which is not one of its own "p.<name>" keys');
+      expect(logged).toHaveBeenCalledWith(clash);
+      expect(reportCaughtError).toHaveBeenCalledTimes(1);
+      expect(reportCaughtError).toHaveBeenCalledWith(clash, { pack: 'p', pack_table: 't' });
+    } finally {
+      vi.unstubAllEnvs();
+      vi.doUnmock('@/lib/sentry');
+      logged.mockRestore();
+    }
+  });
+});
+
 describe('a pack that clashes', () => {
   function packs(...parts: [string, ShellPart][]) {
     vi.resetModules();
@@ -203,6 +241,37 @@ describe('a pack that clashes', () => {
     packs(['p', { menuCommands: { 'new-thread': { route: '/mine' } } }]);
     await expect(import('@/lib/desktopMenuCommands/MenuCommandHandler')).rejects.toThrow(
       'menu commands: "new-thread" is claimed by base and by p',
+    );
+  });
+
+  it("fails the feed on an event outside the pack's own names", async () => {
+    packs(['p', { feedEvents: { thread_title: () => {} } }]);
+    await expect(import('@/lib/threadLifecycle/feedClient')).rejects.toThrow(
+      'feedEvents: p declares "thread_title", which is not one of its own "p.<name>" keys',
+    );
+  });
+
+  it('loads the feed in a production build past such an event, which a throw would blank the app for', async () => {
+    packs(['p', { feedEvents: { thread_title: () => {} } }]);
+    vi.stubEnv('DEV', false);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(import('@/lib/threadLifecycle/feedClient')).resolves.toBeDefined();
+      expect(String(logged.mock.calls[0]?.[0])).toContain('feedEvents: p declares "thread_title"');
+    } finally {
+      vi.unstubAllEnvs();
+      logged.mockRestore();
+    }
+  });
+});
+
+describe('a pack that words a refusal', () => {
+  it("fails the words on a code outside the pack's own names", async () => {
+    vi.resetModules();
+    const part: RefusalsPart = { words: { 'q.list_full': 'x' } };
+    vi.doMock('virtual:packs/refusals', () => ({ default: [{ pack: 'p', part }] }));
+    await expect(import('@/api/refusals/words')).rejects.toThrow(
+      'refusals: p declares "q.list_full", which is not one of its own "p.<name>" keys',
     );
   });
 });

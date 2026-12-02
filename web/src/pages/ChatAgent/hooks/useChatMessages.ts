@@ -31,7 +31,7 @@ import { useChatFeedback } from './useChatFeedback';
 import { toast } from '@/components/ui/use-toast';
 import { buildRateLimitError, type StructuredError } from '@/utils/rateLimitError';
 import { holdsDraft, readTurnRefusal } from '@/lib/turnRefusal';
-import { readTurnFailure, type TurnFailure } from '../session/turnFailure';
+import { packTurnRefusal, readTurnFailure, type TurnFailure } from '../session/turnFailure';
 import { rereadRules } from '@/lib/ruleRefusal';
 import { standingOf } from '@/lib/accountRules';
 import type { User } from '@/types/api';
@@ -3068,9 +3068,12 @@ export function useChatMessages(
       // to reach it, and it authors the copy the banner renders, except a
       // subscription's token refresh, which `meetRefusal` words. Stacking a
       // generic red bubble under that reads as a second, unrelated fault, so
-      // the turn settles empty and MessageList hides it.
+      // the turn settles empty and MessageList hides it. A pack's own refusal
+      // is its own, whatever the status, and `meetRefusal` words it.
       const errObj = err as Record<string, unknown>;
-      if (errObj.status === 429 || (errObj.status === 503 && (errObj.errorInfo as { type?: unknown } | undefined)?.type !== 'oauth_refresh_unavailable')) {
+      const quotaAnswer = errObj.status === 429
+        || (errObj.status === 503 && (errObj.errorInfo as { type?: unknown } | undefined)?.type !== 'oauth_refresh_unavailable');
+      if (quotaAnswer && packTurnRefusal(err, t) === null) {
         // Only a 429 carries `rateLimitInfo`; the transport routes every other
         // structured detail into `errorInfo`. Reading just the first left a 503
         // with an empty object, which loses the outage copy and — because the
