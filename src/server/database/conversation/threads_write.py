@@ -654,15 +654,22 @@ async def delete_unused_thread(conversation_thread_id: str, *, request_key: str)
     # After the commit, as a retry of the send under this thread id would
     # otherwise skip making the row it needs.
     if deleted:
-        from src.utils.cache.redis_cache import get_cache_client
-
-        cache = get_cache_client()
-        if cache.enabled and cache.client:
-            try:
-                await cache.client.delete(thread_exists_key(conversation_thread_id))
-            except Exception:
-                logger.debug("Evicting a removed thread's existence failed", exc_info=True)
+        await forget_thread_exists(conversation_thread_id)
     return deleted
+
+
+async def forget_thread_exists(conversation_thread_id: str) -> None:
+    """Drop a deleted thread's cached existence, once its delete committed:
+    a send under the id would otherwise take the row for there and skip
+    making it."""
+    from src.utils.cache.redis_cache import get_cache_client
+
+    cache = get_cache_client()
+    if cache.enabled and cache.client:
+        try:
+            await cache.client.delete(thread_exists_key(conversation_thread_id))
+        except Exception:
+            logger.debug("Evicting a removed thread's existence failed", exc_info=True)
 
 
 _UNSET = object()

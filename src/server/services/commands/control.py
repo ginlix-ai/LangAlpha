@@ -367,7 +367,8 @@ async def end_workspace_commands(workspace_id: str) -> None:
 async def delete_thread_ending_commands(
     thread_id: str, *, before_delete: Optional[Callable[[Any], Awaitable[Any]]] = None
 ) -> None:
-    """Delete a thread under its mutation fence, then end its commands' jobs.
+    """Delete a thread and its checkpoints under its mutation fence, then
+    end its commands' jobs.
 
     The delete takes the command rows with it, so inside the fence only
     their job refs are read, on the fence's session; ``before_delete`` runs
@@ -378,7 +379,6 @@ async def delete_thread_ending_commands(
     computer's next connect ends it once nothing has waited on it. Raises
     what the fence raises (``MutationConflict``, ``MutationUnavailable``)
     and what the delete raises, ending nothing then."""
-    from src.server.database.conversation.threads_write import delete_thread
     from src.server.services.thread_mutation import ThreadMutationRunner
 
     async with ThreadMutationRunner.get_instance().exclusive(thread_id, "delete") as mutation:
@@ -393,11 +393,51 @@ async def delete_thread_ending_commands(
                 exc_info=True,
             )
             rows = []
-        await delete_thread(thread_id, conn=mutation.conn)
+        await _delete_thread_and_checkpoints(thread_id, mutation.conn)
     if rows:
         task = asyncio.ensure_future(_end_deleted(rows, thread_id))
         _ending.add(task)
         task.add_done_callback(_ending.discard)
+
+
+async def _delete_thread_and_checkpoints(thread_id: str, conn: Any) -> None:
+    """Delete the thread's row and every checkpoint under its id (the main
+    agent's and its task lanes'). Checkpoints left behind would be read again
+    by any row made later under the id, deleted conversation and all. Its
+    usage stays: ``conversation_usages`` holds no key to the thread.
+
+    One transaction when the checkpoints share the fence's database, as they
+    do by default (the guard opens only then, ``writer_guard.same_database``);
+    otherwise they go on the saver's own pool once the row
+    is gone, and one that fails is logged and left."""
+    from psycopg_pool import AsyncConnectionPool
+
+    from src.server.database import thread_fork
+    from src.server.database.conversation.threads_write import (
+        delete_thread,
+        forget_thread_exists,
+    )
+    from src.server.services import writer_guard
+    from src.server.utils.checkpoint_helpers import get_checkpointer
+
+    if conn is not None and writer_guard.guard_enabled():
+        async with conn.transaction():
+            await delete_thread(thread_id, conn=conn)
+            await thread_fork.delete_checkpoints(conn, thread_id)
+    else:
+        await delete_thread(thread_id, conn=conn)
+        try:
+            # Only a Postgres saver keeps checkpoints anywhere to remove.
+            saver_pool = getattr(get_checkpointer(), "conn", None)
+            if isinstance(saver_pool, AsyncConnectionPool):
+                async with saver_pool.connection() as cp, cp.transaction():
+                    await thread_fork.delete_checkpoints(cp, thread_id)
+        except Exception:
+            logger.error(
+                f"{_LOG} deleted thread {thread_id}: its checkpoints were left behind",
+                exc_info=True,
+            )
+    await forget_thread_exists(thread_id)
 
 
 async def _end_deleted(rows: Sequence[Mapping[str, Any]], thread_id: str) -> None:
