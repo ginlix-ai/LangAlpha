@@ -101,6 +101,15 @@ jobs:
       # The sample pack, whose root is not one the suites above search.
       - run: LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example uv run pytest tests/unit/packs/example -rfE --tb=short --junitxml=test-results/backend-unit-example.xml
         if: ${{ !cancelled() }}
+      # What the pull request changes in the pack contract, against its base:
+      # a removed or changed line needs a version bump and upgrade notes.
+      - name: Pack contract changes
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          uv run python scripts/variant/contract.py --since "origin/${BASE_REF}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

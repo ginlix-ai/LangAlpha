@@ -48,6 +48,11 @@ if TYPE_CHECKING:
     from src.tools.wakeups.kinds import WakeupKind
 
 
+#: The version of what a pack may rely on (``src/packs/CONTRACT.txt``), raised
+#: by a change that removes or alters a line of that catalog.
+CONTRACT_VERSION = 1
+
+
 class PackError(RuntimeError):
     """A pack named in ``config.yaml`` cannot be loaded as written."""
 
