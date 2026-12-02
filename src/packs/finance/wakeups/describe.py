@@ -20,7 +20,7 @@ from src.server.database.wakeups.contract import as_datetime, as_float
 from src.server.services.brokerage_orders.view import order_view
 from src.server.services.market_targets.listing import listing_ref, shown_symbol
 from src.tools.market_data.display import pct_text, price_text, venue_local_time
-from src.tools.wakeups.clock import Zone, for_user, user_zone_of, when, zone_of
+from src.server.contracts.wakeup_clock import Zone, for_user, user_zone_of, when, zone_of
 from src.tools.wakeups.wording import BUILD_PCT_NOW_BASE, BUILD_PRICE_PCT_LINE
 
 

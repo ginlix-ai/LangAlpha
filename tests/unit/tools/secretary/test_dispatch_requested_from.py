@@ -15,7 +15,8 @@ import pytest
 
 from src.server.services import automation_delivery
 from src.server.services.automation_delivery import Delivery, Target
-from src.server.services.report_back.handoff import keys, requested_from
+from src.server.contracts import handoff_keys as keys
+from src.server.services.report_back.handoff import requested_from
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache
 

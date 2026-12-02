@@ -31,7 +31,7 @@ from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import to_public
 from src.server.contracts.turn_kinds import ANNOUNCED_KEYS
 from src.server.database.pool import DATABASE_UNAVAILABLE
-from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
 from src.server.services.shared_workspaces.access import ThreadWatch, thread_access
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.shared_workspaces.viewer import name_steer_senders

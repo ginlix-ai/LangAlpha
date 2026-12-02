@@ -29,7 +29,7 @@ from src.server.services.thread_output import (
     _runs_to_read,
     _truncate_single,
 )
-from src.tools.wakeups.clock import user_zone_of
+from src.server.contracts.wakeup_clock import user_zone_of
 
 _RECENT = "src.server.services.thread_output.get_recent_responses_for_thread"
 _UTC = user_zone_of("UTC")

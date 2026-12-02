@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from src.server.services import automation_delivery
 from src.server.services.report_back.handoff import leases, pointer, requested_from, wake
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     ORIGIN_KIND,
     ORIGIN_THREAD_FIELD,
     ORIGIN_WORKSPACE_FIELD,

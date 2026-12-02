@@ -300,7 +300,7 @@ class TestBuildFinalizeJobs:
 def _cache_with_origin(origin, marker=None):
     """Fake cache keyed like the executor reads it: the ptc-1 origin blob and
     (optionally) the ptc-1 admission marker; everything else reads None."""
-    from src.server.services.report_back.handoff.keys import ptc_origin_key
+    from src.server.contracts.handoff_keys import ptc_origin_key
 
     cache = MagicMock()
     cache.enabled = True
@@ -328,7 +328,7 @@ def _guard(owned: bool = True):
 class TestExecWatchClear:
     @pytest.mark.asyncio
     async def test_clears_via_origin_and_wakes_on_error(self):
-        from src.server.services.report_back.handoff.keys import (
+        from src.server.contracts.handoff_keys import (
             ptc_origin_key,
             thread_wake_key,
         )
@@ -502,7 +502,7 @@ class TestExecWatchClear:
         failure signal — the pair's client-facing state is durably resolved
         (and the phantom receipted) BEFORE the wake goes out, even though
         the teardown stays fenced."""
-        from src.server.services.report_back.handoff.keys import thread_wake_key
+        from src.server.contracts.handoff_keys import thread_wake_key
 
         cache = _cache_with_origin(
             {"home_thread_id": "cos-1", "user_id": "u-1", "dispatch_gen": "g-PHANTOM"},

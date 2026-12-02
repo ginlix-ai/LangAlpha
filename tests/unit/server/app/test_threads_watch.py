@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     thread_wake_key,
     thread_wake_pattern,
 )

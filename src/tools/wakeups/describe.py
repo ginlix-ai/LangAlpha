@@ -15,7 +15,7 @@ from typing import Any, Mapping, Optional
 
 from src.server.database.wakeups.contract import as_datetime
 from src.tools.wakeups import kinds
-from src.tools.wakeups.clock import (
+from src.server.contracts.wakeup_clock import (
     by_day,
     clock,
     for_user,

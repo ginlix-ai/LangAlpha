@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.server.services.report_back.handoff import keys
+from src.server.contracts import handoff_keys as keys
 from src.server.services.report_back.handoff import leases, pointer
 from src.server.services.report_back.handoff.pointer import (
     claim_report_back_run,

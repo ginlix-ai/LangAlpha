@@ -23,7 +23,7 @@ from src.server.services.brokerage_orders import BrokerOrder
 from src.server.services.brokerage_orders.base import adapter_for
 from src.server.services.brokerage_orders.view import order_view
 from src.server.services.orders.watch import WatchRefused, watch_order
-from src.tools.wakeups.clock import zone_name
+from src.server.contracts.wakeup_clock import zone_name
 from src.tools.wakeups.models import OrderTarget
 from src.tools.wakeups.schedule import HORIZON, Refused
 from src.tools.wakeups.wording import BUILD_TOOL_RESULTS, TEMPLATES

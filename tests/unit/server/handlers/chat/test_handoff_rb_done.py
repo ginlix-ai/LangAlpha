@@ -14,7 +14,8 @@ from unittest.mock import patch
 
 import pytest
 
-from src.server.services.report_back.handoff import executor, keys, pointer, status
+from src.server.contracts import handoff_keys as keys
+from src.server.services.report_back.handoff import executor, pointer, status
 from tests.unit.server.handlers.chat.redis_fakes import (
     FakeCache as _FakeCache,
     seed_dispatched as _seed_dispatched,

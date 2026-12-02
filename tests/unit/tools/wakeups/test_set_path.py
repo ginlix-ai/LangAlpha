@@ -18,7 +18,7 @@ from src.server.services.wakeups import price_reading
 from src.tools.wakeups import orders as order_wakeups
 from src.tools.wakeups import tool as tool_mod
 from src.tools.wakeups.call import parse_cancel
-from src.tools.wakeups.clock import by_day, load_zone, when
+from src.server.contracts.wakeup_clock import by_day, load_zone, when
 from src.tools.wakeups.schedule import MAX_PENDING, check_trigger, plan_cron
 from tests.unit.tools.wakeups import approved
 from tests.unit.tools.wakeups.conftest import NOW, THREAD, configurable

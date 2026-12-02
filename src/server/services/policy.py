@@ -23,7 +23,7 @@ from fastapi import HTTPException
 from src.config.core import get_infrastructure_config
 from src.config.models import PolicyLayer
 from src.server.services import connector_families
-from src.server.services.refusals import Refusal
+from src.server.contracts.refusals import Refusal
 
 Setter = Literal["deployment", "organization"]
 

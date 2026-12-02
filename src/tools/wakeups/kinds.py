@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from src.server.database.wakeups.cancel import CancelOutcome
     from src.server.models.wakeup import WakeupOut
     from src.server.services.wakeups.message import WakeNotice
-    from src.tools.wakeups.clock import Zone
+    from src.server.contracts.wakeup_clock import Zone
 
 #: The kinds the wakeup service fires itself; a pack adds the ones its own
 #: services fire.

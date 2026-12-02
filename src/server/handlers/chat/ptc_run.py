@@ -117,7 +117,7 @@ from src.server.services import automation_delivery, automation_settlement
 from src.server.services.credit_gate_port import build_run_credit_gate
 from src.server.services.metered_charges import charge_owed
 from src.server.services.report_back.handoff import carry
-from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
 from src.server.services.runs.admission import (
     RunScope,
     begin_run,

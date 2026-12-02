@@ -2,9 +2,9 @@
 
 Everything a confirmation says back (the fire times, the stop reason) is
 computed here from the entry as written, because the confirmation exists so a
-wrong timezone, day or count shows before anything fires; ``clock`` reads it
-back. The fire schedule is computed once at set and stored, so nothing here
-runs at fire time.
+wrong timezone, day or count shows before anything fires; ``wakeup_clock``
+reads it back. The fire schedule is computed once at set and stored, so
+nothing here runs at fire time.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from pydantic import ValidationError
 
 from src.server.database.wakeups.arm import WakeupSpec
 from src.server.models.automation import _refuse_misread_cron
-from src.tools.wakeups.clock import Zone, clock, user_zone_of, utc, zone_name
+from src.server.contracts.wakeup_clock import Zone, clock, user_zone_of, utc, zone_name
 from src.tools.wakeups.describe import quoted_line
 # Read here under these names by the tool and the server.
 from src.tools.wakeups.kinds import BASE_KINDS as BASE_KINDS

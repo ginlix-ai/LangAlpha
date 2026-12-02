@@ -10,6 +10,8 @@ FastAPI server for langalpha — REST + SSE APIs for PTC-agent workflow executio
 
 Inside those tiers, the run machinery groups into **domain namespaces**: `app/threads/` (thread routes), `handlers/chat/` (the run generator, request prep, stream readers), `services/runs/` (the run lifecycle: admission → coordinator → executor → finalization → recovery, plus SSE production/transport), `services/report_back/` (report-back hooks: `handoff/` for the Chief of Staff's hand-offs to an analyst, `subagent.py` for subagents), and `database/runs/` (run-ledger SQL: lifecycle, outbox, subagent runs). The namespaces live *inside* the horizontal contract — they never invert it (`services/**` must not import `handlers/**`; enforced by `tests/unit/server/test_import_layering.py`).
 
+`contracts/` is the bottom of the server: the vocabulary every domain shares (statuses, turn kinds, the wakeup clock, the hand-off keys, refusals) imports nothing of the server above it, held with no exception by `test_contracts_import_nothing_above_them` in `tests/unit/test_layer_boundaries.py`.
+
 ## Landmines (non-obvious)
 
 - **Two separate async psycopg3 pools, opened/closed in the `app/setup.py` lifespan** — the LangGraph checkpointer (workflow state; the LangGraph Store shares it) and the conversation-history (app-data) pool. Don't reuse one for the other. The lifespan hands the checkpointer, store, loaded `agent_config`, `bundle_owners` and `llm_service` to the rest of the server through `src/server/runtime.py`; read them there, never by importing `app/setup.py`.

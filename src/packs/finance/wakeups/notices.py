@@ -29,7 +29,7 @@ from src.server.services.market_targets.listing import (
 )
 from src.tools.market_data.display import price_text
 from src.tools.market_data.quote_format import current_price
-from src.tools.wakeups.clock import clock, when, zone_of
+from src.server.contracts.wakeup_clock import clock, when, zone_of
 from src.tools.wakeups.describe import quoted_line
 from src.tools.wakeups.wording import (
     BUILD_WAKE_LINES,

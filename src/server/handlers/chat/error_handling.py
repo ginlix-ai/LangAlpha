@@ -618,7 +618,7 @@ async def handle_workflow_error(
     # one, as the protocol refusals above do.
     from src.server.services.account import ACCOUNT_SUSPENDED
     from src.server.services.policy import POLICY_DENIED, PolicyDenied
-    from src.server.services.refusals import Refusal
+    from src.server.contracts.refusals import Refusal
 
     if isinstance(e, Refusal):
         await scope.release_slot()

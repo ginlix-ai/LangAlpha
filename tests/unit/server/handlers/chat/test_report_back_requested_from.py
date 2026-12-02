@@ -15,7 +15,7 @@ from src.server.services import automation_delivery
 from src.server.services.automation_delivery import Delivery, Target
 from src.server.services.report_back.handoff import requested_from as RF
 from src.server.services.report_back.handoff import reserve as R
-from src.server.services.report_back.handoff.keys import rb_run_key, ptc_origin_key
+from src.server.contracts.handoff_keys import rb_run_key, ptc_origin_key
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache
 
 DISPATCHER = "cos-1"

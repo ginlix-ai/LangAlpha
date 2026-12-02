@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import NotRequired, TypedDict
 
 from src.server.services.report_back.handoff import reserve
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     RB_DONE_MAX,
     decode,
     ptc_origin_key,

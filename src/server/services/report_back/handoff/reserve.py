@@ -18,7 +18,7 @@ import uuid
 
 from src.server.services.report_back.handoff import pointer
 from src.server.services.report_back.handoff import requested_from as RF
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     ORIGIN_KIND,
     ORIGIN_THREAD_FIELD,
     ORIGIN_WORKSPACE_FIELD,

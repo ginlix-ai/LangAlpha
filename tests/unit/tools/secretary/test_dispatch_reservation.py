@@ -24,7 +24,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
-from src.server.services.report_back.handoff import keys, reserve
+from src.server.contracts import handoff_keys as keys
+from src.server.services.report_back.handoff import reserve
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache as _FakeCache
 

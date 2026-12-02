@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 
-from src.server.services.report_back.handoff import keys, pointer, reserve
+from src.server.contracts import handoff_keys as keys
+from src.server.services.report_back.handoff import pointer, reserve
 
 
 class FakePipeline:

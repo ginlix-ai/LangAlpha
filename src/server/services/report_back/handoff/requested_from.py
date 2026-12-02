@@ -34,7 +34,7 @@ from harness.agent.middleware.runtime_context.surface import (
 )
 from src.server.services import automation_delivery
 from src.server.services.automation_delivery import Delivery
-from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_FIELD
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_FIELD
 
 #: The report-back record's key for the requests it reports on.
 KEY = "requested_from"

@@ -36,7 +36,7 @@ from typing import Any, Literal, Protocol, get_args
 
 import src.packs as packs
 from src.packs import PackError
-from src.server.services.refusals import Refusal
+from src.server.contracts.refusals import Refusal
 
 #: The ``type`` of the refusal of a server no running pack can serve, and the
 #: skip code a plugin's report gives it.

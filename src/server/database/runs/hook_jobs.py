@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Mapping, NotRequired, Optional, Ty
 
 from src.config import env
 from src.server.contracts.status import is_restart_interrupted, to_public
-from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
 
 
 @dataclass

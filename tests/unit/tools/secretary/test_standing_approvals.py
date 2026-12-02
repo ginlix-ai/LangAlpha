@@ -332,7 +332,8 @@ _PTC_THREAD = "11111111-1111-1111-1111-111111111111"
 
 
 def _fill_thread_cap(cache: FakeCache) -> None:
-    from src.server.services.report_back.handoff import keys, reserve
+    from src.server.contracts import handoff_keys as keys
+    from src.server.services.report_back.handoff import reserve
 
     members = {f"p{i}" for i in range(reserve.MAX_DISPATCH_PER_THREAD)}
     cache.client.sets[keys.watch_key("home-1")] = members

@@ -32,7 +32,7 @@ from src.server.services.features import user_feature_enabled_or
 from src.server.services.wakeups.changes import wakeups_changed
 from src.server.services.wakeups.listing import wakeup_out
 from src.tools.wakeups.call import parse_call
-from src.tools.wakeups.clock import header
+from src.server.contracts.wakeup_clock import header
 from src.tools.wakeups.describe import pending_line, set_line, short_desc
 from src.tools.wakeups.kinds import (
     BASE_KINDS,

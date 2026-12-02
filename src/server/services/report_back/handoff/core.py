@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 
 from src.server.services.report_back.handoff import executor, pointer, reserve, status, wake
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     ORIGIN_THREAD_FIELD,
     ptc_origin_key,
 )

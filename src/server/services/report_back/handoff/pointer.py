@@ -14,7 +14,7 @@ import time
 from typing import NamedTuple
 
 from src.server.services.report_back.handoff import leases
-from src.server.services.report_back.handoff.keys import (
+from src.server.contracts.handoff_keys import (
     RB_DONE_MAX,
     RB_DONE_TTL,
     RB_RUN_TTL,

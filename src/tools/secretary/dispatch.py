@@ -358,7 +358,7 @@ async def dispatch(
     # promise a report-back the completion gate would drop. The origin also
     # records where this turn came from, which the report-back turn is told.
     from src.server.services.report_back.handoff import requested_from
-    from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
+    from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
     from src.server.services.report_back.handoff.reserve import reserve
 
     dispatcher_thread_id = configurable.get("thread_id") if report_back else None

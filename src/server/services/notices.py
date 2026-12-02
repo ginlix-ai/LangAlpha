@@ -24,7 +24,7 @@ from src.server.database.runs.hook_jobs import (
     USER_NOTIFICATION_HOOK,
     is_unchanged_quiet,
 )
-from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
 from src.server.services.thread_lifecycle_feed import (
     build_notification_event,
     publish_user_event_strict,

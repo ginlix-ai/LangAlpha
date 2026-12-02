@@ -46,7 +46,7 @@ from src.server.services.policy import (
     merge,
     policy_denied,
 )
-from src.server.services.refusals import Refusal
+from src.server.contracts.refusals import Refusal
 
 logger = logging.getLogger(__name__)
 

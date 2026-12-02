@@ -26,7 +26,7 @@ from src.server.database.runs import lifecycle as tl_db
 from src.server.services.forks.model import ForkLineage
 from src.server.services.history.committed import committed_texts
 from src.server.services.runs.stream_writer import stream_key
-from src.tools.wakeups.clock import Zone, user_zone_of
+from src.server.contracts.wakeup_clock import Zone, user_zone_of
 from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)

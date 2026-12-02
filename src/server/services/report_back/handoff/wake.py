@@ -13,7 +13,7 @@ import logging
 import random
 import time
 
-from src.server.services.report_back.handoff.keys import thread_wake_key
+from src.server.contracts.handoff_keys import thread_wake_key
 from src.server.services.report_back.handoff.wake_listener import (
     ThreadWakeListener,
     WakeSubscription,

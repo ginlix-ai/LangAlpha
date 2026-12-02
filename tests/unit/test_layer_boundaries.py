@@ -31,6 +31,12 @@ deleted, so the table only shrinks. Before adding a row, look for the
 registration point that would let the finance code name itself to the
 generic code instead: ``src/packs`` holds the contract, and
 ``src/packs/finance/pack.py`` what finance registers.
+
+Inside the server, ``src/server/contracts`` is the bottom: the vocabulary
+every domain shares imports only what sits beneath the server, the harness's
+public modules and itself, with no exception. ``DATABASE_UPWARD`` holds the
+database layer's imports of the domains above it in the finance table's
+shape, so it only shrinks.
 """
 
 from __future__ import annotations
@@ -163,6 +169,32 @@ FINANCE_CROSSINGS: Counter[str] = Counter({
     "src/server/app/artifacts/records.py": 1,
     "src/server/models/chat.py": 2,
     "src/server/models/workflow.py": 1,
+})
+
+#: What ``src/server/contracts`` may import besides the harness's public
+#: modules, as paths under ``src``: the packages beneath the server, and itself.
+CONTRACTS_REACH = ("config/", "utils/", "observability/", "server/contracts/")
+
+#: The server's domains, which the database layer sits beneath.
+ABOVE_DATABASE = (
+    "server/services/",
+    "server/handlers/",
+    "server/app/",
+    "server/dependencies/",
+)
+
+#: database file -> imports of a server domain.
+DATABASE_UPWARD: Counter[str] = Counter({
+    "src/server/database/chat_attachments.py": 1,
+    "src/server/database/computer.py": 2,
+    "src/server/database/drive/texts.py": 1,
+    "src/server/database/drive/uploads.py": 1,
+    "src/server/database/egress_grants.py": 6,
+    "src/server/database/plugins.py": 1,
+    "src/server/database/runs/command_runs.py": 1,
+    "src/server/database/runs/lifecycle.py": 1,
+    "src/server/database/workspace.py": 2,
+    "src/server/database/workspace_file_uploads.py": 1,
 })
 
 
@@ -410,4 +442,40 @@ def test_a_pack_outside_src_reaches_the_harness_only_through_its_public_modules(
     assert not found, (
         "A pack imports the harness's public modules (PUBLIC_MODULES) and no "
         f"other pack: {found}"
+    )
+
+
+def test_contracts_import_nothing_above_them():
+    from harness import PUBLIC_MODULES
+
+    found = sorted(
+        f"src/{rel} -> src/{target}"
+        for rel in _sources()
+        if rel.startswith("server/contracts/")
+        for reached in _imports(rel)
+        for target in reached
+        if not target.startswith(CONTRACTS_REACH)
+        and _module_of(target) not in PUBLIC_MODULES
+    )
+    assert not found, (
+        "src/server/contracts is the vocabulary every domain of the server "
+        "shares, so it imports no domain; move what it needs down beside it, "
+        f"or keep the module in the domain that owns it: {found}"
+    )
+
+
+def test_the_database_reaches_no_further_into_the_domains():
+    found: Counter[str] = Counter()
+    for rel in _sources():
+        if not rel.startswith("server/database/"):
+            continue
+        for reached in _imports(rel):
+            if any(target.startswith(ABOVE_DATABASE) for target in reached):
+                found[f"src/{rel}"] += 1
+    _compare(
+        found,
+        DATABASE_UPWARD,
+        "DATABASE_UPWARD",
+        "the database layer sits beneath the domains; move the shared piece "
+        "into src/server/contracts or have the caller pass it in",
     )

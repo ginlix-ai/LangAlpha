@@ -194,7 +194,7 @@ def plan_words(
 
 def _plan_time(until: datetime, zone: str | None) -> str:
     """A reset on ``zone``'s clock: the time alone on today's date there."""
-    from src.tools.wakeups.clock import user_zone_of
+    from src.server.contracts.wakeup_clock import user_zone_of
 
     if zone is None:
         return until.astimezone(UTC).strftime("%b %-d, %H:%M UTC")

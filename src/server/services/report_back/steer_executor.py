@@ -46,7 +46,7 @@ async def _agent_steer_body(
     home = origin.get("origin_home_thread_id")
     gen = origin.get("origin_dispatch_gen")
     if home and gen:
-        from src.server.services.report_back.handoff.keys import ptc_rb_resolved_key
+        from src.server.contracts.handoff_keys import ptc_rb_resolved_key
         from src.utils.cache.redis_cache import get_cache_client
 
         client = get_cache_client().client

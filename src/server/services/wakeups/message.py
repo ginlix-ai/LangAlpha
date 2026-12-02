@@ -18,7 +18,7 @@ from typing import Any, Mapping, Optional
 
 from src.server.database.wakeups.contract import as_datetime
 from src.tools.wakeups import kinds
-from src.tools.wakeups.clock import clock, zone_name, zone_of
+from src.server.contracts.wakeup_clock import clock, zone_name, zone_of
 from src.tools.wakeups.describe import schedule_of
 from src.tools.wakeups.kinds import NoticeDetail
 from src.tools.wakeups.wording import (

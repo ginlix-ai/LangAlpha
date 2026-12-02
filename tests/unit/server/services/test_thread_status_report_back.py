@@ -15,7 +15,8 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.server.services import thread_status
-from src.server.services.report_back.handoff import keys, status
+from src.server.contracts import handoff_keys as keys
+from src.server.services.report_back.handoff import status
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache as _FakeCache
 
 # The thread owner, which scopes the owed threads' labels.
