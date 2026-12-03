@@ -1225,6 +1225,30 @@ class TestToolPolicy:
 
     @finance
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "stored",
+        [
+            {"tool_binding": {"sim_trade_position_list": "ptc"}},
+            {"binding_preset": "ptc_only"},
+        ],
+    )
+    async def test_a_row_sending_a_tool_to_the_sandbox_keeps_it_reachable_there(
+        self, db, stored
+    ):
+        """Rows spell the sandbox path ``ptc`` and ``ptc_only`` until a release
+        migrates them. Left unread, either word is skipped and the paper read
+        falls to its group's ``direct`` default, which shuts the sandbox out."""
+        db.server_urls[CONNECTION_ID] = "https://mcp.moomoo.com/mcp"
+        db.capabilities[CONNECTION_ID] = ["market_data", "paper_trading"]
+        db.connection_names[CONNECTION_ID] = "moomoo"
+        db.servers["moomoo"] = stored
+        await _sync(OWNER, CONNECTION_ID)
+        direct = set(json.loads(db.grant_row(CONNECTION_ID)["tool_direct_only"]))
+        assert "sim_trade_position_list" not in direct
+        assert "sim_trade_input_order" in direct
+
+    @finance
+    @pytest.mark.asyncio
     async def test_a_granted_live_order_tool_is_refused_to_the_sandbox(self, db):
         """Consenting to trading grants the tools as tool calls and nothing
         else: the relay is told to refuse a sandbox caller every one of them,

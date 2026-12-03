@@ -44,10 +44,11 @@ UNSERVED = "connector_unavailable"
 #: Why such a server is refused, as a reason within a longer report.
 UNSERVED_REASON = "this connector is not available on this server"
 
-# The paths a tool can take to the model: a sandbox wrapper (``ptc``), a JSON
-# tool call (``direct``), or one of each. Here because a group's policy is
-# written in this vocabulary and the binder reads the group.
-Binding = Literal["ptc", "direct", "both"]
+# The paths a tool can take to the model: a sandbox wrapper the model calls from
+# code it runs on the computer (``computer``), a JSON tool call (``direct``), or
+# one of each. Here because a group's policy is written in this vocabulary and
+# the binder reads the group.
+Binding = Literal["computer", "direct", "both"]
 ALL_BINDINGS: frozenset[Binding] = frozenset(get_args(Binding))
 BINDINGS: frozenset[str] = ALL_BINDINGS
 
@@ -91,10 +92,18 @@ class Group:
     requires: tuple[str, ...] = ()
     words: str = ""
     rule_gated: bool = False
-    default_binding: Binding = "ptc"
+    default_binding: Binding = "computer"
     allowed_bindings: frozenset[Binding] = ALL_BINDINGS
 
     def __post_init__(self) -> None:
+        # A word the binder does not know never matches a row's, so the group
+        # would resolve every tool to it and refuse every override.
+        unknown = sorted(set(self.allowed_bindings) - ALL_BINDINGS)
+        if unknown:
+            raise ValueError(
+                f"{self.key!r}: {unknown} are not bindings; a binding is one of "
+                f"{sorted(ALL_BINDINGS)}"
+            )
         # The clamp falls back to the default, so a default outside the
         # allowed set would be a group nothing can resolve.
         if self.default_binding not in self.allowed_bindings:

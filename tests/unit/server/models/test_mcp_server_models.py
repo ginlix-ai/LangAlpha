@@ -517,6 +517,20 @@ def test_catalog_row_response_echoes_stdio_env():
     assert resp.headers == {} and resp.header_refs == []
 
 
+def test_catalog_row_response_carries_the_bindings_as_rows_spell_them():
+    """The web tab of the previous release reads only ``ptc`` and
+    ``ptc_only``; the row as the catalog read hands it over speaks the code's
+    words."""
+    resp = catalog_row_to_response(
+        _catalog_row(
+            tool_binding={"a": "computer", "b": "direct", "c": "both"},
+            binding_preset="computer_only",
+        )
+    )
+    assert resp.tool_binding == {"a": "ptc", "b": "direct", "c": "both"}
+    assert resp.binding_preset == "ptc_only"
+
+
 def test_catalog_row_response_tolerates_null_maps():
     resp = catalog_row_to_response(_catalog_row(env=None, headers=None))
     assert resp.env == {} and resp.headers == {}

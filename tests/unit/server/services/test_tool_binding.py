@@ -22,7 +22,7 @@ from src.server.services.trading_permission import (
 )
 from src.server.services.tool_binding import (
     BindingInputs,
-    PRESET_PTC_ONLY,
+    PRESET_COMPUTER_ONLY,
     Resolved,
     allowed_bindings,
     inputs_from_row,
@@ -67,12 +67,12 @@ def _asks(plan) -> frozenset[str]:
 
 
 @finance
-def test_group_default_binds_paper_trading_direct_and_the_rest_ptc():
+def test_group_default_binds_paper_trading_direct_and_the_rest_computer():
     plan = resolve_plan(MOOMOO, ALL, BindingInputs())
     assert "sim_trade_account_list" in plan.direct
     assert "sim_trade_account_list" in plan.sandbox_excluded
     assert plan.by_tool["sim_trade_account_list"].source == "group"
-    assert resolve_tool(MOOMOO, "trade_account_list", BindingInputs()).binding == "ptc"
+    assert resolve_tool(MOOMOO, "trade_account_list", BindingInputs()).binding == "computer"
 
 
 @finance
@@ -86,7 +86,7 @@ def test_consent_still_gates_what_the_plan_covers():
 def test_precedence_override_beats_preset_beats_group():
     inputs = BindingInputs(
         overrides={"sim_trade_account_list": "direct"},
-        preset=PRESET_PTC_ONLY,
+        preset=PRESET_COMPUTER_ONLY,
     )
     plan = resolve_plan(MOOMOO, ALL, inputs)
     assert plan.by_tool["sim_trade_account_list"].binding == "direct"
@@ -112,15 +112,15 @@ def test_a_stored_preset_the_resolver_does_not_know_means_group_defaults(stale):
 
 
 @finance
-def test_ptc_only_preset_sends_everything_it_can_through_the_sandbox():
+def test_computer_only_preset_sends_everything_it_can_through_the_sandbox():
     """Everything the policy allows into the sandbox, which is now every tool
     that mutates no order: a paper order is pinned direct the same way a live
     one is, so the preset no longer reaches it either."""
-    plan = resolve_plan(MOOMOO, ALL, BindingInputs(preset=PRESET_PTC_ONLY))
+    plan = resolve_plan(MOOMOO, ALL, BindingInputs(preset=PRESET_COMPUTER_ONLY))
     orders = frozenset(_ORDER_TOOLS[MOOMOO])
     assert plan.direct == orders
     assert plan.sandbox_excluded == orders
-    assert all(r.binding == "ptc" for t, r in plan.by_tool.items() if t not in orders)
+    assert all(r.binding == "computer" for t, r in plan.by_tool.items() if t not in orders)
 
 
 @finance
@@ -142,8 +142,8 @@ def test_both_keeps_a_wrapper_and_a_json_tool():
         {**UNTOUCHED, "paper": True},
     ],
 )
-@pytest.mark.parametrize("preset", [None, PRESET_PTC_ONLY])
-@pytest.mark.parametrize("stored", ["direct", "both", "ptc", None])
+@pytest.mark.parametrize("preset", [None, PRESET_COMPUTER_ONLY])
+@pytest.mark.parametrize("stored", ["direct", "both", "computer", None])
 @pytest.mark.parametrize("vendor,tool", ORDER_TOOLS)
 def test_an_order_tool_is_always_bound_directly(
     vendor, tool, stored, preset, approval
@@ -174,7 +174,7 @@ def test_an_order_tool_is_always_bound_directly(
 
 @finance
 @pytest.mark.parametrize("spelling", ["TRADING_ORDER_PLACE", " Trading_Order_Place ", "\ttrading_order_place\n"])
-@pytest.mark.parametrize("stored", ["ptc", "both"])
+@pytest.mark.parametrize("stored", ["computer", "both"])
 def test_a_recased_or_padded_live_order_key_cannot_slip_past_the_clamp(spelling, stored):
     inputs = BindingInputs(overrides={spelling: stored})
     plan = resolve_plan(MOOMOO, ALL, inputs)
@@ -185,12 +185,12 @@ def test_a_recased_or_padded_live_order_key_cannot_slip_past_the_clamp(spelling,
 
 
 @finance
-def test_the_clamp_falls_back_to_the_group_default_not_to_ptc():
+def test_the_clamp_falls_back_to_the_group_default_not_to_computer():
     """The floor it replaces could only push a tool one way. The clamp answers
     with whatever the group says its default is, so it holds in either
     direction; a live-order group defaults to ``direct`` and that is what an
-    asked-for ``ptc`` becomes."""
-    resolved = resolve_tool(MOOMOO, "trading_order_place", BindingInputs(preset=PRESET_PTC_ONLY))
+    asked-for ``computer`` becomes."""
+    resolved = resolve_tool(MOOMOO, "trading_order_place", BindingInputs(preset=PRESET_COMPUTER_ONLY))
     assert resolved == resolve_tool(MOOMOO, "trading_order_place", BindingInputs(overrides={"trading_order_place": "both"}))
     assert (resolved.binding, resolved.source) == ("direct", "policy")
 
@@ -202,7 +202,7 @@ def test_every_group_default_is_one_of_its_allowed_bindings():
     with pytest.raises(ValueError):
         CapabilityGroup(
             key="x", order=0, tone="neutral",
-            default_binding="ptc", allowed_bindings=frozenset({"direct"}),
+            default_binding="computer", allowed_bindings=frozenset({"direct"}),
         )
 
 
@@ -220,7 +220,7 @@ def test_a_read_filed_under_a_rung_group_is_not_clamped():
     ]
     for vendor, tool in reads:
         assert allowed_bindings(vendor, tool) == ALL_BINDINGS
-        for stored in ("ptc", "direct", "both"):
+        for stored in ("computer", "direct", "both"):
             assert validate_overrides(vendor, {tool: stored}) is None
             assert resolve_tool(
                 vendor, tool, BindingInputs(overrides={tool: stored})
@@ -231,7 +231,7 @@ def test_a_read_filed_under_a_rung_group_is_not_clamped():
 
 @finance
 @pytest.mark.parametrize("vendor,tool", ORDER_TOOLS)
-@pytest.mark.parametrize("stored", ["ptc", "both"])
+@pytest.mark.parametrize("stored", ["computer", "both"])
 def test_the_write_path_refuses_an_order_override_off_the_direct_path(
     stored, vendor, tool
 ):
@@ -274,9 +274,9 @@ def test_a_live_order_asks_and_at_a_level_that_skips_only_its_own_switch_stops_i
 
 
 @finance
-@pytest.mark.parametrize("stored", ["ptc", "both"])
+@pytest.mark.parametrize("stored", ["computer", "both"])
 def test_a_stored_path_around_the_gate_collapses_back(stored):
-    """``both`` would keep a wrapper as the way around the stop and ``ptc``
+    """``both`` would keep a wrapper as the way around the stop and ``computer``
     would be only that way. The clamp settles both before the gate is read, so
     a row stored before the group named one path still asks."""
     plan = resolve_plan(MOOMOO, ALL, BindingInputs(overrides={"trading_order_place": stored}))
@@ -487,6 +487,71 @@ def test_row_inputs_read_the_untouched_defaults():
 
 
 @finance
+@pytest.mark.parametrize(
+    ("binding", "preset"), [("ptc", "ptc_only"), ("computer", "computer_only")]
+)
+def test_a_row_resolves_the_same_under_either_spelling(binding, preset):
+    """Rows hold ``ptc`` and ``ptc_only`` until a release migrates them; the
+    grant rewrite hands its own rows here, so this read is what it resolves."""
+    row = {
+        "transport": "http",
+        "tool_binding": {PAPER_READ: binding},
+        "binding_preset": preset,
+    }
+    inputs = inputs_from_row(row)
+    assert (inputs.overrides, inputs.preset) == (
+        {PAPER_READ: "computer"},
+        PRESET_COMPUTER_ONLY,
+    )
+    plan = resolve_plan(MOOMOO, ALL, inputs)
+    assert plan.by_tool[PAPER_READ] == Resolved("computer", "override")
+    assert plan.by_tool["sim_trade_account_list"].binding == "computer"
+    assert plan.by_tool["sim_trade_account_list"].source == "preset"
+
+
+@finance
+def test_a_stored_binding_neither_spelling_names_is_skipped():
+    """It falls to the group's default, as a word the resolver does not know
+    always has, and the next write strips it."""
+    inputs = inputs_from_row({"transport": "http", "tool_binding": {PAPER_READ: "sandbox"}})
+    assert resolve_tool(MOOMOO, PAPER_READ, inputs) == Resolved("direct", "group")
+    assert strip_disallowed_overrides(MOOMOO, inputs.overrides) == {}
+
+
+@pytest.mark.parametrize(
+    ("binding", "preset"), [("ptc", "ptc_only"), ("computer", "computer_only")]
+)
+def test_the_catalog_read_hands_the_code_its_own_words(binding, preset):
+    from datetime import UTC, datetime
+
+    from src.server.database.mcp_servers import _catalog_row_to_dict
+
+    now = datetime.now(UTC)
+    raw = {
+        key: None
+        for key in (
+            "plugin_id", "plugin_server_key", "plugin_name", "plugin_enabled",
+            "command", "url", "args", "env", "headers", "description",
+            "instruction", "tool_exposure_mode", "discovery_uses_secrets",
+            "enabled", "enabled_in_new_workspaces", "probe_kicked_at",
+        )
+    }
+    raw.update(
+        user_mcp_server_id="00000000-0000-0000-0000-000000000001",
+        user_id="u1",
+        name="desk",
+        transport="http",
+        tool_binding={"desk_quote": binding, "desk_news": "both"},
+        binding_preset=preset,
+        created_at=now,
+        updated_at=now,
+    )
+    row = _catalog_row_to_dict(raw, {})
+    assert row["tool_binding"] == {"desk_quote": "computer", "desk_news": "both"}
+    assert row["binding_preset"] == PRESET_COMPUTER_ONLY
+
+
+@finance
 def test_row_inputs_read_the_untouched_order_approval():
     row = {"tool_binding": {"x": "direct"}, "binding_preset": ""}
     inputs = inputs_from_row(row)
@@ -503,7 +568,7 @@ def test_an_unchanged_stored_entry_is_not_this_requests_doing():
     """A disallowed entry that was stored before the clamp existed must not
     lock the row: resubmitting it unchanged passes, asking for it afresh does
     not."""
-    stored = {"trading_order_place": "ptc", "quote_stock_quote": "direct"}
+    stored = {"trading_order_place": "computer", "quote_stock_quote": "direct"}
     assert validate_overrides(MOOMOO, stored, stored=stored) is None
     resubmitted = {**stored, "quote_stock_quote": "both"}
     assert validate_overrides(MOOMOO, resubmitted, stored=stored) is None
@@ -517,15 +582,15 @@ def test_the_stored_map_drops_what_the_clamp_overrules():
     """What gets written carries no entry the resolver would answer ``policy``
     to, folded the way ``allowed_bindings`` folds, so a recased key goes too."""
     overrides = {
-        "trading_order_place": "ptc",
+        "trading_order_place": "computer",
         " Trading_Order_Cancel ": "both",
         "trading_order_confirm": "direct",
-        "sim_trade_input_order": "ptc",
-        PAPER_READ: "ptc",
+        "sim_trade_input_order": "computer",
+        PAPER_READ: "computer",
     }
     assert strip_disallowed_overrides(MOOMOO, overrides) == {
         "trading_order_confirm": "direct",
-        PAPER_READ: "ptc",
+        PAPER_READ: "computer",
     }
     assert strip_disallowed_overrides(None, overrides) == overrides
 
@@ -564,7 +629,7 @@ def test_a_new_fold_collision_is_refused_but_a_stored_one_does_not_lock_the_row(
     assert validate_overrides(MOOMOO, stored, stored=stored) is None
     unrelated = {**stored, "quote_stock_quote": "both"}
     assert validate_overrides(MOOMOO, unrelated, stored=stored) is None
-    changed = {**stored, PAPER_READ.upper(): "ptc"}
+    changed = {**stored, PAPER_READ.upper(): "computer"}
     assert "same tool" in (validate_overrides(MOOMOO, changed, stored=stored) or "")
 
 
@@ -592,7 +657,7 @@ class TestUnclassifiedAtACuratedVendor:
     NEW = "quote_something_the_vendor_shipped_later"
 
     def test_it_can_only_be_a_sandbox_wrapper(self):
-        assert allowed_bindings(MOOMOO, self.NEW) == frozenset({"ptc"})
+        assert allowed_bindings(MOOMOO, self.NEW) == frozenset({"computer"})
 
     @pytest.mark.parametrize("asked", ["direct", "both"])
     def test_the_write_path_refuses_it_and_says_why(self, asked):
@@ -601,16 +666,16 @@ class TestUnclassifiedAtACuratedVendor:
         assert "sandbox wrapper" in reason
 
     @pytest.mark.parametrize("asked", ["direct", "both"])
-    def test_an_override_that_got_in_earlier_resolves_to_ptc(self, asked):
+    def test_an_override_that_got_in_earlier_resolves_to_computer(self, asked):
         inputs = BindingInputs(overrides={self.NEW: asked})
         resolved = resolve_tool(MOOMOO, self.NEW, inputs)
-        assert _answer(resolved) == ("ptc", "policy", False)
-        assert resolved.allowed == frozenset({"ptc"})
+        assert _answer(resolved) == ("computer", "policy", False)
+        assert resolved.allowed == frozenset({"computer"})
         assert strip_disallowed_overrides(MOOMOO, {self.NEW: asked}) == {}
 
-    def test_ptc_stays_the_ordinary_default_rather_than_a_clamp(self):
+    def test_computer_stays_the_ordinary_default_rather_than_a_clamp(self):
         resolved = resolve_tool(MOOMOO, self.NEW, BindingInputs())
-        assert _answer(resolved) == ("ptc", "default", False)
+        assert _answer(resolved) == ("computer", "default", False)
 
     def test_a_server_we_hold_no_map_for_is_untouched(self):
         assert allowed_bindings(None, self.NEW) == ALL_BINDINGS
@@ -652,9 +717,9 @@ class TestMergeOverrides:
 
     def test_set_replaces_every_stored_spelling_of_the_tool(self):
         stored = {" EXISTING_TOOL ": "direct", "quote_kline": "both"}
-        assert merge_overrides(stored, set_={"existing_tool": "ptc"}) == {
+        assert merge_overrides(stored, set_={"existing_tool": "computer"}) == {
             "quote_kline": "both",
-            "existing_tool": "ptc",
+            "existing_tool": "computer",
         }
 
     def test_unset_removes_every_stored_spelling_of_the_tool(self):
@@ -676,16 +741,16 @@ class TestStdioIsNeverRelayable:
     resolver will not honour.
     """
 
-    def test_a_stdio_row_offers_only_ptc(self):
-        assert allowed_bindings(None, "anything", relayable=False) == frozenset({"ptc"})
+    def test_a_stdio_row_offers_only_computer(self):
+        assert allowed_bindings(None, "anything", relayable=False) == frozenset({"computer"})
 
     def test_an_http_row_is_unrestricted_without_a_group(self):
         assert allowed_bindings(None, "anything") == ALL_BINDINGS
 
-    def test_an_override_asking_for_direct_resolves_to_ptc_as_policy(self):
+    def test_an_override_asking_for_direct_resolves_to_computer_as_policy(self):
         inputs = BindingInputs(overrides={"anything": "direct"}, relayable=False)
         resolved = resolve_tool(None, "anything", inputs)
-        assert (resolved.binding, resolved.source) == ("ptc", "policy")
+        assert (resolved.binding, resolved.source) == ("computer", "policy")
 
     def test_the_same_override_stands_on_a_relayable_row(self):
         inputs = BindingInputs(overrides={"anything": "direct"})
@@ -710,12 +775,12 @@ class TestOnlyHttpRowsReachTheRelay:
     def test_an_sse_row_is_not_relayable(self):
         assert inputs_from_row({"transport": "sse"}).relayable is False
 
-    def test_an_sse_rows_direct_override_clamps_to_ptc(self):
+    def test_an_sse_rows_direct_override_clamps_to_computer(self):
         inputs = inputs_from_row(
             {"transport": "sse", "tool_binding": {"desk_quote": "direct"}}
         )
         resolved = resolve_tool(None, "desk_quote", inputs)
-        assert (resolved.binding, resolved.source) == ("ptc", "policy")
+        assert (resolved.binding, resolved.source) == ("computer", "policy")
 
     def test_the_same_override_stands_on_an_http_row(self):
         inputs = inputs_from_row(

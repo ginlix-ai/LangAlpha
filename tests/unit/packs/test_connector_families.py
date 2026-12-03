@@ -409,3 +409,8 @@ def test_a_preset_at_a_host_another_family_claims_is_refused(made_up, running):
         PackError, match="family 'x' offers 'acme' at 'https://acme.test', which the family 'y' claims"
     ):
         connector_families.registry()
+
+
+def test_a_group_naming_a_word_that_is_no_binding_is_refused():
+    with pytest.raises(ValueError, match="are not bindings"):
+        Group(key="orders", order=1, default_binding="ptc", allowed_bindings=frozenset({"ptc", "direct"}))  # type: ignore[arg-type]

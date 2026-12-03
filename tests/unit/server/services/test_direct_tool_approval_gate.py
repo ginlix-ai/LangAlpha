@@ -205,7 +205,7 @@ async def test_a_tool_moved_back_to_the_sandbox_mid_turn_is_refused(monkeypatch)
     tool, which is the other direction: this call arrives as the host, so
     nothing downstream would stop a tool the user just sent back to the
     sandbox."""
-    _header(monkeypatch, {HEADER_TOOL: "ptc"})
+    _header(monkeypatch, {HEADER_TOOL: "computer"})
     binding = DirectMCPBinding(user_id="u1")
     reason = await binding.check("docs", HEADER_TOOL, False)
     assert reason and "no longer bound directly" in reason

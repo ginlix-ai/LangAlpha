@@ -27,10 +27,16 @@ from datetime import datetime
 from typing import Any, Literal, Optional
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from harness.core.mcp_sanitize import VAULT_REF_RE
 from src.utils.hosts import canonical_host, idna_editions_differ
+from src.server.contracts.tool_binding_words import (
+    carried_bindings,
+    carried_preset,
+    read_bindings,
+    read_preset,
+)
 from src.server.database.mcp_oauth import ConnectionStatus
 from src.server.models.mcp_names import (
     DESCRIPTION_MAX,
@@ -40,7 +46,7 @@ from src.server.models.mcp_names import (
     RUNTIME_MODULE,
 )
 from src.server.services.mcp_config import Origin
-from src.server.services.tool_binding import inputs_from_row
+from src.server.services.tool_binding import Binding, inputs_from_row
 
 # ---------------------------------------------------------------------------
 # Shared constants — single source of truth for validators (also mirrored
@@ -396,13 +402,13 @@ class BindingInput(BaseModel):
     # A delta, not the map: a client that re-sends the whole map writes back
     # whatever it last read, so a second tab editing another tool of the same
     # row loses its edit to whichever save lands second.
-    tool_binding_set: Optional[dict[str, Literal["ptc", "direct", "both"]]] = None
+    tool_binding_set: Optional[dict[str, Binding]] = None
     tool_binding_unset: Optional[list[str]] = None
     # ``null`` clears the preset, which is how the row switch turns off: a
     # cleared row falls back to each group's own default. What separates that
     # from "not sent" is ``model_fields_set``, which the handler reads rather
     # than a sentinel.
-    binding_preset: Optional[Literal["ptc_only"]] = None
+    binding_preset: Optional[Literal["computer_only"]] = None
     # Whether this row's order tools put every call to the user first, one
     # answer per mode. A delta like the map above: a mode the body omits keeps
     # whatever the row already says, so the page can flip live without
@@ -414,6 +420,20 @@ class BindingInput(BaseModel):
     order_approval: Optional[dict[Literal["live", "paper", "staged"], bool]] = None
 
     model_config = {"extra": "forbid"}
+
+    # Either spelling of a word is taken, read into the code's before the
+    # types judge it. The web sends ``ptc`` and ``ptc_only``, and it deploys
+    # apart from the backend, so a web of a later release can reach this one
+    # sending the code's words.
+    @field_validator("tool_binding_set", mode="before")
+    @classmethod
+    def _read_bindings(cls, value: Any) -> Any:
+        return read_bindings(value) if isinstance(value, dict) else value
+
+    @field_validator("binding_preset", mode="before")
+    @classmethod
+    def _read_preset(cls, value: Any) -> Any:
+        return read_preset(value)
 
     @model_validator(mode="after")
     def _validate_map(self) -> "BindingInput":
@@ -1029,8 +1049,8 @@ def catalog_row_to_response(
         instruction=row.get("instruction") or "",
         tool_exposure_mode=row.get("tool_exposure_mode") or "summary",
         discovery_uses_secrets=bool(row.get("discovery_uses_secrets", False)),
-        tool_binding=dict(row.get("tool_binding") or {}),
-        binding_preset=row.get("binding_preset"),
+        tool_binding=carried_bindings(row.get("tool_binding") or {}),
+        binding_preset=carried_preset(row.get("binding_preset")),
         order_approval=dict(binding.order_approval),
         trading_permission=(
             binding.trading.value if binding.trading is not None else None

@@ -7,12 +7,13 @@ shows the user what is in force. Three readers computing the set three ways is
 how the one-path-per-tool invariant would quietly stop holding.
 
 Precedence, highest first: the user's per-tool override, the row's
-``ptc_only`` preset, the group's default, and finally ``ptc``. The answer is then
-clamped to the group's ``allowed_bindings``: one outside that set is replaced
-by the group's default and reported as ``policy``, the source meaning nothing
-on the row could move it. A group that names a single path therefore holds
-every tool on it, whatever a map or a preset says, and the same clamp works
-in either direction rather than only keeping a tool off the JSON path.
+``computer_only`` preset, the group's default, and finally ``computer``. The
+answer is then clamped to the group's ``allowed_bindings``: one outside that
+set is replaced by the group's default and reported as ``policy``, the source
+meaning nothing on the row could move it. A group that names a single path
+therefore holds every tool on it, whatever a map or a preset says, and the
+same clamp works in either direction rather than only keeping a tool off the
+JSON path.
 
 Two clamps sit past the group's. A governed tool (a brokerage's order, under
 finance) binds ``direct`` at every member and in every mode, because one call
@@ -43,6 +44,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
+from src.server.contracts.tool_binding_words import read_bindings, read_preset
 from src.server.services import connector_families
 from src.server.services.connector_families import (
     ALL_BINDINGS,
@@ -64,7 +66,7 @@ __all__ = [
     "BindingSource",
     "OrderPolicy",
     "PRESETS",
-    "PRESET_PTC_ONLY",
+    "PRESET_COMPUTER_ONLY",
     "Resolved",
     "allowed_bindings",
     "inputs_from_row",
@@ -80,11 +82,11 @@ __all__ = [
     "validate_overrides",
 ]
 
-# The one row-level preset a user can pick. ``ptc_only`` sends every tool
+# The one row-level preset a user can pick. ``computer_only`` sends every tool
 # through the sandbox regardless of what a map or a group default says. It does
 # not reach past the clamp: a group that allows one path keeps it.
-PRESET_PTC_ONLY = "ptc_only"
-PRESETS: frozenset[str] = frozenset({PRESET_PTC_ONLY})
+PRESET_COMPUTER_ONLY = "computer_only"
+PRESETS: frozenset[str] = frozenset({PRESET_COMPUTER_ONLY})
 
 BindingSource = Literal["policy", "override", "preset", "group", "default"]
 
@@ -150,8 +152,8 @@ class BindingPlan:
 class BindingInputs:
     """Everything a row contributes. Defaults are what an untouched row says.
 
-    ``overrides`` is the map exactly as stored and is what gets written back.
-    ``folded_overrides`` is the view the resolver reads, keyed the way every
+    ``overrides`` is the row's map in the code's words, keyed as the row keys
+    it. ``folded_overrides`` is the view the resolver reads, keyed the way every
     consumer of a plan compares names, so the binding reported for a tool is
     the binding the split and the relay act on whatever spelling the map used.
     """
@@ -189,18 +191,23 @@ class BindingInputs:
 
 
 def inputs_from_row(row: Mapping[str, object] | None) -> BindingInputs:
-    """A catalog row's contribution; an absent row is an untouched one."""
+    """A catalog row's contribution; an absent row is an untouched one.
+
+    The stored words are read through ``tool_binding_words`` here, not only
+    where the catalog reads a row, because the grant rewrite selects its own
+    columns and reaches the resolver through this function alone.
+    """
     if not row:
         return BindingInputs()
-    overrides = row.get("tool_binding") or {}
+    overrides = row.get("tool_binding")
     # The one place the standing the read added is judged, so every reader
     # of it, the catalog echo included, reads the answer the switches were
     # resolved under.
     scheme = connector_families.approval_scheme()
     trading = scheme.level_of(row) if scheme is not None else None
     return BindingInputs(
-        overrides=dict(overrides) if isinstance(overrides, Mapping) else {},
-        preset=row.get("binding_preset") or None,  # type: ignore[arg-type]
+        overrides=read_bindings(overrides) if isinstance(overrides, Mapping) else {},
+        preset=read_preset(row.get("binding_preset")) or None,  # type: ignore[arg-type]
         order_approval=(
             scheme.approval_map(row.get("order_approval"), trading)
             if scheme is not None
@@ -273,18 +280,19 @@ def _allowed(
 ) -> frozenset[Binding]:
     """The clamp, off lookups the caller has already made.
 
-    An unrelayable row answers ``ptc`` before anything else is consulted: there
-    is no address to dial, so no policy can put a tool on the direct path.
-    Past that a governed tool answers ``direct`` and nothing else, and at a
-    curated member a tool no group names answers ``ptc`` and nothing else.
+    An unrelayable row answers ``computer`` before anything else is consulted:
+    there is no address to dial, so no policy can put a tool on the direct
+    path. Past that a governed tool answers ``direct`` and nothing else, and at
+    a curated member a tool no group names answers ``computer`` and nothing
+    else.
     """
     if not relayable:
-        return frozenset({"ptc"})
+        return frozenset({"computer"})
     if entry is not None:
         return frozenset({"direct"})
     if group is not None:
         return group.allowed_bindings
-    return frozenset({"ptc"}) if policy.curates() else ALL_BINDINGS
+    return frozenset({"computer"}) if policy.curates() else ALL_BINDINGS
 
 
 def allowed_bindings(
@@ -338,11 +346,11 @@ def _ladder(
     override = inputs.folded_overrides.get(fold_tool_name(tool))
     if override in BINDINGS:
         return override, "override"  # type: ignore[return-value]
-    if inputs.preset == PRESET_PTC_ONLY:
-        return "ptc", "preset"
-    if group is not None and group.default_binding != "ptc":
+    if inputs.preset == PRESET_COMPUTER_ONLY:
+        return "computer", "preset"
+    if group is not None and group.default_binding != "computer":
         return group.default_binding, "group"
-    return "ptc", "default"
+    return "computer", "default"
 
 
 def resolve_tool(vendor: str | None, tool: str, inputs: BindingInputs) -> Resolved:
@@ -405,10 +413,12 @@ def resolve_plan(
     )
 
 
+# In the order a refusal names them, so its sentence does not move with how a
+# word is spelled.
 _PATH_WORDS: dict[str, str] = {
-    "ptc": "a sandbox wrapper",
-    "direct": "a direct tool call",
     "both": "both at once",
+    "direct": "a direct tool call",
+    "computer": "a sandbox wrapper",
 }
 
 
@@ -425,7 +435,7 @@ def _refusal(
     allowed = allowed_bindings(vendor, tool, relayable=relayable)
     if binding in allowed:
         return None
-    paths = " or ".join(_PATH_WORDS[b] for b in sorted(allowed))
+    paths = " or ".join(words for b, words in _PATH_WORDS.items() if b in allowed)
     policy, group, entry = _lookups(vendor, tool)
     if (
         relayable
@@ -480,7 +490,7 @@ def validate_overrides(
     value the resolver contradicts is how a user comes to believe a setting is
     in force that never was. That covers a group that names one path, an order
     tool, which names ``direct`` at every vendor, and a tool no group at a
-    curated vendor classifies, which names ``ptc``.
+    curated vendor classifies, which names ``computer``.
 
     Two keys that fold to one name are refused the same way. The resolver
     reads the map folded, so a user cannot mean both entries at once, and a

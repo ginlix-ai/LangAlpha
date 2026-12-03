@@ -134,19 +134,19 @@ class TestWithNoPack:
             for tool in _TOOLS:
                 plain = resolve_tool(member, tool, BindingInputs())
                 assert (plain.binding, plain.source, plain.allowed, plain.order) == (
-                    "ptc", "default", tool_binding.ALL_BINDINGS, None
+                    "computer", "default", tool_binding.ALL_BINDINGS, None
                 )
-                for path in ("ptc", "direct", "both"):
+                for path in ("computer", "direct", "both"):
                     asked = resolve_tool(member, tool, BindingInputs(overrides={tool: path}))
                     assert (asked.binding, asked.source) == (path, "override")
                     assert validate_overrides(member, {tool: path}) is None
                     assert not asked.approval
-                preset = resolve_tool(member, tool, BindingInputs(preset="ptc_only"))
-                assert (preset.binding, preset.source) == ("ptc", "preset")
+                preset = resolve_tool(member, tool, BindingInputs(preset="computer_only"))
+                assert (preset.binding, preset.source) == ("computer", "preset")
                 stdio = resolve_tool(
                     member, tool, BindingInputs(overrides={tool: "direct"}, relayable=False)
                 )
-                assert (stdio.binding, stdio.source) == ("ptc", "policy")
+                assert (stdio.binding, stdio.source) == ("computer", "policy")
 
     def test_a_plan_covers_only_what_the_row_names(self):
         for member in _MEMBERS:
@@ -205,8 +205,8 @@ def made_up_family(made_up):
 class TestAMadeUpGroup:
     def test_its_allowed_bindings_clamp_a_preset_and_an_override(self):
         for inputs in (
-            BindingInputs(preset="ptc_only"),
-            BindingInputs(overrides={"pinned_read": "ptc"}),
+            BindingInputs(preset="computer_only"),
+            BindingInputs(overrides={"pinned_read": "computer"}),
             BindingInputs(overrides={"pinned_read": "both"}),
         ):
             got = resolve_tool(_HOST, "pinned_read", inputs)
@@ -214,11 +214,11 @@ class TestAMadeUpGroup:
                 "direct", "policy", frozenset({"direct"})
             )
         assert "can only be bound as a direct tool call" in validate_overrides(
-            _HOST, {"pinned_read": "ptc"}
+            _HOST, {"pinned_read": "computer"}
         )
-        assert tool_binding.strip_disallowed_overrides(_HOST, {"pinned_read": "ptc"}) == {}
+        assert tool_binding.strip_disallowed_overrides(_HOST, {"pinned_read": "computer"}) == {}
         # A wider group still leaves the row the choice.
-        assert resolve_tool(_HOST, "open_read", BindingInputs(preset="ptc_only")).source == "preset"
+        assert resolve_tool(_HOST, "open_read", BindingInputs(preset="computer_only")).source == "preset"
 
     def test_its_governed_tool_is_direct_and_asks_as_the_scheme_says(self):
         got = resolve_tool(_HOST, "act", inputs_from_row({"transport": "http"}))

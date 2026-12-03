@@ -373,13 +373,14 @@ def _binding_fields(vendor: str | None, tool: str, inputs) -> dict:
     from, and what the call does to an order, so the page offers exactly the
     options the write path accepts rather than keeping its own copy of the
     policy."""
+    from src.server.contracts.tool_binding_words import carried_binding
     from src.server.services.tool_binding import order_payload, resolve_tool
 
     resolved = resolve_tool(vendor, tool, inputs)
     return {
-        "binding": resolved.binding,
+        "binding": carried_binding(resolved.binding),
         "binding_source": resolved.source,
-        "allowed": sorted(resolved.allowed),
+        "allowed": sorted(carried_binding(b) for b in resolved.allowed),
         "approval": resolved.approval,
         "order": order_payload(resolved.order),
     }
@@ -402,6 +403,10 @@ async def set_binding(
     here, inside the lock that already serializes writers, is what keeps two
     tabs editing different tools of one row from overwriting each other.
     """
+    from src.server.contracts.tool_binding_words import (
+        carried_bindings,
+        carried_preset,
+    )
     from src.server.database.egress_grants import (
         apply_binding_to_active_header_grants,
         apply_consent_to_active_grants,
@@ -423,7 +428,7 @@ async def set_binding(
     updates: dict = {}
     delta = body.tool_binding_set is not None or body.tool_binding_unset is not None
     if "binding_preset" in body.model_fields_set:
-        updates["binding_preset"] = body.binding_preset
+        updates["binding_preset"] = carried_preset(body.binding_preset)
     # With no approval scheme running no call asks, so there is no switch to
     # store and the field changes nothing.
     scheme = approval_scheme()
@@ -509,7 +514,7 @@ async def set_binding(
                 ),
             )
         if delta or healed != stored:
-            updates["tool_binding"] = healed
+            updates["tool_binding"] = carried_bindings(healed)
 
         updated = await update_catalog_server(user_id, name, updates=updates, conn=db)
         if updated is None:

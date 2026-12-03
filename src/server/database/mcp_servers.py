@@ -32,6 +32,7 @@ from psycopg.types.json import Json
 
 import src.packs as packs
 from src.packs import PackError
+from src.server.contracts.tool_binding_words import read_bindings, read_preset
 from src.server.database.mcp_config_version import (
     bump_user_versions,
     bump_workspace_version,
@@ -982,9 +983,10 @@ def _catalog_row_to_dict(row: dict[str, Any], added: Mapping[str, Any]) -> dict[
         "enabled": bool(row["enabled"]),
         "enabled_in_new_workspaces": bool(row["enabled_in_new_workspaces"]),
         # .get(): rows built by tests and by the plugin planner predate the
-        # binding columns; an absent value is the untouched-row default.
-        "tool_binding": dict(row.get("tool_binding") or {}),
-        "binding_preset": row.get("binding_preset"),
+        # binding columns; an absent value is the untouched-row default. Read
+        # into the words the code speaks, whichever spelling the row holds.
+        "tool_binding": read_bindings(row.get("tool_binding") or {}),
+        "binding_preset": read_preset(row.get("binding_preset")),
         # Left as stored rather than filled out here: a row stores only the
         # modes a user set, and the rest are filled in under the level by the
         # one reader that knows the rule (``inputs_from_row``).

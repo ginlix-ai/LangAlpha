@@ -123,7 +123,7 @@ class CapabilityGroup:
     # A JSON tool call is the shape a middleware can see, a UI can render, and
     # a schema can type, which is worth having for the one-call actions a user
     # watches. Reads stay in the sandbox, where the payoff is composing them.
-    default_binding: Binding = "ptc"
+    default_binding: Binding = "computer"
     # The paths a map or a preset may move a tool of this group onto. The
     # resolver clamps its answer to this set, so a group that names one path
     # holds every tool on it whatever the row asks. It is a field rather than

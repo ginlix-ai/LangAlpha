@@ -273,8 +273,8 @@ src.server.pack_api.connectors.GovernedFrame: protocol
 src.server.pack_api.connectors.GovernedFrame.audit: implement method def (self, machine: str, status: int) -> None
 src.server.pack_api.connectors.GovernedFrame.claim: implement method async def (self) -> None
 src.server.pack_api.connectors.Group: dataclass frozen
-src.server.pack_api.connectors.Group.allowed_bindings: field #7 frozenset[Binding] = frozenset({'both', 'direct', 'ptc'})
-src.server.pack_api.connectors.Group.default_binding: field #6 Binding = 'ptc'
+src.server.pack_api.connectors.Group.allowed_bindings: field #7 frozenset[Binding] = frozenset({'both', 'computer', 'direct'})
+src.server.pack_api.connectors.Group.default_binding: field #6 Binding = 'computer'
 src.server.pack_api.connectors.Group.key: required field #1 str
 src.server.pack_api.connectors.Group.order: required field #2 int
 src.server.pack_api.connectors.Group.requires: field #3 tuple[str, ...] = ()
