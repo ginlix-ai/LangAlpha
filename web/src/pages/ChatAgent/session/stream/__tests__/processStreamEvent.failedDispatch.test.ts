@@ -19,7 +19,7 @@ function setup() {
   let messages: ChatMessage[] = [{
     id: BUBBLE,
     role: 'assistant',
-    ptcAgentProposals: {
+    analystProposals: {
       'int-1': { status: 'approved', question: 'Job', workspace_name: 'NVDA', tool_call_id: 'call-1' },
     },
   } as unknown as ChatMessage];
@@ -34,7 +34,7 @@ function setup() {
     updateSubagentCard: vi.fn(),
     lastEventIdRef: { current: null },
     threadIdRef: { current: 'thread-1' },
-    pendingPTCBackfillRef: { current: backfill },
+    pendingAnalystBackfillRef: { current: backfill },
     subagentHistory: { toolCalls: new Map() },
   };
   const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn() };
@@ -57,7 +57,7 @@ function setup() {
   const result = (content: Record<string, unknown>) => raw(JSON.stringify(content));
   const card = () =>
     ((messages.find((m) => m.id === BUBBLE) as unknown as AssistantMessage)
-      .ptcAgentProposals as unknown as Record<string, Record<string, unknown>>)['int-1'];
+      .analystProposals as unknown as Record<string, Record<string, unknown>>)['int-1'];
   return { raw, result, card, backfill };
 }
 

@@ -274,7 +274,7 @@ function FilePanel({
   );
   const cache = useFileBodyCache({ scope, workspaceId, readers });
 
-  // A peek at one file borrows the PTC workspace's id for its reads; its strip
+  // A peek at one file borrows its workspace's id for its reads; its strip
   // must not become that workspace's seed, so it is kept in memory only, and
   // the last chart symbol is neither read nor left behind. The strip is still
   // this workspace's: pointing the panel at another one starts that

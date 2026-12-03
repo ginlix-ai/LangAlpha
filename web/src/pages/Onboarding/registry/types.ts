@@ -30,7 +30,7 @@ export type BaseIntroVisualId =
   | 'twoModes'
   | 'workspaceGrid'
   | 'chiefOfStaffAnswer'
-  | 'ptcSandbox'
+  | 'analystThread'
   | 'shareThread'
   | 'createWorkspace'
   | 'filePanel'

@@ -25,7 +25,7 @@ const BASE_INTROS = [
         // It answers from iMessage, and chat apps link through the hosted platform.
         platformOnly: true,
       },
-      { id: 'ptc', visual: 'ptcSandbox' },
+      { id: 'analyst', visual: 'analystThread' },
       { id: 'workspace', visual: 'workspaceGrid' },
       { id: 'create', visual: 'createWorkspace' },
     ],

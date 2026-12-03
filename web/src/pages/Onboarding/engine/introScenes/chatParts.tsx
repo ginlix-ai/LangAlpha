@@ -111,14 +111,14 @@ export function HandoffSlip({
             className="block h-[4.5px] w-[4.5px] rounded-full border"
             style={{ borderColor: 'var(--color-text-tertiary)' }}
           />,
-          'chat.ptcCard.statusStarting',
+          'chat.analystCard.statusStarting',
         ]
       : now < finished
         ? [
             <Loader key="live" color="var(--color-accent-primary)" className="text-[7px]" />,
-            'chat.ptcCard.statusWorking',
+            'chat.analystCard.statusWorking',
           ]
-        : [null, 'chat.ptcCard.finished'];
+        : [null, 'chat.analystCard.finished'];
   return (
     <Appear at={at} className="grid grid-cols-[16px_minmax(0,1fr)] items-center gap-x-[7px] py-[3px]">
       <span

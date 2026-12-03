@@ -36,7 +36,7 @@ import { useThreadTuning } from '../../ChatAgent/hooks/useThreadTuning';
 import { RetiredModelNotice } from '../../ChatAgent/components/chatView/RetiredModelNotice';
 import { useComposerNotices } from '../../ChatAgent/components/chatView/useComposerNotices';
 import { useNextSummary } from '../../ChatAgent/hooks/useNextSummaryHint';
-import { DispatchStatusProvider } from '../../ChatAgent/hooks/usePTCDispatchStatus';
+import { DispatchStatusProvider } from '../../ChatAgent/hooks/useAnalystDispatchStatus';
 import { useStreamFollow } from '../../ChatAgent/components/chatView/transcriptFollow';
 import { useTranscriptFollow } from '../../ChatAgent/components/chatView/useTranscriptFollow';
 import { useActiveThreadPublisher } from '@/lib/threadLifecycle/useActiveThreadPublisher';
@@ -350,7 +350,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     stopWorkflow,
     getSubagentHistory,
     getTaskRuns,
-    // HITL handlers: ask-user questions, workspace/PTC/secretary proposals,
+    // HITL handlers: ask-user questions, workspace/hand-off/secretary proposals,
     // credit pauses and tool approvals. Without these wired into MessageList the
     // cards render but their Accept/Decline buttons are dead.
     handleAnswerQuestion,
@@ -359,8 +359,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     handleRejectCreateWorkspace,
     handleApproveStartQuestion,
     handleRejectStartQuestion,
-    handleApprovePTCAgent,
-    handleRejectPTCAgent,
+    handleApproveAnalyst,
+    handleRejectAnalyst,
     handleApproveSecretaryAction,
     handleRejectSecretaryAction,
     handleResumeCreditPause,
@@ -626,8 +626,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     onRejectCreateWorkspace: handleRejectCreateWorkspace,
     onApproveStartQuestion: handleApproveStartQuestion,
     onRejectStartQuestion: handleRejectStartQuestion,
-    onApprovePTCAgent: handleApprovePTCAgent,
-    onRejectPTCAgent: handleRejectPTCAgent,
+    onApproveAnalyst: handleApproveAnalyst,
+    onRejectAnalyst: handleRejectAnalyst,
     onApproveSecretaryAction: handleApproveSecretaryAction,
     onRejectSecretaryAction: handleRejectSecretaryAction,
     onResumeCreditPause: handleResumeCreditPause,
@@ -648,7 +648,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     chatInputRef,
   });
 
-  // In the Chief of Staff, carry the source thread/workspace into a PTC-agent
+  // In the Chief of Staff, carry the source thread/workspace into a hand-off
   // proposal so its "open in chat" deep-link lands back here. Null in a
   // workspace, since only the Chief of Staff hands work off to the workspaces.
   // Memoized: a fresh object per render would defeat the memoized bubbles downstream.

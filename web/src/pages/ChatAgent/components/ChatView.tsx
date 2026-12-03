@@ -83,7 +83,7 @@ import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useChatTrail } from './chatView/useChatTrail';
 import Markdown from './Markdown';
 import ChatMinimap from './ChatMinimap';
-import { DispatchStatusProvider } from '../hooks/usePTCDispatchStatus';
+import { DispatchStatusProvider } from '../hooks/useAnalystDispatchStatus';
 import JumpToLatestPill from './JumpToLatestPill';
 import { useTurnEndBelowView } from './chatView/useTurnEndBelowView';
 import { TurnEndContext } from './messageList/turnEnd';
@@ -222,7 +222,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { data: workspaceRecord } = useWorkspace(workspaceId);
 
   // Home, named by its row. Home runs the Chief of Staff as a full agent,
-  // and it dispatches work into other workspaces: PTC cards open the threads
+  // and it dispatches work into other workspaces: hand-off cards open the threads
   // it started, report-backs land here, and file links reach into the
   // workspaces that wrote them.
   const isHome = isHomeWorkspace(workspaceRecord);
@@ -418,8 +418,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     handleRejectCreateWorkspace,
     handleApproveStartQuestion,
     handleRejectStartQuestion,
-    handleApprovePTCAgent,
-    handleRejectPTCAgent,
+    handleApproveAnalyst,
+    handleRejectAnalyst,
     handleApproveSecretaryAction,
     handleRejectSecretaryAction,
     handleResumeCreditPause,
@@ -1129,7 +1129,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // identity would re-create every inline prop beside it and re-render the panel.
   const openSubagentTaskFromPanel = useStableHandler(handleOpenSubagentTask);
 
-  // The dispatcher's deep-link context for PTC-agent proposal cards. Memoized:
+  // The dispatcher's deep-link context for hand-off proposal cards. Memoized:
   // a fresh object per render would defeat the bubble memo in Home.
   const dispatcherContext = useMemo(
     () => (isHome && currentThreadId ? { threadId: currentThreadId, workspaceId } : null),
@@ -1349,8 +1349,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     onRejectCreateWorkspace: handleRejectCreateWorkspace,
     onApproveStartQuestion: handleApproveStartQuestion,
     onRejectStartQuestion: handleRejectStartQuestion,
-    onApprovePTCAgent: handleApprovePTCAgent,
-    onRejectPTCAgent: handleRejectPTCAgent,
+    onApproveAnalyst: handleApproveAnalyst,
+    onRejectAnalyst: handleRejectAnalyst,
     onApproveSecretaryAction: handleApproveSecretaryAction,
     onRejectSecretaryAction: handleRejectSecretaryAction,
     onResumeCreditPause: handleResumeCreditPause,
@@ -1460,7 +1460,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     if ((location.state?.initialMessage || location.state?.hiddenOpener) && !initialMessageSentRef.current) {
       // Merge state.skills (names) into additionalContext as skill entries,
       // so hidden skills preloaded upstream (e.g. chart-annotation from
-      // MarketView) stay active on the PTC side.
+      // MarketView) stay active in the thread this send starts.
       const mergeSkills = (
         context: Record<string, unknown>[] | null | undefined,
         skills: unknown,
@@ -1877,7 +1877,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                         />
                         <MessageActionsProvider actions={messageActions}>
                           {/* Above the list's chunk boundary: one batched
-                              dispatch-liveness query for every PTC card in the
+                              dispatch-liveness query for every hand-off card in the
                               list, which a streamed frame does not re-render. */}
                           <DispatchStatusProvider>
                             <TurnEndContext value={setTurnEnd}>

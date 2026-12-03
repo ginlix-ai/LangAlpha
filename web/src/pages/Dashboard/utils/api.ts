@@ -47,7 +47,7 @@ interface EarningsResponse {
   count: number;
 }
 
-// --- Market data (see docs/ptc-agent-api/market data) ---
+// --- Market data ---
 
 /** Index symbols, normalized (GSPC, not ^GSPC), as the index endpoints take them. */
 const INDEX_SYMBOLS: string[] = [...US_INDEX_SYMBOLS];

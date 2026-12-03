@@ -120,7 +120,7 @@ async function streamed(events: Record<string, unknown>[]) {
     queryClient, setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
     currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, currentRunIdRef: { current: null },
     latestRunIdRef: { current: null }, latestRunEpochRef: { current: 0 }, threadIdRef: { current: 'thread-1' },
-    pendingPTCBackfillRef: { current: new Map() },
+    pendingAnalystBackfillRef: { current: new Map() },
   };
   const deps = {
     clearModelStatus: () => {}, refreshMarketWatch: () => {}, refreshWakeups: () => {}, refreshCommands: () => {},

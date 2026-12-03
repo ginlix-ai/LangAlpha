@@ -52,8 +52,8 @@ export interface McpToolSummary {
    */
   always_denied?: boolean;
   /**
-   * How the agent reaches this tool right now: `ptc` from Python in the
-   * sandbox, `direct` as one tool call the app can show, `both`. Effective,
+   * How the agent reaches this tool right now: `computer` from Python on the
+   * computer, `direct` as one tool call the app can show, `both`. Effective,
    * not stored: `binding_source` says which layer decided it, and `policy`
    * means the server pins it and refuses any other value.
    */
@@ -75,7 +75,7 @@ export interface McpToolSummary {
   order?: McpToolOrder | null;
 }
 
-export type McpToolBinding = 'ptc' | 'direct' | 'both';
+export type McpToolBinding = 'computer' | 'direct' | 'both';
 
 /** The catalog's names for the order vocabulary, which is one vocabulary: the
  *  gate a row configures here and the interrupt a stopped call raises have to
@@ -117,8 +117,87 @@ export function orderApprovalOf(
 }
 
 /** The one row-wide override: send everything the row may move through the
- * sandbox. Null, the only other state, leaves each group's own default in force. */
-export type McpBindingPreset = 'ptc_only';
+ * computer. Null, the only other state, leaves each group's own default in force. */
+export type McpBindingPreset = 'computer_only';
+
+/** The binding words as a response may spell them. A server of this release
+ *  or an earlier one sends `ptc` and `ptc_only`; a later one sends `computer`
+ *  and `computer_only`. */
+const BINDING_SPELLINGS: ReadonlyMap<string, McpToolBinding> = new Map([
+  ['computer', 'computer'], ['ptc', 'computer'], ['direct', 'direct'], ['both', 'both'],
+]);
+const PRESET_SPELLINGS: ReadonlyMap<string, McpBindingPreset> = new Map([
+  ['computer_only', 'computer_only'], ['ptc_only', 'computer_only'],
+]);
+
+function readBinding(word: unknown): McpToolBinding | undefined {
+  return typeof word === 'string' ? BINDING_SPELLINGS.get(word) : undefined;
+}
+
+/** A tool as the catalog sends it, its binding words read in this build's
+ *  spelling. A word this build does not know reads as absent. */
+export function readToolBindings(tool: McpToolSummary): McpToolSummary {
+  const { binding, allowed, ...rest } = tool;
+  const read = readBinding(binding);
+  return {
+    ...rest,
+    ...(read ? { binding: read } : {}),
+    ...(Array.isArray(allowed)
+      ? { allowed: allowed.map(readBinding).filter((word): word is McpToolBinding => word !== undefined) }
+      : {}),
+  };
+}
+
+/** A record carrying a tool list, its tools read as `readToolBindings` reads one. */
+function withToolsRead<T extends { tools?: McpToolSummary[] }>(holder: T): T {
+  return Array.isArray(holder?.tools) ? { ...holder, tools: holder.tools.map(readToolBindings) } : holder;
+}
+
+/** A server of the previous release takes only these words and refuses any
+ *  other with a 422, so a write spells the binding words its way. */
+const WIRE_BINDING: Readonly<Record<McpToolBinding, string>> = { computer: 'ptc', direct: 'direct', both: 'both' };
+const WIRE_PRESET: Readonly<Record<McpBindingPreset, string>> = { computer_only: 'ptc_only' };
+
+/** A binding patch as the request body spells it. */
+export function encodeBindingPatch(patch: McpServerBindingPatch): Record<string, unknown> {
+  const { tool_binding_set, binding_preset, ...rest } = patch;
+  return {
+    ...rest,
+    ...(tool_binding_set
+      ? {
+          tool_binding_set: Object.fromEntries(
+            Object.entries(tool_binding_set).map(([name, word]) => [name, WIRE_BINDING[word]]),
+          ),
+        }
+      : {}),
+    ...(binding_preset !== undefined
+      ? { binding_preset: binding_preset === null ? null : WIRE_PRESET[binding_preset] }
+      : {}),
+  };
+}
+
+/** A catalog row with its override map and preset read in this build's
+ *  spelling, so no component meets the other one. An unknown preset reads as
+ *  none, which leaves the groups' defaults in force as the server does. */
+export function readCatalogBindings(row: CatalogServer): CatalogServer {
+  const { tool_binding, binding_preset, ...rest } = row;
+  return {
+    ...rest,
+    ...(tool_binding
+      ? {
+          tool_binding: Object.fromEntries(
+            Object.entries(tool_binding).flatMap(([name, word]) => {
+              const read = readBinding(word);
+              return read ? [[name, read]] : [];
+            }),
+          ),
+        }
+      : {}),
+    ...(binding_preset !== undefined
+      ? { binding_preset: binding_preset === null ? null : (PRESET_SPELLINGS.get(binding_preset) ?? null) }
+      : {}),
+  };
+}
 
 /** Precedence, highest first: override > preset > config > group > default. */
 export type McpBindingSource = 'override' | 'preset' | 'group' | 'default' | 'policy';
@@ -391,7 +470,7 @@ export async function getWorkspaceMcpServers(workspaceId: string): Promise<Effec
   const { data } = await api.get<EffectiveServerList>(
     `/api/v1/workspaces/${workspaceId}/mcp/servers`,
   );
-  return data;
+  return Array.isArray(data.servers) ? { ...data, servers: data.servers.map(withToolsRead) } : data;
 }
 
 /** Response of an add or edit from a workspace. */
@@ -451,7 +530,7 @@ export async function discoverWorkspaceMcpServer(
   const { data } = await api.post<{ server: McpDiscoveryResult }>(
     `/api/v1/workspaces/${workspaceId}/mcp/servers/${name}/discover`,
   );
-  return data.server;
+  return withToolsRead(data.server);
 }
 
 /** One per-server outcome from a bulk import. */
@@ -642,7 +721,7 @@ export async function getMcpCatalog(): Promise<CatalogServerList> {
     params: { all_scopes: true },
   });
   return {
-    servers: data.servers ?? [],
+    servers: (data.servers ?? []).map(readCatalogBindings),
     max_servers: data.max_servers ?? 20,
   };
 }
@@ -692,7 +771,7 @@ export async function getMcpCatalogServerTools(name: string): Promise<{
   return {
     server_name: data.server_name ?? name,
     order_modes: data.order_modes ?? [],
-    tools: data.tools ?? [],
+    tools: (data.tools ?? []).map(readToolBindings),
     discovered_at: data.discovered_at ?? null,
   };
 }
@@ -716,14 +795,14 @@ export async function getBuiltinMcpServerTools(name: string): Promise<{
   return {
     server_name: data.server_name ?? name,
     connected: data.connected ?? true,
-    tools: data.tools ?? [],
+    tools: (data.tools ?? []).map(readToolBindings),
     discovered_at: data.discovered_at ?? null,
   };
 }
 
 export async function createMcpCatalogServer(body: McpServerInput): Promise<CatalogServer> {
   const { data } = await api.post<CatalogServer>('/api/v1/mcp/servers', body);
-  return data;
+  return readCatalogBindings(data);
 }
 
 export async function updateMcpCatalogServer(
@@ -731,7 +810,7 @@ export async function updateMcpCatalogServer(
   body: McpServerInput,
 ): Promise<CatalogServer> {
   const { data } = await api.put<CatalogServer>(`/api/v1/mcp/servers/${name}`, body);
-  return data;
+  return readCatalogBindings(data);
 }
 
 export async function deleteMcpCatalogServer(name: string) {
@@ -761,9 +840,9 @@ export async function setMcpCatalogServerBinding(
 ): Promise<CatalogServer> {
   const { data } = await api.patch<CatalogServer>(
     `/api/v1/mcp/servers/${name}/binding`,
-    body,
+    encodeBindingPatch(body),
   );
-  return data;
+  return readCatalogBindings(data);
 }
 
 /**

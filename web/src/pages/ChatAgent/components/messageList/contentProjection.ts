@@ -57,7 +57,7 @@ export interface ContentProjection {
 }
 
 const RETAINED_TYPES = new Set<RenderBlock['type']>([
-  'subagent_task', 'html_widget', 'user_question', 'create_workspace', 'start_question', 'ptc_agent',
+  'subagent_task', 'html_widget', 'user_question', 'create_workspace', 'start_question', 'delegate_to_analyst',
   'delete_workspace', 'stop_workspace', 'delete_thread', 'credit_pause', 'tool_approval', 'past_plan',
 ]);
 
@@ -171,7 +171,7 @@ function hasText(content: string | undefined): content is string {
 /** Cards that wait on the user. Each stays in a folded turn, and the text
  *  leading into one is what it asks about. */
 const ASKS_USER = new Set([
-  'user_question', 'tool_approval', 'create_workspace', 'start_question', 'ptc_agent',
+  'user_question', 'tool_approval', 'create_workspace', 'start_question', 'delegate_to_analyst',
   'delete_workspace', 'stop_workspace', 'delete_thread', 'credit_pause',
 ]);
 /** Calls that record the work rather than do it. An answer often ends on one,

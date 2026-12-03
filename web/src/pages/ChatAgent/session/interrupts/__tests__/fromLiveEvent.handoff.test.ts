@@ -34,19 +34,21 @@ function build(messages: ChatMessage[]) {
 }
 
 describe('a hand-off asking for approval', () => {
-  it('carries the model and effort it names onto its card', () => {
+  // Stored threads, and a server of the current release, send `ptc_agent`.
+  it.each(['delegate_to_analyst', 'ptc_agent'])('reads %s as a hand-off card carrying its model and effort', (type) => {
     const { rt, refs, read } = build([
       { id: 'a-1', role: 'assistant', content: '', contentSegments: [] } as unknown as ChatMessage,
     ]);
     const event = {
       type: 'interrupt',
       interrupt_id: 'int-1',
-      action_requests: [{ type: 'ptc_agent', question: 'Q', model: 'gpt-6.1-terra', effort: 'max' }],
+      action_requests: [{ type, question: 'Q', model: 'gpt-6.1-terra', effort: 'max' }],
     } as unknown as SSEEvent;
 
     projectLiveInterrupt(rt, event, 'a-1', refs);
 
-    const card = (read()[0] as AssistantMessage).ptcAgentProposals?.['int-1'];
-    expect(card).toMatchObject({ status: 'pending', model: 'gpt-6.1-terra', effort: 'max' });
+    const message = read()[0] as AssistantMessage;
+    expect(message.contentSegments).toMatchObject([{ type: 'delegate_to_analyst', proposalId: 'int-1' }]);
+    expect(message.analystProposals?.['int-1']).toMatchObject({ status: 'pending', model: 'gpt-6.1-terra', effort: 'max' });
   });
 });

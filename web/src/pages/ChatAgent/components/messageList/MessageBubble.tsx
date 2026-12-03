@@ -15,7 +15,7 @@ import { ReportFailure } from '@/components/ui/error-banner';
 import { isReportable } from '@/lib/upstreamFailure';
 import { SentMessageBody } from './SentMessageBody';
 import type { StructuredError } from '@/utils/rateLimitError';
-import { countDedupedSources, type CreditPauseState, type MessageProvenance, type UserMessage, type PendingToolCallChunk, type ProvenanceRecord, type PTCAgentProposalState, type SubagentTaskRecord, type ToolApprovalState, type TurnStop, type WidgetDraft } from '@/types/chat';
+import { countDedupedSources, type CreditPauseState, type MessageProvenance, type UserMessage, type PendingToolCallChunk, type ProvenanceRecord, type AnalystProposalState, type SubagentTaskRecord, type ToolApprovalState, type TurnStop, type WidgetDraft } from '@/types/chat';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AttachmentCard, InlineWidgetDeck } from './attachments';
 import { PackUserDecks } from './packUserDecks';
@@ -629,7 +629,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
         isTurnTail={isTurnTail}
         endsReply={endsReply}
         isSubagentView={isSubagentView}
-        ptcAgentProposals={(message.ptcAgentProposals as Record<string, PTCAgentProposalState>) || EMPTY_OBJ}
+        analystProposals={(message.analystProposals as Record<string, AnalystProposalState>) || EMPTY_OBJ}
         secretaryActionProposals={(message.secretaryActionProposals as Record<string, Record<string, unknown>>) || EMPTY_OBJ}
         creditPauses={(message.creditPauses as Record<string, CreditPauseState>) || EMPTY_OBJ}
         toolApprovals={(message.toolApprovals as Record<string, ToolApprovalState>) || EMPTY_OBJ}

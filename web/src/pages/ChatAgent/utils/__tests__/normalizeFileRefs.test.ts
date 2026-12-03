@@ -264,7 +264,7 @@ describe('normalizeFileRefs', () => {
 
   // ── Real-world agent output ──────────────────────────────────
 
-  it('handles PTC agent table with file:// links', () => {
+  it('handles an agent table with file:// links', () => {
     const input = [
       '| File | Description |',
       '|------|-------------|',

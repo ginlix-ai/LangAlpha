@@ -1372,7 +1372,7 @@
       "starting": "工作流启动中…",
       "noProgress": "本次运行没有记录到进度。"
     },
-    "ptcCard": {
+    "analystCard": {
       "handOffTo": "交给<ws> {{name}} 的</ws>分析师",
       "handOffToAnalyst": "交给分析师",
       "onModel": "使用 {{model}}",

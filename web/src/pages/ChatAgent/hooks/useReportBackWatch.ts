@@ -1,7 +1,7 @@
 /**
- * Report-back watch, extracted from useChatMessages. After a PTC dispatch the
+ * Report-back watch, extracted from useChatMessages. After a hand-off the
  * backend fires a follow-up "report-back" workflow on the dispatching (Chief
- * of Staff) thread per completed PTC analysis; a tail subagent on a PTC
+ * of Staff) thread per completed analyst run; a tail subagent on any
  * thread posts a notification turn the same way. This hook drives the thread
  * to each report-back turn PUSH-FIRST: a persistent SSE watch delivers a
  * state snapshot on every (re)subscribe plus pub/sub wakes after it, and
@@ -11,10 +11,10 @@
  * snapshot carries everything published while the client was away.
  *
  * The watch is KEYED to the dispatching thread and survives navigation into the
- * dispatched PTC thread, attaching only while its dispatching thread is on
- * screen and idle: that is how a report-back and a live PTC stream coexist. The
+ * dispatched analyst thread, attaching only while its dispatching thread is on
+ * screen and idle: that is how a report-back and a live analyst stream coexist. The
  * host (useChatMessages) injects the shared stream primitives and calls `arm`
- * at load AND on PTC approve (subscribe-at-dispatch: a wake fired mid-turn is
+ * at load AND on hand-off approve (subscribe-at-dispatch: a wake fired mid-turn is
  * latched, pub/sub has no replay), `markRunsRendered` after each history load,
  * `onStreamEnd` at dispatch-turn end, and `reconnectIfStaleRun` when a cached
  * view is shown again or the feed announces a run it did not start.
@@ -140,7 +140,7 @@ export interface UseReportBackWatchParams {
   requestHistoryReload: () => void;
   /**
    * True while report-back producers are still undecided — open per-task
-   * subagent streams on a PTC thread. While true, an `idle` status read must
+   * subagent streams on a thread. While true, an `idle` status read must
    * NOT tear the watch down: a tail report-back only becomes `pending` once
    * its subagent completes, so mid-run idleness proves nothing.
    */
@@ -161,7 +161,7 @@ export interface ReportBackWatch {
   /**
    * The dispatched threads the tip waits on, oldest first, while the tip is
    * up and the latest read named any; null otherwise. A read can name none
-   * while a report is owed: a PTC thread's slice names the analysts its
+   * while a report is owed: a thread's slice names the analysts its
    * hand-offs went to but not its own subagents, and a thread in a deleted
    * workspace or another owner's has no label.
    */
@@ -199,7 +199,7 @@ export interface ReportBackWatch {
    * Re-arm at the dispatch turn's stream end (no-op if a watch is already live)
    * and poke a catch-up reconcile — the next ordered report-back may be queued.
    * Keyed to the watch's dispatching thread so a stream-end while the user is on the
-   * dispatched PTC thread never re-points the watch at the PTC thread.
+   * dispatched analyst thread never re-points the watch at the analyst thread.
    */
   onStreamEnd: () => void;
   /**
@@ -276,11 +276,11 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     ((source: string, wakeRunId?: string | null) => Promise<void>) | null
   >(null);
   // The dispatching thread the active watch is keyed to (NOT the visible thread):
-  // this is what lets the watch survive navigation into the dispatched PTC
+  // this is what lets the watch survive navigation into the dispatched analyst
   // thread and render only when its dispatching thread is back on screen.
   const reportBackWatchThreadIdRef = useRef<string | null>(null);
   // Ordered FIFO of backend-named run ids not yet attached. A dispatching thread can
-  // dispatch N concurrent PTCs, and two wakes landing while the dispatch turn
+  // dispatch N concurrent hand-offs, and two wakes landing while the dispatch turn
   // still streams must BOTH survive to attach at stream end (a single-slot latch
   // let wake #2 overwrite wake #1). Deduped on enqueue, drained head-first (one
   // attach per reconcile; the stream-end poke fires the next), dropped whole on
@@ -329,7 +329,7 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
     }
   };
 
-  // Drive the dispatching thread to each PTC report-back turn as the PTCs complete.
+  // Drive the dispatching thread to each report-back turn as the analysts complete.
   // The backend serializes N concurrent dispatches into ordered turns, so the
   // watch is PERSISTENT: it attaches the current head run, and the next
   // reconcile (after that turn's stream ends) discovers the next head, until
@@ -602,7 +602,7 @@ export function useReportBackWatch(params: UseReportBackWatchParams): ReportBack
             await reconcile('wake', wakeRunId);
             return;
           }
-          // needs_input wake: a dispatched PTC hit a HITL interrupt (no
+          // needs_input wake: a dispatched analyst hit a HITL interrupt (no
           // report-back run — it hasn't completed). Refetch the batched
           // dispatch-liveness query so its card flips to needs_input now
           // instead of on the next slow poll.

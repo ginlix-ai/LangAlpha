@@ -484,9 +484,9 @@ export interface ActionRequest {
   workspace_id?: string;
   thread_id?: string;
   report_back?: boolean;
-  /** ptc_agent: the model the hand-off names, or null for the thread's own. */
+  /** The hand-off: the model it names, or null for the thread's own. */
   model?: string | null;
-  /** ptc_agent: the effort the hand-off names, or null for the thread's own. */
+  /** The hand-off: the effort it names, or null for the thread's own. */
   effort?: string | null;
   tool_call_id?: string;
   /**

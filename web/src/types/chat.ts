@@ -166,8 +166,8 @@ export interface StartQuestionSegment {
   order: number;
 }
 
-export interface PTCAgentSegment {
-  type: 'ptc_agent';
+export interface AnalystSegment {
+  type: 'delegate_to_analyst';
   proposalId: string;
   order: number;
 }
@@ -212,7 +212,7 @@ export type ContentSegment =
   | UserQuestionSegment
   | CreateWorkspaceSegment
   | StartQuestionSegment
-  | PTCAgentSegment
+  | AnalystSegment
   | DeleteWorkspaceSegment
   | StopWorkspaceSegment
   | DeleteThreadSegment
@@ -467,7 +467,7 @@ export interface RunModel {
 
 /** A `delegate_to_analyst` hand-off, as the approval request carried it or,
  *  made without asking, as its result did (`utils/preapprovedCards.ts`). */
-export interface PTCAgentProposalState {
+export interface AnalystProposalState {
   proposalId?: string;
   status: 'pending' | 'approved' | 'rejected';
   workspace_id?: string;
@@ -719,7 +719,7 @@ export type AssistantMessage = {
   userQuestions?: Record<string, UserQuestionState>;
   workspaceProposals?: Record<string, WorkspaceProposalState>;
   questionProposals?: Record<string, QuestionProposalState>;
-  ptcAgentProposals?: Record<string, PTCAgentProposalState>;
+  analystProposals?: Record<string, AnalystProposalState>;
   secretaryActionProposals?: Record<string, SecretaryActionProposalState>;
   creditPauses?: Record<string, CreditPauseState>;
   toolApprovals?: Record<string, ToolApprovalState>;

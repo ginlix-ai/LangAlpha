@@ -18,7 +18,7 @@ vi.mock('../../../utils/api', () => ({
   })),
 }));
 
-import { DispatchStatusProvider } from '../../../hooks/usePTCDispatchStatus';
+import { DispatchStatusProvider } from '../../../hooks/useAnalystDispatchStatus';
 import { HandoffPlacesContext, type HandoffPlace } from '../../analystHandoff/reportLinks';
 import { AnalystHandoffRun, type AnalystHandoffMember } from '../AnalystHandoffRun';
 

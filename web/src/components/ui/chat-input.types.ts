@@ -95,7 +95,7 @@ export interface ModelOptions {
   /** Per-message market-watch toggle — stamps live prices for tracked tickers. */
   marketWatch?: boolean;
   /** The Subagents pick of a composer with no thread host, for the thread its
-   *  PTC send starts; absent leaves the user's default to the server. */
+   *  send starts; absent leaves the user's default to the server. */
   subagentsAllowed?: boolean;
   /** The effort and fast-mode picks of a composer with no thread host, which
    *  the thread its send starts keeps as its own; absent follows Settings.

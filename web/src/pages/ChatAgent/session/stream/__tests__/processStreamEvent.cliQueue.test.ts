@@ -28,7 +28,7 @@ function setup() {
     currentMessageRef: { current: 'a1' },
     threadId: 'thread-1',
     threadIdRef: { current: 'thread-1' },
-    pendingPTCBackfillRef: { current: new Map() },
+    pendingAnalystBackfillRef: { current: new Map() },
   };
   const refs = {
     contentOrderCounterRef: { current: 0 },

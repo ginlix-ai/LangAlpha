@@ -1,5 +1,5 @@
 /**
- * The dashboard's composers start their PTC thread in the chat view, so the
+ * The dashboard's composers start their thread in the chat view, so the
  * Subagents pick the composer holds rides the navigation there, and only a
  * pick: left alone, the new thread gets the user's default from the server.
  * Rendered with the real composer; only the data around it is stubbed.

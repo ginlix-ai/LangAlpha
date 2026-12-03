@@ -1,7 +1,7 @@
 /**
- * Report-back watch (PTC dispatch → report-back turns).
+ * Report-back watch (hand-off → report-back turns).
  *
- * After a PTC dispatch the backend fires a follow-up "report-back"
+ * After a hand-off the backend fires a follow-up "report-back"
  * workflow per completed analysis, named via a pub/sub wake (run_id payload)
  * and durably via `/status.report_back_run_id` / `recent_report_back_run_ids`.
  * These tests drive the REAL hook internals (mirroring the sibling stop suite)
@@ -120,7 +120,7 @@ const IDLE_MS = 4000;
 // through it under fake timers.
 const IDLE_CONFIRM_MS = 15_000;
 
-describe('useChatMessages: report-back watch (PTC → report-back)', () => {
+describe('useChatMessages: report-back watch (hand-off → report-back)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // The cheap report-back slice is a strict subset of the full status, so
@@ -130,8 +130,8 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
   });
 
   it('keeps approve/reconnect callback identities stable across re-renders', async () => {
-    // handleApprovePTCAgent flows into memo()'d transcript components
-    // (MessageBubble receives onApprovePTCAgent), so a per-render identity
+    // handleApproveAnalyst flows into memo()'d transcript components
+    // (MessageBubble receives onApproveAnalyst), so a per-render identity
     // would re-render every bubble on every stream chunk. Guards the
     // useReportBackWatch stable-facade contract: a bare re-render must not
     // mint new callbacks.
@@ -139,22 +139,22 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     const { result, rerender } = renderHookWithProviders(() => useChatMessages('ws-rb', 'th-rb'));
     await settleMountEffect();
 
-    const approveBefore = result.current.handleApprovePTCAgent;
+    const approveBefore = result.current.handleApproveAnalyst;
     const reconnectBefore = result.current.reconnectIfStaleRun;
     rerender();
-    expect(result.current.handleApprovePTCAgent).toBe(approveBefore);
+    expect(result.current.handleApproveAnalyst).toBe(approveBefore);
     expect(result.current.reconnectIfStaleRun).toBe(reconnectBefore);
   });
 
   it('arms the report-back watch on load and the wake payload drives a direct reconnect', async () => {
-    // PTC turn done (can_reconnect:false) but a report-back is still pending.
+    // Analyst turn done (can_reconnect:false) but a report-back is still pending.
     mockStatus.mockResolvedValue(threadStatus({ pending_report_back: true }));
     const watchCalls = captureWatch();
 
     renderHookWithProviders(() => useChatMessages('ws-rb', 'th-rb'));
 
     // Armed: persistent watch signature (tid, onWorkflowStarted, onClosed,
-    // onResubscribed, onSnapshot); no reconnect yet (the PTC turn was already
+    // onResubscribed, onSnapshot); no reconnect yet (the analyst turn was already
     // complete).
     await waitFor(() => expect(mockWatch).toHaveBeenCalledTimes(1));
     expect(mockWatch).toHaveBeenCalledWith('th-rb', expect.any(Function), expect.any(Function), expect.any(Function), expect.any(Function));
@@ -174,10 +174,10 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
   });
 
   it('needs_input wake refetches dispatch liveness instead of attaching a run', async () => {
-    // A dispatched PTC hitting a HITL interrupt wakes with {needs_input} —
-    // no report-back run exists (the PTC hasn't completed), so the watch must
+    // A dispatched analyst hitting a HITL interrupt wakes with {needs_input}:
+    // no report-back run exists (the analyst hasn't completed), so the watch must
     // NOT attach; it invalidates the batched dispatch-liveness query so the
-    // PTC card flips to needs_input without waiting for the next slow poll.
+    // hand-off card flips to needs_input without waiting for the next slow poll.
     mockStatus.mockResolvedValue(threadStatus({ pending_report_back: true }));
     const watchCalls = captureWatch();
 
@@ -187,7 +187,7 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
 
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
     await act(async () => {
-      await watchCalls[0].cb({ run_id: null, needs_input: 'ptc-tid-1' });
+      await watchCalls[0].cb({ run_id: null, needs_input: 'analyst-tid-1' });
     });
 
     expect(mockReconnect).not.toHaveBeenCalled();
@@ -198,7 +198,7 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
 
   it('does NOT duplicate the transcript when a staleness reload follows a live-streamed report-back', async () => {
     // The dispatching-thread round-trip repro: report-back turns stream in LIVE,
-    // then the user jumps to the PTC thread and back. The live turns never
+    // then the user jumps to the analyst thread and back. The live turns never
     // advanced the rendered-turn watermark, so reconnectIfStaleRun requests a
     // corrective reload whose replay covers those same turns. The attach's
     // success finalize must have marked them isHistory so the loader clears
@@ -501,7 +501,7 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     expect(mockReconnect).toHaveBeenCalledTimes(1);
   });
 
-  it('does NOT attach when no report-back run is ever named (PTC dispatch failed)', async () => {
+  it('does NOT attach when no report-back run is ever named (hand-off failed)', async () => {
     // Report-back pending on load → arm the watch.
     mockStatus.mockResolvedValue(threadStatus({ run_id: 'dispatch-run', pending_report_back: true }));
     const watchCalls = captureWatch();
@@ -509,7 +509,7 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     renderHookWithProviders(() => useChatMessages('ws-rb', 'th-rb'));
     await waitFor(() => expect(mockWatch).toHaveBeenCalledTimes(1));
 
-    // PTC dispatch failed: no report-back run is ever created, so /status never
+    // Hand-off failed: no report-back run is ever created, so /status never
     // names one. Attaching to anything here would re-stream "Dispatched."
     mockStatus.mockResolvedValue(threadStatus({ run_id: 'dispatch-run', report_back_run_id: null }));
 
@@ -521,8 +521,8 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
   });
 
   it('does NOT attach a stale wake after the user navigated to another thread', async () => {
-    // A wake firing LATE, after the user jumped into the PTC thread, must
-    // not attach the report-back onto the PTC thread — that would race the PTC
+    // A wake firing LATE, after the user jumped into the analyst thread, must
+    // not attach the report-back onto the analyst thread, which would race the analyst
     // reconnect for the stream.
     mockStatus.mockResolvedValue(threadStatus({ pending_report_back: true }));
     const watchCalls = captureWatch();
@@ -595,14 +595,14 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     expect(result.current.reportBackOwed).toBe(true);
   });
 
-  it('supersedes a streaming report-back when the user jumps into the live PTC thread', async () => {
+  it('supersedes a streaming report-back when the user jumps into the live analyst thread', async () => {
     // A report-back is STILL streaming on the dispatching thread when the user clicks
     // the dispatch card. The dispatching thread's reader owns isStreamingRef; navigation must
-    // SUPERSEDE it so the PTC thread loads and reconnects to its own live run.
+    // SUPERSEDE it so the analyst thread loads and reconnects to its own live run.
     mockStatus.mockResolvedValue(threadStatus({ pending_report_back: true }));
     const watchCalls = captureWatch();
 
-    // The dispatching thread's reconnect HOLDS the stream open; PTC reconnect resolves normally.
+    // The dispatching thread's reconnect HOLDS the stream open; the analyst reconnect resolves normally.
     mockReconnect.mockImplementation((threadId: string) => {
       if (threadId === 'th-home') return new Promise(() => {});
       return Promise.resolve({ disconnected: false, aborted: false });
@@ -619,31 +619,31 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     });
     expect(mockReconnect.mock.calls.some((c) => c[0] === 'th-home')).toBe(true);
 
-    // PTC thread is live; user jumps into it.
-    mockStatus.mockResolvedValue(threadStatus({ can_reconnect: true, status: 'running', run_id: 'ptc-run' }));
-    tid = 'th-ptc';
+    // Analyst thread is live; user jumps into it.
+    mockStatus.mockResolvedValue(threadStatus({ can_reconnect: true, status: 'running', run_id: 'analyst-run' }));
+    tid = 'th-analyst';
     await act(async () => {
       rerender();
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    // PTC must reconnect to its own run. If supersede fails, this never happens.
-    const ptcCall = mockReconnect.mock.calls.find((c) => c[0] === 'th-ptc');
-    expect(ptcCall).toBeTruthy();
-    expect(ptcCall![1]).toBe('ptc-run');
+    // The analyst thread must reconnect to its own run. If supersede fails, this never happens.
+    const analystCall = mockReconnect.mock.calls.find((c) => c[0] === 'th-analyst');
+    expect(analystCall).toBeTruthy();
+    expect(analystCall![1]).toBe('analyst-run');
   });
 
-  it('supersedes the in-flight dispatch SEND when the user jumps into the live PTC thread', async () => {
+  it('supersedes the in-flight dispatch SEND when the user jumps into the live analyst thread', async () => {
     // Same jump, but the DISPATCH TURN itself is still streaming (a send,
     // not a reconnect). The send must claim stream ownership, or supersede can't
-    // fire and the isStreamingRef guard blocks the PTC thread from ever loading.
+    // fire and the isStreamingRef guard blocks the analyst thread from ever loading.
     mockStatus.mockResolvedValue(threadStatus());
     captureWatch();
 
-    // The send HOLDS across the navigation; the PTC reconnect resolves.
+    // The send HOLDS across the navigation; the analyst reconnect resolves.
     mockSend.mockImplementation(() => new Promise(() => {}));
     mockReconnect.mockImplementation((threadId: string) =>
-      threadId === 'th-ptc'
+      threadId === 'th-analyst'
         ? Promise.resolve({ disconnected: false, aborted: false })
         : new Promise(() => {}),
     );
@@ -653,24 +653,24 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     await settleMountEffect();
 
     await act(async () => {
-      void result.current.handleSendMessage('dispatch a ptc analysis');
+      void result.current.handleSendMessage('hand off an analysis');
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    mockStatus.mockResolvedValue(threadStatus({ can_reconnect: true, status: 'running', run_id: 'ptc-run' }));
-    tid = 'th-ptc';
+    mockStatus.mockResolvedValue(threadStatus({ can_reconnect: true, status: 'running', run_id: 'analyst-run' }));
+    tid = 'th-analyst';
     await act(async () => {
       rerender();
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    const ptcCall = mockReconnect.mock.calls.find((c) => c[0] === 'th-ptc');
-    expect(ptcCall).toBeTruthy();
-    expect(ptcCall![1]).toBe('ptc-run');
+    const analystCall = mockReconnect.mock.calls.find((c) => c[0] === 'th-analyst');
+    expect(analystCall).toBeTruthy();
+    expect(analystCall![1]).toBe('analyst-run');
   });
 
-  it('keeps the pending report-back alive across a jump into the live PTC thread, then streams it on return', async () => {
-    // THE simultaneity contract: PTC streams live on the jumped-into thread AND
+  it('keeps the pending report-back alive across a jump into the live analyst thread, then streams it on return', async () => {
+    // THE simultaneity contract: the analyst streams live on the jumped-into thread AND
     // the keyed watch survives the navigation (holding wakes captured
     // while away) so the report-back still streams on return.
     mockStatus.mockResolvedValue(threadStatus({ pending_report_back: true }));
@@ -684,24 +684,24 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     expect(watchCalls[0].tid).toBe('th-home');
     expect(mockReconnect).not.toHaveBeenCalled();
 
-    // Jump into the live PTC thread.
-    mockStatus.mockResolvedValue(threadStatus({ can_reconnect: true, status: 'running', run_id: 'ptc-run' }));
-    tid = 'th-ptc';
+    // Jump into the live analyst thread.
+    mockStatus.mockResolvedValue(threadStatus({ can_reconnect: true, status: 'running', run_id: 'analyst-run' }));
+    tid = 'th-analyst';
     await act(async () => {
       rerender();
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    // PTC streams live...
-    const ptcCall = mockReconnect.mock.calls.find((c) => c[0] === 'th-ptc');
-    expect(ptcCall).toBeTruthy();
-    expect(ptcCall![1]).toBe('ptc-run');
+    // The analyst streams live...
+    const analystCall = mockReconnect.mock.calls.find((c) => c[0] === 'th-analyst');
+    expect(analystCall).toBeTruthy();
+    expect(analystCall![1]).toBe('analyst-run');
     // ...AND the watch SURVIVED the jump: not re-armed, not aborted.
     expect(mockWatch).toHaveBeenCalledTimes(1);
     expect(watchCalls[0].controller.signal.aborted).toBe(false);
 
     // The wake fires while the user is away: the watch latches the run id but
-    // must NOT attach onto th-ptc.
+    // must NOT attach onto th-analyst.
     await act(async () => {
       await watchCalls[0].cb({ run_id: 'rb-run' });
     });
@@ -1288,9 +1288,9 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     expect(muxConns.filter((c) => !c.signal.aborted)).toHaveLength(1);
   });
 
-  it('arms the watch AT PTC approve (subscribe-at-dispatch), before any stream end', async () => {
+  it('arms the watch AT hand-off approve (subscribe-at-dispatch), before any stream end', async () => {
     // BUG B's other half: a subscription opened only at the dispatch turn's
-    // stream END has zero subscribers when a fast PTC wakes mid-turn (pub/sub,
+    // stream END has zero subscribers when a fast analyst wakes mid-turn (pub/sub,
     // no replay). Approving must open the keyed watch immediately.
     mockStatus.mockResolvedValue(threadStatus());
     captureWatch();
@@ -1303,7 +1303,7 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     // Approve: the watch opens NOW, and nothing attaches (no run exists yet —
     // approval is what dispatches).
     await act(async () => {
-      result.current.handleApprovePTCAgent({ status: 'pending', question: '', tool_call_id: 'tc-1' }, undefined, 'prop-1', 'int-1');
+      result.current.handleApproveAnalyst({ status: 'pending', question: '', tool_call_id: 'tc-1' }, undefined, 'prop-1', 'int-1');
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(mockWatch).toHaveBeenCalledTimes(1);
@@ -1321,7 +1321,7 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     await settleMountEffect();
 
     await act(async () => {
-      result.current.handleApprovePTCAgent({ status: 'pending', question: '', tool_call_id: 'tc-1' }, { report_back: false }, 'prop-1', 'int-1');
+      result.current.handleApproveAnalyst({ status: 'pending', question: '', tool_call_id: 'tc-1' }, { report_back: false }, 'prop-1', 'int-1');
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(mockWatch).not.toHaveBeenCalled();
@@ -1346,7 +1346,7 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
     await waitFor(() => expect(closers.has('dispatch-run')).toBe(true));
     await waitFor(() => expect(result.current.isLoading).toBe(true));
 
-    // A fast PTC finishes MID-TURN: the wake latches rb-1 without attaching.
+    // A fast analyst finishes MID-TURN: the wake latches rb-1 without attaching.
     await act(async () => {
       await watchCalls[0].cb({ run_id: 'rb-1' });
     });
@@ -1882,7 +1882,7 @@ describe('useChatMessages: report-back watch (PTC → report-back)', () => {
   });
 
   it('producer grace: idle reads keep the watch armed while tail subagents are live, draining once they settle', async () => {
-    // Tail mode on a PTC thread: /status reads idle the whole time a subagent
+    // Tail mode on a thread: /status reads idle the whole time a subagent
     // runs (task pendingness only materializes at completion) — the backend's
     // active_tasks list is what holds the watch open.
     mockStatus.mockResolvedValue(threadStatus({ pending_report_back: true }));

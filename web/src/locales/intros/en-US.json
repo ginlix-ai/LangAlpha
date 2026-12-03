@@ -8,7 +8,7 @@
       "title": "Your Chief of Staff: ask it anything",
       "body": "Just say what you need, here or from a chat app like Slack or iMessage. Your Chief of Staff answers quick questions, creates workspaces, hands deep work to their Analysts and reports back where you asked, and manages your automations. Its threads are listed under Chief of Staff, and its own files live in Home."
     },
-    "ptc": {
+    "analyst": {
       "title": "A workspace: its Analyst does the work",
       "body": "Each workspace has its own Analyst, and every thread in it shares the same files, data and past work, so research builds on itself. It works through large datasets, runs multi-step workflows, and produces the deliverable: Excel models, Word docs, PDFs, dashboards."
     },

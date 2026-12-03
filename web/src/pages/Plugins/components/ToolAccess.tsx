@@ -17,11 +17,11 @@ import { bindingOptions, permitsBinding } from './toolSelection';
  */
 
 /**
- * The row-wide switches. `binding_preset` has one non-null value, `ptc_only`,
- * which sends everything the row is allowed to move through the sandbox;
+ * The row-wide switches. `binding_preset` has one non-null value, `computer_only`,
+ * which sends everything the row is allowed to move through the computer;
  * null leaves each group's own default in force, and for a group that
  * supports direct calls that default is direct, so anything other than
- * `ptc_only` reads as the switch being on. A tool the server pins, which for
+ * `computer_only` reads as the switch being on. A tool the server pins, which for
  * an order tool is to direct, stays where it is under either setting, so
  * the switch names what it reaches rather than promising to move everything.
  *
@@ -30,7 +30,7 @@ import { bindingOptions, permitsBinding } from './toolSelection';
  */
 export function ToolAccessSwitches({ catalog, orderModes, busy, onPatch }: ServerSwitchesProps) {
   const { t } = useTranslation();
-  const groupDefaults = catalog.binding_preset !== 'ptc_only';
+  const groupDefaults = catalog.binding_preset !== 'computer_only';
   const { serverSwitches } = pluginPartsFor(useServerPacks());
   return (
     <ul className="flex flex-col gap-3">
@@ -39,7 +39,7 @@ export function ToolAccessSwitches({ catalog, orderModes, busy, onPatch }: Serve
         desc={t('plugins:detail.groupDefaultsDesc')}
         enabled={groupDefaults}
         disabled={busy}
-        onToggle={() => onPatch({ binding_preset: groupDefaults ? 'ptc_only' : null })}
+        onToggle={() => onPatch({ binding_preset: groupDefaults ? 'computer_only' : null })}
       />
       {serverSwitches.map(({ key, Switches }) => (
         <Switches key={key} catalog={catalog} orderModes={orderModes} busy={busy} onPatch={onPatch} />
@@ -73,7 +73,7 @@ export function ToolBindingControl({
   // find out by picking one. Which values it takes comes from `allowed`, not
   // from the pin: an absent list is an unrestricted tool, never a locked one.
   const pinned = tool.binding_source === 'policy';
-  const value = tool.binding ?? 'ptc';
+  const value = tool.binding ?? 'computer';
   const { toolBadges } = pluginPartsFor(useServerPacks());
 
   // Only this tool travels. A stored key that is another spelling of the same

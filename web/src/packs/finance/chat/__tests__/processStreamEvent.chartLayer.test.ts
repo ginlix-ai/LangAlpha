@@ -42,7 +42,7 @@ function setup() {
     currentMessageRef: { current: 'a1' as string | null },
     lastEventIdRef: { current: null },
     threadIdRef: { current: 'thread-1' },
-    pendingPTCBackfillRef: { current: new Map() },
+    pendingAnalystBackfillRef: { current: new Map() },
   };
   const deps = { clearModelStatus: () => {}, refreshMarketWatch: vi.fn(), refreshWakeups: vi.fn() };
   const refs = {

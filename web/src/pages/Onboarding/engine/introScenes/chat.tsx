@@ -35,7 +35,7 @@ import {
 } from './chatParts';
 import { Reply, ThreadHeader, ToolRow, Transcript } from './transcriptParts';
 import { DASH_META_CHIP } from './chatDashboard';
-import { CapexThread, PTC, PTC_CHAT } from './capexThread';
+import { CapexThread, ANALYST, ANALYST_CHAT } from './capexThread';
 
 /* Scenes for the chat intro: the Chief of Staff answering a quick question
    itself and handing the deeper follow-up to an Analyst, who takes it up in
@@ -73,7 +73,7 @@ function ReportBack({ at, workspace }: { at: number; workspace: string }) {
           className="ml-[4.5px] flex shrink-0 items-center gap-[2px] font-medium"
           style={{ color: 'var(--color-text-primary)' }}
         >
-          {t('chat.ptcCard.open')}
+          {t('chat.analystCard.open')}
           <ArrowUpRight className="h-[7px] w-[7px]" />
         </span>
       </span>
@@ -449,16 +449,16 @@ function ChiefOfStaffAnswer() {
 /* ── chat · step 3: an Analyst thread running a workflow ───────────────── */
 
 /** The META chip on the page, where the pointer clicks it. */
-const PTC_CHIP = { x: PTC_CHAT + DASH_META_CHIP.x, y: DASH_META_CHIP.y };
+const ANALYST_CHIP = { x: ANALYST_CHAT + DASH_META_CHIP.x, y: DASH_META_CHIP.y };
 
 /** The pointer comes in from the page's right edge, above the tiles, once
     the page is written, clicks the META chip, and rests at the empty end of
     the chip row so the filtered page shows whole. */
-const PTC_POINTER = pointerScript(
-  { at: 5900, x: VIEW.width - 8, y: PTC_CHIP.y - 18 },
+const ANALYST_POINTER = pointerScript(
+  { at: 5900, x: VIEW.width - 8, y: ANALYST_CHIP.y - 18 },
   {
-    chip: { ...PTC_CHIP, arrive: 6350, click: PTC.filter },
-    rest: { x: PTC_CHIP.x + 36, y: PTC_CHIP.y + 2, arrive: 6900 },
+    chip: { ...ANALYST_CHIP, arrive: 6350, click: ANALYST.filter },
+    rest: { x: ANALYST_CHIP.x + 36, y: ANALYST_CHIP.y + 2, arrive: 6900 },
   }
 );
 
@@ -468,7 +468,7 @@ const PTC_POINTER = pointerScript(
     then down to the calls' timeline as it fills, back out to the whole page
     for the click on META, then back to the chat for the answer and its
     files, and out to the whole page. */
-const PTC_SHOTS: [Shot, ...Shot[]] = [
+const ANALYST_SHOTS: [Shot, ...Shot[]] = [
   shot(0, 160, 132, REST),
   shot(4100, 267, 144, CLOSE, 900),
   shot(5300, 267, 219, CLOSE, 700),
@@ -477,10 +477,10 @@ const PTC_SHOTS: [Shot, ...Shot[]] = [
   wide(9600, 900),
 ];
 
-function PtcSandbox() {
+function AnalystThread() {
   return (
-    <Camera shots={PTC_SHOTS} pointer={PTC_POINTER}>
-      <CapexThread filterAt={PTC.filter} />
+    <Camera shots={ANALYST_SHOTS} pointer={ANALYST_POINTER}>
+      <CapexThread filterAt={ANALYST.filter} />
     </Camera>
   );
 }
@@ -489,5 +489,5 @@ export const chatScenes = {
   // centered: a side-by-side comparison, so neither column may crop
   twoModes: { Scene: TwoModes, length: MODES.length, anchor: 'center' },
   chiefOfStaffAnswer: { Scene: ChiefOfStaffAnswer, length: COS.length, anchor: 'center' },
-  ptcSandbox: { Scene: PtcSandbox, length: PTC.length, anchor: 'center' },
+  analystThread: { Scene: AnalystThread, length: ANALYST.length, anchor: 'center' },
 } satisfies Partial<Record<BaseIntroVisualId, IntroScene>>;

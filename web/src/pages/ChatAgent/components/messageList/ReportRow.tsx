@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, CircleCheck, CircleStop, CircleX, Inbox } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { MessageProvenance } from '@/types/chat';
-import { mapReportOutcome } from '../../hooks/usePTCDispatchStatus';
+import { mapReportOutcome } from '../../hooks/useAnalystDispatchStatus';
 import { useOpenDispatchedThread, type DispatcherContext } from '../../hooks/useOpenDispatchedThread';
 import { OPEN_ACTION } from '../analystHandoff/HandoffParts';
 import { HANDOFF_PHASES, handoffPhase } from '../analystHandoff/handoffModel';
@@ -112,7 +112,7 @@ function ReportLineParts({
       </span>
       {onOpen && (
         <button type="button" aria-describedby={labelId} onClick={onOpen} className={cn(OPEN_ACTION, 'ml-2')}>
-          {t('chat.ptcCard.open')}
+          {t('chat.analystCard.open')}
           <ArrowUpRight aria-hidden className="h-3 w-3" />
         </button>
       )}

@@ -1919,7 +1919,7 @@ async function streamedLayers() {
     queryClient, setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
     currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, currentRunIdRef: { current: null },
     latestRunIdRef: { current: null }, latestRunEpochRef: { current: 0 }, threadIdRef: { current: 'thread-1' },
-    pendingPTCBackfillRef: { current: new Map() },
+    pendingAnalystBackfillRef: { current: new Map() },
   };
   const deps = {
     clearModelStatus: () => {}, refreshMarketWatch: () => {}, refreshWakeups: () => {}, refreshCommands: () => {},
@@ -2756,7 +2756,7 @@ async function artifactRefreshTable() {
     const rt = {
       setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
       currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, threadIdRef: { current: 'thread-1' },
-      pendingPTCBackfillRef: { current: new Map() }, subagentHistory: { toolCalls: new Map() },
+      pendingAnalystBackfillRef: { current: new Map() }, subagentHistory: { toolCalls: new Map() },
     };
     const refs = {
       contentOrderCounterRef: { current: 0 }, currentReasoningIdRef: { current: null }, currentToolCallIdRef: { current: null },
@@ -2798,7 +2798,7 @@ async function refreshOnResultTable() {
     const rt = {
       setMessages, queueMessages: setMessages, flushMessages: () => {}, updateSubagentCard: () => {},
       currentMessageRef: { current: 'a1' }, lastEventIdRef: { current: null }, threadIdRef: { current: 'thread-1' },
-      pendingPTCBackfillRef: { current: new Map() }, subagentHistory: { toolCalls: new Map() },
+      pendingAnalystBackfillRef: { current: new Map() }, subagentHistory: { toolCalls: new Map() },
     };
     const refs = {
       contentOrderCounterRef: { current: 0 }, currentReasoningIdRef: { current: null }, currentToolCallIdRef: { current: null },

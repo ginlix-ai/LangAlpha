@@ -22,7 +22,7 @@ export interface LocationState {
   reasoningEffortOverride?: string;
   fastModeOverride?: boolean;
   /**
-   * The Subagents toggle of the PTC composer that sent `initialMessage`, for
+   * The Subagents toggle of the composer that sent `initialMessage`, for
    * the thread that send starts. Absent leaves it to the user's default.
    */
   subagentsAllowed?: boolean;
@@ -85,7 +85,7 @@ export interface LocationState {
   /**
    * Skill names to preload as hidden skills (chart-annotation forwarding from
    * MarketView). Merged into `additionalContext` as `{type:'skills',name}` on
-   * the auto-fire send so hidden skills stay active on the PTC side.
+   * the auto-fire send so hidden skills stay active in the thread it starts.
    */
   skills?: string[];
   [key: string]: unknown;

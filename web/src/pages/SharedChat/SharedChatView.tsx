@@ -51,7 +51,7 @@ import { computeAgentArtifactRouting } from '../ChatAgent/utils/agentArtifactRou
 import { computerFolders, type ComputerFolders } from '../ChatAgent/utils/agentPaths';
 import { collectRecentWritePaths, downloadTarget, type TurnMessage } from '../ChatAgent/utils/fileRefResolver';
 import { useStableHandler } from '@/hooks/useStableHandler';
-import { DispatchStatusProvider } from '../ChatAgent/hooks/usePTCDispatchStatus';
+import { DispatchStatusProvider } from '../ChatAgent/hooks/useAnalystDispatchStatus';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import type { MessageRecord, SetMessages } from '../ChatAgent/hooks/utils/types';
 import { applyPlanSnapshot, readPlanSteps } from '@/pages/ChatAgent/session/planUpdate';

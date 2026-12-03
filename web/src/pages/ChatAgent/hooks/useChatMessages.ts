@@ -500,10 +500,10 @@ export function useChatMessages(
   // so a live re-raise after a history load dedupes against replayed cards too.
   const renderedInterruptIdsRef = useRef(new Set<string>());
 
-  // Track approved PTC agent proposals waiting for thread_id backfill from tool_call_result.
-  // Set by handleApprovePTCAgent, consumed by tool_call_result handler in the stream processor.
+  // Track approved hand-off proposals waiting for thread_id backfill from tool_call_result.
+  // Set by handleApproveAnalyst, consumed by tool_call_result handler in the stream processor.
   // Maps tool_call_id → proposalId for exact matching (safe under concurrent dispatches).
-  const pendingPTCBackfillRef = useRef<Map<string, string>>(new Map());
+  const pendingAnalystBackfillRef = useRef<Map<string, string>>(new Map());
 
   // Track the last received SSE event ID for reconnection
   const lastEventIdRef = useRef<number | string | null>(null);
@@ -809,7 +809,7 @@ export function useChatMessages(
     steeringAtOrderRef,
     lastEventIdRef,
     renderedInterruptIdsRef,
-    pendingPTCBackfillRef,
+    pendingAnalystBackfillRef,
     historyLoadingRef,
     historyLoadedKeyRef,
     historyHasUnresolvedInterruptRef,
@@ -864,7 +864,7 @@ export function useChatMessages(
       // keeps the prop at '__default__' until the first SSE event updates the
       // route, but Content-Location already latched the real thread into
       // threadIdRef. Keying off the prop would skip recovery for the entire
-      // first-answer window (e.g. a PTC sandbox spin-up), which is the most
+      // first-answer window (e.g. a computer starting up), which is the most
       // common "ask, switch apps, come back" moment.
       const tid = threadIdRef.current;
       if (!tid || tid === '__default__') return;                    // no addressable run
@@ -1324,15 +1324,15 @@ export function useChatMessages(
     reloadSeenRef.current = reloadTrigger;
     // A reconnect stream is live on a DIFFERENT thread than the one we're now
     // loading, e.g. a report-back is streaming on the Chief of Staff thread and
-    // the user clicked the dispatch card to jump into the running PTC thread.
-    // Without this, the isStreamingRef guard below would skip the PTC load and
+    // the user clicked the dispatch card to jump into the running analyst thread.
+    // Without this, the isStreamingRef guard below would skip the analyst load and
     // it would appear blank (the report-back stream "holds" the global
     // streaming flag). Supersede that stream: abort it (it continues server-side and replays on
     // return) so THIS thread can load and reconnect. The aborted stream's finally
     // is a no-op now (its `stillActive` check fails — see reconnectToStream).
     //
     // We do NOT stop the report-back watch here. Superseding the visible
-    // reader (so the PTC thread can take the slot) must not erase the independent
+    // reader (so the analyst thread can take the slot) must not erase the independent
     // pending report-back: the keyed watch persists, holds its run ids, and
     // renders again when the user returns to the Chief of Staff thread.
     const supersedeOtherThreadStream =
@@ -1689,7 +1689,7 @@ export function useChatMessages(
 
     // Cleanup: Cancel loading if workspace or thread changes or component unmounts.
     // The report-back watch is deliberately NOT torn down here — it is keyed to its
-    // dispatching thread and must survive navigation into the dispatched PTC thread (a
+    // dispatching thread and must survive navigation into the dispatched analyst thread (a
     // dedicated unmount-only effect stops it when the component truly goes away).
     return () => {
       cancelled = true;
@@ -1730,7 +1730,7 @@ export function useChatMessages(
   }, [workspaceId, threadId, reloadTrigger]);
 
   // The report-back watch survives thread navigation (so a report-back and a
-  // live PTC stream coexist); useReportBackWatch owns its own unmount-time
+  // live analyst stream coexist); useReportBackWatch owns its own unmount-time
   // teardown, so the thread-load effect above deliberately doesn't touch it.
 
   // Leaving ChatAgent entirely gives up the session the same way navigating
@@ -1932,7 +1932,7 @@ export function useChatMessages(
     // turn's task runs, and their terminal frames flip the cards to their
     // real outcome (cancelled) instead of a client-side guess. Leave the
     // report-back watch running: this Chief of Staff thread cancel does not stop the
-    // background PTC analyses on their own threads, so their summaries should
+    // background analysts' runs on their own threads, so their summaries should
     // still surface live. The aborted reader's finally clears isStreamingRef, so
     // the watch's next reconcile can attach the next head run or drain.
 
@@ -3121,7 +3121,7 @@ export function useChatMessages(
     setMessages,
     resumeWithHitlResponse,
     answerBoard,
-    pendingPTCBackfillRef,
+    pendingAnalystBackfillRef,
     armReportBackWatch,
     threadIdRef,
   });
@@ -3834,7 +3834,7 @@ export function useChatMessages(
     await streamFromCheckpoint({ ...request, keepFullContext }, truncateIndex, transcript, modelOptions, { rerun: { spent: 0 }, cut: held && request === held.request ? held.cut : null });
   }, [liveMessages, streamFromCheckpoint]);
 
-  // A PTC run's sandbox acquisition settles every folder on its computer, which
+  // A run's computer acquisition settles every folder on its computer, which
   // rewrites the dir_name and previous_dir_names that agent paths fold
   // against, siblings' too: a folder one lands on stops being another's former
   // folder. Cached rows would keep the old folders for minutes.

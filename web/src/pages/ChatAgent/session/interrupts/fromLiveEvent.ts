@@ -7,7 +7,7 @@
 
 import type { AssistantMessage } from '@/types/chat';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
-import { setCardStatus } from './buckets';
+import { interruptCardType, setCardStatus } from './buckets';
 import { buildCreditPauseState } from './creditPauseCard';
 import { isToolApprovalInterrupt, toolApprovalCards } from './toolApprovalCard';
 import type { PendingInterrupt, SSEEvent, StreamProcessorRefs } from '../types';
@@ -21,7 +21,7 @@ export function projectLiveInterrupt(
   refs: StreamProcessorRefs,
 ): void {
   const actionRequests = event.action_requests || [];
-  const actionType = actionRequests[0]?.type as string | undefined;
+  const actionType = interruptCardType(actionRequests[0]?.type);
 
   // A still-pending interrupt re-raised after a HITL resume streams into a
   // fresh `assistant-hitl-*` bubble with the same interrupt_id. Suppress the
@@ -133,18 +133,18 @@ export function projectLiveInterrupt(
       assistantMessageId,
       proposalId,
     });
-  } else if (actionType === 'ptc_agent') {
-    // --- PTC agent interrupt ---
-    const proposalId = event.interrupt_id || `ptc-agent-${Date.now()}`;
+  } else if (actionType === 'delegate_to_analyst') {
+    // --- Hand-off to an analyst interrupt ---
+    const proposalId = event.interrupt_id || `analyst-${Date.now()}`;
     const proposalData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
 
     rt.setMessages((prev) =>
       updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
         ...msg,
-        contentSegments: appendCardSegment(msg.contentSegments, { type: 'ptc_agent' as const, proposalId, order }),
-        ptcAgentProposals: {
-          ...(msg.ptcAgentProposals || {}),
+        contentSegments: appendCardSegment(msg.contentSegments, { type: 'delegate_to_analyst' as const, proposalId, order }),
+        analystProposals: {
+          ...(msg.analystProposals || {}),
           [proposalId]: {
             workspace_id: proposalData.workspace_id,
             workspace_name: proposalData.workspace_name,
@@ -165,7 +165,7 @@ export function projectLiveInterrupt(
     );
 
     arm({
-      type: 'ptc_agent',
+      type: 'delegate_to_analyst',
       interruptId: event.interrupt_id,
       assistantMessageId,
       proposalId,

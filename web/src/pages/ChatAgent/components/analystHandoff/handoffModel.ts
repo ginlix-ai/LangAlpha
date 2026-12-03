@@ -7,18 +7,18 @@
  */
 import { formatRunLength, runLengthMs, type TFn } from '@/lib/elapsed';
 import { flattenInline, flattenMarkdown } from '@/lib/plainLine';
-import type { PTCAgentProposalState, RunModel } from '@/types/chat';
+import type { AnalystProposalState, RunModel } from '@/types/chat';
 import type {
   DispatchPin,
   DispatchReadStatus,
   DispatchStatusView,
   DispatchWatch,
-} from '../../hooks/usePTCDispatchStatus';
+} from '../../hooks/useAnalystDispatchStatus';
 import type { RunGlyphKind, RunGroupPart } from '../messageList/runCard';
 import type { HandoffPlace } from './reportLinks';
 
 /** A `delegate_to_analyst` hand-off, as its proposal or its result carries it. */
-export type ProposalData = PTCAgentProposalState;
+export type ProposalData = AnalystProposalState;
 
 /**
  * Where a handed-off run stands, as the slip and a group's row show it. Run
@@ -64,27 +64,27 @@ interface PhaseLook {
  * surface: the spinner going away is the done state.
  */
 export const HANDOFF_PHASES: Readonly<Record<HandoffPhase, PhaseLook>> = {
-  starting: { labelKey: 'chat.ptcCard.statusStarting', glyph: 'pending', lead: 'live', tally: 'chat.ptcCard.summaryWorking' },
-  working: { labelKey: 'chat.ptcCard.statusWorking', glyph: 'live', lead: 'live', clock: true, tally: 'chat.ptcCard.summaryWorking' },
+  starting: { labelKey: 'chat.analystCard.statusStarting', glyph: 'pending', lead: 'live', tally: 'chat.analystCard.summaryWorking' },
+  working: { labelKey: 'chat.analystCard.statusWorking', glyph: 'live', lead: 'live', clock: true, tally: 'chat.analystCard.summaryWorking' },
   needs_input: {
-    labelKey: 'chat.ptcCard.needsAnswer', glyph: 'ring', lead: 'ring', action: 'answer', tally: 'chat.ptcCard.summaryNeedsAnswer',
+    labelKey: 'chat.analystCard.needsAnswer', glyph: 'ring', lead: 'ring', action: 'answer', tally: 'chat.analystCard.summaryNeedsAnswer',
   },
   // The same words whether or not its report is in: the report's own line
   // says it reported back, and the row's link goes down to it.
   finished: {
-    labelKey: 'chat.ptcCard.finished', afterKey: 'chat.ptcCard.finishedAfter', glyph: null, tally: 'chat.ptcCard.summaryFinished',
+    labelKey: 'chat.analystCard.finished', afterKey: 'chat.analystCard.finishedAfter', glyph: null, tally: 'chat.analystCard.summaryFinished',
     reportKey: 'chat.provenance.reportedBack',
   },
   failed: {
-    labelKey: 'chat.ptcCard.couldntFinish', glyph: 'alert', danger: true, tally: 'chat.ptcCard.summaryCouldntFinish', keep: true,
+    labelKey: 'chat.analystCard.couldntFinish', glyph: 'alert', danger: true, tally: 'chat.analystCard.summaryCouldntFinish', keep: true,
     reportKey: 'chat.provenance.couldntFinish',
   },
   stopped: {
-    labelKey: 'chat.ptcCard.stopped', afterKey: 'chat.ptcCard.stoppedAfter', glyph: 'stop', tally: 'chat.ptcCard.summaryStopped', keep: true,
+    labelKey: 'chat.analystCard.stopped', afterKey: 'chat.analystCard.stoppedAfter', glyph: 'stop', tally: 'chat.analystCard.summaryStopped', keep: true,
     reportKey: 'chat.provenance.stopped',
   },
   not_started: {
-    labelKey: 'chat.ptcCard.couldntStart', glyph: 'alert', danger: true, tally: 'chat.ptcCard.summaryCouldntStart', keep: true,
+    labelKey: 'chat.analystCard.couldntStart', glyph: 'alert', danger: true, tally: 'chat.analystCard.summaryCouldntStart', keep: true,
   },
 };
 

@@ -24,7 +24,7 @@ vi.mock('../../utils/api', () => ({
 }));
 
 import { getHandoffLiveness } from '../../utils/api';
-import { DispatchStatusProvider, useDispatchStatuses, type DispatchPin } from '../usePTCDispatchStatus';
+import { DispatchStatusProvider, useDispatchStatuses, type DispatchPin } from '../useAnalystDispatchStatus';
 
 const mockLiveness = liveness.threads;
 const mockRuns = liveness.runs;

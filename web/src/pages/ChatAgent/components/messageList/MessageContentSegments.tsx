@@ -18,7 +18,7 @@ import AnalystHandoffRun, { type AnalystHandoffMember } from './AnalystHandoffRu
 import { ArtifactCommentReplyLines, type CommentReplyMember } from '../artifactComments/ArtifactCommentReplyLine';
 import { WORKFLOW_TASK_TYPE } from '../../session/subagents/workflowRunState';
 import { SubagentStopNotices } from '../SubagentStopNotice';
-import type { CreditPauseState, PendingToolCallChunk, PTCAgentProposalState, SubagentTaskRecord, ToolApprovalState, WidgetDraft } from '@/types/chat';
+import type { CreditPauseState, PendingToolCallChunk, AnalystProposalState, SubagentTaskRecord, ToolApprovalState, WidgetDraft } from '@/types/chat';
 import TextMessageContent from '../TextMessageContent';
 import { visibleParagraphPrefix } from '@/lib/paragraphGate';
 import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
@@ -45,7 +45,7 @@ import type {
   HtmlWidgetRenderBlock,
   NotificationRenderBlock,
   PastPlanRenderBlock,
-  PTCAgentRenderBlock,
+  AnalystRenderBlock,
   RenderBlock,
   SecretaryActionRenderBlock,
   StartQuestionRenderBlock,
@@ -83,7 +83,7 @@ interface MessageContentSegmentsProps {
   /** A shared workspace's turn another member sent: its questions and
    *  approvals are theirs to answer, so they draw without actions. */
   othersPause?: boolean;
-  ptcAgentProposals?: Record<string, PTCAgentProposalState>;
+  analystProposals?: Record<string, AnalystProposalState>;
   secretaryActionProposals?: Record<string, Record<string, unknown>>;
   creditPauses?: Record<string, CreditPauseState>;
   toolApprovals?: Record<string, ToolApprovalState>;
@@ -179,7 +179,7 @@ function TextBlock({ block, isStreaming, isSubagentView, isReplyStart, onOpenFil
   return isReplyStart && rendersNow ? <div data-reply-start="">{textEl}</div> : textEl;
 }
 
-export const MessageContentSegments = memo(function MessageContentSegments({ segments, contentProjection, reasoningProcesses, toolCallProcesses, subagentTasks, userQuestions = EMPTY_OBJ, workspaceProposals = EMPTY_OBJ, questionProposals = EMPTY_OBJ, pendingToolCallChunks = EMPTY_OBJ, widgetDrafts = EMPTY_OBJ, isStreaming, fold = 'unfolded', isTurnTail = false, endsReply = isTurnTail, isSubagentView = false, readOnly = false, othersPause = false, ptcAgentProposals = EMPTY_OBJ, secretaryActionProposals = EMPTY_OBJ, creditPauses = EMPTY_OBJ, toolApprovals = EMPTY_OBJ, htmlWidgetProcesses = EMPTY_OBJ, dispatcherContext, messageId, taskThreadId = null }: MessageContentSegmentsProps): React.ReactElement {
+export const MessageContentSegments = memo(function MessageContentSegments({ segments, contentProjection, reasoningProcesses, toolCallProcesses, subagentTasks, userQuestions = EMPTY_OBJ, workspaceProposals = EMPTY_OBJ, questionProposals = EMPTY_OBJ, pendingToolCallChunks = EMPTY_OBJ, widgetDrafts = EMPTY_OBJ, isStreaming, fold = 'unfolded', isTurnTail = false, endsReply = isTurnTail, isSubagentView = false, readOnly = false, othersPause = false, analystProposals = EMPTY_OBJ, secretaryActionProposals = EMPTY_OBJ, creditPauses = EMPTY_OBJ, toolApprovals = EMPTY_OBJ, htmlWidgetProcesses = EMPTY_OBJ, dispatcherContext, messageId, taskThreadId = null }: MessageContentSegmentsProps): React.ReactElement {
   const { turnDisplay } = useTranscriptDisplay();
   const motionSafe = useMotionSafe();
   const {
@@ -187,7 +187,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
     onAnswerQuestion, onSkipQuestion,
     onApproveCreateWorkspace, onRejectCreateWorkspace,
     onApproveStartQuestion, onRejectStartQuestion,
-    onApprovePTCAgent, onRejectPTCAgent,
+    onApproveAnalyst, onRejectAnalyst,
     onApproveSecretaryAction, onRejectSecretaryAction,
     onResumeCreditPause,
     onApproveToolCall, onRejectToolCall,
@@ -296,8 +296,8 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
   // Whether this viewer answers the turn's pauses: never on a read-only
   // surface, nor on another member's turn, whose cards draw without actions.
   const answers = !readOnly && !othersPause;
-  const proposalOf = (block: PTCAgentRenderBlock): PTCAgentProposalState | undefined =>
-    block.proposal ?? ptcAgentProposals[block.segment.proposalId!];
+  const proposalOf = (block: AnalystRenderBlock): AnalystProposalState | undefined =>
+    block.proposal ?? analystProposals[block.segment.proposalId!];
 
   /** Blocks drawn as one row or group with their like neighbours. */
   const runKind = (block: RenderBlock): RunKind | null => {
@@ -310,7 +310,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
       // A workflow run has a card of its own and breaks a run of spawns.
       return id && subagentTasks[id]?.type !== WORKFLOW_TASK_TYPE ? 'subagent' : null;
     }
-    if (block.type === 'ptc_agent') return !readOnly && proposalOf(block) ? 'analyst' : null;
+    if (block.type === 'delegate_to_analyst') return !readOnly && proposalOf(block) ? 'analyst' : null;
     return null;
   };
 
@@ -675,15 +675,15 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
               );
             } else if (kind === 'analyst') {
               const members: AnalystHandoffMember[] = run.map((idx) => {
-                const b = renderBlocks[idx] as PTCAgentRenderBlock;
+                const b = renderBlocks[idx] as AnalystRenderBlock;
                 return { key: b.key, proposal: proposalOf(b)!, proposalId: b.segment.proposalId! };
               });
               content = (
                 <AnalystHandoffRun
                   key={firstKey}
                   members={members}
-                  onApprove={answers ? onApprovePTCAgent : undefined}
-                  onReject={answers ? onRejectPTCAgent : undefined}
+                  onApprove={answers ? onApproveAnalyst : undefined}
+                  onReject={answers ? onRejectAnalyst : undefined}
                   dispatcherContext={dispatcherContext}
                 />
               );

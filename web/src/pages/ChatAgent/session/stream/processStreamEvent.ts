@@ -1232,12 +1232,12 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       // arrives on a NEW assistant message while the proposals live on the OLD
       // one (from the interrupt turn), so setCardFields searches every bubble.
       // Match by tool_call_id for exact correlation (safe under concurrent dispatches).
-      if (rt.pendingPTCBackfillRef.current.size > 0 && typeof event.content === 'string') {
-        const backfillPid = toolCallId ? rt.pendingPTCBackfillRef.current.get(toolCallId) : undefined;
+      if (rt.pendingAnalystBackfillRef.current.size > 0 && typeof event.content === 'string') {
+        const backfillPid = toolCallId ? rt.pendingAnalystBackfillRef.current.get(toolCallId) : undefined;
         if (backfillPid) {
-          rt.pendingPTCBackfillRef.current.delete(toolCallId);
+          rt.pendingAnalystBackfillRef.current.delete(toolCallId);
           const fields = dispatchResultFields(event);
-          rt.setMessages((prev) => setCardFields(prev, 'ptcAgentProposals', backfillPid, fields));
+          rt.setMessages((prev) => setCardFields(prev, 'analystProposals', backfillPid, fields));
         }
       }
     } else if (eventType === 'interrupt') {

@@ -7,7 +7,7 @@ import type { GettingStartedTaskDef } from './types';
 type BaseTaskId = 'createWorkspace' | 'firstChat' | 'models' | 'desktopApp' | 'remoteControl' | 'integrations';
 
 /**
- * Base's getting-started checklist, in presentation order: create a PTC
+ * Base's getting-started checklist, in presentation order: create a
  * workspace and run a first research in it, then model configuration, then
  * the desktop app (from the browser) or remote control of this Mac (in the
  * app), then channel integrations. Tasks complete via a route visit (stamped

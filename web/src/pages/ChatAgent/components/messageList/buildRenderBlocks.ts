@@ -7,7 +7,7 @@ import { inChunkOrder } from '../../session/stream/textChunks';
 import { preapprovedCardOf, type PreapprovedCard } from '../../utils/preapprovedCards';
 import { isPlanTool, readPastPlan, type PastPlanOutcome } from './pastPlan';
 import { readArtifactCommentReply, type ArtifactCommentReply } from '../artifactComments/artifactCommentReply';
-import type { PTCAgentProposalState, WidgetDraft } from '@/types/chat';
+import type { AnalystProposalState, WidgetDraft } from '@/types/chat';
 import { placeWidgets, widgetSegmentBlock } from './widgetBlocks';
 import { planPackBlocks, type LeftToReports } from './blockKinds';
 import type { ContentSegmentRecord, ToolCallProcessRecord } from './types';
@@ -99,13 +99,13 @@ export interface StartQuestionRenderBlock {
   key: string;
   segment: ContentSegmentRecord;
 }
-export interface PTCAgentRenderBlock {
-  type: 'ptc_agent';
+export interface AnalystRenderBlock {
+  type: 'delegate_to_analyst';
   key: string;
   segment: ContentSegmentRecord;
   /** Set for a hand-off made without asking; otherwise the card is the
    *  proposal under `segment.proposalId`. */
-  proposal?: PTCAgentProposalState;
+  proposal?: AnalystProposalState;
 }
 export interface SecretaryActionRenderBlock {
   type: 'delete_workspace' | 'stop_workspace' | 'delete_thread';
@@ -155,7 +155,7 @@ export type RenderBlock =
   | UserQuestionRenderBlock
   | CreateWorkspaceRenderBlock
   | StartQuestionRenderBlock
-  | PTCAgentRenderBlock
+  | AnalystRenderBlock
   | SecretaryActionRenderBlock
   | CreditPauseRenderBlock
   | ToolApprovalRenderBlock
@@ -266,7 +266,7 @@ export function buildRenderBlocks(
         if (s.type === 'user_question') return true;
         if (s.type === 'create_workspace') return true;
         if (s.type === 'start_question') return true;
-        if (s.type === 'ptc_agent') return true;
+        if (s.type === 'delegate_to_analyst') return true;
         if (s.type === 'delete_workspace') return true;
         if (s.type === 'stop_workspace') return true;
         if (s.type === 'delete_thread') return true;
@@ -385,8 +385,8 @@ export function buildRenderBlocks(
           const card = preapproved.get(seg.toolCallId!);
           if (card) {
             flushActivity();
-            blocks.push(card.type === 'ptc_agent'
-              ? { type: 'ptc_agent', key: `ptc-agent-${seg.toolCallId}`, segment: seg, proposal: card.proposal }
+            blocks.push(card.type === 'delegate_to_analyst'
+              ? { type: 'delegate_to_analyst', key: `analyst-${seg.toolCallId}`, segment: seg, proposal: card.proposal }
               : { type: 'create_workspace', key: `workspace-${seg.toolCallId}`, segment: seg, proposal: card.proposal });
             continue;
           }
@@ -467,9 +467,9 @@ export function buildRenderBlocks(
         } else if (seg.type === 'start_question') {
           flushActivity();
           blocks.push({ type: 'start_question', key: `start-question-${seg.proposalId}`, segment: seg });
-        } else if (seg.type === 'ptc_agent') {
+        } else if (seg.type === 'delegate_to_analyst') {
           flushActivity();
-          blocks.push({ type: 'ptc_agent', key: `ptc-agent-${seg.proposalId}`, segment: seg });
+          blocks.push({ type: 'delegate_to_analyst', key: `analyst-${seg.proposalId}`, segment: seg });
         } else if (seg.type === 'delete_workspace' || seg.type === 'stop_workspace' || seg.type === 'delete_thread') {
           flushActivity();
           blocks.push({ type: seg.type, key: `secretary-${seg.type}-${seg.proposalId}`, segment: seg });

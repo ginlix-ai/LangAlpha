@@ -277,7 +277,7 @@ export function analystCandidates(
       continue;
     }
     if (m.role !== 'assistant') continue;
-    for (const proposal of Object.values(m.ptcAgentProposals ?? {})) {
+    for (const proposal of Object.values(m.analystProposals ?? {})) {
       if (!proposal.thread_id) continue;
       note({
         threadId: proposal.thread_id,
@@ -291,7 +291,7 @@ export function analystCandidates(
     }
     for (const proc of Object.values(m.toolCallProcesses)) {
       const card = preapprovedCardOf(proc);
-      const threadId = card?.type === 'ptc_agent' ? str(card.proposal.thread_id) : null;
+      const threadId = card?.type === 'delegate_to_analyst' ? str(card.proposal.thread_id) : null;
       if (!card || !threadId) continue;
       note({
         threadId,

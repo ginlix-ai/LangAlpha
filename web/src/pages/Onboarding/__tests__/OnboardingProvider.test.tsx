@@ -207,7 +207,7 @@ describe('OnboardingProvider', () => {
   it('drops the Chief of Staff step, which answers from iMessage, from a self-hosted build', () => {
     renderAt('/chat');
     expect(intro()).toBe('chat');
-    expect(screen.getByTestId('introSteps').textContent).toBe('modes,ptc,workspace,create');
+    expect(screen.getByTestId('introSteps').textContent).toBe('modes,analyst,workspace,create');
   });
 
   it('shows nothing on pages with no matching intro', () => {

@@ -34,7 +34,7 @@ const automations = withCopy(() => import('./automations').then((m): SceneMap =>
 const BASE_MODULES = {
   twoModes: chat,
   chiefOfStaffAnswer: chat,
-  ptcSandbox: chat,
+  analystThread: chat,
   shareThread: share,
   workspaceGrid: workspaces,
   createWorkspace: workspaces,

@@ -128,7 +128,7 @@ function claimVerdict(claim: HistoryInterruptClaim): ClaimVerdict {
  * declined rather than resumed, both get.
  *
  * The one thing a claim cannot recover is a proposal's result payload (a
- * dispatched ptc_agent's thread/workspace ids), which lives in the tool result;
+ * hand-off's analyst thread and workspace ids), which lives in the tool result;
  * the card reads approved without them until that result arrives.
  */
 export function claimedCardFields(

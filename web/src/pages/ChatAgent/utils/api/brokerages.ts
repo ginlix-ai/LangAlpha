@@ -1,5 +1,5 @@
 import { api } from '@/api/client';
-import type { CatalogServer } from './mcp';
+import { readCatalogBindings, type CatalogServer } from './mcp';
 
 /**
  * One shipped brokerage connector, as the backend describes it.
@@ -78,5 +78,5 @@ export async function setBrokerageEnabled(
     `/api/v1/mcp/brokerages/${name}/enabled`,
     { enabled },
   );
-  return data;
+  return readCatalogBindings(data);
 }

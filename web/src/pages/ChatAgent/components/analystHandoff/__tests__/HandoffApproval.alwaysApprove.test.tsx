@@ -47,7 +47,7 @@ describe('HandoffApproval: always allow', () => {
     );
     const { rerender } = renderWithProviders(card());
 
-    fireEvent.click(screen.getByRole('button', { name: 'chat.ptcCard.alwaysApprove' }));
+    fireEvent.click(screen.getByRole('button', { name: 'chat.analystCard.alwaysApprove' }));
 
     expect(approveAlways.fn).toHaveBeenCalledOnce();
     expect(onApprove).toHaveBeenCalledWith({ report_back: true });
@@ -55,8 +55,8 @@ describe('HandoffApproval: always allow', () => {
     approveAlways.saving = true;
     rerender(card());
 
-    expect(screen.getByRole('button', { name: 'chat.ptcCard.handOff' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'chat.ptcCard.alwaysApprove' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'chat.ptcCard.decline' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'chat.analystCard.handOff' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'chat.analystCard.alwaysApprove' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'chat.analystCard.decline' })).toBeDisabled();
   });
 });

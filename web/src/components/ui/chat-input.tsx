@@ -149,8 +149,8 @@ export interface ChatInputProps {
    * which also receives each flip through `onToggleSubagents`. Null while the
    * host has not read its thread's value, which hides the toggle rather than
    * claim one. A composer with no thread behind it leaves both unset: it then
-   * holds the pick itself, shown over the user's default, and a PTC send
-   * carries it in its options.
+   * holds the pick itself, shown over the user's default, and the send that
+   * starts its thread carries it in its options.
    */
   subagentsAllowed?: boolean | null;
   onToggleSubagents?: ((next: boolean) => void) | null;

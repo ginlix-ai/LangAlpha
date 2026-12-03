@@ -286,7 +286,7 @@ interface ThreadReportBackStatus {
   // only way a client that missed the wake discovers the turn. Optional: older
   // backends omit it.
   recent_report_back_run_ids?: string[];
-  // Live tail-subagent writers on a PTC thread (producer-undecided signal):
+  // Live tail-subagent writers on a thread (producer-undecided signal):
   // a task report-back only becomes `pending` once its subagent completes, so
   // while this list is non-empty an `idle` read must not be taken as drained.
   // Optional: older backends and a dispatching thread's slice omit it.
@@ -296,7 +296,7 @@ interface ThreadReportBackStatus {
   // names: their rows are there. Optional: older backends omit it.
   active_commands?: string[];
   // The dispatched threads still owed, oldest first; null when the read
-  // failed. [] can come with a pending report: a PTC thread's slice names the
+  // failed. [] can come with a pending report: a thread's slice names the
   // analysts its hand-offs went to but not its own subagents, and a thread in
   // a deleted workspace or another owner's has no label. Optional: older
   // backends omit it.
@@ -621,7 +621,7 @@ export function watchThread(
                 cleared?: boolean;
               };
               // PERSISTENT: do NOT cancel + return after the first wake — N
-              // dispatched PTCs wake separately, and a re-subscribe would lose
+              // dispatched analysts wake separately, and a re-subscribe would lose
               // wake #2+. Awaiting `onWorkflowStarted` (which blocks until that
               // run's stream finishes) naturally serializes the chain.
               await onWorkflowStarted({

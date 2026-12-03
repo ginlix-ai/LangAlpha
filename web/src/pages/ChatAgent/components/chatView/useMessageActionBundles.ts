@@ -41,8 +41,8 @@ export interface MessageActionSources {
   onRejectCreateWorkspace: Action<'onRejectCreateWorkspace'>;
   onApproveStartQuestion: Action<'onApproveStartQuestion'>;
   onRejectStartQuestion: Action<'onRejectStartQuestion'>;
-  onApprovePTCAgent: Action<'onApprovePTCAgent'>;
-  onRejectPTCAgent: Action<'onRejectPTCAgent'>;
+  onApproveAnalyst: Action<'onApproveAnalyst'>;
+  onRejectAnalyst: Action<'onRejectAnalyst'>;
   onApproveSecretaryAction: Action<'onApproveSecretaryAction'>;
   onRejectSecretaryAction: Action<'onRejectSecretaryAction'>;
   onResumeCreditPause: Action<'onResumeCreditPause'>;

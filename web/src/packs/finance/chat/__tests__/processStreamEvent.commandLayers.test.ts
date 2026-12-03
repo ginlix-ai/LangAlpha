@@ -40,7 +40,7 @@ function setup() {
     latestRunEpochRef: { current: 0 },
     currentMessageRef: { current: 'a1' },
     threadIdRef: { current: 'thread-1' },
-    pendingPTCBackfillRef: { current: new Map() },
+    pendingAnalystBackfillRef: { current: new Map() },
   };
   const deps = {
     clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn(), refreshWakeups: vi.fn(),

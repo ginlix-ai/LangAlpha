@@ -261,7 +261,7 @@ export const queryKeys = {
     // What the thread's next call sends ahead of its messages, part by part,
     // read when the context panel opens.
     context:     (threadId: string) => [...queryKeys.threads.all, 'context', threadId],
-    // Batched dispatch-liveness read for a turn's PTC cards: their threads,
+    // Batched dispatch-liveness read for a turn's hand-off cards: their threads,
     // the hand-offs' own runs, and the steers of those steered into a run
     // already going. The base key targets every id-set variant for
     // invalidation; the concrete key is stable on the SORTED id sets so

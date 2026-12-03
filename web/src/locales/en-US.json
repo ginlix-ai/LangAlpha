@@ -1384,7 +1384,7 @@
       "starting": "Workflow starting…",
       "noProgress": "No recorded progress for this run."
     },
-    "ptcCard": {
+    "analystCard": {
       "handOffTo": "Hand off to the analyst <ws>in {{name}}</ws>",
       "handOffToAnalyst": "Hand off to the analyst",
       "onModel": "On {{model}}",

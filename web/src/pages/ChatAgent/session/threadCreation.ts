@@ -1,7 +1,7 @@
 /**
  * Create-first flow: pre-create the thread (POST /threads) so the real id
  * arrives one round-trip after send — the URL swap, the sidebar row, and the
- * auto-title all run without waiting on the run stream (a cold PTC sandbox can
+ * auto-title all run without waiting on the run stream (a cold computer can
  * hold the first SSE frame for seconds). Any failure falls back to the legacy
  * `__default__` door, where the server mints the id mid-stream.
  */

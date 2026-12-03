@@ -22,8 +22,8 @@ import {
 } from '../utils/api';
 import { isLastingRefusal } from '@/api/errors';
 
-/** UI-facing lifecycle of a dispatched PTC research run. */
-export type PTCDispatchStatus =
+/** UI-facing lifecycle of a hand-off's analyst run. */
+export type AnalystDispatchStatus =
   | 'starting'
   | 'running'
   | 'needs_input'
@@ -33,8 +33,8 @@ export type PTCDispatchStatus =
 
 /** A hand-off's status as the reads resolve it: its run's, or `dropped` for a
  *  steer no run took in, which started nothing. Kept out of
- *  `PTCDispatchStatus`, every member of which the status surfaces draw. */
-export type DispatchReadStatus = PTCDispatchStatus | 'dropped';
+ *  `AnalystDispatchStatus`, every member of which the status surfaces draw. */
+export type DispatchReadStatus = AnalystDispatchStatus | 'dropped';
 
 const TERMINAL: ReadonlySet<DispatchReadStatus> = new Set(['completed', 'failed', 'stopped', 'dropped']);
 
@@ -58,7 +58,7 @@ const POLL_FAST_COUNT = 5;
  *  "starting" and keep polling; `stopping` is still a live run. `raw` stays
  *  `unknown` — the wire boundary is untrusted, so the default absorbs anything
  *  off-vocabulary, including legacy pre-1.6 spellings (`active`). */
-export function mapLivenessStatus(raw: unknown): PTCDispatchStatus {
+export function mapLivenessStatus(raw: unknown): AnalystDispatchStatus {
   switch (raw) {
     case 'running':
     case 'stopping':
@@ -83,7 +83,7 @@ export function mapLivenessStatus(raw: unknown): PTCDispatchStatus {
  * Exported for tests.
  */
 export function nextDispatchPollInterval(
-  status: PTCDispatchStatus,
+  status: AnalystDispatchStatus,
   pollCount: number,
   startingRounds: number = pollCount,
 ): number | false {
@@ -98,14 +98,14 @@ export function nextDispatchPollInterval(
  * fast→steady cadence alive; a still-`starting`-only set polls until the
  * starting cap then gives up; an all-terminal set stops.
  */
-function aggregateStatus(statuses: DispatchReadStatus[]): PTCDispatchStatus {
+function aggregateStatus(statuses: DispatchReadStatus[]): AnalystDispatchStatus {
   if (statuses.some((s) => s === 'running' || s === 'needs_input')) return 'running';
   if (statuses.some((s) => s === 'starting')) return 'starting';
   return 'completed';
 }
 
 /** How a report says the run it reports on ended. */
-export function mapReportOutcome(outcome: ReportOutcome): PTCDispatchStatus {
+export function mapReportOutcome(outcome: ReportOutcome): AnalystDispatchStatus {
   switch (outcome) {
     case 'completed': return 'completed';
     case 'error': return 'failed';
@@ -114,7 +114,7 @@ export function mapReportOutcome(outcome: ReportOutcome): PTCDispatchStatus {
 }
 
 /** Where a run stands, as a read or the feed has it. */
-export interface RunRead<S extends DispatchReadStatus = PTCDispatchStatus> {
+export interface RunRead<S extends DispatchReadStatus = AnalystDispatchStatus> {
   status: S;
   /** When the run started (epoch ms), when the ledger has it. */
   startedAt?: number;
@@ -198,7 +198,7 @@ function resolveDispatchRead(
   watch: DispatchWatch,
   own: OwnRead,
   thread: ThreadRead | undefined,
-  pushed: PTCDispatchStatus | null,
+  pushed: AnalystDispatchStatus | null,
 ): DispatchRead {
   const run = typeof own === 'object' ? own : undefined;
   if (watch.outcome) {
@@ -480,7 +480,7 @@ export function DispatchStatusProvider({ children }: { children: ReactNode }) {
 
 /** Lifecycle-store status → card status; null while the store has nothing
  *  ('idle') so the pre-ledger dispatch window falls through to the poll. */
-export function mapLifecycleStatus(s: PublicRunStatus): PTCDispatchStatus | null {
+export function mapLifecycleStatus(s: PublicRunStatus): AnalystDispatchStatus | null {
   switch (s) {
     case 'running':
     case 'stopping': return 'running';
@@ -511,7 +511,7 @@ const sameWatches = (a: (DispatchWatch | null)[], b: (DispatchWatch | null)[]) =
 interface SettleAsk {
   key: string;
   threadId: string;
-  pushed: PTCDispatchStatus | null;
+  pushed: AnalystDispatchStatus | null;
   due: boolean;
   finishKnown: boolean;
 }
