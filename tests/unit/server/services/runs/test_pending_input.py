@@ -601,7 +601,7 @@ async def test_a_retried_report_back_reaches_its_run_as_one(monkeypatch):
     workflow = MagicMock(return_value=_empty_async_gen())
     with (
         _stub_downstream(owner_id=CALLER),
-        patch("src.server.handlers.chat.astream_ptc_workflow", workflow),
+        patch("src.server.handlers.chat.astream_agent_workflow", workflow),
         as_owner("src.server.app.threads.messaging"),
         patch(
             "src.server.database.runs.lifecycle.get_latest_attempt",

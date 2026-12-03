@@ -24,7 +24,7 @@ from src.tools.secretary.approvals import StandingApprovalMiddleware
 
 
 def _main_stack() -> list:
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
 
     config = AgentConfig(
         llm=LLMConfig(name="test-model"), security=SecurityConfig(), logging=LoggingConfig(),
@@ -47,7 +47,7 @@ def _main_stack() -> list:
         patch("harness.agent.middleware.compaction.compact.create_llm", return_value=llm),
         patch("harness.agent.agent.create_agent", side_effect=capture),
     ):
-        PTCAgent(config).create_agent(
+        AgentBuilder(config).build(
             llm=llm, thread_id="t-1", user_id="u-1", sandbox=MagicMock(), mcp_registry=MagicMock(),
             role="chief_of_staff", direct_mcp=MagicMock(tools=[order]), part_inputs={"finance": MagicMock()},
         )

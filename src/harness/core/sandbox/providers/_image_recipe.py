@@ -341,7 +341,7 @@ def image_recipe(
             )
         ),
         # Same values Dockerfile.sandbox sets with ENV, and the same ones
-        # PTCSandbox injects per sandbox at create time. Both layers are
+        # Sandbox injects per sandbox at create time. Both layers are
         # load-bearing; see SANDBOX_IMAGE_ENV.
         Env(SANDBOX_IMAGE_ENV),
         Env(sandbox_thread_env(cpu)),

@@ -67,9 +67,9 @@ def _first_tool_wrapper(stack: list) -> object:
 
 
 @pytest.fixture(scope="module")
-def ptc_stacks() -> tuple[list, list]:
+def agent_stacks() -> tuple[list, list]:
     """The main agent's middleware and the one every subagent is built on."""
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
 
     llm = GenericFakeChatModel(messages=iter([]))
     main: list[list] = []
@@ -89,28 +89,28 @@ def ptc_stacks() -> tuple[list, list]:
         patch("harness.agent.agent.create_agent", side_effect=_fake_graph(main)),
         patch("harness.agent.subagents.assembly.SubAgentMiddleware", side_effect=spy),
     ):
-        PTCAgent(_config()).create_agent(
+        AgentBuilder(_config()).build(
             llm=llm, thread_id="t-1", sandbox=MagicMock(), mcp_registry=MagicMock()
         )
     return main[0], handed[0]
 
 
-def test_the_main_stack_refuses_before_any_tool_wrapper(ptc_stacks):
-    main, _ = ptc_stacks
+def test_the_main_stack_refuses_before_any_tool_wrapper(agent_stacks):
+    main, _ = agent_stacks
     assert isinstance(_first_tool_wrapper(main), TimeUpToolStopMiddleware)
     assert sum(isinstance(m, TimeUpToolStopMiddleware) for m in main) == 1
 
 
-def test_the_subagent_stack_refuses_before_any_tool_wrapper(ptc_stacks):
-    _, subagent = ptc_stacks
+def test_the_subagent_stack_refuses_before_any_tool_wrapper(agent_stacks):
+    _, subagent = agent_stacks
     assert isinstance(_first_tool_wrapper(subagent), TimeUpToolStopMiddleware)
     assert sum(isinstance(m, TimeUpToolStopMiddleware) for m in subagent) == 1
 
 
-def test_the_stops_it_has_to_beat_are_tool_wrappers(ptc_stacks):
+def test_the_stops_it_has_to_beat_are_tool_wrappers(agent_stacks):
     """Guards the check above against a wrapper it cannot see: the three
     middlewares the refusal used to reach first all wrap tool calls."""
-    main, subagent = ptc_stacks
+    main, subagent = agent_stacks
     names = {type(m).__name__ for m in [*main, *subagent] if _wraps_tools(m)}
     assert {
         "BackgroundSubagentMiddleware",

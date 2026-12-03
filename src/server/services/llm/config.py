@@ -882,7 +882,7 @@ async def resolve_llm_config(
         request_model, is_byok=is_byok, scrub=user_facing,
     )
 
-    # Only a PTC build compiles subagents, so only it builds their clients.
+    # Only the agent's build compiles subagents, so only it builds their clients.
     roles = (
         subagent_roles(turn_roster(config.subagents), model_pref, selection.effective_model, role=role)
         if slot == "primary"

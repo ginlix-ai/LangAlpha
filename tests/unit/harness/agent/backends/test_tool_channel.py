@@ -13,7 +13,7 @@ from harness.config.core import SSHConfig
 from harness.core.paths import WorkspaceLayout
 from harness.core.path_fold import on_file_mount
 from harness.core.sandbox.providers.ssh import SSHProvider
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.sandbox import Sandbox
 
 ROOT = "/home/workspace"
 
@@ -65,7 +65,7 @@ def test_an_ssh_machine_reached_through_the_gateway_has_its_own_channel(
     ("own", "channel"), [("ssh_tunnel", "ssh_tunnel"), (None, "e2b")]
 )
 def test_a_sandbox_names_the_kind_unless_its_provider_says_more(own, channel):
-    sandbox = PTCSandbox.__new__(PTCSandbox)
+    sandbox = Sandbox.__new__(Sandbox)
     sandbox.provider = SimpleNamespace(channel=own)
     sandbox.config = SimpleNamespace(sandbox=SimpleNamespace(provider="e2b"))
 

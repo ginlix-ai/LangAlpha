@@ -51,7 +51,7 @@ def _png_bytes() -> bytes:
 
 
 class _Sandbox:
-    """Stands in for PTCSandbox — which normalizes on its own, not on download.
+    """Stands in for Sandbox, which normalizes on its own, not on download.
 
     The capped download is the real one, over a runtime that streams
     ``content``; ``stream`` is what a test overrides.

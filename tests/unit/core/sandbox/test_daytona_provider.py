@@ -559,7 +559,7 @@ class TestDaytonaProvider:
 
     def test_snapshot_image_bakes_every_shared_env_var(self):
         """Both delivery layers carry the same values: the image ENV here, and
-        the create-time injection in PTCSandbox._build_sandbox_env_vars."""
+        the create-time injection in Sandbox._build_sandbox_env_vars."""
         provider = self._snapshot_provider()
 
         dockerfile = provider._create_snapshot_image([]).dockerfile()

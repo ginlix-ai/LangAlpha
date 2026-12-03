@@ -62,7 +62,7 @@ from .retry import RetryPolicy
 from .tree_upload import upload_tree
 
 if TYPE_CHECKING:
-    from .ptc_sandbox import PTCSandbox
+    from .sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
@@ -86,7 +86,7 @@ class SkillSyncError(Exception):
         self.code = code
 
 
-def skills_base(sandbox: "PTCSandbox") -> str:
+def skills_base(sandbox: "Sandbox") -> str:
     """The computer's shared skill directory: platform and user-tier skills."""
     return SandboxLayout(sandbox._work_dir).skills
 
@@ -880,7 +880,7 @@ _COMMAND = "python3 -I -c " + shlex.quote(
 
 
 async def _run(
-    sandbox: "PTCSandbox", args: dict[str, Any], *, retry_policy: RetryPolicy
+    sandbox: "Sandbox", args: dict[str, Any], *, retry_policy: RetryPolicy
 ) -> dict[str, Any]:
     assert sandbox.runtime is not None
     internal = SandboxLayout(sandbox._work_dir).internal
@@ -939,7 +939,7 @@ async def _run(
 
 
 async def report(
-    sandbox: "PTCSandbox", *, base: str | None = None
+    sandbox: "Sandbox", *, base: str | None = None
 ) -> dict[str, Any]:
     """Scan one tier: ``{name: {present, wellFormed, syncable, treeHash,
     frontmatter, entry, ...}}`` for the union of skill dirs and ledger names.
@@ -956,7 +956,7 @@ async def report(
 
 
 async def apply_actions(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     actions: list[dict[str, Any]],
     *,
     base: str | None = None,
@@ -977,7 +977,7 @@ async def apply_actions(
 
 
 async def install_staged_skills(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     staging: str,
     names: Iterable[str],
     entries: dict[str, Any],
@@ -1012,7 +1012,7 @@ async def install_staged_skills(
 
 
 async def link_shared_skills(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     *,
     base: str,
     user_base: str,
@@ -1058,7 +1058,7 @@ async def link_shared_skills(
 
 
 async def download_tree(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     name: str,
     *,
     max_files: int,
@@ -1105,7 +1105,7 @@ async def download_tree(
 
 
 async def stage_skill_files(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     files: list[tuple[str, bytes]],
     *,
     base: str | None = None,

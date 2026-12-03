@@ -37,7 +37,7 @@ from harness.core.paths import SandboxLayout
 from harness.core.sandbox import mcp_setup
 from harness.core.sandbox.livefs_mount import MountOutcome
 from harness.core.sandbox.livefs_runtime.protocol import MountError
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.runtime import ExecResult, RuntimeState
 from src.server.database.livefs_tokens import Served, TokenRow
 from src.server.services.computer_manager import ComputerBinding, ComputerManager
@@ -707,7 +707,7 @@ async def test_a_reconnect_that_boots_the_sandbox_marks_it_with_no_mount():
         def is_host_unavailable(self, exc):
             return False
 
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _Provider()
     sandbox.livefs = object()
 
@@ -747,7 +747,7 @@ async def test_a_reconnect_to_a_running_sandbox_reads_the_mount_off_its_one_exec
         def is_transient_error(self, exc):
             return False
 
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _Provider()
     handle = object()
     sandbox.livefs = handle

@@ -17,8 +17,8 @@ from src.server.services.turn_runtime import TurnRoute
 
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.handlers.chat.request_prep import PriorThread
-from tests.unit.server.handlers.test_ptc_run_workspace_status import (
-    PTC,
+from tests.unit.server.handlers.test_agent_run_workspace_status import (
+    AGENT_RUN,
     _make_config,
     _make_request,
     _make_workspace_manager,
@@ -34,38 +34,38 @@ class _Stop(Exception):
 
 @pytest.mark.asyncio
 async def test_a_turn_reads_the_sender_for_the_person_and_the_owner_for_the_machine():
-    from src.server.handlers.chat.ptc_run import astream_ptc_workflow
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     workspace_manager = _make_workspace_manager(has_ready=True, observed_state=None)
     registry_store = MagicMock()
     registry_store.get_or_create_registry = AsyncMock(return_value=MagicMock())
     inputs = AsyncMock(side_effect=_Stop("stop at the agent inputs"))
     with (
-        patch(f"{PTC}.runtime") as mock_setup,
-        patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
-        patch(f"{PTC}._resolve_fork", return_value=("Q", None)),
-        patch(f"{PTC}.begin_run", new_callable=AsyncMock) as begin_run,
-        patch(f"{PTC}.wait_or_steer", new_callable=AsyncMock, return_value=(True, None)),
+        patch(f"{AGENT_RUN}.runtime") as mock_setup,
+        patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
+        patch(f"{AGENT_RUN}._resolve_fork", return_value=("Q", None)),
+        patch(f"{AGENT_RUN}.begin_run", new_callable=AsyncMock) as begin_run,
+        patch(f"{AGENT_RUN}.wait_or_steer", new_callable=AsyncMock, return_value=(True, None)),
         patch(
             "src.server.services.shared_workspaces.turn.get_user_profile_for_prompt",
             new_callable=AsyncMock, return_value=None,
         ) as profile,
-        patch(f"{PTC}.init_tracking", return_value=(MagicMock(), MagicMock())),
-        patch(f"{PTC}.apply_fetch_override"),
-        patch(f"{PTC}.build_run_credit_gate", return_value=None) as gate,
-        patch(f"{PTC}.WorkspaceManager") as manager_cls,
-        patch(f"{PTC}._fire_and_forget"),
-        patch(f"{PTC}.update_workspace_activity"),
-        patch(f"{PTC}.BackgroundRegistryStore") as registry_cls,
-        patch(f"{PTC}.keep_named_model", new=AsyncMock()),
-        patch(f"{PTC}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
+        patch(f"{AGENT_RUN}.init_tracking", return_value=(MagicMock(), MagicMock())),
+        patch(f"{AGENT_RUN}.apply_fetch_override"),
+        patch(f"{AGENT_RUN}.build_run_credit_gate", return_value=None) as gate,
+        patch(f"{AGENT_RUN}.WorkspaceManager") as manager_cls,
+        patch(f"{AGENT_RUN}._fire_and_forget"),
+        patch(f"{AGENT_RUN}.update_workspace_activity"),
+        patch(f"{AGENT_RUN}.BackgroundRegistryStore") as registry_cls,
+        patch(f"{AGENT_RUN}.keep_named_model", new=AsyncMock()),
+        patch(f"{AGENT_RUN}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
         patch("src.server.services.thread_agent.AgentInputs.read", inputs),
     ):
         mock_setup.agent_config = MagicMock()
         manager_cls.get_instance.return_value = workspace_manager
         registry_cls.get_instance.return_value = registry_store
         begin_run.return_value = MagicMock(run_id="r-1", turn_index=1, finalized=False)
-        gen = astream_ptc_workflow(
+        gen = astream_agent_workflow(
             request=_make_request(),
             thread_id="t-1",
             run_id="r-1",

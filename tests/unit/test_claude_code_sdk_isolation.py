@@ -13,7 +13,7 @@ import sys
 _PROBE = """
 import sys
 import src.server.app.setup
-import src.server.handlers.chat.ptc_run
+import src.server.handlers.chat.agent_run
 import harness.agent.agent
 loaded = sorted(m for m in sys.modules if m.startswith(("claude_agent_sdk", "harness.agent.claude_code")))
 print("LOADED=" + ",".join(loaded))

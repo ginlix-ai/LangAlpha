@@ -18,7 +18,7 @@ from harness.agent.middleware.tool.protected_path import BLOCKED_RESPONSE
 from harness.agent.tools.bash import create_execute_bash_tool
 from harness.agent.tools.code_execution import create_execute_code_tool
 from harness.config.core import CoreConfig, DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.runtime import SandboxTransientError
 from tests.unit.core.sandbox.fake_provider import fake_provider
 from tests.unit.harness.agent.job_fakes import outcome
@@ -29,7 +29,7 @@ def _runtime(*answers: str | Exception) -> SimpleNamespace:
     return SimpleNamespace(says_config_home=True, login_config_home=AsyncMock(side_effect=list(answers)))
 
 
-def _sandbox(runtime: SimpleNamespace | None) -> PTCSandbox:
+def _sandbox(runtime: SimpleNamespace | None) -> Sandbox:
     """A sandbox on a machine whose login says what ``runtime`` answers, where a transient read reconnects."""
     provider = fake_provider()
     provider.is_transient_error = MagicMock(side_effect=lambda e: isinstance(e, SandboxTransientError))
@@ -37,8 +37,8 @@ def _sandbox(runtime: SimpleNamespace | None) -> PTCSandbox:
         sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")), security=SecurityConfig(), mcp=MCPConfig(),
         logging=LoggingConfig(), filesystem=FilesystemConfig(),
     )
-    with patch("harness.core.sandbox.ptc_sandbox.create_provider", return_value=provider):
-        sandbox = PTCSandbox(config=config)
+    with patch("harness.core.sandbox.sandbox.create_provider", return_value=provider):
+        sandbox = Sandbox(config=config)
     sandbox.sandbox_id = "c-1"
     sandbox.runtime = runtime
     return sandbox
@@ -51,7 +51,7 @@ class _Backend:
     channel = "ssh"
     config_folder = SandboxBackend.config_folder
 
-    def __init__(self, config_home: str | None = None, *, sandbox: PTCSandbox | None = None) -> None:
+    def __init__(self, config_home: str | None = None, *, sandbox: Sandbox | None = None) -> None:
         self.sandbox = sandbox or _sandbox(_runtime(config_home))
         self.ran: list[str] = []
 

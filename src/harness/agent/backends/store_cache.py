@@ -11,7 +11,7 @@ set per turn.
 
 Lifecycle
 ---------
-A fresh cache is constructed per ``PTCAgent.create_agent`` call. Because one
+A fresh cache is constructed per ``AgentBuilder.build`` call. Because one
 agent is built per request (see ``agent.py`` invariant), the cache is
 request-scoped: it never bridges users or turns. Writes through
 ``StoreBackend.awrite_text`` / ``aedit_text`` invalidate the affected

@@ -104,7 +104,7 @@ def _send_stubs(
             "src.server.services.workspace_manager.WorkspaceManager.get_instance",
             return_value=wm_singleton,
         ),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=mocks["astream"]),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=mocks["astream"]),
         patch(f"{THREADS_MOD}.observe_chat_stream", side_effect=lambda gen, **_: gen),
         patch("src.server.dependencies.usage_limits.release_burst_slot", new=AsyncMock()),
         patch(f"{THREADS_MOD}._assert_stream_transport_ready", new=AsyncMock()),

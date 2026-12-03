@@ -165,7 +165,7 @@ async def _thread_agent(
     )
     from src.server.utils.error_sanitization import sandbox_unreachable_detail
     from src.server.services.workspace_manager import WorkspaceManager
-    from src.server.services.agent_build import build_ptc_graph_with_session
+    from src.server.services.agent_build import build_agent_graph_with_session
     from harness.agent.backends.sandbox import SandboxBackend
     from harness.core.paths import SandboxLayout
 
@@ -255,7 +255,7 @@ async def _thread_agent(
         history=inputs.thread_history,
         transcript_borrowed=inputs.transcript_borrowed,
     )
-    graph = await build_ptc_graph_with_session(
+    graph = await build_agent_graph_with_session(
         session=session,
         config=effective_config,
         checkpointer=checkpointer,

@@ -249,7 +249,7 @@ async def dispatch_background_subagent(
 class SubagentDispatcher:
     """Thread-bound handle for dispatching background subagents directly.
 
-    Built in ``PTCAgent.create_agent`` from the ``SubAgentMiddleware``'s
+    Built in ``AgentBuilder.build`` from the ``SubAgentMiddleware``'s
     compiled graphs so direct dispatches run the exact graph instances the
     Task tool uses, and from the ``BackgroundSubagentMiddleware`` so they
     run through the same fence/spawn pipeline.

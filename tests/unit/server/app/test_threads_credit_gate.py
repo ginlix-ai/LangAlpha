@@ -129,7 +129,7 @@ def _gated_route(stub_config, enforce_mock):
             return_value=wm_singleton,
         ),
         patch(
-            "src.server.handlers.chat.astream_ptc_workflow",
+            "src.server.handlers.chat.astream_agent_workflow",
             return_value=_empty_async_gen(),
         ),
         patch(

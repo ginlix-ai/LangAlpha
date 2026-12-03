@@ -104,9 +104,9 @@ def test_the_foreground_runs_bash_whatever_shell_the_exec_starts(shell, tmp_path
         pytest.skip(f"no {shell} here")
     # Word splitting and arrays are bash's; zsh does neither as sh does.
     command = 'w="a b"; for x in $w; do echo "[$x]"; done; a=(1 2); echo "${a[1]}"; '
-    command += 'echo "$PTC_PROBE"; echo err >&2; exit 4'
+    command += 'echo "$AGENT_PROBE"; echo err >&2; exit 4'
     done = subprocess.run(
-        [shell, "-c", protocol.foreground_script(_spec(tmp_path, command, PTC_PROBE="env ok"), 30, "n0")],
+        [shell, "-c", protocol.foreground_script(_spec(tmp_path, command, AGENT_PROBE="env ok"), 30, "n0")],
         capture_output=True, text=True, env={"PATH": _PATH},
     )
     reply = protocol.parse_foreground_reply(ExecResult(done.stdout, "", done.returncode), "n0")

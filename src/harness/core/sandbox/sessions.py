@@ -1,7 +1,7 @@
 """Preview servers, each run in a session of its own.
 
-Functions take the owning ``PTCSandbox`` as their explicit first argument;
-``PTCSandbox`` exposes same-name delegators, so call sites and patch
+Functions take the owning ``Sandbox`` as their explicit first argument;
+``Sandbox`` exposes same-name delegators, so call sites and patch
 semantics are unchanged.
 """
 
@@ -25,7 +25,7 @@ from harness.core.sandbox.runtime import (
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
@@ -55,7 +55,7 @@ def _session_owner_tag(session_id: str, port: int) -> str | None:
 
 
 async def _owned_port_sessions(
-    sandbox: "PTCSandbox", port: int, owner: str | None
+    sandbox: "Sandbox", port: int, owner: str | None
 ) -> list[SessionState]:
     """The owner's preview sessions on *port*, running or stopped, whichever
     process started them.
@@ -85,7 +85,7 @@ async def _owned_port_sessions(
     return [state for state, tag in on_port if tag == mine]
 
 
-async def _delete_session_quietly(sandbox: "PTCSandbox", session_id: str) -> None:
+async def _delete_session_quietly(sandbox: "Sandbox", session_id: str) -> None:
     assert sandbox.runtime is not None
     try:
         await sandbox._runtime_call(
@@ -98,7 +98,7 @@ async def _delete_session_quietly(sandbox: "PTCSandbox", session_id: str) -> Non
 
 
 async def get_preview_url(
-    sandbox: "PTCSandbox", port: int, expires_in: int = 3600, *, wake: bool = True
+    sandbox: "Sandbox", port: int, expires_in: int = 3600, *, wake: bool = True
 ) -> PreviewInfo:
     """Get a signed preview URL for a service running on the given port.
 
@@ -124,7 +124,7 @@ async def get_preview_url(
 
 
 async def get_preview_link(
-    sandbox: "PTCSandbox", port: int, *, wake: bool = True
+    sandbox: "Sandbox", port: int, *, wake: bool = True
 ) -> PreviewInfo:
     """Get a standard preview URL with header-based auth token.
 
@@ -153,7 +153,7 @@ async def get_preview_link(
     return result
 
 
-async def _create_session(sandbox: "PTCSandbox", session_id: str) -> None:
+async def _create_session(sandbox: "Sandbox", session_id: str) -> None:
     assert sandbox.runtime is not None
     try:
         await sandbox._runtime_call(
@@ -185,7 +185,7 @@ async def _create_session(sandbox: "PTCSandbox", session_id: str) -> None:
 
 
 async def start_preview_server(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     command: str,
     port: int,
     *,
@@ -238,7 +238,7 @@ async def start_preview_server(
     return cmd_id
 
 
-async def _is_preview_reachable(sandbox: "PTCSandbox", port: int, *, timeout: float = 3.0) -> bool:
+async def _is_preview_reachable(sandbox: "Sandbox", port: int, *, timeout: float = 3.0) -> bool:
     """Check if a preview port is reachable via the Daytona proxy.
 
         Uses the preview link (proxy URL + auth headers) to verify the server
@@ -260,7 +260,7 @@ async def _is_preview_reachable(sandbox: "PTCSandbox", port: int, *, timeout: fl
 
 
 async def start_and_get_preview_url(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     command: str,
     port: int,
     *,
@@ -326,7 +326,7 @@ async def start_and_get_preview_url(
         return await sandbox.get_preview_url(port, expires_in=expires_in)
 
 
-async def get_preview_server_logs(sandbox: "PTCSandbox", port: int) -> dict[str, Any]:
+async def get_preview_server_logs(sandbox: "Sandbox", port: int) -> dict[str, Any]:
     """Get logs for the preview server running on the given port.
 
         A preview session runs one command, so its latest is the server.
@@ -366,7 +366,7 @@ async def get_preview_server_logs(sandbox: "PTCSandbox", port: int) -> dict[str,
     }
 
 
-async def stop_preview_server(sandbox: "PTCSandbox", port: int) -> bool:
+async def stop_preview_server(sandbox: "Sandbox", port: int) -> bool:
     """Stop the preview server on the given port by deleting its session.
 
         Returns True if the session was found and deleted.

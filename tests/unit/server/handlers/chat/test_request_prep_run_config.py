@@ -121,7 +121,7 @@ class TestBuildGraphConfig:
         ):
             return build_graph_config(**defaults)
 
-    def test_ptc_config(self):
+    def test_agent_config(self):
         config = self._build()
         assert "agent_mode" not in config["configurable"]
         assert config["configurable"]["thread_id"] == "t-1"

@@ -31,7 +31,7 @@ _AGENT = _PROMPTS.parent
 def _sources() -> list[Path]:
     """The files the static prompt is made from: the templates and
     prompts.yaml, and the Python that writes text into it with no user's
-    input: the variables ``PTCAgent._build_system_prompt`` passes, the
+    input: the variables ``AgentBuilder._build_system_prompt`` passes, the
     built-in subagents' definitions (the templates and sections their own
     prompts are made from), the formatter of the direct tools, the built-in
     servers whose tools those lines describe, and the product's default

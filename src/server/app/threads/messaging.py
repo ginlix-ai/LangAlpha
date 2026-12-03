@@ -447,7 +447,7 @@ async def _handle_send_message(
     /retry route passes it. Whatever the public body carried is overwritten
     — a forged value could chain a new attempt onto an arbitrary failed run.
     """
-    from src.server.handlers.chat import astream_ptc_workflow
+    from src.server.handlers.chat import astream_agent_workflow
     from src.server.handlers.chat.image_intake import inline_image_urls
     from src.server.handlers.chat.error_handling import end_after_failure_frame
     from src.server.handlers.chat.setup_keepalive import SetupKeepaliveResponse
@@ -689,7 +689,7 @@ async def _handle_send_message(
     }
 
     setup_over = asyncio.Event()
-    gen = astream_ptc_workflow(
+    gen = astream_agent_workflow(
         request=request,
         thread_id=thread_id,
         run_id=run_id,

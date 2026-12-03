@@ -1,6 +1,6 @@
 """Which workspace folder the running turn belongs to.
 
-One ``PTCSandbox`` serves concurrent turns for different workspaces on the
+One ``Sandbox`` serves concurrent turns for different workspaces on the
 same computer, so the turn's folder cannot be an attribute of the sandbox:
 two turns would overwrite each other's. It rides a ``ContextVar`` instead:
 execution context, never truth, and an asyncio task inherits it at creation

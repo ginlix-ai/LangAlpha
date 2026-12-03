@@ -1,4 +1,4 @@
-"""Integration tests for PTC message hot path — cold and warm session paths.
+"""Integration tests for the agent's message hot path: cold and warm session paths.
 
 Exercises WorkspaceManager session resolution with real PostgreSQL and a
 real sandbox provider (Daytona in CI, memory locally).  Verifies that:
@@ -145,7 +145,7 @@ def _patch_create_provider(sandbox_base_dir):
 
     provider = MemoryProvider(base_dir=sandbox_base_dir)
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=provider,
     ):
         yield provider

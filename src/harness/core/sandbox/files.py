@@ -1,7 +1,7 @@
 """Sandbox filesystem ops — read/write/upload/glob/grep and path mapping.
 
-Functions take the owning ``PTCSandbox`` as their explicit first argument;
-``PTCSandbox`` exposes same-name delegators, so call sites and patch
+Functions take the owning ``Sandbox`` as their explicit first argument;
+``Sandbox`` exposes same-name delegators, so call sites and patch
 semantics are unchanged.
 """
 
@@ -52,7 +52,7 @@ from harness.core.sandbox._shared import (
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
@@ -115,13 +115,13 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def _lock_scope(sandbox: "PTCSandbox") -> str:
+def _lock_scope(sandbox: "Sandbox") -> str:
     """Key that separates one sandbox's path locks from another's."""
     return str(getattr(sandbox, "sandbox_id", None) or "unbound")
 
 
 def path_write_lock(
-    sandbox: "PTCSandbox", normalized_path: str
+    sandbox: "Sandbox", normalized_path: str
 ) -> AbstractAsyncContextManager[None]:
     """The per-path write lock every writer of one sandbox path takes.
 
@@ -133,7 +133,7 @@ def path_write_lock(
     return _path_locks.path_write_lock(_lock_scope(sandbox), normalized_path)
 
 
-async def _remote_size(sandbox: "PTCSandbox", normalized_path: str) -> int | None:
+async def _remote_size(sandbox: "Sandbox", normalized_path: str) -> int | None:
     """Byte count of a sandbox file, or None when the sandbox would not say."""
     try:
         result = await sandbox._runtime_call(
@@ -153,7 +153,7 @@ async def _remote_size(sandbox: "PTCSandbox", normalized_path: str) -> int | Non
 
 
 async def _write_landed(
-    sandbox: "PTCSandbox", normalized_path: str, expected: bytes
+    sandbox: "Sandbox", normalized_path: str, expected: bytes
 ) -> bool:
     """Whether the file now holds the bytes that were just written.
 
@@ -172,7 +172,7 @@ async def _write_landed(
 
 
 async def _raise_normalized(
-    sandbox: "PTCSandbox", exc: Exception, *, op: str, path: str
+    sandbox: "Sandbox", exc: Exception, *, op: str, path: str
 ) -> None:
     """Re-raise *exc* as a ``Sandbox*`` error, or return if it is confirmed absence.
 
@@ -209,7 +209,7 @@ async def _raise_normalized(
 
 
 async def _classify_by_liveness(
-    sandbox: "PTCSandbox", exc: Exception, *, op: str, path: str
+    sandbox: "Sandbox", exc: Exception, *, op: str, path: str
 ) -> Exception:
     """Decide gone-vs-transient for an unclassifiable failure by probing the runtime.
 
@@ -244,7 +244,7 @@ async def _classify_by_liveness(
     return SandboxTransientError(f"{op} failed on {path}: {exc}")
 
 
-async def adownload_file_bytes(sandbox: "PTCSandbox", filepath: str) -> bytes | None:
+async def adownload_file_bytes(sandbox: "Sandbox", filepath: str) -> bytes | None:
     """Download raw bytes from sandbox.
 
     This path is safe to retry automatically. Concurrency is bounded by a
@@ -283,7 +283,7 @@ class FileOverCap(Exception):
 
 
 async def adownload_file_bytes_capped(
-    sandbox: "PTCSandbox", filepath: str, cap: Callable[[bytes], int]
+    sandbox: "Sandbox", filepath: str, cap: Callable[[bytes], int]
 ) -> bytes | None:
     """Download a whole file, stopping as soon as it passes ``cap`` of what has
     arrived. None if the file does not exist.
@@ -327,7 +327,7 @@ async def adownload_file_bytes_capped(
 
 
 async def astream_file_bytes(
-    sandbox: "PTCSandbox", filepath: str
+    sandbox: "Sandbox", filepath: str
 ) -> AsyncIterator[bytes] | None:
     """Open a download that yields the file in chunks, or None if it is absent.
 
@@ -392,7 +392,7 @@ class _Started:
         await self._gen.aclose()
 
 
-async def aread_file_text(sandbox: "PTCSandbox", filepath: str) -> str | None:
+async def aread_file_text(sandbox: "Sandbox", filepath: str) -> str | None:
     """Read a UTF-8 text file from the sandbox.
 
     This path is safe to retry automatically. ``None`` means absent (or not
@@ -410,7 +410,7 @@ async def aread_file_text(sandbox: "PTCSandbox", filepath: str) -> str | None:
 
 
 async def aupload_file_bytes(
-    sandbox: "PTCSandbox", filepath: str, content: bytes, *, verify: bool = False
+    sandbox: "Sandbox", filepath: str, content: bytes, *, verify: bool = False
 ) -> bool:
     """Upload raw bytes to the sandbox.
 
@@ -465,7 +465,7 @@ async def aupload_file_bytes(
 
 
 async def _upload_once(
-    sandbox: "PTCSandbox", filepath: str, normalized_path: str, content: bytes
+    sandbox: "Sandbox", filepath: str, normalized_path: str, content: bytes
 ) -> bool:
     """One upload attempt against an already validated, already locked path."""
     try:
@@ -493,7 +493,7 @@ async def _upload_once(
 
 
 async def aread_file_range(
-    sandbox: "PTCSandbox", file_path: str, offset: int = 0, limit: int = 2000
+    sandbox: "Sandbox", file_path: str, offset: int = 0, limit: int = 2000
 ) -> str | None:
     """Read a specific range of lines from a UTF-8 text file.
 
@@ -541,7 +541,7 @@ async def aread_file_range(
 
 
 async def _aread_file_range_fallback(
-    sandbox: "PTCSandbox", file_path: str, offset: int, limit: int
+    sandbox: "Sandbox", file_path: str, offset: int, limit: int
 ) -> str | None:
     """Fallback: download full file and slice (original behavior)."""
     content = await sandbox.aread_file_text(file_path)
@@ -554,7 +554,7 @@ async def _aread_file_range_fallback(
 
 
 async def als_directory(
-    sandbox: "PTCSandbox", directory: str = ".", *, allow_denied: bool = False
+    sandbox: "Sandbox", directory: str = ".", *, allow_denied: bool = False
 ) -> list[dict[str, Any]]:
     """List contents of a directory.
 
@@ -602,7 +602,7 @@ async def als_directory(
     return results
 
 
-async def acreate_directory(sandbox: "PTCSandbox", dirpath: str) -> bool:
+async def acreate_directory(sandbox: "Sandbox", dirpath: str) -> bool:
     """Create a directory in the sandbox.
 
     ``False`` means path validation rejected it; sandbox failures raise.
@@ -629,7 +629,7 @@ async def acreate_directory(sandbox: "PTCSandbox", dirpath: str) -> bool:
         return False
 
 
-async def acreate_directories(sandbox: "PTCSandbox", dirpaths: Iterable[str]) -> bool:
+async def acreate_directories(sandbox: "Sandbox", dirpaths: Iterable[str]) -> bool:
     """Create multiple directories in a single ``mkdir -p`` exec call.
 
     Much faster than N separate ``acreate_directory`` calls for bulk
@@ -669,7 +669,7 @@ async def acreate_directories(sandbox: "PTCSandbox", dirpaths: Iterable[str]) ->
 
 
 async def aedit_file_text(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     filepath: str,
     old_string: str,
     new_string: str,
@@ -751,7 +751,7 @@ async def aedit_file_text(
 
 
 async def aglob_files(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     pattern: str,
     path: str = ".",
     *,
@@ -831,7 +831,7 @@ async def aglob_files(
 
 
 async def agrep_content(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     pattern: str,
     path: str = ".",
     output_mode: str = "files_with_matches",

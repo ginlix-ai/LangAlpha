@@ -30,7 +30,7 @@ from .plan import UserPlan
 from .saved import refusal_stamp, refuse, stored_row
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 #: How long a CLI started under ``attach_only`` (an idle compaction) waits
 #: for a slot on its computer: one taken by a turn or a subagent there is
@@ -83,7 +83,7 @@ class HostedCredential:
 
 
 def turn_launcher(
-    sandbox: PTCSandbox, *, computer_id: str | None, workspace_id: str | None, user_id: str, admitted: Admitted,
+    sandbox: Sandbox, *, computer_id: str | None, workspace_id: str | None, user_id: str, admitted: Admitted,
     slot_wait_s: float | None = None, queue: CliQueue | None = None,
 ) -> Launcher:
     """The launcher of a turn in ``sandbox``, in the workspace

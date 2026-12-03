@@ -1165,7 +1165,7 @@ class TestSessionAcquireIdentity:
                 return_value=manager,
             ),
             patch(
-                "src.server.services.agent_build.build_ptc_graph_with_session",
+                "src.server.services.agent_build.build_agent_graph_with_session",
                 new_callable=AsyncMock,
                 return_value=graph,
             ),
@@ -1221,7 +1221,7 @@ class TestSessionAcquireIdentity:
                 return_value=manager,
             ),
             patch(
-                "src.server.services.agent_build.build_ptc_graph_with_session",
+                "src.server.services.agent_build.build_agent_graph_with_session",
                 new=AsyncMock(return_value=graph),
             ) as build,
             patch(f"{HANDLER}.turn_base_checkpoint_id", new=AsyncMock(return_value=None)),
@@ -1298,7 +1298,7 @@ class TestTheBackendsFolder:
                  AsyncMock(return_value={"workspace_id": "ws-1"})),
                 ("src.server.services.workspace_manager.WorkspaceManager.get_instance",
                  MagicMock(return_value=manager)),
-                ("src.server.services.agent_build.build_ptc_graph_with_session", AsyncMock(return_value=graph)),
+                ("src.server.services.agent_build.build_agent_graph_with_session", AsyncMock(return_value=graph)),
                 ("src.server.handlers.thread_maintenance.turn_base_checkpoint_id",
                  AsyncMock(return_value=None)),
                 ("src.server.database.workspace_folders.workspace_folder_in_use", hold),

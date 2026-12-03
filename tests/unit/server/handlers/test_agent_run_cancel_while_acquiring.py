@@ -16,12 +16,12 @@ from src.server.services.runs.executor import LocalRunExecutor
 from src.server.services.turn_runtime import TurnRoute
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.handlers.chat.request_prep import PriorThread
-from tests.unit.server.handlers.test_ptc_run_workspace_status import (
+from tests.unit.server.handlers.test_agent_run_workspace_status import (
     _make_config,
     _make_request,
 )
 
-PTC = "src.server.handlers.chat.ptc_run"
+AGENT_RUN = "src.server.handlers.chat.agent_run"
 RUN_END = 'event: run_end\ndata: {"status": "cancelled"}\n\n'
 
 pytestmark = pytest.mark.asyncio
@@ -55,7 +55,7 @@ async def _turn(wm, signal, *, settled=None, gave_back=None, closing=None, held=
     the settle; ``held`` is handed the stream's task, whose cancellation then
     ends the stream with no events while the close runs on. The stream, the
     settle and the closing write it made."""
-    from src.server.handlers.chat.ptc_run import astream_ptc_workflow
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     handle = MagicMock(run_id="r-1", turn_index=1, finalized=False)
 
@@ -73,19 +73,19 @@ async def _turn(wm, signal, *, settled=None, gave_back=None, closing=None, held=
     run_end = AsyncMock()
     manager = LocalRunExecutor.get_instance()
     with (
-        patch(f"{PTC}.runtime") as mock_setup,
-        patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
-        patch(f"{PTC}._resolve_fork", return_value=("Q", None)),
-        patch(f"{PTC}.begin_run", side_effect=_begin),
-        patch(f"{PTC}.wait_or_steer", new_callable=AsyncMock, return_value=(True, None)),
+        patch(f"{AGENT_RUN}.runtime") as mock_setup,
+        patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
+        patch(f"{AGENT_RUN}._resolve_fork", return_value=("Q", None)),
+        patch(f"{AGENT_RUN}.begin_run", side_effect=_begin),
+        patch(f"{AGENT_RUN}.wait_or_steer", new_callable=AsyncMock, return_value=(True, None)),
         patch("src.server.services.shared_workspaces.turn.get_user_profile_for_prompt", new_callable=AsyncMock, return_value=None),
-        patch(f"{PTC}.init_tracking", return_value=(MagicMock(), MagicMock())),
-        patch(f"{PTC}.apply_fetch_override"),
-        patch(f"{PTC}.WorkspaceManager") as mock_wm_cls,
-        patch(f"{PTC}._fire_and_forget"),
-        patch(f"{PTC}.keep_named_model", new=AsyncMock()),
-        patch(f"{PTC}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
-        patch(f"{PTC}.stream_from_log", _log),
+        patch(f"{AGENT_RUN}.init_tracking", return_value=(MagicMock(), MagicMock())),
+        patch(f"{AGENT_RUN}.apply_fetch_override"),
+        patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
+        patch(f"{AGENT_RUN}._fire_and_forget"),
+        patch(f"{AGENT_RUN}.keep_named_model", new=AsyncMock()),
+        patch(f"{AGENT_RUN}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
+        patch(f"{AGENT_RUN}.stream_from_log", _log),
         patch(
             "src.server.services.runs.coordinator.RunCoordinator.get_instance",
             return_value=coordinator,
@@ -98,7 +98,7 @@ async def _turn(wm, signal, *, settled=None, gave_back=None, closing=None, held=
     ):
         mock_setup.agent_config = MagicMock()
         mock_wm_cls.get_instance.return_value = wm[0]
-        gen = astream_ptc_workflow(
+        gen = astream_agent_workflow(
             request=_make_request(),
             thread_id="t-1",
             run_id="r-1",

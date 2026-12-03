@@ -9,7 +9,7 @@ scope (the shared user tier, or one workspace's own rows) because GC removes
 siblings: without the namespace, turns alternating between two workspaces
 would tear down each other's views every sync. Concurrent workers racing to
 build the same view converge via ``os.replace`` (the pattern
-assets.py/ptc_sandbox.py already use).
+assets.py/sandbox.py already use).
 
 ``load_user_skill_bundle`` is the single entry point every caller uses: one
 indexed query + one (Redis-cached) prefs read + the fast-path stat, plus two

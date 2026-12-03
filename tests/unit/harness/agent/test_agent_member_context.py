@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
 from harness.agent import agent as agent_module
-from harness.agent.agent import PTCAgent
+from harness.agent.agent import AgentBuilder
 from harness.agent.middleware.member_context import (
     MemberContext,
     MemberContextMiddleware,
@@ -79,7 +79,7 @@ def _build(**kwargs) -> dict:
         patch("harness.agent.agent.task_middleware", spies["tasks"]),
         patch("harness.agent.agent.subagent_compiler", spies["compiler"]),
     ):
-        PTCAgent(config).create_agent(
+        AgentBuilder(config).build(
             sandbox=sandbox,
             mcp_registry=MagicMock(),
             llm=llm,

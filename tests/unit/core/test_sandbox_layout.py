@@ -508,7 +508,7 @@ class TestProjectContext:
 
 
 def _fake_workspace(sandbox):
-    """``PTCSandbox.workspace``, which is how path resolution reaches the folder.
+    """``Sandbox.workspace``, which is how path resolution reaches the folder.
 
     Mirrored rather than stubbed to a constant: the ambient-project fallback is
     what makes a call outside a turn resolve against the whole computer, and
@@ -663,7 +663,7 @@ class TestTraversalContainment:
             )
         )
         sandbox.workspace = _fake_workspace(sandbox)
-        # The delegators PTCSandbox exposes; the validators reach back through them.
+        # The delegators Sandbox exposes; the validators reach back through them.
         sandbox.normalize_path = lambda path, project=None: _paths.normalize_path(
             sandbox, path, project
         )

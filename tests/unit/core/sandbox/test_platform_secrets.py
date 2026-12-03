@@ -438,15 +438,15 @@ async def test_capability_absent_defaults_raise():
 
 
 def test_hosted_daytona_env_excludes_plaintext_and_mounts_secret(monkeypatch):
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
     monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider(),
     ):
-        sandbox = PTCSandbox(_config())
+        sandbox = Sandbox(_config())
 
     bindings = build_platform_secret_bindings(sandbox.config)
     env_vars = sandbox._build_sandbox_env_vars(bindings)
@@ -476,14 +476,14 @@ def test_credential_env_name(name, credential):
 
 
 def _hosted_sandbox(monkeypatch, config: CoreConfig):
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider(),
     ):
-        return PTCSandbox(config)
+        return Sandbox(config)
 
 
 def test_hosted_env_withholds_an_unbound_credential(monkeypatch):
@@ -556,15 +556,15 @@ def test_hosted_env_withholds_a_credential_under_another_name(monkeypatch, value
 def test_ungated_modes_keep_current_plaintext_behavior(
     monkeypatch, host_mode, provider, platform_secrets
 ):
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", host_mode)
     monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider("docker" if provider == "memory" else provider),
     ):
-        sandbox = PTCSandbox(
+        sandbox = Sandbox(
             _config(provider=provider, namespace="", platform_secrets=platform_secrets)
         )
 
@@ -582,17 +582,17 @@ def test_an_ssh_machine_gets_server_env_only_when_the_deployment_trusts_it(
     # Config load replaces ${FMP_API_KEY} with the host's value, so the server
     # env arrives here as a literal no placeholder check can tell from a constant.
     from harness.core.sandbox.providers.ssh import SSHProvider
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     monkeypatch.setattr("src.config.env.HOST_MODE", "oss")
     config = _config(namespace="", platform_secrets=())
     config.sandbox.ssh.trusted_host = trusted
     config.mcp.servers[0].env = {"FMP_API_KEY": "real-fmp-value"}
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=SSHProvider.__new__(SSHProvider),
     ):
-        sandbox = PTCSandbox(config)
+        sandbox = Sandbox(config)
 
     env_vars = sandbox._build_sandbox_env_vars({})
 

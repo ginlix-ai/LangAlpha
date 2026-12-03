@@ -1,4 +1,4 @@
-"""Shared utility modules for Open PTC Agent.
+"""Shared utility modules for the agent harness.
 
 This package contains utilities shared across the codebase:
 - file_operations: File data utilities for state management and persistence

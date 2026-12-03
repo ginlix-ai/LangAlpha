@@ -288,7 +288,7 @@ class SubagentsConfig(BaseModel):
     enabled: list[str] = Field(default_factory=lambda: ["general-purpose"])
     definitions: dict[str, SubagentConfig] = Field(default_factory=dict)
     #: This user's merged roster (a ``ResolvedSubagents``), written on the
-    #: per-turn copy by ``resolve_llm_config`` for a PTC build. None on the
+    #: per-turn copy by ``resolve_llm_config`` for the agent's build. None on the
     #: shared config and on builds that never resolved a user, which compile
     #: the deployment's own roster (``merge.turn_roster``).
     resolved: Any | None = Field(default=None, exclude=True)

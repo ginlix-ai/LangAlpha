@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from harness.agent import parts
-from harness.agent.agent import AgentRole, PTCAgent
+from harness.agent.agent import AgentBuilder, AgentRole
 from harness.agent.graph import fetch_user_data_counts
 from harness.agent.middleware.compaction.window import WindowCoverage
 from harness.agent.middleware.runtime_context import TurnContext
@@ -151,7 +151,7 @@ async def _read_workspace_naming(
 
 
 
-async def build_ptc_graph_with_session(
+async def build_agent_graph_with_session(
     session: Session,
     config: AgentConfig,
     operation_callback: Any | None = None,
@@ -197,7 +197,7 @@ async def build_ptc_graph_with_session(
 
     ``user_id`` is the turn's sender, ``owner_id`` the workspace's owner and
     ``own_data`` whether the build may use the sender's own data
-    (``PTCAgent.create_agent``).
+    (``AgentBuilder.build``).
 
     ``subagent_switch`` reads the thread's subagent switch on every call; a
     build without one leaves subagents as built. ``window_coverage`` lets the
@@ -206,11 +206,11 @@ async def build_ptc_graph_with_session(
     the user's cancels of its wakeups; a build without one tells it of none.
     ``reached_computers`` collects the user's other computers a Chief of Staff
     turn ran calls on, for the turn's end to back up. ``claude_code_launcher``
-    says where a Claude Code turn's CLI runs (``PTCAgent.create_agent``), and
+    says where a Claude Code turn's CLI runs (``AgentBuilder.build``), and
     ``thread_history`` serves the thread's own transcript to the file tools,
     ``transcript_borrowed`` names a snapshot fork's borrowed transcript files,
     and ``member_context`` names the member whose own context a shared
-    workspace's turn carries (``PTCAgent.create_agent``).
+    workspace's turn carries (``AgentBuilder.build``).
     """
     if not any(part is RUNTIME for part in parts.installed()):
         # Without it the build still succeeds, as the agent alone, so a
@@ -241,12 +241,12 @@ async def build_ptc_graph_with_session(
 
     (
         user_data_counts,
-        ptc_agent,
+        builder,
         workspace,
         (harness_blocks, computers),
     ) = await asyncio.gather(
         fetch_user_data_counts(user_id if own_data else None),
-        asyncio.to_thread(PTCAgent, config),
+        asyncio.to_thread(AgentBuilder, config),
         _read_workspace_naming(
             project.owner_id if project else "",
             role,
@@ -268,7 +268,7 @@ async def build_ptc_graph_with_session(
     else:
         vault_secrets = dict(getattr(session.sandbox, "vault_secrets", None) or {})
 
-    inner_agent = ptc_agent.create_agent(
+    inner_agent = builder.build(
         sandbox=session.sandbox,
         mcp_registry=mcp_registry,
         disable_subagents=disable_subagents,
@@ -289,8 +289,8 @@ async def build_ptc_graph_with_session(
         own_data=own_data,
         user_data_counts=user_data_counts,
         # Session-cached tool summary (precomputed once per session) so the per
-        # turn create_agent never recomputes it — keeps the prompt-cache prefix
-        # byte-stable. None → create_agent computes from the registry.
+        # turn build never recomputes it, which keeps the prompt-cache prefix
+        # byte-stable. None → build computes from the registry.
         tool_summary=tool_summary,
         direct_mcp=direct_mcp,
         part_inputs=part_inputs,

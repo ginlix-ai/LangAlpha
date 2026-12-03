@@ -1,11 +1,11 @@
-"""PTC Graph Factory: builds per-conversation agents with dependency-injected session management."""
+"""Agent graph factory: builds per-conversation agents with dependency-injected session management."""
 
 import asyncio
 import logging
 from collections.abc import Mapping
 from typing import Any, Protocol, runtime_checkable
 
-from harness.agent.agent import PTCAgent
+from harness.agent.agent import AgentBuilder
 from harness.agent.middleware.runtime_context.epoch import Workspace
 from harness.agent.parts import installed as installed_parts
 from harness.agent.parts import merge_by_part
@@ -60,7 +60,7 @@ class SessionProvider(Protocol):
         ...
 
 
-async def build_ptc_graph(
+async def build_agent_graph(
     conversation_id: str,
     config: AgentConfig,
     session_provider: SessionProvider,
@@ -91,12 +91,12 @@ async def build_ptc_graph(
             f"Failed to initialize session for conversation {conversation_id}"
         )
 
-    ptc_agent, user_data_counts = await asyncio.gather(
-        asyncio.to_thread(PTCAgent, config),
+    builder, user_data_counts = await asyncio.gather(
+        asyncio.to_thread(AgentBuilder, config),
         fetch_user_data_counts(user_id),
     )
 
-    inner_agent = ptc_agent.create_agent(
+    inner_agent = builder.build(
         sandbox=session.sandbox,
         mcp_registry=session.mcp_registry,
         operation_callback=operation_callback,

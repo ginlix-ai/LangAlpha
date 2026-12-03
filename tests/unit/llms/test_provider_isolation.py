@@ -499,9 +499,9 @@ def _agent(
 
 def test_the_stack_keeps_the_main_agents_order():
     """The recorded render holds for the main agent only while ``_stack``
-    keeps the order PTCAgent builds, scratchpad off and market watch on
+    keeps the order AgentBuilder builds, scratchpad off and market watch on
     where finance runs."""
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
     from harness.config.agent import AgentConfig, LLMConfig
     from harness.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
 
@@ -526,7 +526,7 @@ def test_the_stack_keeps_the_main_agents_order():
         patch("harness.agent.middleware.compaction.compact.create_llm", return_value=llm),
         patch("harness.agent.agent.create_agent", side_effect=capture),
     ):
-        PTCAgent(config).create_agent(llm=llm, thread_id="t-1", sandbox=MagicMock(), mcp_registry=MagicMock())
+        AgentBuilder(config).build(llm=llm, thread_id="t-1", sandbox=MagicMock(), mcp_registry=MagicMock())
 
     ours = [type(m) for m in _stack("claude-sonnet-5-5", llm, "prompt", market_watch=runs("finance"))]
     assert [type(m) for m in built[0] if type(m) in ours] == ours

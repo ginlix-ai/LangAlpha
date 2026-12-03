@@ -237,7 +237,7 @@ SINGLE_PUT_MAX_BYTES = 5 * 1024**3
 
 
 def _provider(sandbox: Any) -> str | None:
-    # PTCSandbox holds the whole CoreConfig; the provider name is on its
+    # Sandbox holds the whole CoreConfig; the provider name is on its
     # sandbox section. Anything else (a mock, a foreign runtime) reads as
     # an unknown provider.
     config = getattr(sandbox, "config", None)

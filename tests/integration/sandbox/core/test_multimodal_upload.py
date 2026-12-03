@@ -1,6 +1,6 @@
 """Integration tests for the attachment save + route + inject pipeline.
 
-Exercises the full flow against a real PTCSandbox (MemoryProvider):
+Exercises the full flow against a real Sandbox (MemoryProvider):
   inline_attachment → save_attachments → route_for
   → inject_multimodal_context / build_file_reminder / build_unsupported_reminder
 
@@ -125,9 +125,9 @@ class TestMultimodalUploadPipeline:
         paths = [a.path for a in files]
         assert all(paths) and len(set(paths)) == 4
 
-    # -- Full PTC pipeline: save → route → inject → verify -------------------
+    # -- Full pipeline: save → route → inject → verify -----------------------
 
-    async def test_ptc_claude_image_merged_with_path(self, shared_sandbox):
+    async def test_claude_image_merged_with_path(self, shared_sandbox):
         files = [_make_image()]
         await save_attachments(files, shared_sandbox, project=None)
         _routed(files, ["text", "image", "pdf"])
@@ -140,7 +140,7 @@ class TestMultimodalUploadPipeline:
         assert any(b.get("type") == "image_url" for b in blocks)
         assert blocks[-1] == {"type": "text", "text": "describe this chart"}
 
-    async def test_ptc_deepseek_image_unsupported_reminder(self, shared_sandbox):
+    async def test_deepseek_image_unsupported_reminder(self, shared_sandbox):
         files = [_make_image()]
         await save_attachments(files, shared_sandbox, project=None)
         _routed(files, ["text"])
@@ -150,7 +150,7 @@ class TestMultimodalUploadPipeline:
         assert "cannot view" in reminder.lower()
         assert "chart.png" in reminder and "work/uploads/" in reminder
 
-    async def test_ptc_mixed_image_pdf_xlsx(self, shared_sandbox):
+    async def test_mixed_image_pdf_xlsx(self, shared_sandbox):
         """All saved; the image gets a block, the saved PDF a note naming its
         path, the xlsx a file note."""
         files = [_make_image(), _make_pdf(), _make_xlsx()]

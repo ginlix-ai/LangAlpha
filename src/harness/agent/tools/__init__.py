@@ -1,6 +1,6 @@
-"""Open PTC Agent Tools Package.
+"""The agent's tools package.
 
-This package contains all tools available to the PTC agent:
+This package contains all tools available to the agent:
 - bash: Bash command execution
 - code_execution: Python code execution with MCP tool access
 - file_ops: File read/write/edit operations

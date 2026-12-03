@@ -60,7 +60,7 @@ async def test_each_turns_tool_runs_its_own_closure():
 def _agent_tools(role: str) -> list[StructuredTool]:
     """Every tool one build of the agent in a workspace makes through
     ``from_function``: the main agent's own Bash and ExecuteCode take one."""
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
     from harness.config.agent import AgentConfig, LLMConfig
     from harness.config.core import (
         DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig,
@@ -85,7 +85,7 @@ def _agent_tools(role: str) -> list[StructuredTool]:
         patch("harness.agent.middleware.compaction.compact.create_llm", return_value=model),
         patch.object(StructuredTool, "from_function", classmethod(recorded)),
     ):
-        PTCAgent(config).create_agent(
+        AgentBuilder(config).build(
             llm=model, thread_id="t-1", user_id="u-1", mcp_registry=MagicMock(),
             sandbox=MagicMock(), role=role, project=ProjectContext(workspace_id="w-1", dir_name="alpha"),
         )

@@ -20,7 +20,7 @@ from harness.core.project_context import ProjectContext, current_project
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
@@ -30,7 +30,7 @@ def _ambient_project(project: ProjectContext | None) -> ProjectContext | None:
     return project if project is not None else current_project()
 
 
-def _project_base(sandbox: "PTCSandbox", project: ProjectContext | None) -> str:
+def _project_base(sandbox: "Sandbox", project: ProjectContext | None) -> str:
     """The directory a relative or virtual agent path hangs off.
 
     The turn's workspace folder when there is one, else the computer root,
@@ -41,7 +41,7 @@ def _project_base(sandbox: "PTCSandbox", project: ProjectContext | None) -> str:
 
 
 def normalize_path(
-    sandbox: "PTCSandbox", path: str, project: ProjectContext | None = None
+    sandbox: "Sandbox", path: str, project: ProjectContext | None = None
 ) -> str:
     """Normalize virtual path to absolute sandbox path (input normalization).
 
@@ -63,7 +63,7 @@ def normalize_path(
 
 
 def virtualize_path(
-    sandbox: "PTCSandbox", path: str, project: ProjectContext | None = None
+    sandbox: "Sandbox", path: str, project: ProjectContext | None = None
 ) -> str:
     """Convert real sandbox path to the virtual spelling the agent sees."""
     ctx = _ambient_project(project)
@@ -75,7 +75,7 @@ def virtualize_path(
 
 
 def _denied_directories(
-    sandbox: "PTCSandbox", project: ProjectContext | None
+    sandbox: "Sandbox", project: ProjectContext | None
 ) -> list[str]:
     """The turn's deny list: the computer's own, plus its siblings' tools.
 
@@ -133,7 +133,7 @@ def _under_any(folded: str, folders: Iterable[str]) -> bool:
 
 
 def validate_path(
-    sandbox: "PTCSandbox", filepath: str, project: ProjectContext | None = None
+    sandbox: "Sandbox", filepath: str, project: ProjectContext | None = None
 ) -> bool:
     """Whether a path is inside the directories this turn may touch.
 
@@ -183,7 +183,7 @@ def validate_path(
 
 
 def validate_and_normalize_path(
-    sandbox: "PTCSandbox", path: str, project: ProjectContext | None = None
+    sandbox: "Sandbox", path: str, project: ProjectContext | None = None
 ) -> tuple[str, str | None]:
     """Normalize a path and say whether the turn may touch it.
 
@@ -198,7 +198,7 @@ def validate_and_normalize_path(
     return normalized, None
 
 
-def _normalize_search_path(sandbox: "PTCSandbox", path: str) -> str:
+def _normalize_search_path(sandbox: "Sandbox", path: str) -> str:
     """Resolve a search path to an absolute one, against the turn's folder.
 
     The base is the bound workspace, so an unqualified pattern stays inside
@@ -216,7 +216,7 @@ def _normalize_search_path(sandbox: "PTCSandbox", path: str) -> str:
     return lexical_path(path)
 
 
-def _validate_path_allow_denied(sandbox: "PTCSandbox", path: str) -> bool:
+def _validate_path_allow_denied(sandbox: "Sandbox", path: str) -> bool:
     """Allowlist-only validation, for a user-initiated inspection.
 
     The agent-infrastructure directories stay out of the agent's own globs,

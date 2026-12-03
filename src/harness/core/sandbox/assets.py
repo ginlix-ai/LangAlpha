@@ -1,7 +1,7 @@
 """Sandbox asset & skills sync — manifests, hashing, uploads, pruning.
 
-Functions take the owning ``PTCSandbox`` as their explicit first argument;
-``PTCSandbox`` exposes same-name delegators, so call sites and patch
+Functions take the owning ``Sandbox`` as their explicit first argument;
+``Sandbox`` exposes same-name delegators, so call sites and patch
 semantics are unchanged.
 """
 
@@ -55,7 +55,7 @@ from harness.core.sandbox._shared import (
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
@@ -69,7 +69,7 @@ _ASSET_SYNC_CONTEXT: ContextVar[
 _SYNC_REGISTRY: ContextVar[Any] = ContextVar("sync_registry", default=None)
 
 
-def sync_registry(sandbox: "PTCSandbox") -> Any:
+def sync_registry(sandbox: "Sandbox") -> Any:
     """The registry a sync reads: its own inside one, else the sandbox's."""
     bound = _SYNC_REGISTRY.get()
     return bound if bound is not None else sandbox.mcp_registry
@@ -97,7 +97,7 @@ def _canonical_vault_json(secrets: Mapping[str, str]) -> bytes:
 
 @asynccontextmanager
 async def _tool_sync_context(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     *,
     mcp_registry: Any = None,
     mcp_servers: tuple[Any, ...] | None = None,
@@ -121,7 +121,7 @@ async def _tool_sync_context(
 _VAULT_UNREADABLE = ""
 
 
-async def _read_vault_digest(sandbox: "PTCSandbox") -> str | None:
+async def _read_vault_digest(sandbox: "Sandbox") -> str | None:
     """sha256 of the root vault file as it sits on disk; None when absent.
 
     The file is the truth, not a digest recorded beside it: the earlier
@@ -161,7 +161,7 @@ def _vault_is_behind(vault_secrets: Mapping[str, str] | None, on_disk: str | Non
 
 
 async def _publish_changed_vault(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     vault_secrets: Mapping[str, str] | None,
     on_disk: str | None,
 ) -> bool:
@@ -197,7 +197,7 @@ async def _no_vault_digest() -> None:
 
 
 async def publish_vault_secrets(
-    sandbox: "PTCSandbox", vault_secrets: Mapping[str, str]
+    sandbox: "Sandbox", vault_secrets: Mapping[str, str]
 ) -> bool:
     """Publish the root vault file unless it already holds this content."""
     await sandbox._wait_ready()
@@ -207,7 +207,7 @@ async def publish_vault_secrets(
         )
 
 
-def _compute_tool_schema_hash(sandbox: "PTCSandbox") -> str:
+def _compute_tool_schema_hash(sandbox: "Sandbox") -> str:
     """Hash the current MCP tool schemas from the live registry.
 
     Captures tool names + input schemas so that adding/removing/modifying
@@ -226,7 +226,7 @@ def _compute_tool_schema_hash(sandbox: "PTCSandbox") -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
-def _compute_builtin_remote_config_hash(sandbox: "PTCSandbox") -> str:
+def _compute_builtin_remote_config_hash(sandbox: "Sandbox") -> str:
     """Hash what a remote built-in's generated entry carries, never its headers.
 
     A built-in reached by URL ships no server file and its tools can be
@@ -253,7 +253,7 @@ def _compute_builtin_remote_config_hash(sandbox: "PTCSandbox") -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
-def _compute_user_mcp_config_hash(sandbox: "PTCSandbox") -> str:
+def _compute_user_mcp_config_hash(sandbox: "Sandbox") -> str:
     """Hash untrusted (non-builtin) server CONFIG, never secrets.
 
     Captures transport/command/args/url, the full env/header maps (literal
@@ -294,7 +294,7 @@ def _compute_user_mcp_config_hash(sandbox: "PTCSandbox") -> str:
 
 
 async def _compute_skills_module(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     skill_roots: list[str],
     *,
     managed_root: str | None = None,
@@ -419,7 +419,7 @@ async def _compute_skills_module(
 
 
 async def _compute_sandbox_manifest(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     *,
     skill_roots: list[str] | None = None,
     managed_skill_root: str | None = None,
@@ -520,7 +520,7 @@ async def _compute_sandbox_manifest(
     }
 
 
-async def _read_unified_manifest(sandbox: "PTCSandbox") -> dict[str, Any] | None:
+async def _read_unified_manifest(sandbox: "Sandbox") -> dict[str, Any] | None:
     """Read the unified manifest from the sandbox.
 
     Bypasses path validation for ``_internal/``.
@@ -551,7 +551,7 @@ async def _read_unified_manifest(sandbox: "PTCSandbox") -> dict[str, Any] | None
     return None
 
 
-async def delivered_skill_names(sandbox: "PTCSandbox") -> set[str] | None:
+async def delivered_skill_names(sandbox: "Sandbox") -> set[str] | None:
     """The skills the last completed sync delivered to the shared tier.
 
     Read from the manifest, which a sync writes only once it finishes, not
@@ -576,7 +576,7 @@ async def delivered_skill_names(sandbox: "PTCSandbox") -> set[str] | None:
 
 
 async def _write_unified_manifest(
-    sandbox: "PTCSandbox", manifest: dict[str, Any]
+    sandbox: "Sandbox", manifest: dict[str, Any]
 ) -> None:
     """Write the unified manifest to the sandbox.
 
@@ -592,7 +592,7 @@ async def _write_unified_manifest(
     )
 
 
-async def _cleanup_legacy_manifests(sandbox: "PTCSandbox") -> None:
+async def _cleanup_legacy_manifests(sandbox: "Sandbox") -> None:
     """Remove old per-module manifest files after migration to unified manifest."""
     layout = SandboxLayout(sandbox._work_dir)
     legacy_paths = [
@@ -613,7 +613,7 @@ async def _cleanup_legacy_manifests(sandbox: "PTCSandbox") -> None:
         pass  # Best-effort cleanup
 
 
-async def _upload_mcp_server_files_impl(sandbox: "PTCSandbox") -> set[str]:
+async def _upload_mcp_server_files_impl(sandbox: "Sandbox") -> set[str]:
     """Upload MCP server .py files to sandbox (pure upload, no manifest check).
 
     Returns the filenames the directory should hold. Pruning the rest is left
@@ -712,7 +712,7 @@ async def _upload_mcp_server_files_impl(sandbox: "PTCSandbox") -> set[str]:
     return expected_files
 
 
-async def _prune_mcp_server_files(sandbox: "PTCSandbox", expected: set[str]) -> None:
+async def _prune_mcp_server_files(sandbox: "Sandbox", expected: set[str]) -> None:
     """Remove server files the upload no longer ships."""
     mcp_servers_dir = f"{sandbox._work_dir}/mcp_servers"
     assert sandbox.runtime is not None
@@ -743,7 +743,7 @@ async def _prune_mcp_server_files(sandbox: "PTCSandbox", expected: set[str]) -> 
 
 
 async def sync_sandbox_assets(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     *,
     skill_dirs: list[str] | None = None,
     user_skill_dir: str | None = None,
@@ -1144,7 +1144,7 @@ async def sync_sandbox_assets(
 
 
 async def _prune_disabled_tool_modules(
-    sandbox: "PTCSandbox", *, project: ProjectContext | None = None
+    sandbox: "Sandbox", *, project: ProjectContext | None = None
 ) -> None:
     """Withdraw a disabled server from the workspace that disabled it.
 
@@ -1255,7 +1255,7 @@ def _client_codegen(manifest: dict[str, Any] | None) -> str | None:
 
 
 async def _carry_held_collisions(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     remote_manifest: dict[str, Any] | None,
     local_manifest: dict[str, Any],
 ) -> bool:
@@ -1299,7 +1299,7 @@ async def _carry_held_collisions(
     return True
 
 
-async def _download_skills_lock(sandbox: "PTCSandbox") -> dict[str, Any] | None:
+async def _download_skills_lock(sandbox: "Sandbox") -> dict[str, Any] | None:
     """Download and parse the existing skills-lock.json from sandbox.
 
     Returns parsed skill entries dict, or None if missing/corrupt.
@@ -1323,7 +1323,7 @@ async def _download_skills_lock(sandbox: "PTCSandbox") -> dict[str, Any] | None:
 
 
 def _build_complete_skills_cache(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     skills_mod: dict[str, Any],
     merged_lock: dict[str, Any],
 ) -> None:
@@ -1348,7 +1348,7 @@ def _build_complete_skills_cache(
 
 
 async def _prune_remote_skills(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     local_skill_names: set[str],
     *,
     existing_lock: dict[str, Any] | None = None,
@@ -1418,7 +1418,7 @@ async def _prune_remote_skills(
 
 
 async def _upload_skills(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     local_skills_dirs: list[str],
     *,
     manifest: dict[str, Any] | None = None,
@@ -1585,7 +1585,7 @@ async def _upload_skills(
     # sandbox, so the swap only ever displaces a dir this path is rewriting.
 
     # Inline: skill_sync imports the skills lock module, whose package imports
-    # PTCSandbox, which imports this module.
+    # Sandbox, which imports this module.
     from .skill_sync import install_staged_skills
 
     staging = f"{sandbox_base}/.staging/sync-{token_hex(8)}"

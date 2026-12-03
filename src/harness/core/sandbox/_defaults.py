@@ -1,4 +1,4 @@
-"""Shared constants for sandbox providers and PTCSandbox.
+"""Shared constants for sandbox providers and Sandbox.
 
 NOTE: `Dockerfile.sandbox` (the Docker provider's image) hand-mirrors
 `DEFAULT_DEPENDENCIES`, `SANDBOX_NODE_VERSION`, `SANDBOX_PLAYWRIGHT_VERSION`,

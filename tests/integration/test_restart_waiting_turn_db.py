@@ -19,7 +19,7 @@ import pytest_asyncio
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
-# What ``ptc_run`` passes ``fail_open`` when the drain ended the wait.
+# What ``agent_run`` passes ``fail_open`` when the drain ended the wait.
 DRAIN_STOP = {"cancelled_by_user": False, "interrupted_by_restart": True}
 
 

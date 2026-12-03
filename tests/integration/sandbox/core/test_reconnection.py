@@ -8,7 +8,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 class TestReconnection:
-    """PTCSandbox.reconnect() -- stop -> reconnect -> verify state."""
+    """Sandbox.reconnect() -- stop -> reconnect -> verify state."""
 
     async def test_reconnect_from_stopped(self, sandbox, _patch_create_provider):
         sandbox_id = sandbox.sandbox_id

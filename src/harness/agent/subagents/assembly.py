@@ -1,4 +1,4 @@
-"""The subagent half of a PTC build: the roster's compiler and the Task middleware.
+"""The subagent half of the agent's build: the roster's compiler and the Task middleware.
 
 Two steps, because the main agent's stack sits between them: the background
 middleware is built with the compiled roster's names, and the Task middleware

@@ -7,7 +7,7 @@ effect. A fresh interpreter refuses every import of the server, the
 server-backed tools, the packs, the data clients and the finance libraries
 (``market_protocol``, ``edgar_engine``), by their ``src.`` names and by the
 bare names ``src/`` on the path also gives them, then builds an agent through
-``build_ptc_graph`` with no part installed and the default host, over a stub
+``build_agent_graph`` with no part installed and the default host, over a stub
 sandbox and an empty MCP registry, and runs a turn on a fake model that reads
 a memory file and answers. ``chartkit`` is not refused: it is a library the
 harness depends on, which reads ``chartkit.protocol`` for the chart file
@@ -82,7 +82,7 @@ async def turn():
     from langgraph.store.memory import InMemoryStore
 
     from harness.agent.backends import user_memory_namespace
-    from harness.agent.graph import build_ptc_graph
+    from harness.agent.graph import build_agent_graph
     from harness.config.agent import AgentConfig, LLMConfig
     from harness.config.core import (
         DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig,
@@ -132,7 +132,7 @@ async def turn():
         patch.object(AgentConfig, "get_llm_client", return_value=model),
         patch("harness.agent.middleware.compaction.compact.create_llm", return_value=model),
     ):
-        graph = await build_ptc_graph("conversation-1", config, Sessions(), store=store, user_id="user-1")
+        graph = await build_agent_graph("conversation-1", config, Sessions(), store=store, user_id="user-1")
         out = await graph.ainvoke(
             {"messages": [HumanMessage("What does my note say?")]},
             {"configurable": {"thread_id": "thread-1", "user_id": "user-1"}},

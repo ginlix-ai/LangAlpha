@@ -8,7 +8,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="class")]
 
 
 class TestExecute:
-    """PTCSandbox.start_code_job() -- Python code run as a job, waited on to its end."""
+    """Sandbox.start_code_job() -- Python code run as a job, waited on to its end."""
 
     async def test_execute_simple_code(self, shared_sandbox):
         result = await shared_sandbox.start_code_job("print('hello world')", wait_s=None)

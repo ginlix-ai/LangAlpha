@@ -551,7 +551,7 @@ def _build(*, role: str = "analyst", **config: Any) -> SimpleNamespace:
     main-only place has a neighbour after it."""
     from langchain_core.tools import tool
 
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
     from harness.agent.middleware.tool.asset_gate import AssetGateMiddleware
     from harness.agent.subagents.compiler import SubagentCompiler
     from harness.config.agent import AgentConfig, LLMConfig
@@ -613,7 +613,7 @@ def _build(*, role: str = "analyst", **config: Any) -> SimpleNamespace:
         patch.object(SubagentCompiler, "_resolve_tools", resolving),
         patch.object(AssetGateMiddleware, "free_of_computer", freeing),
     ):
-        PTCAgent(agent_config).create_agent(
+        AgentBuilder(agent_config).build(
             llm=client,
             thread_id="parts-thread",
             sandbox=sandbox,
@@ -1039,7 +1039,7 @@ def _direct_build(
 ) -> SimpleNamespace:
     """The main agent's middleware, and the skills its registry ends with,
     in a build that binds ``tools`` directly."""
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
     from harness.agent.middleware.skills.middleware import SkillsMiddleware
     from harness.config.agent import AgentConfig, LLMConfig
     from harness.config.core import (
@@ -1075,7 +1075,7 @@ def _direct_build(
         ),
         patch("harness.agent.agent.create_agent", side_effect=capture),
     ):
-        PTCAgent(config).create_agent(
+        AgentBuilder(config).build(
             llm=client,
             thread_id="parts-thread",
             sandbox=MagicMock(),

@@ -41,7 +41,7 @@ REFUSED = [
 
 
 def _fake_workspace(sandbox: Any) -> Any:
-    """``PTCSandbox.workspace``, which is how path resolution reaches the folder.
+    """``Sandbox.workspace``, which is how path resolution reaches the folder.
 
     Mirrored rather than stubbed to a constant: the deny list a refusal turns on
     is built through this call, and its ambient-project fallback is what lets a

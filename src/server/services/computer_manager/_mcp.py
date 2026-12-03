@@ -24,7 +24,7 @@ from src.server.services.egress.session_binding import (
 )
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 from src.server.database.computer import get_computer_for_workspace
 from src.server.database.session_lock import await_settled
@@ -78,7 +78,7 @@ class McpSecretsMixin:
     async def _settle_vault(
         self,
         user_id: str,
-        sandbox: "PTCSandbox",
+        sandbox: "Sandbox",
         secrets: dict[str, str],
         fingerprint: str,
         *,
@@ -177,7 +177,7 @@ class McpSecretsMixin:
         longer names is skipped: mutation fan-outs report no failure, and the
         version bump drives convergence there. Returns the computers reached.
         """
-        sandboxes: dict[str, "PTCSandbox"] = {}
+        sandboxes: dict[str, "Sandbox"] = {}
         for workspace_id in workspace_ids:
             computer_id = self._live_session_computer(workspace_id)
             if computer_id is None or computer_id in sandboxes:
@@ -291,7 +291,7 @@ class McpSecretsMixin:
 
         await _each(self._revoke_data_token(computer_id), cli_tokens.revoke(computer_id))
 
-    # Cache resolution on the session so create_agent performs no per-turn DB
+    # Cache resolution on the session so the agent's build performs no per-turn DB
     # resolution. Check mcp_config_version on the post-cooldown read; discovery
     # must stay off the turn and outside the workspace lock.
 
@@ -587,7 +587,7 @@ class McpSecretsMixin:
     ) -> None:
         """Keep the up-to-30s stdio cold start off the turn and workspace lock.
 
-        Mid-turn composite swaps are safe: create_agent reads at turn start, so new
+        Mid-turn composite swaps are safe: the agent's build reads at turn start, so new
         tools appear at most one turn later."""
         if not servers:
             return

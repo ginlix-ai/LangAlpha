@@ -1,8 +1,8 @@
 # Prompt templates
 
-Jinja2 sources for the PTC and subagent system prompts. Rendered by
+Jinja2 sources for the main agent's and subagents' system prompts. Rendered by
 `PromptLoader` (`../loader.py`); defaults live in `../config/prompts.yaml`.
-The PTC prompt renders per role: the analyst's is the base prompt, and the
+The main agent's prompt renders per role: the analyst's is the base prompt, and the
 Chief of Staff's adds `components/chief_of_staff.md.j2` as a `<role>` section,
 so a change there never touches a workspace's prompt or its cached prefix.
 `workspace_context`, `workspace_paths`, `task_workflow` and `memory` also read
@@ -105,7 +105,7 @@ scaffolding, never less.
 
 ### Which text has levels
 
-Only text inside a guidance fence differs by level: the PTC and subagent system
+Only text inside a guidance fence differs by level: the main agent's and subagents' system
 prompts (`system.md.j2`, `subagent_base.md.j2` and the files they include) and
 the market-watch block's `envelope/updates.md.j2`. Everything else has one
 version for every model: the other `envelope/` fragments (see below), tool
@@ -211,7 +211,7 @@ uv run python scripts/utils/render_prompt.py --diff
 uv run python scripts/utils/render_prompt.py --model claude-opus-5-5
 ```
 
-`test_lean_subset_invariant.py` enforces the subset property across PTC and all
+`test_lean_subset_invariant.py` enforces the subset property across the main agent and all
 five subagents. If it fails, lean is rendering text detailed never
 sees — move it outside the fence, or register it as an either/or.
 `--diff` renders only the system prompts; `test_runtime_context_templates.py`

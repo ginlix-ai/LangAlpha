@@ -2,8 +2,8 @@
 
 The wrapper union and the per-workspace overlay live in ``tool_overlay.py``.
 
-Functions take the owning ``PTCSandbox`` as their explicit first argument;
-``PTCSandbox`` exposes same-name delegators, so call sites and patch
+Functions take the owning ``Sandbox`` as their explicit first argument;
+``Sandbox`` exposes same-name delegators, so call sites and patch
 semantics are unchanged.
 """
 
@@ -26,12 +26,12 @@ from . import livefs_mount
 from .supervisor_runtime import protocol as supervisor_protocol
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
 
-async def _install_dependencies(sandbox: "PTCSandbox") -> None:
+async def _install_dependencies(sandbox: "Sandbox") -> None:
     """Install required Python packages in sandbox (no-snapshot fallback)."""
     logger.info("Installing dependencies (no snapshot)")
 
@@ -75,7 +75,7 @@ async def _install_dependencies(sandbox: "PTCSandbox") -> None:
 
 
 async def _upload_discovery_client(
-    sandbox: "PTCSandbox", extra_servers: list[Any] | None = None
+    sandbox: "Sandbox", extra_servers: list[Any] | None = None
 ) -> str:
     """Upload a config-only discovery client to a UNIQUE path; return it.
 
@@ -126,7 +126,7 @@ async def _upload_discovery_client(
     return client_path
 
 
-async def _upload_client(sandbox: "PTCSandbox", code: str, path: str) -> None:
+async def _upload_client(sandbox: "Sandbox", code: str, path: str) -> None:
     assert sandbox.runtime is not None
     await sandbox._runtime_call(
         sandbox.runtime.exec,
@@ -170,7 +170,7 @@ def _read_listing(raw: bytes | None) -> dict[str, Any] | None:
 
 
 async def discover_user_mcp_schemas(
-    sandbox: "PTCSandbox", servers: list[Any]
+    sandbox: "Sandbox", servers: list[Any]
 ) -> dict[str, dict[str, Any]]:
     """Discover tool schemas for user MCP servers via the in-sandbox client.
 
@@ -311,7 +311,7 @@ CHECK_CLEANUP_WAIT_S = 3.0
 
 
 async def check_user_mcp_server(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     server: Any,
     vault: Mapping[str, str],
     *,
@@ -424,7 +424,7 @@ async def check_user_mcp_server(
     }
 
 
-async def _remove_check_files(sandbox: "PTCSandbox", paths: tuple[str, ...]) -> None:
+async def _remove_check_files(sandbox: "Sandbox", paths: tuple[str, ...]) -> None:
     try:
         await sandbox._runtime_call(
             sandbox.runtime.exec,
@@ -436,7 +436,7 @@ async def _remove_check_files(sandbox: "PTCSandbox", paths: tuple[str, ...]) -> 
 
 
 async def _start_internal_mcp_servers(
-    sandbox: "PTCSandbox", *, replace: bool = False
+    sandbox: "Sandbox", *, replace: bool = False
 ) -> bool | None:
     """Start the computer's MCP supervisor, if it is not already listening.
 
@@ -531,7 +531,7 @@ def missing_import(raised: str | None) -> str | None:
     return package
 
 
-async def _install_package(sandbox: "PTCSandbox", package: str) -> bool:
+async def _install_package(sandbox: "Sandbox", package: str) -> bool:
     """Install a Python package in the sandbox.
 
         Args:

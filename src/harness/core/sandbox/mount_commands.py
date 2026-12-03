@@ -26,7 +26,7 @@ from harness.core.sandbox.root_package import RootPackage, parse
 __all__ = ["LIVEFS", "MountOutcome", "code_version", "execute", "parse", "probe", "run"]
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
@@ -64,7 +64,7 @@ def _command(layout: SandboxLayout, action: str, *args: str, private: str | None
     )
 
 
-async def _ship_code(sandbox: PTCSandbox) -> bool:
+async def _ship_code(sandbox: Sandbox) -> bool:
     """Put the daemon's files where ``boot`` checks them, saying whether they
     landed. The asset sync ships the same files with the other internal
     packages; this is for a command that ran before it got to them."""
@@ -88,7 +88,7 @@ async def _ship_code(sandbox: PTCSandbox) -> bool:
 
 
 async def execute(
-    sandbox: PTCSandbox,
+    sandbox: Sandbox,
     action: str,
     args: Sequence[str],
     *,
@@ -109,7 +109,7 @@ async def execute(
 
 
 async def _ask(
-    sandbox: PTCSandbox,
+    sandbox: Sandbox,
     action: str,
     args: Sequence[str],
     config: dict[str, Any] | None,
@@ -138,7 +138,7 @@ async def _ask(
 
 
 async def run(
-    sandbox: PTCSandbox,
+    sandbox: Sandbox,
     action: str,
     args: Sequence[str],
     config: dict[str, Any] | None = None,
@@ -158,7 +158,7 @@ async def run(
     return outcome
 
 
-async def probe(sandbox: PTCSandbox, command: str, marker: str) -> bool | None:
+async def probe(sandbox: Sandbox, command: str, marker: str) -> bool | None:
     """Whether ``command`` printed ``marker`` (None: the exec failed)."""
     assert sandbox.runtime is not None
     try:

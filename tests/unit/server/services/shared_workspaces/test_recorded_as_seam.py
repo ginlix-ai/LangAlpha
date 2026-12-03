@@ -30,7 +30,7 @@ from tests.unit.server.handlers.conftest import spend  # noqa: F401
 SENDER = "user-a"
 HOLDER = "shared-11111111-2222-3333-4444-555555555555"
 ACCOUNT = "account-of-the-workspace"
-PTC = "src.server.handlers.chat.ptc_run"
+AGENT_RUN = "src.server.handlers.chat.agent_run"
 
 pytestmark = pytest.mark.asyncio
 
@@ -154,7 +154,7 @@ async def test_admission_at_both_doors_asks_for_the_recorded_account(owner):
         resolve = stack.enter_context(patch("src.server.services.llm.thread_model.resolve_turn_config", new=AsyncMock(return_value=config)))
         stack.enter_context(patch(f"{messaging.__name__}._assert_stream_transport_ready", new=AsyncMock()))
         stack.enter_context(patch("src.server.handlers.chat.image_intake.inline_image_urls", new=AsyncMock(side_effect=lambda r: r)))
-        stack.enter_context(patch("src.server.handlers.chat.astream_ptc_workflow", side_effect=_turn))
+        stack.enter_context(patch("src.server.handlers.chat.astream_agent_workflow", side_effect=_turn))
         await messaging._handle_send_message(
             ChatRequest(workspace_id="ws-1", messages=[ChatMessage(role="user", content="hi")]),
             ChatAuthResult(user_id=SENDER, access_tier=0),
@@ -181,7 +181,7 @@ def _turn_patches(stack: ExitStack, seen: _Seen) -> dict:
     from src.server.services import credit_gate_port
     from src.server.services.report_back.handoff.carry import PriorAttempt
     from src.server.services.runs.executor import LocalRunExecutor
-    from tests.unit.server.handlers.test_ptc_run_workspace_status import _make_workspace_manager
+    from tests.unit.server.handlers.test_agent_run_workspace_status import _make_workspace_manager
 
     _platform(stack, seen)
     _usage_rows(stack, seen)
@@ -193,27 +193,27 @@ def _turn_patches(stack: ExitStack, seen: _Seen) -> dict:
         return await acquire(workspace_id, **kw)
 
     wm.get_session_for_workspace.side_effect = _session
-    stack.enter_context(patch(f"{PTC}.runtime")).agent_config = MagicMock()
-    stack.enter_context(patch(f"{PTC}.WorkspaceManager")).get_instance.return_value = wm
-    stack.enter_context(patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())))
+    stack.enter_context(patch(f"{AGENT_RUN}.runtime")).agent_config = MagicMock()
+    stack.enter_context(patch(f"{AGENT_RUN}.WorkspaceManager")).get_instance.return_value = wm
+    stack.enter_context(patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=PriorThread())))
     for name in ("keep_named_model", "turn_start_checkpoint_id", "open_with_steers_ahead"):
-        stack.enter_context(patch(f"{PTC}.{name}", new=AsyncMock(return_value=None)))
+        stack.enter_context(patch(f"{AGENT_RUN}.{name}", new=AsyncMock(return_value=None)))
     for name in ("apply_fetch_override", "_fire_and_forget", "update_workspace_activity", "RunSSEProducer"):
-        stack.enter_context(patch(f"{PTC}.{name}"))
-    stack.enter_context(patch(f"{PTC}._resolve_fork", return_value=("Q", None)))
-    stack.enter_context(patch(f"{PTC}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))))
-    stack.enter_context(patch(f"{PTC}.wait_or_steer", new=AsyncMock(return_value=(True, None))))
-    stack.enter_context(patch(f"{PTC}.init_tracking", return_value=(MagicMock(), MagicMock())))
-    stack.enter_context(patch(f"{PTC}.is_claude_code_model", return_value=False))
-    stack.enter_context(patch(f"{PTC}.normalize_request_messages", return_value=[]))
-    stack.enter_context(patch(f"{PTC}.prepare_skill_contexts", return_value=None))
-    stack.enter_context(patch(f"{PTC}.attach_request_files", new=AsyncMock(return_value=[])))
-    stack.enter_context(patch(f"{PTC}._artifact_hook", return_value=None))
-    stack.enter_context(patch(f"{PTC}.build_ptc_graph_with_session", new=AsyncMock(return_value=MagicMock())))
-    stack.enter_context(patch(f"{PTC}.BackgroundRegistryStore")).get_instance.return_value.get_or_create_registry = AsyncMock()
+        stack.enter_context(patch(f"{AGENT_RUN}.{name}"))
+    stack.enter_context(patch(f"{AGENT_RUN}._resolve_fork", return_value=("Q", None)))
+    stack.enter_context(patch(f"{AGENT_RUN}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))))
+    stack.enter_context(patch(f"{AGENT_RUN}.wait_or_steer", new=AsyncMock(return_value=(True, None))))
+    stack.enter_context(patch(f"{AGENT_RUN}.init_tracking", return_value=(MagicMock(), MagicMock())))
+    stack.enter_context(patch(f"{AGENT_RUN}.is_claude_code_model", return_value=False))
+    stack.enter_context(patch(f"{AGENT_RUN}.normalize_request_messages", return_value=[]))
+    stack.enter_context(patch(f"{AGENT_RUN}.prepare_skill_contexts", return_value=None))
+    stack.enter_context(patch(f"{AGENT_RUN}.attach_request_files", new=AsyncMock(return_value=[])))
+    stack.enter_context(patch(f"{AGENT_RUN}._artifact_hook", return_value=None))
+    stack.enter_context(patch(f"{AGENT_RUN}.build_agent_graph_with_session", new=AsyncMock(return_value=MagicMock())))
+    stack.enter_context(patch(f"{AGENT_RUN}.BackgroundRegistryStore")).get_instance.return_value.get_or_create_registry = AsyncMock()
     stack.enter_context(patch("src.server.services.shared_workspaces.turn.get_user_profile_for_prompt", new=AsyncMock(return_value=None)))
-    stack.enter_context(patch(f"{PTC}.member_context_for_turn", new=AsyncMock(return_value=None)))
-    stack.enter_context(patch(f"{PTC}.replaced_turn_typed", new=AsyncMock(return_value=None)))
+    stack.enter_context(patch(f"{AGENT_RUN}.member_context_for_turn", new=AsyncMock(return_value=None)))
+    stack.enter_context(patch(f"{AGENT_RUN}.replaced_turn_typed", new=AsyncMock(return_value=None)))
     stack.enter_context(patch("src.server.services.writer_guard.guard_enabled", return_value=False))
     stack.enter_context(patch("src.server.services.thread_control_stream.announce_run_started", new=AsyncMock()))
 
@@ -237,7 +237,7 @@ def _turn_patches(stack: ExitStack, seen: _Seen) -> dict:
     stack.enter_context(patch("src.server.services.runs.user_feed.publish_run_started", new=_feed))
     gates: list = []
     real_gate = credit_gate_port.build_run_credit_gate
-    stack.enter_context(patch(f"{PTC}.build_run_credit_gate", side_effect=lambda *a, **k: gates.append(real_gate(*a, **k)) or gates[-1]))
+    stack.enter_context(patch(f"{AGENT_RUN}.build_run_credit_gate", side_effect=lambda *a, **k: gates.append(real_gate(*a, **k)) or gates[-1]))
     inputs = MagicMock(project=None)
     inputs.direct_mcp.drive = lambda g: g
     inputs.build_kwargs.return_value = {}
@@ -254,8 +254,8 @@ def _turn_patches(stack: ExitStack, seen: _Seen) -> dict:
     async def _log(*_a, **_k):
         yield "event: done\n\n"
 
-    stack.enter_context(patch(f"{PTC}.build_graph_config", side_effect=_graph_config))
-    stack.enter_context(patch(f"{PTC}.stream_from_log", new=_log))
+    stack.enter_context(patch(f"{AGENT_RUN}.build_graph_config", side_effect=_graph_config))
+    stack.enter_context(patch(f"{AGENT_RUN}.stream_from_log", new=_log))
     started: dict = {"gates": gates}
 
     async def _start_run(self, **kw):
@@ -316,10 +316,10 @@ async def _finalize(seen: _Seen, metadata: dict, *, stopped: bool) -> None:
 
 @pytest.mark.parametrize("stopped", [False, True], ids=["completed", "stopped"])
 async def test_a_shared_turns_gate_and_usage_follow_while_the_person_stays_the_sender(stopped):
-    from src.server.handlers.chat.ptc_run import astream_ptc_workflow
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
     from src.server.services import membership
     from src.server.services.shared_workspaces.turn import TurnIdentity
-    from tests.unit.server.handlers.test_ptc_run_workspace_status import _make_config, _make_request
+    from tests.unit.server.handlers.test_agent_run_workspace_status import _make_config, _make_request
 
     seen = _Seen()
 
@@ -332,7 +332,7 @@ async def test_a_shared_turns_gate_and_usage_follow_while_the_person_stays_the_s
         identity = await TurnIdentity.of(SENDER, HOLDER)
         request = _make_request()
         request.burst_slot_id = None
-        async for _ in astream_ptc_workflow(
+        async for _ in astream_agent_workflow(
             request=request, thread_id="thread-1", run_id="run-1", user_input="hi", user_id=SENDER,
             route=TurnRoute("ws-1", "analyst", HOLDER), config=_make_config(), identity=identity,
         ):
@@ -398,7 +398,7 @@ async def test_a_call_between_turns_is_recorded_as_the_turns_account(spend):  # 
         stack.enter_context(patch("src.server.services.workspace_manager.WorkspaceManager.get_instance",
                                   return_value=MagicMock(get_session_for_workspace=AsyncMock(return_value=MagicMock(sandbox=None)))))
         stack.enter_context(patch("src.server.services.thread_agent.AgentInputs.read", new=AsyncMock(return_value=inputs)))
-        stack.enter_context(patch("src.server.services.agent_build.build_ptc_graph_with_session", new=AsyncMock(return_value=graph)))
+        stack.enter_context(patch("src.server.services.agent_build.build_agent_graph_with_session", new=AsyncMock(return_value=graph)))
         stack.enter_context(patch(f"{tm.__name__}.get_checkpointer", return_value=MagicMock()))
         stack.enter_context(patch(f"{tm.__name__}.turn_base_checkpoint_id", new=AsyncMock(return_value="cp-1")))
         stack.enter_context(patch(f"{tm.__name__}._previous_run", new=AsyncMock(return_value=None)))

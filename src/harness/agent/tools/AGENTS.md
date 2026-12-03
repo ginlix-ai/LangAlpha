@@ -1,6 +1,6 @@
 # Tools
 
-Platform tools bound to the PTC agent: code execution, shell, filesystem, widgets,
+Platform tools bound to the agent: code execution, shell, filesystem, widgets,
 sandbox previews.
 
 Their docstrings are prompt surface, governed by **`src/tools/AGENTS.md`** (the

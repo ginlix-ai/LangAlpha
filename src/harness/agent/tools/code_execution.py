@@ -1,4 +1,4 @@
-"""Execute code tool for running Python code in the PTC sandbox.
+"""Execute code tool for running Python code in the agent's sandbox.
 
 Every run is a detached job on the computer (``core/sandbox/jobs``). The main
 agent's call waits five minutes and hands a run still going off to its thread

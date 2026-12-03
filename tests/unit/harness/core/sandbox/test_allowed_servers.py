@@ -113,7 +113,7 @@ def runtime():
 
 @pytest.fixture
 def sandbox(runtime):
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     config = CoreConfig(
         sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
@@ -122,8 +122,8 @@ def sandbox(runtime):
         logging=LoggingConfig(),
         filesystem=FilesystemConfig(),
     )
-    with patch("harness.core.sandbox.ptc_sandbox.create_provider"):
-        box = PTCSandbox(config=config)
+    with patch("harness.core.sandbox.sandbox.create_provider"):
+        box = Sandbox(config=config)
     box.provider = AsyncMock(spec=SandboxProvider)
     box.runtime = runtime
     box._work_dir = WORK_DIR

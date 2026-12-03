@@ -37,7 +37,7 @@ from ..project_context import ProjectContext
 from .retry import RetryPolicy
 
 if TYPE_CHECKING:
-    from .ptc_sandbox import PTCSandbox
+    from .sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
@@ -93,7 +93,7 @@ def union_ledger_holds(ledger: dict, claim: str) -> bool:
     )
 
 
-async def read_union_ledger(sandbox: "PTCSandbox", layout: SandboxLayout) -> dict:
+async def read_union_ledger(sandbox: "Sandbox", layout: SandboxLayout) -> dict:
     """The union ledger, or an empty one.
 
     Never raises: an absent or corrupt ledger reads as "no claims yet", which
@@ -115,7 +115,7 @@ async def read_union_ledger(sandbox: "PTCSandbox", layout: SandboxLayout) -> dic
     return parsed if isinstance(parsed, dict) else {}
 
 
-async def overlay_claim_missing(sandbox: "PTCSandbox", project: ProjectContext) -> bool:
+async def overlay_claim_missing(sandbox: "Sandbox", project: ProjectContext) -> bool:
     """Check the installed config, including projects with no enabled servers."""
     workspace = WorkspaceLayout(sandbox._work_dir, project.dir_name)
     try:
@@ -478,7 +478,7 @@ def _build_command(args_path: str) -> str:
 
 
 async def install_tool_modules(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     *,
     project: ProjectContext,
     mcp_registry: Any,

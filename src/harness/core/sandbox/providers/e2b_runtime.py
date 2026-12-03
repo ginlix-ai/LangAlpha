@@ -47,7 +47,7 @@ _STATE_MAP: dict[str, RuntimeState] = {
 }
 
 # The SDK's own default, stated so a hung envd connection surfaces as a
-# transient error within the PTCSandbox retry envelope.
+# transient error within the Sandbox retry envelope.
 _FS_TIMEOUT_S = 60
 # A streamed download is paced by the client that receives it.
 _STREAM_TIMEOUT_S = 60 * 60

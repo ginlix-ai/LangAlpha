@@ -3,13 +3,13 @@
 
 Usage examples:
 
-  # PTC system prompt with defaults
+  # Main agent system prompt with defaults
   python scripts/utils/render_prompt.py
 
   # The Chief of Staff (the agent in Home)
   python scripts/utils/render_prompt.py --role chief_of_staff
 
-  # PTC without the plan tool (a user who turned it off), storage enabled
+  # Main agent without the plan tool (a user who turned it off), storage enabled
   python scripts/utils/render_prompt.py --no-plan --storage
 
   # General-purpose subagent prompt
@@ -343,7 +343,7 @@ def render(args: argparse.Namespace) -> str:
         else {}
     )
 
-    # PTC system prompt
+    # Main agent system prompt
     prompt = loader.get_system_prompt(
         langalpha_doc_enabled=True,
         tool_summary=tool_summary,

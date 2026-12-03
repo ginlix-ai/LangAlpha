@@ -28,7 +28,7 @@ SKILLS: tuple[PlacedSkill, ...] = (
             name="chart-annotation",
             # Keep this text in sync with the `description:` in
             # plugins/langalpha_deliverables/skills/chart-annotation/SKILL.md
-            # frontmatter, both are live (this one drives PTC discovery; the
+            # frontmatter, both are live (this one drives the agent's discovery; the
             # frontmatter drives the sandbox skill manifest), so they must not
             # drift.
             description=(
@@ -57,7 +57,7 @@ SKILLS: tuple[PlacedSkill, ...] = (
             name="market-watch",
             # Keep in sync with the `description:` in
             # plugins/langalpha_research/skills/market-watch/SKILL.md
-            # frontmatter (this drives PTC discovery; the frontmatter drives the
+            # frontmatter (this drives the agent's discovery; the frontmatter drives the
             # sandbox skill manifest).
             description=(
                 "Track live prices for the tickers central to the current task. "
@@ -82,7 +82,7 @@ SKILLS: tuple[PlacedSkill, ...] = (
             name="research-conventions",
             # Keep in sync with the `description:` in
             # plugins/langalpha_research/skills/research-conventions/SKILL.md
-            # frontmatter (this drives PTC discovery; the frontmatter drives the
+            # frontmatter (this drives the agent's discovery; the frontmatter drives the
             # sandbox skill manifest).
             description=(
                 "The evidence, judgement, intake and market-data rules every "

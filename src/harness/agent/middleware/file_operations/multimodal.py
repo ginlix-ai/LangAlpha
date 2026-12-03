@@ -345,14 +345,14 @@ class MultimodalMiddleware(AgentMiddleware):
         """
         Args:
             sandbox: What the Read tool is backed by (its filesystem backend,
-                or a PTCSandbox), used to fetch the raw bytes of a path the
+                or a Sandbox), used to fetch the raw bytes of a path the
                 tool only acknowledged, from wherever the tool read it.
             computers: The user's other computers, for a Read that names one
                 (the Chief of Staff's); its bytes are fetched from there.
         """
         super().__init__()
         if not hasattr(sandbox, "aread_range"):
-            # A PTCSandbox itself, whose download takes a whole path; a
+            # A Sandbox itself, whose download takes a whole path; a
             # backend normalizes as the Read tool's reads do.
             sandbox = SandboxBackend(sandbox)
         self.sandbox = sandbox

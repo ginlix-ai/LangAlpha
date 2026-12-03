@@ -5359,10 +5359,10 @@ async def test_machine_asset_sync_matches_the_sandbox_signature():
     every bare start, always-on start and resize with a TypeError."""
     from unittest.mock import create_autospec
 
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     manager = _make_manager()
-    sandbox = create_autospec(PTCSandbox, instance=True)
+    sandbox = create_autospec(Sandbox, instance=True)
     manager._root_owner_folder = AsyncMock(return_value="proj")
     manager._stamp_layout_version = AsyncMock()
     with (

@@ -1,9 +1,9 @@
-"""PTC (Programmatic Tool Calling) workflow — async SSE generator.
+"""The agent's turn workflow: an async SSE generator.
 
-This module contains the ``astream_ptc_workflow`` async generator, refactored
+This module contains the ``astream_agent_workflow`` async generator, refactored
 from the monolithic ``chat_handler.py``.  Request preparation, persistence,
 error handling, and streaming logic is delegated to ``request_prep`` and
-``services.runs.admission``; PTC-specific concerns (workspace session,
+``services.runs.admission``; the agent's own concerns (workspace session,
 sandbox, background subagent orchestration, completion callback)
 remain inline.
 """
@@ -81,7 +81,7 @@ from src.server.utils.multimodal_context import (
     drop_gone_metadata,
 )
 
-from src.server.services.agent_build import build_ptc_graph_with_session
+from src.server.services.agent_build import build_agent_graph_with_session
 from src.server.services.home_placement import HomeTurnStart
 from harness.agent.middleware.compaction.brief import BRIEF_CONFIG_KEY
 from harness.agent.middleware.credit_gate import run_with_credit_gate
@@ -222,7 +222,7 @@ def _artifact_hook(session, *, thread_id: str, project: ProjectContext | None):
     return capture_artifacts
 
 
-async def astream_ptc_workflow(
+async def astream_agent_workflow(
     request: ChatRequest,
     thread_id: str,
     run_id: str,
@@ -240,7 +240,7 @@ async def astream_ptc_workflow(
     named_model: NamedModel | None = None,
     setup_over: asyncio.Event | None = None,
 ):
-    """Async generator that streams PTC agent workflow events.
+    """Async generator that streams the agent's workflow events.
 
     ``run_id`` is generated at the handler entry in ``threads.py`` and is
     1:1 with ``conversation_response_id``. State (BTM, persistence, Redis
@@ -277,7 +277,7 @@ async def astream_ptc_workflow(
     run_handle = None
     token_callback = None
     tool_tracker = None
-    ptc_graph = None
+    agent_graph = None
     turn_context = None
 
     # Phase timing — collects wall-clock durations for each hot-path phase.
@@ -835,7 +835,7 @@ async def astream_ptc_workflow(
         # The user's other computers this turn's calls run on, which its end
         # backs up beside its own.
         reached_computers: set[str] = set()
-        ptc_graph = await build_ptc_graph_with_session(
+        agent_graph = await build_agent_graph_with_session(
             session=session,
             config=config,
             # Optional structural gate: builds the agent without
@@ -876,7 +876,7 @@ async def astream_ptc_workflow(
         _mark_phase("graph_build")
 
         base_checkpoint_id = await turn_start_checkpoint_id(
-            thread_id, request, getattr(ptc_graph, "checkpointer", None)
+            thread_id, request, getattr(agent_graph, "checkpointer", None)
         )
         on_claude_code = is_claude_code_model(effective_model)
         cancelled_calls = []
@@ -888,7 +888,7 @@ async def astream_ptc_workflow(
             # whose pause is off the branch, so the newest checkpoint is the
             # pause it answers.
             cancelled_calls = await cancel_tool_calls_it_lacks(
-                ptc_graph,
+                agent_graph,
                 thread_id,
                 user_id=user_id,
                 by_name=route.role == "chief_of_staff" and not on_claude_code,
@@ -899,8 +899,8 @@ async def astream_ptc_workflow(
         # one is written, as at a switch.
         handoff_brief = None
         if on_claude_code and (
-            owed := await brief_owed_at(ptc_graph, thread_id, request.checkpoint_id or base_checkpoint_id)
-        ) is not None and (handoff_brief := await brief_kept_at_head(ptc_graph, thread_id, owed)) is None:
+            owed := await brief_owed_at(agent_graph, thread_id, request.checkpoint_id or base_checkpoint_id)
+        ) is not None and (handoff_brief := await brief_kept_at_head(agent_graph, thread_id, owed)) is None:
             yield _turn_held({"status": "held", "reason": "brief"})
             handoff_brief = await brief_for_turn(
                 owed, session, inputs, user_id=user_id, route=route, reader=effective_model
@@ -979,7 +979,7 @@ async def astream_ptc_workflow(
         # on: the turn opens afresh on the history there, on the brief, as a
         # regenerate of a turn's start does, keeping a resume's update.
         if on_claude_code and not isinstance(input_state, dict) and await opens_afresh(
-            ptc_graph, thread_id, request.checkpoint_id
+            agent_graph, thread_id, request.checkpoint_id
         ):
             resumed = input_state.update if isinstance(input_state, Command) else None
             input_state = {"messages": [], **(resumed or {})}
@@ -1156,7 +1156,7 @@ async def astream_ptc_workflow(
                         # run, in the run's task, not with this request's generator.
                         direct_mcp.drive(
                             handler.stream_workflow(
-                                graph=ptc_graph,
+                                graph=agent_graph,
                                 input_state=input_state,
                                 config=graph_config,
                                 settled_results=cancelled_calls,
@@ -1184,7 +1184,7 @@ async def astream_ptc_workflow(
                 "artifact_hook": capture_artifacts,
             },
             completion_callback=on_background_workflow_complete,
-            graph=ptc_graph,
+            graph=agent_graph,
             # Manager owns burst slot release from registration on
             on_registered=scope.transfer_to_executor,
         )

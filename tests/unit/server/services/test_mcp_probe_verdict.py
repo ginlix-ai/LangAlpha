@@ -412,7 +412,7 @@ async def test_a_write_refused_under_the_lock_fans_nothing_out(writes, bump):
 async def test_a_row_that_stops_answering_fans_the_bump_out(writes, bump):
     """The regression. The no-downgrade upsert keeps the tools, the status and
     the digest of a row that listed once and now 401s, so ``last_probe`` is the
-    only thing that moved, and a warm PTC session re-resolves its grants only
+    only thing that moved, and a warm agent session re-resolves its grants only
     when the config version does. The direct tool and its ``header_mcp`` grant
     otherwise outlive the verdict that retired them."""
     writes.replaced_verdict = "ok_authed"

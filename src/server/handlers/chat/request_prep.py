@@ -1,4 +1,4 @@
-"""Chat request preparation for the PTC run generator.
+"""Chat request preparation for the agent's run generator.
 
 Everything that turns a raw ``ChatRequest`` into a runnable graph invocation:
 message normalization, HITL response translation, fork/timezone resolution,
@@ -974,7 +974,7 @@ def build_graph_config(
     from_server: bool = False,
     job_env: Mapping[str, str] | None = None,
 ) -> dict:
-    """Build the LangGraph ``config`` dict for a PTC turn.
+    """Build the LangGraph ``config`` dict for an agent turn.
 
     ``extra_configurable`` is an optional dict merged into ``configurable``.
     ``skill_contexts`` (+ ``skill_dirs``) are passed to ``SkillsMiddleware`` so it

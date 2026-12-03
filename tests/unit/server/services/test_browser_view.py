@@ -349,12 +349,12 @@ def test_whether_a_machine_sets_its_browser_up_is_its_providers():
     """The runtime a provider builds does not carry the flag, which left every
     machine of the person's own reading as one built before the browser."""
     from harness.core.sandbox.providers import provider_class
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     own = SimpleNamespace(provider=provider_class("ssh").__new__(provider_class("ssh")))
     cloud = SimpleNamespace(provider=provider_class("docker").__new__(provider_class("docker")))
-    assert PTCSandbox.installs_browser.fget(own) is True
-    assert PTCSandbox.installs_browser.fget(cloud) is False
+    assert Sandbox.installs_browser.fget(own) is True
+    assert Sandbox.installs_browser.fget(cloud) is False
 
 
 @pytest.mark.asyncio

@@ -382,7 +382,7 @@ async def _lifespan(
 
     config_reading = await setup_settings.boot()
 
-    # Initialize PTC Agent configuration and session service
+    # Initialize the agent's configuration and session service
     try:
         from harness.config import load_from_files, ConfigContext
 
@@ -533,7 +533,7 @@ async def _lifespan(
         except Exception as e:
             logger.warning(f"Failed to start ToolsetSweeper: {e}")
 
-        # Initialize PTC Agent checkpointer for state persistence
+        # Initialize the agent's checkpointer for state persistence
         from src.server.utils.checkpointer import (
             get_checkpointer,
             open_checkpointer_pool,
@@ -632,7 +632,7 @@ async def _lifespan(
 
     setup_settings.start()
 
-    # Multi-worker hard gate (top level — must not be swallowed by the PTC
+    # Multi-worker hard gate (top level, so not swallowed by the agent
     # init catch-all): without the fence, two workers could both write one
     # thread's checkpoints. Refuse to boot rather than corrupt.
     _workers = int(os.getenv("LANGALPHA_WORKERS", "1") or 1)
@@ -1025,7 +1025,7 @@ async def _lifespan(
         except Exception as e:
             logger.warning(f"Error during Workspace Manager shutdown: {e}")
 
-    # 4. Forget this worker's PTC handles. A sibling worker may still be using
+    # 4. Forget this worker's session handles. A sibling worker may still be using
     # the same computer, so process shutdown must not stop the shared sandbox.
     try:
         from harness.core.session import SessionManager

@@ -107,7 +107,7 @@ class TestContentLocationHeader:
              patch("src.server.database.conversation.get_thread_by_id", new=AsyncMock(return_value={"workspace_id": "ws-1"})), \
              patch("src.server.database.workspace.get_workspace", new=AsyncMock(return_value={"workspace_id": "ws-1", "user_id": "test-user-123", "status": "running"})), \
              patch("src.server.services.workspace_manager.WorkspaceManager.get_instance", return_value=wm_singleton), \
-             patch("src.server.handlers.chat.astream_ptc_workflow", return_value=_empty_async_gen()), \
+             patch("src.server.handlers.chat.astream_agent_workflow", return_value=_empty_async_gen()), \
              patch(f"{THREADS_MOD}.observe_chat_stream", side_effect=lambda gen, **_: gen):
             # Use a context manager so we DON'T consume the body — just read headers.
             async with threads_client.stream(

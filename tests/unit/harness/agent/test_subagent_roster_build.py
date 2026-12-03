@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
-from harness.agent.agent import PTCAgent
+from harness.agent.agent import AgentBuilder
 from harness.agent.middleware import SubAgentMiddleware
 from harness.config.agent import AgentConfig, LLMConfig, SubagentsConfig
 from harness.config.core import (
@@ -49,7 +49,7 @@ def _task_middleware(roster: list[str], task_models=None) -> SubAgentMiddleware:
         patch("harness.agent.middleware.compaction.compact.create_llm", return_value=llm),
         patch("harness.agent.agent.create_agent", side_effect=fake_create_agent),
     ):
-        PTCAgent(config).create_agent(
+        AgentBuilder(config).build(
             llm=llm, thread_id="t-1",
             sandbox=MagicMock(), mcp_registry=MagicMock(),
         )

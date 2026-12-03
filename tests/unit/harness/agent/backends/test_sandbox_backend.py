@@ -33,7 +33,7 @@ from harness.core.sandbox.runtime import SandboxTransientError
 
 
 def _make_sandbox(working_dir: str = "/home/workspace") -> MagicMock:
-    """Create a mock PTCSandbox with realistic config and async method stubs."""
+    """Create a mock Sandbox with realistic config and async method stubs."""
     sandbox = MagicMock()
     sandbox.config.filesystem.working_directory = working_dir
     sandbox.config.filesystem.enable_path_validation = True
@@ -449,7 +449,7 @@ class TestAglob:
 class TestAexecute:
     @pytest.mark.asyncio
     async def test_timeout_none_omits_kwarg(self, sandbox, backend):
-        """When timeout=None, we MUST NOT forward it — PTCSandbox expects int."""
+        """When timeout=None, we MUST NOT forward it: Sandbox expects int."""
         await backend.aexecute("ls")
         call = sandbox.execute_bash_command.call_args
         assert "timeout" not in call.kwargs

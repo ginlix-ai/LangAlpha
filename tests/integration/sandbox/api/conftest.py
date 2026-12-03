@@ -1,6 +1,6 @@
-"""API integration test fixtures — real PTCSandbox + mocked DB/auth.
+"""API integration test fixtures: real Sandbox + mocked DB/auth.
 
-Self-contained conftest that wires a real PTCSandbox (backed by MemoryProvider)
+Self-contained conftest that wires a real Sandbox (backed by MemoryProvider)
 to FastAPI workspace endpoint routers via httpx.AsyncClient. Database and auth
 layers are mocked so tests exercise the full sandbox-to-HTTP path without
 external infrastructure.
@@ -27,7 +27,7 @@ from tests.conftest import create_test_app
 from tests.integration.sandbox.conftest import _make_core_config
 from tests.integration.sandbox.memory_provider import MemoryProvider
 from harness.core.project_context import ProjectContext
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.sandbox import Sandbox
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -78,14 +78,14 @@ def sandbox_base_dir(tmp_path):
 
 @pytest_asyncio.fixture
 async def sandbox(sandbox_base_dir):
-    """Self-contained PTCSandbox backed by MemoryProvider."""
+    """Self-contained Sandbox backed by MemoryProvider."""
     provider = MemoryProvider(base_dir=sandbox_base_dir)
     config = _make_core_config(working_directory=sandbox_base_dir)
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=provider,
     ):
-        sb = PTCSandbox(config)
+        sb = Sandbox(config)
         await sb.setup_sandbox_workspace(dir_name=TEST_PROJECT.dir_name)
         actual_work_dir = await sb.runtime.fetch_working_dir()
         sb.config.filesystem.working_directory = actual_work_dir

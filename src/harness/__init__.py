@@ -1,21 +1,21 @@
-"""PTC Agent - Programmatic Tool Calling for AI agents with MCP.
+"""The agent harness: an agent that calls MCP tools by Programmatic Tool Calling.
 
 This package provides:
 - Core infrastructure (sandbox, MCP, sessions)
-- Agent implementations (PTCAgent, tools, middleware)
+- Agent implementations (AgentBuilder, tools, middleware)
 - Configuration system
 - Utility functions
 
 Quick start:
-    from harness import AgentConfig, PTCAgent
+    from harness import AgentBuilder, AgentConfig
     from harness.core import SessionManager
 
     config = AgentConfig.create(llm=your_llm)
     session = SessionManager.get_session("my_session", config.to_core_config())
     await session.initialize()
 
-    agent = PTCAgent(config)
-    executor = agent.create_agent(session.sandbox, session.mcp_registry)
+    builder = AgentBuilder(config)
+    graph = builder.build(session.sandbox, session.mcp_registry)
 """
 
 __version__ = "0.1.0"
@@ -37,7 +37,7 @@ from harness.config import (
 #: tools and packs imports into those, so they can only fall. Strings, so
 #: reading the list imports nothing.
 PUBLIC_MODULES: tuple[str, ...] = (
-    "harness",  # PTCAgent, the config classes and their loaders
+    "harness",  # AgentBuilder, the config classes and their loaders
     "harness.agent.graph",  # building an agent over a session a caller provides
     "harness.agent.host",  # what the application an agent runs in keeps for it
     "harness.agent.parts",  # what a product area adds to an agent
@@ -66,7 +66,7 @@ PUBLIC_MODULES: tuple[str, ...] = (
     "harness.core.session",  # a conversation's session and its manager
 )
 
-# Heavy imports (PTCAgent, SessionManager, etc.) are deferred via __getattr__
+# Heavy imports (AgentBuilder, SessionManager, etc.) are deferred via __getattr__
 # to avoid pulling in the agent/middleware/src.* chain at import time.
 # This allows `from harness.config.file_utils import X` to work without
 # triggering the entire dependency graph.
@@ -75,11 +75,11 @@ _LAZY_IMPORTS = {
     # harness.agent
     "DaytonaBackend": "harness.agent.backends",
     "SandboxBackend": "harness.agent.backends",
-    "PTCAgent": "harness.agent.agent",
+    "AgentBuilder": "harness.agent.agent",
     # harness.core
     "MCPRegistry": "harness.core",
     "MCPToolInfo": "harness.core",
-    "PTCSandbox": "harness.core",
+    "Sandbox": "harness.core",
     "Session": "harness.core",
     "SessionManager": "harness.core",
 }
@@ -107,11 +107,11 @@ __all__ = [
     # Agent (lazy)
     "DaytonaBackend",
     "SandboxBackend",
-    "PTCAgent",
+    "AgentBuilder",
     # Core (lazy)
     "MCPRegistry",
     "MCPToolInfo",
-    "PTCSandbox",
+    "Sandbox",
     "Session",
     "SessionManager",
     # Version

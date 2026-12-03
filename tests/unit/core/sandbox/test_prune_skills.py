@@ -1,4 +1,4 @@
-"""Tests for the two paths in PTCSandbox that can rm -rf a skill dir.
+"""Tests for the two paths in Sandbox that can rm -rf a skill dir.
 
 _prune_remote_skills never removes user-installed skills, removes stale
 platform ones, and preserves everything when the lock is unavailable or has no
@@ -82,18 +82,18 @@ SANDBOX_BASE = "/home/workspace/.agents/skills"
 
 
 class TestPruneRemoteSkills:
-    """Unit tests for PTCSandbox._prune_remote_skills()."""
+    """Unit tests for Sandbox._prune_remote_skills()."""
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_prune_skips_user_owned_skill(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Skill not in platform list but owner='user' in lock -> survives."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
 
         # Sandbox has a user-installed skill "my-custom-skill"
@@ -118,16 +118,16 @@ class TestPruneRemoteSkills:
         # rm -rf should NOT have been called
         mock_runtime.exec.assert_not_called()
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_prune_removes_stale_platform_skill(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Skill not in platform list and owner='platform' -> pruned."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
 
         mock_runtime.list_files = AsyncMock(
@@ -156,16 +156,16 @@ class TestPruneRemoteSkills:
         assert "rm -rf" in call_args
         assert "old-platform-skill" in call_args
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_prune_skips_unknown_skill_safe_default(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Skill dir not in lock at all -> preserved (safe default)."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
 
         mock_runtime.list_files = AsyncMock(
@@ -189,16 +189,16 @@ class TestPruneRemoteSkills:
         # Unknown origin -> preserved; rm -rf should NOT be called
         mock_runtime.exec.assert_not_called()
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_prune_skips_all_when_lock_unavailable(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Lock is None -> no skills pruned (safe default)."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
 
         mock_runtime.list_files = AsyncMock(
@@ -221,17 +221,17 @@ class TestPruneRemoteSkills:
         # No lock -> everything preserved
         mock_runtime.exec.assert_not_called()
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_prune_cleans_stale_lock_entries(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Only platform skills NOT in local_skill_names are pruned;
         user skills and current platform skills survive."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
 
         mock_runtime.list_files = AsyncMock(
@@ -302,17 +302,17 @@ class TestUploadOwnershipGuard:
         with tarfile.open(fileobj=io.BytesIO(call[0][0]), mode="r:gz") as tar:
             return ["/" + m.name for m in tar.getmembers() if m.isfile()]
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_lock_unavailable_and_the_name_is_taken(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """Nothing is removed, nothing is written, and the name is reported as
         a collision so the caller's version stamp retries it."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
         mock_runtime.list_files = AsyncMock(
             return_value=[_dir_entry("some-skill", f"{SANDBOX_BASE}/some-skill")]
@@ -327,16 +327,16 @@ class TestUploadOwnershipGuard:
         mock_runtime.upload_file.assert_not_called()
         mock_runtime.upload_files.assert_not_called()
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_fresh_sandbox_uploads_everything(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """No lock and no dirs is a fresh sandbox, not a failed read."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
         mock_runtime.list_files = AsyncMock(return_value=[])
 
@@ -361,7 +361,7 @@ class TestUploadOwnershipGuard:
             if shlex.split(c.args[0])[:2] == ["python3", "-I"]
         ]
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_lock_read_succeeded_swaps_in_a_staged_copy(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -369,10 +369,10 @@ class TestUploadOwnershipGuard:
         """A readable lock proves ownership, so the dir is replaced even though
         it is already on disk: staged beside it and swapped in, never cleared
         first."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
         mock_runtime.list_files = AsyncMock(
             return_value=[_dir_entry("some-skill", f"{SANDBOX_BASE}/some-skill")]
@@ -394,18 +394,18 @@ class TestUploadOwnershipGuard:
             f"{install['staging']}/some-skill/SKILL.md"
         ]
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_skills_land_under_the_computers_own_root(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """A computer whose root is not the default gets its skills under that
         root: the default is a folder its user may not be able to create."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         root = "/home/someone/langalpha"
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(
+        sandbox = Sandbox(
             config=_make_config(filesystem=FilesystemConfig(working_directory=root))
         )
         sandbox.runtime = mock_runtime
@@ -419,17 +419,17 @@ class TestUploadOwnershipGuard:
         assert install["staging"].startswith(f"{root}/.agents/skills/.staging/")
         assert all(p.startswith(f"{root}/") for p in self._archived_files(mock_runtime))
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_lock_read_succeeded_still_skips_an_owned_name(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
         """The lock-based guard is unchanged: an agent-installed name is left
         alone even though the sandbox listing is never consulted here."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
 
         lock = {"some-skill": {"owner": "user", "name": "some-skill"}}

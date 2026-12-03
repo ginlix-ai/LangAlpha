@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 from harness.core.sandbox.retry import RetryPolicy
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 _FILE_MODE = 0o644
 _DIR_MODE = 0o755
@@ -80,7 +80,7 @@ def _member_name(path: str) -> str:
 
 
 async def upload_tree(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     files: Sequence[tuple[str | Path | bytes, str]],
     *,
     dirs: Sequence[str] = (),

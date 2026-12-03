@@ -118,7 +118,7 @@ async def acquire_session(
                 yield f"id: 0\nevent: workspace_status\ndata: {json.dumps({'status': 'starting', 'workspace_id': workspace_id})}\n\n"
 
                 # Learn the pre-start sandbox state via a callback threaded
-                # through session init → PTCSandbox.reconnect. The callback
+                # through session init → Sandbox.reconnect. The callback
                 # fires once with the state string as soon as reconnect reads
                 # it (before runtime.start() is invoked). We coordinate via
                 # asyncio.Event and the acquisition race each other so a warm sibling

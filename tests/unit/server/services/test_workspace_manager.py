@@ -3429,12 +3429,12 @@ class TestSandboxGoneError:
 
 
 # ---------------------------------------------------------------------------
-# PTCSandbox.has_failed() state matrix
+# Sandbox.has_failed() state matrix
 # ---------------------------------------------------------------------------
 
 
 class TestHasFailed:
-    """Test PTCSandbox.has_failed() distinguishes 'init failed' from 'still initializing'."""
+    """Test Sandbox.has_failed() distinguishes 'init failed' from 'still initializing'."""
 
     def test_no_lazy_init(self):
         """Non-lazy sandbox: _ready_event is None → has_failed() returns False."""
@@ -3443,9 +3443,9 @@ class TestHasFailed:
         sandbox._init_error = None
         sandbox._lost = None
         # Call the real has_failed logic
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        result = PTCSandbox.has_failed(sandbox)
+        result = Sandbox.has_failed(sandbox)
         assert result is False
 
     def test_still_initializing(self):
@@ -3454,9 +3454,9 @@ class TestHasFailed:
         sandbox._ready_event = asyncio.Event()
         sandbox._init_error = None
         sandbox._lost = None
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        result = PTCSandbox.has_failed(sandbox)
+        result = Sandbox.has_failed(sandbox)
         assert result is False
 
     def test_success(self):
@@ -3466,9 +3466,9 @@ class TestHasFailed:
         sandbox._ready_event.set()
         sandbox._init_error = None
         sandbox._lost = None
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        result = PTCSandbox.has_failed(sandbox)
+        result = Sandbox.has_failed(sandbox)
         assert result is False
 
     def test_with_error(self):
@@ -3478,15 +3478,15 @@ class TestHasFailed:
         sandbox._ready_event.set()
         sandbox._init_error = SandboxGoneError("sb-1", "not found")
         sandbox._lost = None
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        result = PTCSandbox.has_failed(sandbox)
+        result = Sandbox.has_failed(sandbox)
         assert result is True
 
     def test_lost_after_init(self):
         """A reconnect that found the sandbox gone fails a handle that was ready,
         so the next acquisition recovers instead of reusing it."""
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         sandbox = MagicMock()
         sandbox._ready_event = None
@@ -3494,9 +3494,9 @@ class TestHasFailed:
         sandbox.runtime = object()
         sandbox._lost = SandboxGoneError("sb-1", "replaced")
 
-        assert PTCSandbox.has_failed(sandbox) is True
-        assert PTCSandbox.is_ready(sandbox) is False
-        assert PTCSandbox.init_error.fget(sandbox) is sandbox._lost
+        assert Sandbox.has_failed(sandbox) is True
+        assert Sandbox.is_ready(sandbox) is False
+        assert Sandbox.init_error.fget(sandbox) is sandbox._lost
 
 
 # ---------------------------------------------------------------------------

@@ -40,7 +40,7 @@ from harness.core.sandbox.leased_stream import LEASE_S, RENEW_S, keep_leased, le
 from harness.core.sandbox.providers._ssh_transport import CliHold, Machine, ScriptResult, temp_sibling
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
     from harness.core.sandbox.runtime import SandboxRuntime, StreamProcess
 
 logger = logging.getLogger(__name__)
@@ -243,7 +243,7 @@ class SandboxLink:
 
 
 def sandbox_launcher(
-    sandbox: PTCSandbox, *, identity: str, credential: TokenStore, env: dict[str, str] | None = None,
+    sandbox: Sandbox, *, identity: str, credential: TokenStore, env: dict[str, str] | None = None,
     plan: PlanLog | None = None,
     cli_slot: Callable[[float], contextlib.AbstractAsyncContextManager[None]] | None = None,
     slot_wait_s: float = CLI_SLOT_WAIT_S, workspace_id: str | None = None,

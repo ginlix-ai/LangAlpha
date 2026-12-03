@@ -38,7 +38,7 @@ from harness.core.sandbox.livefs_runtime.protocol import GENERATIONS, MOUNT
 from src.observability import stamp_tool_channel, stamp_tool_provider
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
     from harness.core.session import Session
 
 logger = structlog.get_logger(__name__)
@@ -173,7 +173,7 @@ class ComputerTarget:
     root: str
 
     @property
-    def sandbox(self) -> PTCSandbox:
+    def sandbox(self) -> Sandbox:
         """The session's sandbox, which a reach hands back only once it is up."""
         sandbox = self.session.sandbox
         assert sandbox is not None, f"computer {self.computer_id} was reached with no sandbox"
@@ -278,7 +278,7 @@ class ComputerTools:
     covering every workspace there names.
     """
 
-    def __init__(self, reach: ComputerReach, build: ToolsOn, sandbox: PTCSandbox) -> None:
+    def __init__(self, reach: ComputerReach, build: ToolsOn, sandbox: Sandbox) -> None:
         self._reach = reach
         self._build = build
         self._sandbox = sandbox

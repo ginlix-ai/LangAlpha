@@ -1,4 +1,4 @@
-"""PTC Sandbox package — backward-compatible re-exports."""
+"""The sandbox package: the Sandbox class and the names re-exported beside it."""
 
 from harness.core.sandbox._shared import (
     SyncResult,
@@ -6,15 +6,15 @@ from harness.core.sandbox._shared import (
     _resolve_local_path,
     _sha256_file,
 )
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
 from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.sandbox import Sandbox
 
 # Backward-compat alias: _DaytonaRetryPolicy was renamed to RetryPolicy
 _DaytonaRetryPolicy = RetryPolicy
 
 __all__ = [
-    "PTCSandbox",
+    "Sandbox",
     "SyncResult",
     "SandboxGoneError",
     "SandboxTransientError",

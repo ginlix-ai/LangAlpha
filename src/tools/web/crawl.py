@@ -1,6 +1,6 @@
 """Site crawl tools: WebCrawl (dump-first async crawl) and WebMap (URL discovery).
 
-PTC-only: the tools are built per-session bound to the agent's filesystem
+Only the agent has them: the tools are built per-session bound to its filesystem
 backend so crawled pages dump into the sandbox workspace instead of the
 context window. Crawl bills per delivered page (the manifest level's ``credits``)
 through the dynamic tool tracker as pages arrive — a cancelled crawl bills

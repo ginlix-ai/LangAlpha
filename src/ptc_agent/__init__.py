@@ -2,7 +2,8 @@
 
 ``ptc_agent.x.y`` is the module object ``harness.x.y``, never a copy: one
 class, one singleton and one patch target under either name, and a class keeps
-``__module__ == "harness.x.y"``.
+``__module__ == "harness.x.y"``. It gives the package's name only: a module
+or a name ``harness`` does not have is not found here either.
 """
 
 import importlib

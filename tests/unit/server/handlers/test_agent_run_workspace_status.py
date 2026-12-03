@@ -1,14 +1,14 @@
-"""SSE workspace_status contract for astream_ptc_workflow.
+"""SSE workspace_status contract for astream_agent_workflow.
 
-The cold-start block in ``ptc_workflow.py`` emits one to three
+The cold-start block in ``agent_run.py`` emits one to three
 ``workspace_status`` SSE events depending on the sandbox state observed
-by ``PTCSandbox.reconnect`` via the ``on_state_observed`` callback.
+by ``Sandbox.reconnect`` via the ``on_state_observed`` callback.
 This test pins the wire contract — any rewrite that changes event
 order, payload shape, or emission count will fail here.
 
 Architecture note: the generator does NOT probe Daytona itself. It
 passes a callback into ``workspace_manager.get_session_for_workspace``
-which threads it down to ``PTCSandbox.reconnect``. The test exercises
+which threads it down to ``Sandbox.reconnect``. The test exercises
 this by mocking ``get_session_for_workspace`` to invoke the callback
 with a specific state before returning a session, mirroring what the
 real reconnect path does.
@@ -29,7 +29,7 @@ from src.server.services.report_back.handoff.carry import PriorAttempt
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.handlers.chat.request_prep import PriorThread
 
-PTC = "src.server.handlers.chat.ptc_run"
+AGENT_RUN = "src.server.handlers.chat.agent_run"
 
 
 def _parse_ws_status_events(sse_lines: list[str]) -> list[dict]:
@@ -130,7 +130,7 @@ async def _run_to_sentinel(
     Timing the events rather than the whole call keeps the lazy app import
     and the error-path teardown after the sentinel out of the measurement:
     both depend on state earlier tests leave behind, not on this path."""
-    from src.server.handlers.chat.ptc_run import astream_ptc_workflow
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     sentinel_registry_store = MagicMock()
     sentinel_registry_store.get_or_create_registry = AsyncMock(
@@ -138,17 +138,17 @@ async def _run_to_sentinel(
     )
 
     with (
-        patch(f"{PTC}.runtime") as mock_setup,
-        patch(f"{PTC}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
-        patch(f"{PTC}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
+        patch(f"{AGENT_RUN}.runtime") as mock_setup,
+        patch(f"{AGENT_RUN}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
+        patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
         patch(
-            f"{PTC}._resolve_fork",
+            f"{AGENT_RUN}._resolve_fork",
             return_value=("Q", None),
         ),
-        patch(f"{PTC}.begin_run", new_callable=AsyncMock) as mock_begin_run,
+        patch(f"{AGENT_RUN}.begin_run", new_callable=AsyncMock) as mock_begin_run,
         # Admission is ledger-driven (v4 2.4c) and not under test here.
         patch(
-            f"{PTC}.wait_or_steer",
+            f"{AGENT_RUN}.wait_or_steer",
             new_callable=AsyncMock,
             return_value=admit,
         ),
@@ -157,13 +157,13 @@ async def _run_to_sentinel(
             new_callable=AsyncMock,
             return_value=None,
         ),
-        patch(f"{PTC}.init_tracking", return_value=(MagicMock(), MagicMock())),
-        patch(f"{PTC}.apply_fetch_override"),
-        patch(f"{PTC}.WorkspaceManager") as mock_wm_cls,
-        patch(f"{PTC}._fire_and_forget"),
-        patch(f"{PTC}.update_workspace_activity"),
-        patch(f"{PTC}.BackgroundRegistryStore") as mock_reg_store_cls,
-        patch(f"{PTC}.keep_named_model", new=keep or AsyncMock()),
+        patch(f"{AGENT_RUN}.init_tracking", return_value=(MagicMock(), MagicMock())),
+        patch(f"{AGENT_RUN}.apply_fetch_override"),
+        patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
+        patch(f"{AGENT_RUN}._fire_and_forget"),
+        patch(f"{AGENT_RUN}.update_workspace_activity"),
+        patch(f"{AGENT_RUN}.BackgroundRegistryStore") as mock_reg_store_cls,
+        patch(f"{AGENT_RUN}.keep_named_model", new=keep or AsyncMock()),
     ):
         mock_setup.agent_config = MagicMock()
         mock_wm_cls.get_instance.return_value = workspace_manager
@@ -173,7 +173,7 @@ async def _run_to_sentinel(
         if begin_run_error is not None:
             mock_begin_run.side_effect = begin_run_error
 
-        gen = astream_ptc_workflow(
+        gen = astream_agent_workflow(
             request=request,
             thread_id="t-1",
             run_id="r-1",
@@ -267,7 +267,7 @@ async def test_recovery_path_callback_never_fires_no_refinement(monkeypatch):
     async def _fast_wait_for(awaitable, timeout):
         return await real_wait_for(awaitable, timeout=0.05)
 
-    monkeypatch.setattr(f"{PTC}.asyncio.wait_for", _fast_wait_for)
+    monkeypatch.setattr(f"{AGENT_RUN}.asyncio.wait_for", _fast_wait_for)
 
     lines = await _run_to_sentinel(req, wm)
     events = _parse_ws_status_events(lines)

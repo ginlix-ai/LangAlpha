@@ -17,7 +17,7 @@ def _payload(token: str, iat_ms: int, expires_at: str) -> dict[str, str | int]:
 
 
 class TestTokenUpload:
-    """PTCSandbox.publish_token_file() -- the server writes, the sandbox reads."""
+    """Sandbox.publish_token_file() -- the server writes, the sandbox reads."""
 
     async def _read(self, shared_sandbox) -> dict:
         content = await shared_sandbox.runtime.download_file(
@@ -50,7 +50,7 @@ class TestTokenUpload:
 
 
 class TestManifest:
-    """PTCSandbox manifest lifecycle -- write, read, and sync detection."""
+    """Sandbox manifest lifecycle -- write, read, and sync detection."""
 
     async def test_write_and_read_manifest(self, shared_sandbox):
         # Compute and write

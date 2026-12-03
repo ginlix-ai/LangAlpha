@@ -328,7 +328,7 @@ async def handle_workflow_error(
     persist_metadata = {"is_byok": is_byok}
     if workspace_id is not None:
         persist_metadata["workspace_id"] = workspace_id
-    # Prefer request.workspace_id when available (PTC sets it on the request)
+    # Prefer request.workspace_id when available (the agent's run sets it on the request)
     if hasattr(request, "workspace_id") and request.workspace_id:
         persist_metadata["workspace_id"] = request.workspace_id
     if hasattr(request, "locale") and request.locale:

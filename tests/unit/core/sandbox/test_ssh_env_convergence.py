@@ -22,7 +22,7 @@ from harness.config.core import (
 )
 from harness.core.sandbox import mcp_setup
 from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.runtime import ExecResult, RuntimeState
 from tests.unit.core.sandbox.fake_provider import fake_provider
 
@@ -54,9 +54,9 @@ async def test_a_reconnect_replaces_the_supervisor_only_when_the_env_changed(cha
         filesystem=FilesystemConfig(),
     )
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider", return_value=provider
+        "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ):
-        sandbox = PTCSandbox(config)
+        sandbox = Sandbox(config)
     sandbox._start_internal_mcp_servers = AsyncMock(return_value=None)
 
     await sandbox.reconnect("sb-1")

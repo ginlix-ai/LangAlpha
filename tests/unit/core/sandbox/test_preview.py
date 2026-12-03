@@ -1,7 +1,7 @@
 """
-Tests for PTCSandbox preview methods and workspace_sandbox preview redirect endpoint.
+Tests for Sandbox preview methods and workspace_sandbox preview redirect endpoint.
 
-Part 1: PTCSandbox unit tests covering the preview server lifecycle,
+Part 1: Sandbox unit tests covering the preview server lifecycle,
          reachability checks, and leak fixes.
 Part 2: preview URL resolution, and the legacy preview redirect to the
          app's ``/a/`` link.
@@ -53,14 +53,14 @@ def _make_config(**overrides) -> CoreConfig:
 
 
 def _make_sandbox(mock_provider, mock_runtime):
-    """Create a ready PTCSandbox wired to mocks."""
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    """Create a ready Sandbox wired to mocks."""
+    from harness.core.sandbox.sandbox import Sandbox
 
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=mock_provider,
     ):
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
     sandbox.runtime = mock_runtime
     sandbox._ready_event = asyncio.Event()
     sandbox._ready_event.set()
@@ -115,12 +115,12 @@ def sandbox(mock_provider, mock_runtime):
 
 
 # ===================================================================
-# Part 1: PTCSandbox unit tests
+# Part 1: Sandbox unit tests
 # ===================================================================
 
 
 class TestStartPreviewServer:
-    """Tests for PTCSandbox.start_preview_server."""
+    """Tests for Sandbox.start_preview_server."""
 
     @pytest.mark.asyncio
     async def test_happy_path_creates_per_port_session(self, sandbox, mock_runtime):
@@ -174,7 +174,7 @@ class TestStartPreviewServer:
 
 
 class TestIsPreviewReachable:
-    """Tests for PTCSandbox._is_preview_reachable."""
+    """Tests for Sandbox._is_preview_reachable."""
 
     @pytest.mark.asyncio
     async def test_returns_true_for_200(self, sandbox, mock_runtime):
@@ -251,7 +251,7 @@ class TestIsPreviewReachable:
 
 
 class TestStopPreviewServer:
-    """Tests for PTCSandbox.stop_preview_server."""
+    """Tests for Sandbox.stop_preview_server."""
 
     @pytest.mark.asyncio
     async def test_found_and_deleted(self, sandbox, mock_runtime):
@@ -278,7 +278,7 @@ class TestStopPreviewServer:
 
 
 class TestGetPreviewServerLogs:
-    """Tests for PTCSandbox.get_preview_server_logs."""
+    """Tests for Sandbox.get_preview_server_logs."""
 
     @pytest.mark.asyncio
     async def test_entry_exists_returns_logs(self, sandbox, mock_runtime):

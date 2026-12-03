@@ -141,7 +141,7 @@ class _TruncatingRuntime(_FakeRuntime):
 
 
 def _make_sandbox(runtime: _FakeRuntime):
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     provider = AsyncMock(spec=SandboxProvider)
     provider.is_transient_error = MagicMock(return_value=False)
@@ -153,9 +153,9 @@ def _make_sandbox(runtime: _FakeRuntime):
         )
     )
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider", return_value=provider
+        "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ):
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
     sandbox.runtime = runtime
     sandbox.sandbox_id = "sbx-1"
     return sandbox

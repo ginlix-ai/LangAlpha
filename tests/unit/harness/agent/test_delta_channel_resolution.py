@@ -7,7 +7,7 @@ annotation declared by the base ``AgentState`` and by middleware state schemas.
 
 These tests build a real agent through the same factory the production
 agent/subagent factories use, with a representative subset of the real
-middleware stack (the full PTC stack needs sandbox/MCP/network infra that
+middleware stack (the agent's full stack needs sandbox/MCP/network infra that
 a unit test can't construct). One middleware in the subset *explicitly*
 re-declares ``messages: add_messages`` so the override genuinely wins a conflict,
 not just a no-op.
@@ -52,7 +52,7 @@ def _representative_middleware() -> list[AgentMiddleware]:
     """A real-middleware subset that includes a ``messages: add_messages`` conflict.
 
     ``TodoListMiddleware`` and ``PatchToolCallsMiddleware`` are both present in
-    the real PTC middleware stack and construct without infra. The conflict
+    the agent's real middleware stack and construct without infra. The conflict
     middleware forces the schema merge the linchpin must win.
     """
     return [_ConflictMiddleware(), TodoListMiddleware(), PatchToolCallsMiddleware()]

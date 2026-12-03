@@ -63,7 +63,7 @@ def _render_pair(surface: str) -> tuple[str, str]:
     """Return (detailed, lean) for a surface name."""
     loader = init_loader()
     base, _, scratchpad = surface.partition("+")
-    if base in ("ptc", "chief-of-staff"):
+    if base in ("analyst", "chief-of-staff"):
         # No tool_summary: the main agent's roster lives in the baseline now,
         # so the shipped render is the one that points at <mcp-servers>.
         kwargs = dict(
@@ -97,7 +97,7 @@ def _significant(text: str) -> Counter:
 
 # "+scratchpad" renders the surface with the feature on; the bare name is the
 # flag-off render every user gets by default.
-_MAIN_SURFACES = ["ptc", "ptc+scratchpad", "chief-of-staff", "chief-of-staff+scratchpad"]
+_MAIN_SURFACES = ["analyst", "analyst+scratchpad", "chief-of-staff", "chief-of-staff+scratchpad"]
 SURFACES = [*_MAIN_SURFACES, *SUBAGENTS]
 
 

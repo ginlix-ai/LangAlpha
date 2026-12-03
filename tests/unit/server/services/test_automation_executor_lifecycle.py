@@ -170,7 +170,7 @@ def _firing(turns, *, runs=None, busy=(), fresh=None, is_byok=(False,), away=())
         patch(f"{_MOD}._thread_busy", new=AsyncMock(side_effect=lambda _: next(busy_answers, False))),
         patch(f"{_MOD}._WAIT_POLL_SECONDS", new=0),
         patch("src.server.database.runs.lifecycle.get_run", new=AsyncMock(side_effect=get_run)),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=fx.astream),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=fx.astream),
     ):
         yield fx
 

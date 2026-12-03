@@ -1,8 +1,8 @@
 """Bash and Python run as detached jobs on the computer, and the server's own
 plain commands.
 
-Functions take the owning ``PTCSandbox`` as their explicit first argument;
-``PTCSandbox`` exposes same-name delegators, so call sites and patch
+Functions take the owning ``Sandbox`` as their explicit first argument;
+``Sandbox`` exposes same-name delegators, so call sites and patch
 semantics are unchanged.
 """
 
@@ -39,7 +39,7 @@ from harness.core.sandbox.runtime import ExecResult
 from ..paths import SandboxLayout, WorkspaceLayout
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
@@ -90,7 +90,7 @@ def _allowed_servers_value(servers: frozenset[str]) -> str:
 
 
 async def execute_bash_command(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     command: str,
     working_dir: str | None = None,
     timeout: int = 60,
@@ -225,7 +225,7 @@ class _JobExec:
     Every job script is safe to run twice: a launch whose id already ran only
     reports it."""
 
-    def __init__(self, sandbox: "PTCSandbox") -> None:
+    def __init__(self, sandbox: "Sandbox") -> None:
         self._sandbox = sandbox
 
     async def __call__(
@@ -247,7 +247,7 @@ class _JobExec:
             raise JobExecFailed(e, timed_out=_timed_out(e, ran_s, timeout), limit=timeout) from e
 
 
-def _job_upload(sandbox: "PTCSandbox") -> _jobs.UploadFn:
+def _job_upload(sandbox: "Sandbox") -> _jobs.UploadFn:
     """Upload a job's files, raising ``JobExecFailed`` as ``_JobExec`` does:
     judged on the upload's own call and budget, not a wait chunk's."""
 
@@ -271,7 +271,7 @@ def _job_upload(sandbox: "PTCSandbox") -> _jobs.UploadFn:
 
 
 def _job_env(
-    sandbox: "PTCSandbox", ref: _jobs.JobRef, context: _jobs.JobContext
+    sandbox: "Sandbox", ref: _jobs.JobRef, context: _jobs.JobContext
 ) -> dict[str, str]:
     """The environment every job starts with: its MCP trace file and the
     workspace's client config, so a script that imports the MCP wrappers
@@ -303,7 +303,7 @@ def _job_env(
 
 
 def _job_dirs(
-    sandbox: "PTCSandbox", thread_id: str | None, ref: _jobs.JobRef
+    sandbox: "Sandbox", thread_id: str | None, ref: _jobs.JobRef
 ) -> tuple[str, str]:
     """Where the job's saved script goes, and its log's directory.
 
@@ -317,7 +317,7 @@ def _job_dirs(
     return code_dir, ref.log_path.rpartition("/")[0]
 
 
-async def _stop_quietly(sandbox: "PTCSandbox", ref: _jobs.JobRef) -> list[dict]:
+async def _stop_quietly(sandbox: "Sandbox", ref: _jobs.JobRef) -> list[dict]:
     """Stop a job and drop its files, never raising: what is unwinding matters
     more. Returns the MCP calls its trace held, none when the stop failed."""
     if sandbox.runtime is None:
@@ -373,7 +373,7 @@ def _failed(handle: _jobs.JobHandle, error: Exception) -> _jobs.Failed:
 
 
 async def _drive_job(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     handle: _jobs.JobHandle,
     run: Callable[[], Awaitable[_jobs.JobOutcome]],
 ) -> _jobs.JobOutcome:
@@ -399,7 +399,7 @@ async def _drive_job(
 
 
 async def _launch(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     handle: _jobs.JobHandle,
     run: Callable[[], Awaitable[_jobs.JobOutcome]],
 ) -> _jobs.JobOutcome:
@@ -426,7 +426,7 @@ def _record_duration(outcome: _jobs.JobOutcome) -> None:
 
 
 async def start_bash_job(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     command: str,
     *,
     working_dir: str | None = None,
@@ -506,7 +506,7 @@ async def start_bash_job(
 
 
 async def run_foreground(
-    sandbox: "PTCSandbox", spec: _jobs.JobSpec, timeout: int
+    sandbox: "Sandbox", spec: _jobs.JobSpec, timeout: int
 ) -> _jobs.Ended | _jobs.Failed:
     """Run a command whose job could not be set up the way Bash ran every
     command before jobs: one exec in the foreground, with the job's
@@ -562,7 +562,7 @@ async def run_foreground(
 
 
 async def start_code_job(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     code: str,
     *,
     wait_s: float | None,
@@ -607,7 +607,7 @@ async def start_code_job(
 
 
 async def _run_code(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     code: str,
     wait_s: float | None,
     context: _jobs.JobContext,
@@ -669,7 +669,7 @@ async def _run_code(
 
 
 async def continue_job(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     outcome: _jobs.Running,
     wait_s: float | None,
     *,
@@ -689,14 +689,14 @@ async def continue_job(
     return result
 
 
-async def watch_job(sandbox: "PTCSandbox", outcome: _jobs.Running) -> None:
+async def watch_job(sandbox: "Sandbox", outcome: _jobs.Running) -> None:
     """Return once a job is no longer running, leaving its end unread.
     Raises what an exec raises: the caller decides whether to watch again."""
     await sandbox._wait_ready()
     await _jobs.watch_job(_JobExec(sandbox), outcome)
 
 
-async def read_ended_job(sandbox: "PTCSandbox", outcome: _jobs.Running) -> _jobs.JobOutcome:
+async def read_ended_job(sandbox: "Sandbox", outcome: _jobs.Running) -> _jobs.JobOutcome:
     """Read a job a stop found already ended. Unlike a wait, a failure raises
     and drops nothing: the job is stopped already, and its log is what the
     caller names instead."""
@@ -706,14 +706,14 @@ async def read_ended_job(sandbox: "PTCSandbox", outcome: _jobs.Running) -> _jobs
     return result
 
 
-async def stop_job(sandbox: "PTCSandbox", ref: _jobs.JobRef, *, discard: bool = False) -> bool:
+async def stop_job(sandbox: "Sandbox", ref: _jobs.JobRef, *, discard: bool = False) -> bool:
     """End a job's process group; True if it was running."""
     await sandbox._wait_ready()
     return await _jobs.stop_job(_JobExec(sandbox), ref, discard=discard)
 
 
 async def stop_job_with_trace(
-    sandbox: "PTCSandbox", outcome: _jobs.Running
+    sandbox: "Sandbox", outcome: _jobs.Running
 ) -> _job_protocol.StoppedJob:
     """End a job's process group and read its trace in the same exec."""
     await sandbox._wait_ready()

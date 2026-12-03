@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from src.server.services.llm.service import LLMService
     from src.server.services.plugins.bundled import ComponentOwners
 
-# PTC Agent configuration (loaded from config files)
+# The agent's configuration (loaded from config files)
 agent_config: AgentConfig | None = None
 # Which bundle owns each shipped MCP server and skill, as of the read that
 # composed `agent_config`. Enforcement reads this rather than re-reading
@@ -27,7 +27,7 @@ agent_config: AgentConfig | None = None
 # Plugins page keeps the live read, where showing an edited manifest at once
 # is the point. See services/plugins/bundled.enforcement_owners.
 bundle_owners: ComponentOwners | None = None
-# PTC Agent LangGraph checkpointer for state persistence
+# The agent's LangGraph checkpointer for state persistence
 checkpointer: Any | None = None
 # LangGraph Store for cross-turn metadata persistence
 store: Any | None = None

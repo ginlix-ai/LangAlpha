@@ -32,7 +32,7 @@ from tests.unit.harness.agent.test_time_up_stop_placement import (
 
 @pytest.fixture(scope="module")
 def subagent_stack() -> list:
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
 
     llm = GenericFakeChatModel(messages=iter([]))
     handed: list[list] = []
@@ -51,7 +51,7 @@ def subagent_stack() -> list:
         patch("harness.agent.agent.create_agent", side_effect=_fake_graph([])),
         patch("harness.agent.subagents.assembly.SubAgentMiddleware", side_effect=spy),
     ):
-        PTCAgent(_config()).create_agent(
+        AgentBuilder(_config()).build(
             llm=llm, thread_id="t-1", sandbox=MagicMock(), mcp_registry=MagicMock()
         )
     return handed[0]

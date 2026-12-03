@@ -41,7 +41,7 @@ async def _resend(thread_owner, steered=True, **ended):
     workflow = MagicMock(return_value=_empty_async_gen())
     with (
         _stub_downstream(owner_id=CALLER),
-        patch("src.server.handlers.chat.astream_ptc_workflow", workflow),
+        patch("src.server.handlers.chat.astream_agent_workflow", workflow),
         patch(
             "src.server.database.runs.lifecycle.find_run_by_request_key",
             AsyncMock(return_value=None if steered else turn),

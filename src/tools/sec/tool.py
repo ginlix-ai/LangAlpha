@@ -1,6 +1,6 @@
 """get_sec_filing: one SEC filing as a short inline result, its full text written to files in the workspace.
 
-PTC agents get the tool from create_sec_filing_tool(filesystem_backend), which writes each filing's items, full
+The agent gets the tool from create_sec_filing_tool(filesystem_backend), which writes each filing's items, full
 text, statements and earnings call under data/sec/. The market-insight agent has no workspace, so its
 get_sec_filing returns the same index with the MD&A and the earnings call inline, together cut at 40k tokens.
 

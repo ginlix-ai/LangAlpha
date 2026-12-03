@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.server.handlers.chat.ptc_run import _resolve_origin_meta
+from src.server.handlers.chat.agent_run import _resolve_origin_meta
 
 
 def _request(**fields):

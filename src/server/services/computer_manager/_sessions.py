@@ -434,7 +434,7 @@ class SessionCacheMixin:
         """Evict both caches without closing resources still held by active work.
 
         Leaving SessionManager populated makes reattach skip initialization and
-        reuse the stale handle. PTCSandbox.close() closes the shared SDK HTTP client,
+        reuse the stale handle. Sandbox.close() closes the shared SDK HTTP client,
         so resources must survive until the last graph or subagent holder drops them."""
         self._cancel_mcp_discovery(computer_id)
         if self._cached_session(computer_id) is session:

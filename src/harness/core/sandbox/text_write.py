@@ -30,7 +30,7 @@ from harness.core.sandbox.files import (
 from harness.core.sandbox.retry import RetryPolicy
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
@@ -119,7 +119,7 @@ def _guard_check(guard: WriteGuard) -> list[str]:
 
 
 async def _exec_text_write_once(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     filepath: str,
     normalized_path: str,
     content: bytes,
@@ -334,7 +334,7 @@ async def _exec_text_write_once(
         return True, None, stamp.strip()
 
 
-async def awrite_file_text(sandbox: "PTCSandbox", filepath: str, content: str) -> bool:
+async def awrite_file_text(sandbox: "Sandbox", filepath: str, content: str) -> bool:
     """Write UTF-8 text to a sandbox file (overwrites).
 
     This path is safe to retry automatically. The write is serialised per
@@ -354,7 +354,7 @@ async def awrite_file_text(sandbox: "PTCSandbox", filepath: str, content: str) -
 
 
 async def awrite_file_text_guarded(
-    sandbox: "PTCSandbox", filepath: str, content: str, guard: WriteGuard
+    sandbox: "Sandbox", filepath: str, content: str, guard: WriteGuard
 ) -> str | None:
     """``awrite_file_text`` that lands only while ``guard`` holds, checked in
     the script that renames the file into place; the file's version line
@@ -376,7 +376,7 @@ async def awrite_file_text_guarded(
 
 
 async def _write_text(
-    sandbox: "PTCSandbox", filepath: str, encoded: bytes, guard: WriteGuard | None
+    sandbox: "Sandbox", filepath: str, encoded: bytes, guard: WriteGuard | None
 ) -> tuple[bool, str]:
     await sandbox._wait_ready()
     normalized_path = sandbox.normalize_path(filepath)
@@ -461,7 +461,7 @@ class _ShortPayload(Exception):
     renamed nothing into place."""
 
 
-async def _discard_staged(sandbox: "PTCSandbox", staged: str | None) -> None:
+async def _discard_staged(sandbox: "Sandbox", staged: str | None) -> None:
     """Remove a staged payload its write left behind, once: a machine that has
     stopped answering is not waited on for it."""
     if staged is None:

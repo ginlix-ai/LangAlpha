@@ -320,7 +320,7 @@ class SandboxRuntime(ABC):
     """Primitive operations that vary per sandbox provider.
 
     Each provider (Daytona, Docker, etc.) implements this interface to expose
-    a uniform execution surface to PTCSandbox.
+    a uniform execution surface to Sandbox.
     """
 
     @property

@@ -16,7 +16,7 @@ Available providers:
                 SSH_TEST_GATEWAY_KEY_FILE (the dialer's private key); SSH_TEST_HOST
                 is then only the machine's name and SSH_TEST_PORT its sshd's port.
                 ssh_target/Dockerfile builds one. Runtime contract tests only:
-                sandbox.provider cannot select ssh, so PTCSandbox tests skip it.
+                sandbox.provider cannot select ssh, so Sandbox tests skip it.
 
 Usage:
     # Default: in-memory (fast, no infra)
@@ -460,7 +460,7 @@ def _patch_create_provider(memory_provider, provider_name):
         return
 
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=memory_provider,
     ):
         yield memory_provider
@@ -474,7 +474,7 @@ def _class_patch_create_provider(class_memory_provider, provider_name):
         return
 
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=class_memory_provider,
     ):
         yield class_memory_provider

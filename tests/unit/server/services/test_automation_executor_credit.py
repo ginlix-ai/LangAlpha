@@ -181,7 +181,7 @@ class TestCredentialGate:
             patches["settlement_webhook"],
             patches["get_run"],
             patch(
-                "src.server.handlers.chat.astream_ptc_workflow",
+                "src.server.handlers.chat.astream_agent_workflow",
                 side_effect=_empty_async_gen,
             ) as mock_astream,
         ):
@@ -214,7 +214,7 @@ class TestCredentialGate:
             patches["settlement_webhook"],
             patches["get_run"],
             patch(
-                "src.server.handlers.chat.astream_ptc_workflow",
+                "src.server.handlers.chat.astream_agent_workflow",
                 side_effect=_empty_async_gen,
             ) as mock_astream,
         ):
@@ -247,7 +247,7 @@ class TestCredentialGate:
             patches["settlement_webhook"],
             patches["get_run"],
             patch(
-                "src.server.handlers.chat.astream_ptc_workflow",
+                "src.server.handlers.chat.astream_agent_workflow",
                 side_effect=_empty_async_gen,
             ) as mock_astream,
         ):
@@ -277,7 +277,7 @@ class TestCredentialGate:
             patches["settlement_webhook"],
             patches["get_run"],
             patch(
-                "src.server.handlers.chat.astream_ptc_workflow",
+                "src.server.handlers.chat.astream_agent_workflow",
                 side_effect=_empty_async_gen,
             ) as mock_astream,
         ):
@@ -389,7 +389,7 @@ async def _gated(exc):
         patches["settlement_webhook"] as mock_settled,
         patches["get_run"],
         patch(
-            "src.server.handlers.chat.astream_ptc_workflow",
+            "src.server.handlers.chat.astream_agent_workflow",
             side_effect=_empty_async_gen,
         ) as mock_astream,
     ):
@@ -416,7 +416,7 @@ class TestAdmitted:
             patches["settlement_webhook"] as mock_settled,
             patches["get_run"] as mock_get_run,
             patch(
-                "src.server.handlers.chat.astream_ptc_workflow",
+                "src.server.handlers.chat.astream_agent_workflow",
                 side_effect=_one_event_gen,
             ) as mock_astream,
         ):

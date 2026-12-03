@@ -43,7 +43,7 @@ from tests.unit.core.sandbox.fake_provider import fake_provider
 
 
 def _sandbox():
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     config = CoreConfig(
         sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
@@ -53,10 +53,10 @@ def _sandbox():
         filesystem=FilesystemConfig(),
     )
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider("ssh"),
     ):
-        sandbox = PTCSandbox(config=config)
+        sandbox = Sandbox(config=config)
     sandbox.runtime = AsyncMock(spec=SandboxRuntime)
     return sandbox
 
@@ -186,7 +186,7 @@ async def test_a_machine_that_answered_and_refused_leaves_it_to_the_agent():
 
 def _stacks(turn_context) -> tuple[list, list]:
     """The main agent's middleware and the one every subagent is built on."""
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
 
     config = AgentConfig(
         llm=LLMConfig(name="test-model"),
@@ -217,7 +217,7 @@ def _stacks(turn_context) -> tuple[list, list]:
         patch("harness.agent.agent.create_agent", side_effect=build),
         patch("harness.agent.subagents.assembly.SubAgentMiddleware", side_effect=spy),
     ):
-        PTCAgent(config).create_agent(
+        AgentBuilder(config).build(
             llm=llm,
             thread_id="t-1",
             sandbox=MagicMock(),

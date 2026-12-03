@@ -1,4 +1,4 @@
-"""Core configuration classes for Open PTC Agent infrastructure.
+"""Core configuration classes for the agent harness's infrastructure.
 
 This module defines pure data classes for core configuration:
 - Sandbox settings (Daytona, Docker, E2B, SSH)

@@ -1,6 +1,6 @@
-"""PTC Agent - Main agent using create_agent with Programmatic Tool Calling pattern.
+"""The agent's builder: langchain's create_agent with the Programmatic Tool Calling pattern.
 
-This module creates a PTC agent that:
+This module builds the agent, which:
 - Uses langchain's create_agent with custom middleware stack
 - Integrates sandbox via SandboxBackend
 - Provides MCP tools through execute_code
@@ -180,7 +180,7 @@ from harness.agent.middleware.plan_close_out import PlanCloseOutMiddleware
 from harness.config import AgentConfig
 from harness.config.agent import Admitted, TaskModel
 from harness.core.mcp_registry import MCPRegistry
-from harness.core.sandbox import PTCSandbox
+from harness.core.sandbox import Sandbox
 from harness.core.sandbox.livefs_mount import CallContext, HistoryFiles
 from harness.agent.tools.command_handoff import HandOff
 from harness.agent.host import host
@@ -242,14 +242,11 @@ def _check_tool_set(part_name: str, tool_set: ToolSet) -> None:
         )
 
 
-class PTCAgent:
-    """Agent that uses Programmatic Tool Calling (PTC) pattern for MCP tool execution.
+class AgentBuilder:
+    """Holds an agent's config and builds the agent's graph from it.
 
-    This agent:
-    - Uses langchain's create_agent with custom middleware stack
-    - Integrates sandbox via SandboxBackend
-    - Provides execute_code tool for MCP tool invocation
-    - Supports sub-agent delegation for specialized tasks
+    One builder per config; ``build`` runs once per turn over that turn's
+    sandbox, MCP servers and inputs, and returns the compiled graph.
     """
 
     def __init__(self, config: AgentConfig) -> None:
@@ -343,9 +340,9 @@ class PTCAgent:
             mcp_registry, mode=self.config.mcp.tool_exposure_mode
         )
 
-    def create_agent(
+    def build(
         self,
-        sandbox: PTCSandbox,
+        sandbox: Sandbox,
         mcp_registry: MCPRegistry,
         additional_subagents: list[dict[str, Any]] | None = None,
         background_timeout: float = 300.0,
@@ -785,7 +782,7 @@ class PTCAgent:
             ]
         shared_tools.extend(web_main_tools)
 
-        # Site-crawl tools (PTC-only): experimental opt-in feature, further
+        # Site-crawl tools: experimental opt-in feature, further
         # tier-gated at resolve time. The factory returns [] when the crawl
         # provider's API key is unset.
         crawl_tools: list[Any] = []

@@ -1,7 +1,7 @@
 """Tests for the thread `/watch` SSE endpoint (src/server/app/threads.py).
 
 Regression guard for the report-back persistent-watch fix: a Chief of Staff thread can
-dispatch N concurrent PTC analyses whose report-backs arrive as separate runs.
+dispatch N concurrent analyst runs whose report-backs arrive as separate runs.
 The watch must forward EVERY ``workflow_started`` wake on one pub/sub
 subscription — the old one-shot ``break`` after the first wake dropped wake #2+,
 so only the first report-back streamed and the rest needed a page refresh.

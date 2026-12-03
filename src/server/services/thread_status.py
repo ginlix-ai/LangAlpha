@@ -162,7 +162,7 @@ async def read_thread_runtime_status(
                 pending_sends = checkpoint_data.get("pending_sends", [])
 
                 checkpoint_info = {
-                    "has_plan": False,  # PTC doesn't use plans
+                    "has_plan": False,  # not computed here; the response shape keeps the field
                     "has_final_report": bool(state_values.get("final_report")),
                     "completed": len(pending_sends) == 0,
                     "checkpoint_id": checkpoint_tuple.config.get(

@@ -48,7 +48,7 @@ from src.server.services.computer_usage.causes import computer_cause
 from src.server.models.computer_cause import StartCause
 from src.server.services.workspace_manager import WorkspaceManager
 from harness.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
-from harness.core.sandbox import PTCSandbox
+from harness.core.sandbox import Sandbox
 from harness.core.sandbox.execution import app_command
 from harness.core.sandbox.preview_probe import app_opens, head_preview
 from harness.core.sandbox.runtime import (
@@ -512,7 +512,7 @@ async def _get_full_sandbox_stats(
         _get_skills(),
     )
 
-    default_packages = list(PTCSandbox.DEFAULT_DEPENDENCIES)
+    default_packages = list(Sandbox.DEFAULT_DEPENDENCIES)
 
     return SandboxStatsResponse(
         workspace_id=workspace_id,

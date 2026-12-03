@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from harness.core.sandbox.ptc_sandbox import SandboxTransientError
+from harness.core.sandbox.sandbox import SandboxTransientError
 from harness.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
 from harness.core.sandbox.runtime import SandboxGoneError, SandboxHostUnavailableError
 

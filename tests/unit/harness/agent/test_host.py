@@ -37,7 +37,7 @@ def test_a_host_whose_service_lacks_a_method_is_refused_and_the_last_stays(hosti
 
 def _main_tools() -> dict[str, StructuredTool]:
     """The main agent's Bash and ExecuteCode in a workspace's thread."""
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
     from harness.config.agent import AgentConfig, LLMConfig
     from harness.config.core import (
         DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig,
@@ -63,7 +63,7 @@ def _main_tools() -> dict[str, StructuredTool]:
         patch("harness.agent.middleware.compaction.compact.create_llm", return_value=model),
         patch.object(StructuredTool, "from_function", classmethod(recorded)),
     ):
-        PTCAgent(config).create_agent(
+        AgentBuilder(config).build(
             llm=model, thread_id="t-1", user_id="u-1", mcp_registry=MagicMock(),
             sandbox=MagicMock(), project=ProjectContext(workspace_id="w-1", dir_name="alpha"),
         )

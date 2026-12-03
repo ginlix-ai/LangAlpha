@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.runtime import (
     SandboxFailureKind,
     SandboxGoneError,
@@ -20,14 +20,14 @@ from harness.core.sandbox.runtime import (
 )
 
 
-def _sandbox(kind: SandboxFailureKind, failure: Exception) -> PTCSandbox:
-    """A PTCSandbox wired so ``provider.get`` fails and classifies as *kind*.
+def _sandbox(kind: SandboxFailureKind, failure: Exception) -> Sandbox:
+    """A Sandbox wired so ``provider.get`` fails and classifies as *kind*.
 
     Bypasses __init__ on purpose: a real one needs a provider and a config, and
     reconnect touches only the caches cleared below before it reaches the call
     under test.
     """
-    sandbox = PTCSandbox.__new__(PTCSandbox)
+    sandbox = Sandbox.__new__(Sandbox)
     sandbox._preview_sessions = {}
     sandbox._preview_link_cache = {}
     sandbox._reconnects_running = 0

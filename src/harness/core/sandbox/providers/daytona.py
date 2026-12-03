@@ -579,6 +579,7 @@ class DaytonaProvider(SandboxProvider):
     ) -> ImageName:
         """Family ``<base>-<tier>-<base hash>``, with no tier part without ``resources``."""
         base_hash = config_hash(image_identity(self._recipe(mcp_packages, resources), resources))
+        # Part of every snapshot's name, so another default matches none of them.
         base_name = self._config.snapshot_name or "ptc-base"
         if resources is not None:
             return image_name(f"{base_name}-{tier}-{base_hash}")

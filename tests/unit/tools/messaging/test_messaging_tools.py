@@ -153,14 +153,14 @@ class TestTheToolsExistOnlyWithAGateway:
 
 
 class TestBothRolesBindThem:
-    def _ptc_build(self, role: str = "analyst", own_data: bool = True):
-        """Build the PTC agent far enough to see the tools it binds, and the
+    def _agent_build(self, role: str = "analyst", own_data: bool = True):
+        """Build the agent far enough to see the tools it binds, and the
         tools its subagents inherit."""
         from unittest.mock import MagicMock, patch
 
         from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
-        from harness.agent.agent import PTCAgent
+        from harness.agent.agent import AgentBuilder
         from harness.config import AgentConfig, LLMConfig
         from harness.config.core import (
             DaytonaConfig,
@@ -200,7 +200,7 @@ class TestBothRolesBindThem:
             patch("harness.agent.agent.CompactionMiddleware"),
             patch("harness.agent.subagents.assembly.SubAgentMiddleware") as subagents,
         ):
-            PTCAgent(config).create_agent(
+            AgentBuilder(config).build(
                 sandbox=MagicMock(),
                 mcp_registry=MagicMock(),
                 tool_summary="",
@@ -217,8 +217,8 @@ class TestBothRolesBindThem:
         ]
         return main, inherited
 
-    def test_ptc_binds_them_on_the_main_agent_only(self, configured):
-        main, inherited = self._ptc_build()
+    def test_the_analyst_binds_them_on_the_main_agent_only(self, configured):
+        main, inherited = self._agent_build()
 
         assert {"send_message", "list_message_targets"} <= set(main)
         # A subagent reports to its parent, never to a person.
@@ -227,20 +227,20 @@ class TestBothRolesBindThem:
     def test_a_shared_workspace_turn_has_neither(self, configured):
         # The tools act as the sender on their own chats, and other members
         # write what steers a shared workspace's agent.
-        main, _ = self._ptc_build(own_data=False)
+        main, _ = self._agent_build(own_data=False)
 
         assert not {"send_message", "list_message_targets"} & set(main)
 
-    def test_ptc_has_neither_by_default(self, monkeypatch):
+    def test_the_analyst_has_neither_by_default(self, monkeypatch):
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
-        main, _ = self._ptc_build()
+        main, _ = self._agent_build()
 
         assert not {"send_message", "list_message_targets"} & set(main)
 
     def test_the_chief_of_staff_binds_them_and_names_a_files_workspace(
         self, configured
     ):
-        main, inherited = self._ptc_build("chief_of_staff")
+        main, inherited = self._agent_build("chief_of_staff")
 
         assert {"send_message", "list_message_targets"} <= set(main)
         assert "workspace_id" in main["send_message"].args
@@ -249,7 +249,7 @@ class TestBothRolesBindThem:
         assert self.gates.channels is True
 
     def test_an_analyst_attaches_only_its_own_files(self, configured):
-        main, _ = self._ptc_build()
+        main, _ = self._agent_build()
 
         assert "workspace_id" not in main["send_message"].args
 
@@ -259,7 +259,7 @@ class TestBothRolesBindThem:
             FrozenPromptMiddleware,
         )
 
-        self._ptc_build(role)
+        self._agent_build(role)
 
         assert "## Over Chat" in self.captured["system_prompt"]
         # The prompt an older epoch is sent with keeps the section too.
@@ -272,7 +272,7 @@ class TestBothRolesBindThem:
 
     def test_the_prompt_has_no_chat_section_by_default(self, monkeypatch):
         monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
-        self._ptc_build()
+        self._agent_build()
 
         assert "## Over Chat" not in self.captured["system_prompt"]
 

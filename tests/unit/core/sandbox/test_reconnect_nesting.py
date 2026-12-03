@@ -40,7 +40,7 @@ def _config() -> CoreConfig:
 
 @pytest.mark.asyncio
 async def test_a_transient_inside_a_direct_reconnect_starts_no_second_one():
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     runtime = AsyncMock(spec=SandboxRuntime)
     runtime.get_state = AsyncMock(return_value=RuntimeState.RUNNING)
@@ -59,9 +59,9 @@ async def test_a_transient_inside_a_direct_reconnect_starts_no_second_one():
 
     runtime.fetch_working_dir = AsyncMock(side_effect=working_dir)
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider", return_value=provider
+        "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ) as create:
-        sandbox = PTCSandbox(config=_config())
+        sandbox = Sandbox(config=_config())
         sandbox._start_internal_mcp_servers = AsyncMock(return_value=True)
 
         await sandbox.reconnect("sb-1")

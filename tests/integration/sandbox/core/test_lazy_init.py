@@ -6,7 +6,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 class TestLazyInit:
-    """PTCSandbox lazy init: start_lazy_init -> ensure_sandbox_ready -> use."""
+    """Sandbox lazy init: start_lazy_init -> ensure_sandbox_ready -> use."""
 
     async def test_lazy_init_flow(self, sandbox, _patch_create_provider):
         """Create -> stop -> lazy reconnect -> wait -> use."""

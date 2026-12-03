@@ -6,7 +6,7 @@ pytestmark = pytest.mark.integration
 
 
 class TestPathNormalization:
-    """PTCSandbox path normalization and validation (sync -- no asyncio mark)."""
+    """Sandbox path normalization and validation (sync -- no asyncio mark)."""
 
     def test_normalize_dot(self, shared_sandbox):
         wd = shared_sandbox.config.filesystem.working_directory

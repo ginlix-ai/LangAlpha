@@ -303,7 +303,7 @@ async def test_a_connection_waiting_on_reauth_keeps_the_rule():
 
 
 @pytest.mark.asyncio
-async def test_the_ptc_view_carries_the_rule_without_a_tool_snapshot():
+async def test_the_agent_view_carries_the_rule_without_a_tool_snapshot():
     """No snapshot binds nothing directly, and the settings still say the rule.
     A view rebuilt from the session once this one is evicted keeps it."""
     from src.server.services.computer_manager import ComputerManager

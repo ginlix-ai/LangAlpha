@@ -85,7 +85,7 @@ async def attach_request_files(
     *,
     project: ProjectContext | None,
 ) -> list[dict]:
-    """Save the turn's attachments to the sandbox and describe them to the PTC agent.
+    """Save the turn's attachments to the sandbox and describe them to the agent.
 
     All attachments are saved to sandbox (when available) so the agent always
     has file access. Images the model accepts also go in as native content

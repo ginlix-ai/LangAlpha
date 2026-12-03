@@ -294,15 +294,15 @@ class TestSessionClosedIsTransient:
 class TestEnsureSandboxConnectedRecreatesProvider:
     """_ensure_sandbox_connected always recreates provider for reconnect."""
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_provider_recreated_on_reconnect(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
         sandbox.sandbox_id = "existing-sandbox"
 
@@ -327,10 +327,10 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
 
     @staticmethod
     def _sandbox(mock_create_provider, mock_provider, mock_runtime, reconnect):
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
         sandbox.sandbox_id = "existing-sandbox"
         fresh_provider = fake_provider()
@@ -339,7 +339,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
         sandbox.reconnect = AsyncMock(side_effect=reconnect)
         return sandbox
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_concurrent_callers_share_one_reconnect(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -355,7 +355,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
 
         assert sandbox.reconnect.await_count == 1
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_concurrent_callers_share_its_failure(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -378,7 +378,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
         assert outcomes == [verdict, verdict, verdict]
         assert sandbox.reconnect.await_count == 1
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_a_caller_after_it_ended_reconnects_anew(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -399,7 +399,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
         assert sandbox.reconnect.await_count == 2
         assert sandbox._reconnect_task is None
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_a_caller_giving_up_does_not_cancel_it_for_the_others(
         self, mock_create_provider, mock_provider, mock_runtime
@@ -424,7 +424,7 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
 
         assert sandbox.reconnect.await_count == 1
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_a_failure_no_caller_waited_for_is_not_reported_unretrieved(
         self, mock_create_provider, mock_provider, mock_runtime, caplog
@@ -460,15 +460,15 @@ class TestEnsureSandboxConnectedSharesOneReconnect:
 class TestInitTaskCancellation:
     """_init_task is cancelled during stop_sandbox() and cleanup()."""
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_init_task_cancelled_on_stop(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
 
         started = asyncio.Event()
@@ -485,15 +485,15 @@ class TestInitTaskCancellation:
 
         assert sandbox._init_task is None
 
-    @patch("harness.core.sandbox.ptc_sandbox.create_provider")
+    @patch("harness.core.sandbox.sandbox.create_provider")
     @pytest.mark.asyncio
     async def test_init_task_cancelled_on_cleanup(
         self, mock_create_provider, mock_provider, mock_runtime
     ):
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
         mock_create_provider.return_value = mock_provider
-        sandbox = PTCSandbox(config=_make_config())
+        sandbox = Sandbox(config=_make_config())
         sandbox.runtime = mock_runtime
 
         started = asyncio.Event()

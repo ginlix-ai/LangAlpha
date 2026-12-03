@@ -361,7 +361,7 @@ thread_search:
 
 # RunWorkflow programmatic subagent orchestration
 workflow:
-  enabled: true                  # Expose the RunWorkflow tool to the PTC main agent
+  enabled: true                  # Expose the RunWorkflow tool to the main agent
   memory_limit_mb: 128           # QuickJS heap limit per workflow run (MB)
   cpu_budget_s: 30.0             # Continuous-JS interrupt budget; host awaits excluded (seconds)
   schema_max_bytes: 4096         # Max serialized dispatch schema size (bytes)

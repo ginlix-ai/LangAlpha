@@ -712,7 +712,7 @@ async def bind_direct_mcp_tools(
     workspace_id: str,
     view: "WorkspaceToolView | None" = None,
 ) -> DirectMCPBinding:
-    """The PTC shape: the split and the grants come from the project's frozen
+    """The agent turn's shape: the split and the grants come from the project's frozen
     view when the caller holds one.
 
     The project comes from the caller, never from the session: one session

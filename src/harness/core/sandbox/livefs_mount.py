@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from harness.agent.transcript import BorrowedFiles, TranscriptTarget, Window
     from harness.core.sandbox.drive_mount import DriveHandle
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 # Covers a cold start's wait for its mount, plus the probe and links.
 _EXEC_TIMEOUT_S = lifecycle.START_TIMEOUT_S + 20
@@ -170,7 +170,7 @@ class TranscriptReach:
 
 
 #: Files who a command runs for under its call id. The host sets one on every
-#: sandbox (``PTCSandbox.call_filer``): a save through the mount reads it, and
+#: sandbox (``Sandbox.call_filer``): a save through the mount reads it, and
 #: so does a call the ``la`` CLI makes, on a machine whatever mounts it.
 CallFiler = Callable[[str, CallContext], Awaitable[None]]
 
@@ -237,7 +237,7 @@ def unserved_tree(mount: MountHandle | None, text: str) -> str | None:
 
 
 async def start(
-    sandbox: PTCSandbox,
+    sandbox: Sandbox,
     *,
     config: dict[str, Any] | None,
     base_url: str,
@@ -255,14 +255,14 @@ async def start(
     )
 
 
-async def answers(sandbox: PTCSandbox) -> bool | None:
+async def answers(sandbox: Sandbox) -> bool | None:
     """Whether the mount answers at its path (None: the exec failed). After a
     restart no reconnect saw, the links dangle and answer ENOENT, which no
     command tells apart from a missing file."""
     return await mount_commands.probe(sandbox, PROBE, _ANSWERS)
 
 
-async def link(sandbox: PTCSandbox, links: Sequence[tuple[str, str]]) -> MountOutcome:
+async def link(sandbox: Sandbox, links: Sequence[tuple[str, str]]) -> MountOutcome:
     """Link exactly ``links`` (mount path, target), removing the links an
     earlier call laid that this one leaves out."""
     args: list[str] = []

@@ -35,7 +35,7 @@ async def _post(body):
     workflow = MagicMock(return_value=_empty_async_gen())
     with (
         _stub_downstream(owner_id=CALLER),
-        patch("src.server.handlers.chat.astream_ptc_workflow", workflow),
+        patch("src.server.handlers.chat.astream_agent_workflow", workflow),
     ):
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"

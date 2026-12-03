@@ -18,7 +18,7 @@ from src.server.services.report_back.handoff.carry import PriorAttempt
 
 from src.server.services.shared_workspaces.turn import TurnIdentity
 
-PTC = "src.server.handlers.chat.ptc_run"
+AGENT_RUN = "src.server.handlers.chat.agent_run"
 CODE = "claude-haiku-5-5-code"
 
 
@@ -49,7 +49,7 @@ def _resume():
 async def _resume_as(role: str, model: str):
     """Run a resume turn of ``role`` on ``model`` up to the messages it sends;
     the cancel's mock, and the graph it would be given."""
-    from src.server.handlers.chat.ptc_run import astream_ptc_workflow
+    from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     config = MagicMock()
     config.llm.name = model
@@ -79,7 +79,7 @@ async def _resume_as(role: str, model: str):
             ("update_workspace_activity", MagicMock()),
             ("BackgroundRegistryStore", registries),
             ("keep_named_model", AsyncMock()),
-            ("build_ptc_graph_with_session", AsyncMock(return_value=graph)),
+            ("build_agent_graph_with_session", AsyncMock(return_value=graph)),
             ("turn_start_checkpoint_id", AsyncMock(return_value=None)),
             ("cancel_tool_calls_it_lacks", cancel),
             ("normalize_request_messages", built),
@@ -89,7 +89,7 @@ async def _resume_as(role: str, model: str):
             ("carry.carried_pair", MagicMock(return_value={})),
             ("carry.carried_delivery", MagicMock(return_value=None)),
         ]:
-            stack.enter_context(patch(f"{PTC}.{target}", value))
+            stack.enter_context(patch(f"{AGENT_RUN}.{target}", value))
         for target, value in [
             ("src.server.services.user_skills.skills_delivery_signature", MagicMock(return_value="skills")),
             ("src.server.services.shared_workspaces.turn.get_user_profile_for_prompt", AsyncMock(return_value=None)),
@@ -101,7 +101,7 @@ async def _resume_as(role: str, model: str):
         runtime_handles.agent_config = MagicMock()
         manager.get_instance.return_value = workspaces
         registries.get_instance.return_value.get_or_create_registry = AsyncMock(return_value=MagicMock())
-        gen = astream_ptc_workflow(
+        gen = astream_agent_workflow(
             request=_resume(),
             thread_id="t-1",
             run_id="r-1",

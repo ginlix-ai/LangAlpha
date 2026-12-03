@@ -1,6 +1,6 @@
 """What every agent graph shares about "which model is this turn running".
 
-The PTC agent and the market-insight research graph diverge honestly on tools,
+The agent and the market-insight research graph diverge honestly on tools,
 sandbox, MCP and middleware shape. They do not diverge on this question, and
 answering it twice is how the call metadata came to reach one client kind and
 not the others.

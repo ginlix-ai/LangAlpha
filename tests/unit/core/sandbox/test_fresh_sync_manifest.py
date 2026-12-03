@@ -30,7 +30,7 @@ PROJECT = ProjectContext("ws-1", "acme-ab12")
 
 
 def _make_sandbox():
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     config = CoreConfig(
         sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
@@ -40,10 +40,10 @@ def _make_sandbox():
         filesystem=FilesystemConfig(),
     )
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider(),
     ):
-        sandbox = PTCSandbox(config=config)
+        sandbox = Sandbox(config=config)
     sandbox._work_dir = WORK_DIR
     sandbox.mcp_registry = MagicMock()
     sandbox._compute_tool_schema_hash = MagicMock(return_value="schema")

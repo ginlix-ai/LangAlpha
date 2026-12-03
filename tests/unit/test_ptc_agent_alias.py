@@ -83,15 +83,15 @@ import json, sys
 
 import ptc_agent.core.paths as old
 import harness.core.paths as new
-from ptc_agent import PTCAgent
+from ptc_agent import AgentBuilder
 import harness
 
 print(json.dumps({
     "same": old is new,
     "one_entry": sys.modules["ptc_agent.core.paths"] is sys.modules["harness.core.paths"],
     "spec": new.__spec__.name,
-    "class": PTCAgent is harness.PTCAgent,
-    "class_module": PTCAgent.__module__,
+    "class": AgentBuilder is harness.AgentBuilder,
+    "class_module": AgentBuilder.__module__,
 }))
 ''')
     assert result == {

@@ -252,7 +252,7 @@ def build_filesystem_backend(
     user_memory, workspace_memory = memory_prefixes(backend, layout)
 
     # INVARIANT: these closures capture identity at agent-creation time
-    # (``user_id`` is bound once per call). Safe only because one PTCAgent
+    # (``user_id`` is bound once per call). Safe only because one agent
     # is built per request. If an orchestrator ever reuses agent instances
     # across requests, memory will cross-pollinate between users. Resolve
     # identity at call time (e.g. via `langgraph.runtime.get_runtime()`)

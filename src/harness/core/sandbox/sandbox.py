@@ -1,4 +1,4 @@
-"""PTC Sandbox - Manages sandbox for Programmatic Tool Calling execution."""
+"""Manages the sandbox the agent's Programmatic Tool Calling code runs in."""
 
 import asyncio
 import shlex
@@ -80,7 +80,7 @@ from harness.core.sandbox import unreachable as _unreachable
 logger = structlog.get_logger(__name__)
 
 
-class PTCSandbox:
+class Sandbox:
     """Manages sandbox for Programmatic Tool Calling (PTC) execution."""
 
     DEFAULT_DEPENDENCIES = DEFAULT_DEPENDENCIES
@@ -177,7 +177,7 @@ class PTCSandbox:
         # leak redactor needs no database read of its own.
         self.vault_secrets: dict[str, str] = {}
 
-        logger.debug("Initialized PTCSandbox")
+        logger.debug("Initialized Sandbox")
 
     @property
     def working_dir(self) -> str:
@@ -1156,7 +1156,7 @@ class PTCSandbox:
         except Exception as e:
             logger.debug("Failed to close provider", error=str(e))
 
-    async def __aenter__(self) -> "PTCSandbox":
+    async def __aenter__(self) -> "Sandbox":
         """Async context manager entry."""
         await self.setup()
         return self

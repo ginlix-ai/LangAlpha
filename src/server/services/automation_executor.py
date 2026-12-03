@@ -875,7 +875,7 @@ class AutomationExecutor:
         # TODO(layering): sanctioned services→handlers residual: automation
         # is an alternate run driver; fixing this means moving the run
         # entrypoints into services/runs/ with handlers as thin adapters.
-        from src.server.handlers.chat import astream_ptc_workflow
+        from src.server.handlers.chat import astream_agent_workflow
 
         while True:
             automation = firing.automation
@@ -925,7 +925,7 @@ class AutomationExecutor:
             # BTM / persistence / Redis stream.
             firing.run_id = str(uuid4())
             firing.admitted = admission_known = False
-            turn = astream_ptc_workflow(
+            turn = astream_agent_workflow(
                 request=request,
                 thread_id=firing.thread_id,
                 run_id=firing.run_id,

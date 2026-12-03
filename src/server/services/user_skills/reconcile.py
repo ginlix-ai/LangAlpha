@@ -83,7 +83,7 @@ from src.server.services.user_skills.validate import (
 )
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +182,7 @@ class _SyncFailure(Exception):
 
 @dataclass
 class _Pass:
-    sandbox: "PTCSandbox"
+    sandbox: "Sandbox"
     user_id: str
     workspace_id: str
     #: Whose rows this pass reads and writes: the workspace itself, or Home
@@ -203,7 +203,7 @@ class _Pass:
 
 
 async def _resolve_layout(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     workspace_id: str,
     project: ProjectContext | None,
 ) -> WorkspaceLayout:
@@ -226,7 +226,7 @@ async def _resolve_layout(
 
 
 async def reconcile_workspace_skills(
-    sandbox: "PTCSandbox | None",
+    sandbox: "Sandbox | None",
     *,
     user_id: str,
     workspace_id: str,
@@ -297,7 +297,7 @@ async def reconcile_workspace_skills(
 
 
 async def _run_pass(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     user_id: str,
     workspace_id: str,
     source: str,
@@ -423,7 +423,7 @@ SAVE_LOCK_WAIT_SECONDS = 20.0
 
 
 async def save_workspace_skill(
-    sandbox: "PTCSandbox",
+    sandbox: "Sandbox",
     *,
     user_id: str,
     workspace_id: str,

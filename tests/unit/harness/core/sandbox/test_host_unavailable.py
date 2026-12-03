@@ -28,7 +28,7 @@ from harness.config.core import (
 )
 from harness.core.sandbox.providers.daytona import DaytonaProvider
 from harness.core.sandbox.providers.ssh_runtime import SSHRuntime
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.runtime import (
     HostUnavailablePolicy,
@@ -145,7 +145,7 @@ def _policy(
     return policy
 
 
-def _sandbox(failure: Exception | None, policy=None) -> tuple[PTCSandbox, _Runtime]:
+def _sandbox(failure: Exception | None, policy=None) -> tuple[Sandbox, _Runtime]:
     config = CoreConfig(
         sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
         security=SecurityConfig(),
@@ -155,10 +155,10 @@ def _sandbox(failure: Exception | None, policy=None) -> tuple[PTCSandbox, _Runti
     )
     runtime = _Runtime(failure)
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=_Provider(runtime),
     ):
-        sandbox = PTCSandbox(config, None, host_unavailable_policy=policy)
+        sandbox = Sandbox(config, None, host_unavailable_policy=policy)
     sandbox._start_internal_mcp_servers = AsyncMock(return_value=True)
     return sandbox, runtime
 
@@ -307,7 +307,7 @@ async def test_a_sandbox_lost_mid_turn_fails_its_handle_until_it_reconnects():
     sandbox.runtime = runtime
 
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=_Provider(runtime),
     ):
         with pytest.raises(SandboxHostLostError) as raised:
@@ -361,7 +361,7 @@ async def test_a_transient_start_inside_a_reconnect_retries_the_start():
     runtime.start = AsyncMock(side_effect=[ConnectionResetError("reset"), None])
 
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=_Provider(runtime),
     ):
         await asyncio.wait_for(sandbox._ensure_sandbox_connected(), timeout=10)

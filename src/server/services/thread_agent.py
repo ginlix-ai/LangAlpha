@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from harness.agent.transcript import BorrowedFiles
     from harness.config.agent import Admitted, AgentConfig
     from harness.core.claude_code_clis import CliQueue
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
     from src.server.services.computer_manager._types import WorkspaceToolView
     from src.server.services.egress.direct_tools import DirectMCPBinding
     from src.server.services.forks.model import ForkLineage
@@ -215,7 +215,7 @@ class AgentInputs:
         )
 
     def build_kwargs(self) -> dict[str, Any]:
-        """The arguments ``build_ptc_graph_with_session`` takes from these."""
+        """The arguments ``build_agent_graph_with_session`` takes from these."""
         from src.server import runtime
         from src.server.services.preview_links import cache_tool_preview
 
@@ -238,7 +238,7 @@ class AgentInputs:
         }
 
     def claude_code_launcher(
-        self, sandbox: PTCSandbox, admitted: Admitted, queue: CliQueue | None = None, *,
+        self, sandbox: Sandbox, admitted: Admitted, queue: CliQueue | None = None, *,
         slot_wait_s: float | None = None,
     ) -> Launcher:
         """Where a Claude Code CLI runs, a turn's or a subagent's, and the token

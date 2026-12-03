@@ -1,23 +1,23 @@
-"""Sandbox backend bridging `PTCSandbox` to deepagents `SandboxBackendProtocol`.
+"""Sandbox backend bridging `Sandbox` to deepagents `SandboxBackendProtocol`.
 
 Adapter-extension pattern:
 - Conforms to `SandboxBackendProtocol` so deepagents middleware can consume us.
 - Extends with langalpha-specific rich methods (added in Phase 3A) that tool
-  factories call directly, preserving all PTCSandbox capabilities without
+  factories call directly, preserving all Sandbox capabilities without
   squeezing through the narrow protocol surface.
 
 Intentional divergences from the protocol (documented once, enforced everywhere):
 
 - `awrite(path, content, *, overwrite=False)` — default matches protocol
   (create-only). Middleware passes `overwrite=True` explicitly at each callsite.
-- `agrep(pattern, ...)` returns regex matches (PTCSandbox uses `rg` without
+- `agrep(pattern, ...)` returns regex matches (Sandbox uses `rg` without
   `-F`). The protocol contract is literal. Langalpha agent prompts assume regex.
-- Error classification is lossy. PTCSandbox collapses not-found / decode-failure
+- Error classification is lossy. Sandbox collapses not-found / decode-failure
   / permission-denied into `None` or `[]`. We use `FileOperationError` literals
-  only where PTCSandbox makes the distinction; fall back to `str(exc)` otherwise.
+  only where Sandbox makes the distinction; fall back to `str(exc)` otherwise.
 
 Sync protocol methods are not implemented here — langalpha is async end-to-end,
-and `PTCSandbox` requires an event loop. Calls fall through to the protocol
+and `Sandbox` requires an event loop. Calls fall through to the protocol
 base class defaults, which raise `NotImplementedError`.
 """
 
@@ -50,7 +50,7 @@ from harness.agent.backends.results import EditTextResult
 from harness.agent.transcript.store import BorrowedFiles
 from harness.core.paths import langalpha_config_dir
 from harness.core.path_fold import on_file_mount, resolve_agent_path
-from harness.core.sandbox import PTCSandbox
+from harness.core.sandbox import Sandbox
 from harness.core.sandbox.execution import app_command
 from harness.core.sandbox.grep_render import GrepLine
 from harness.core.sandbox.jobs.protocol import StoppedJob
@@ -78,11 +78,11 @@ _FILE_EXISTS_TIMEOUT_SECONDS = 10
 
 
 class SandboxBackend(SandboxBackendProtocol):
-    """deepagents backend implementation backed by `PTCSandbox`."""
+    """deepagents backend implementation backed by `Sandbox`."""
 
     def __init__(
         self,
-        sandbox: PTCSandbox,
+        sandbox: Sandbox,
         root_dir: str | None = None,
         *,
         virtual_mode: bool = True,
@@ -94,7 +94,7 @@ class SandboxBackend(SandboxBackendProtocol):
         """Create a new SandboxBackend.
 
         Args:
-            sandbox: Initialized `PTCSandbox` instance.
+            sandbox: Initialized `Sandbox` instance.
             root_dir: Computer root the store mounts hang off, and the base a
                       relative path resolves against when it is passed
                       explicitly. Defaults to
@@ -282,7 +282,7 @@ class SandboxBackend(SandboxBackendProtocol):
     async def aread(self, file_path: str, offset: int = 0, limit: int = 2000) -> ReadResult:
         """Read a UTF-8 text file, returning a `ReadResult`.
 
-        Uses `PTCSandbox.aread_file_range` (server-side sed) to avoid
+        Uses `Sandbox.aread_file_range` (server-side sed) to avoid
         downloading the full file when only a slice is requested.
         """
         normalized_path = self._normalize_path(file_path)
@@ -454,7 +454,7 @@ class SandboxBackend(SandboxBackendProtocol):
     ) -> GrepResult:
         """Search file contents.
 
-        **Divergence from protocol**: regex semantics (PTCSandbox runs `rg`
+        **Divergence from protocol**: regex semantics (Sandbox runs `rg`
         without `-F`). Langalpha agent prompts rely on regex throughout;
         conforming to literal-only would break existing behavior. Callers that
         need literal matching can regex-escape their pattern.
@@ -536,7 +536,7 @@ class SandboxBackend(SandboxBackendProtocol):
     async def aexecute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
         """Execute a shell command in the sandbox.
 
-        `timeout=None` uses PTCSandbox's built-in default (60s); we omit the
+        `timeout=None` uses Sandbox's built-in default (60s); we omit the
         kwarg rather than passing `None` since `execute_bash_command` expects
         `int`, not `int | None`.
         """
@@ -556,7 +556,7 @@ class SandboxBackend(SandboxBackendProtocol):
     # ---------------------------------------------------------------------
     # Langalpha-specific rich methods (not part of SandboxBackendProtocol).
     #
-    # Tool factories call these directly to preserve PTCSandbox features the
+    # Tool factories call these directly to preserve Sandbox features the
     # protocol's minimal surface doesn't expose (rich grep options, Bash and
     # code jobs, path helpers, preview URL). Middleware
     # only uses the protocol methods above. All rich methods are thin
@@ -619,7 +619,7 @@ class SandboxBackend(SandboxBackendProtocol):
         """Return the sandbox's skills manifest, if loaded."""
         return self.sandbox.skills_manifest
 
-    # --- File ops (rich, native PTCSandbox return types) ---
+    # --- File ops (rich, native Sandbox return types) ---
 
     async def aread_range(
         self, file_path: str, offset: int = 0, limit: int = 2000
@@ -646,7 +646,7 @@ class SandboxBackend(SandboxBackendProtocol):
         *,
         replace_all: bool = False,
     ) -> EditTextResult:
-        """Edit by exact-string replacement. Returns PTCSandbox's raw result dict."""
+        """Edit by exact-string replacement. Returns Sandbox's raw result dict."""
         normalized = self.normalize_path(file_path)
         return await self.sandbox.aedit_file_text(
             normalized, old_string, new_string, replace_all=replace_all
@@ -671,7 +671,7 @@ class SandboxBackend(SandboxBackendProtocol):
         head_limit: int | None = None,
         offset: int = 0,
     ) -> Any:
-        """Search with all PTCSandbox grep options (output_mode, type, context, pagination).
+        """Search with all Sandbox grep options (output_mode, type, context, pagination).
 
         Used by the Grep tool to preserve its full feature set. The
         protocol-surface `agrep` above is a thin adapter that only exposes

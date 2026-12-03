@@ -108,7 +108,7 @@ def _request_of(client: Any) -> dict[str, Any] | None:
 
 def _graph_build_of(model_name: str, client: Any) -> dict[str, Any]:
     """The main agent's build around this model, as create_agent receives it."""
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
     from harness.config.agent import AgentConfig, LLMConfig
     from harness.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
 
@@ -130,7 +130,7 @@ def _graph_build_of(model_name: str, client: Any) -> dict[str, Any]:
         patch("harness.agent.middleware.compaction.compact.create_llm", return_value=compaction_llm),
         patch("harness.agent.agent.create_agent", side_effect=capture),
     ):
-        PTCAgent(config).create_agent(llm=client, thread_id="lock-thread", sandbox=sandbox, mcp_registry=MagicMock(),
+        AgentBuilder(config).build(llm=client, thread_id="lock-thread", sandbox=sandbox, mcp_registry=MagicMock(),
                                       user_id="lock-user", tool_summary="", claude_code_launcher=MagicMock())
     model, kw = built[0]
     prompt = str(kw.get("system_prompt"))

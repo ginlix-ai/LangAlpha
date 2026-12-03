@@ -228,7 +228,7 @@ def _rosters():
 
 def _built(*, saved: str | None = None, **kwargs) -> ClaudeCodeGraph:
     """The real build of a Claude Code turn, let to sign in with ``saved``."""
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
     from harness.config.agent import AgentConfig, LLMConfig
     from harness.config.core import DaytonaConfig, FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig
 
@@ -240,7 +240,7 @@ def _built(*, saved: str | None = None, **kwargs) -> ClaudeCodeGraph:
     target = create_llm("claude-haiku-5-5-code")
     kwargs = {"sandbox": MagicMock(), "claude_code_launcher": lambda sandbox, admitted, queue: LocalLauncher(), **kwargs}
     with patch.object(AgentConfig, "get_llm_client", return_value=target):
-        graph = PTCAgent(config).create_agent(
+        graph = AgentBuilder(config).build(
             llm=target, thread_id="t-1", user_id="u-1", mcp_registry=MagicMock(), **kwargs
         )
     assert isinstance(graph, ClaudeCodeGraph)
@@ -482,7 +482,7 @@ def test_a_claude_code_pin_on_a_turn_of_another_model_runs_each_run_in_a_cli_of_
     """As a Claude Code turn's subagent does, on what admission let the pins
     sign in with (``claude_code_pins``), counted by its computer, its main
     agent untouched; and a build that could not launch it is refused."""
-    from harness.agent.agent import PTCAgent
+    from harness.agent.agent import AgentBuilder
     from harness.agent.claude_code import agent as cc_agent
     from harness.agent.middleware.background_subagent.middleware import BackgroundSubagentMiddleware
     from harness.config.agent import AgentConfig, LLMConfig
@@ -509,7 +509,7 @@ def test_a_claude_code_pin_on_a_turn_of_another_model_runs_each_run_in_a_cli_of_
 
     def build(**kw):
         with patch.object(AgentConfig, "get_llm_client", return_value=main_model):
-            return PTCAgent(config).create_agent(
+            return AgentBuilder(config).build(
                 llm=main_model, thread_id="t-1", user_id="u-1", mcp_registry=MagicMock(), sandbox=MagicMock(), **kw,
             )
 

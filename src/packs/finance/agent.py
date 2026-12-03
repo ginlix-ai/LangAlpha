@@ -231,7 +231,7 @@ def _prompt_defaults() -> Mapping[str, Any]:
         # default matches it; the subagent compiler passes the real per-agent
         # value because a subagent that cannot call a tool must not be taught to.
         "finance_enabled": True,
-        # Gates the chart-layer line in the PTC visualizations section.
+        # Gates the chart-layer line in the main agent's visualizations section.
         # The agent builds pass false when the chart-annotation skill is off, and
         # the subagent compiler always does: only the main agent binds the tools.
         "chart_annotation_enabled": True,

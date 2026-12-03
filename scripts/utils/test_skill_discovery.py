@@ -335,9 +335,9 @@ async def main():
     config = await load_config()
     core_config = config.to_core_config()
 
-    from harness.core.sandbox import PTCSandbox
+    from harness.core.sandbox import Sandbox
 
-    sandbox = PTCSandbox(config=core_config)
+    sandbox = Sandbox(config=core_config)
 
     skill_dirs = config.skills.local_skill_dirs()
     info(f"Skill dirs: {skill_dirs}")

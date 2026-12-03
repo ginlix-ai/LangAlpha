@@ -1188,8 +1188,8 @@ class _InFlightGraph:
         return _gen()
 
 
-def _ptc_workflow(graph: _InFlightGraph):
-    """A PTC turn's stream as ptc_run composes it, over the real orchestrator."""
+def _agent_workflow(graph: _InFlightGraph):
+    """A turn's stream as agent_run composes it, over the real orchestrator."""
     from harness.agent.middleware.background_subagent.orchestrator import (
         BackgroundSubagentOrchestrator,
     )
@@ -1258,7 +1258,7 @@ class TestGraphClosedBeforeTheExecutorGoesOn:
              patch.object(btm, "_teardown_subagents_on_stop", new_callable=AsyncMock):
             outer = asyncio.create_task(
                 btm._run_workflow(
-                    key[0], key[1], _ptc_workflow(graph),
+                    key[0], key[1], _agent_workflow(graph),
                     cancel_event=task_info.cancel_event,
                 )
             )

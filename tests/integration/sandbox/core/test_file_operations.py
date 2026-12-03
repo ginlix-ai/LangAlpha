@@ -6,7 +6,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="class")]
 
 
 class TestFileOperations:
-    """PTCSandbox file I/O: upload, download, read, write, edit, glob, grep, list."""
+    """Sandbox file I/O: upload, download, read, write, edit, glob, grep, list."""
 
     async def test_upload_and_download(self, shared_sandbox):
         wd = shared_sandbox._work_dir

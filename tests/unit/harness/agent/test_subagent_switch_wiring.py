@@ -6,7 +6,7 @@ import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from harness.agent.agent import PTCAgent
+from harness.agent.agent import AgentBuilder
 from harness.agent.middleware import SubAgentMiddleware
 from harness.config.agent import AgentConfig, LLMConfig
 from harness.config.core import (
@@ -47,7 +47,7 @@ def _build(*, features: dict[str, bool] | None = None, **kwargs) -> dict:
         ),
         patch("harness.agent.agent.create_agent", side_effect=fake_create_agent),
     ):
-        PTCAgent(config).create_agent(llm=llm, thread_id="t-1", **kwargs)
+        AgentBuilder(config).build(llm=llm, thread_id="t-1", **kwargs)
     return captured[0]
 
 

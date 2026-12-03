@@ -173,7 +173,7 @@ async def client():
 
 
 def _sandbox_with_metadata(meta, *, side_effect=None):
-    """A PTCSandbox stand-in whose runtime returns (or raises on) get_metadata."""
+    """A Sandbox stand-in whose runtime returns (or raises on) get_metadata."""
     runtime = MagicMock()
     runtime.get_metadata = AsyncMock(return_value=meta, side_effect=side_effect)
 

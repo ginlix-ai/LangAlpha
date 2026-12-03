@@ -11,17 +11,17 @@ import asyncio
 
 import pytest
 
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.runtime import SandboxTransientError
 
 
-def _sandbox(*, ready_event, runtime=None, init_error=None) -> PTCSandbox:
-    """A PTCSandbox with only the fields ``_wait_ready`` reads.
+def _sandbox(*, ready_event, runtime=None, init_error=None) -> Sandbox:
+    """A Sandbox with only the fields ``_wait_ready`` reads.
 
     Bypasses __init__ on purpose: constructing a real one needs a provider and a
     config, none of which this code path touches.
     """
-    sandbox = PTCSandbox.__new__(PTCSandbox)
+    sandbox = Sandbox.__new__(Sandbox)
     sandbox._ready_event = ready_event
     sandbox.runtime = runtime
     sandbox._init_error = init_error

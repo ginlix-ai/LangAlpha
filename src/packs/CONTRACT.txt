@@ -545,6 +545,7 @@ src.server.pack_api.web.web_fetch_tool: constant StructuredTool
 
 [public modules: names only]
 harness: module
+harness.AgentBuilder
 harness.AgentConfig
 harness.CoreConfig
 harness.DaytonaBackend
@@ -552,15 +553,14 @@ harness.LLMConfig
 harness.LLMDefinition
 harness.MCPRegistry
 harness.MCPToolInfo
-harness.PTCAgent
-harness.PTCSandbox
+harness.Sandbox
 harness.SandboxBackend
 harness.Session
 harness.SessionManager
 harness.__version__
 harness.agent.graph: module
 harness.agent.graph.SessionProvider
-harness.agent.graph.build_ptc_graph
+harness.agent.graph.build_agent_graph
 harness.agent.graph.fetch_user_data_counts
 harness.agent.host: module
 harness.agent.host.ArtifactRecords
@@ -719,7 +719,7 @@ harness.core: module
 harness.core.CoreConfig
 harness.core.MCPRegistry
 harness.core.MCPToolInfo
-harness.core.PTCSandbox
+harness.core.Sandbox
 harness.core.Session
 harness.core.SessionManager
 harness.core.ToolFunctionGenerator
@@ -761,7 +761,7 @@ harness.core.project_context.require_project
 harness.core.project_context.run_with_project
 harness.core.project_context.set_project
 harness.core.sandbox: module
-harness.core.sandbox.PTCSandbox
+harness.core.sandbox.Sandbox
 harness.core.sandbox.SandboxGoneError
 harness.core.sandbox.SandboxTransientError
 harness.core.sandbox.SyncResult

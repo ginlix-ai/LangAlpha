@@ -6,7 +6,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 class TestCleanupAndClose:
-    """PTCSandbox.cleanup() and close() -- resource release."""
+    """Sandbox.cleanup() and close() -- resource release."""
 
     async def test_cleanup_deletes_runtime(self, sandbox_minimal, _patch_create_provider):
         sb = sandbox_minimal

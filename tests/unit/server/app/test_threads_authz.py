@@ -108,7 +108,7 @@ def _stub_downstream(owner_id, ws_owner=CALLER):
             return_value=wm_singleton,
         ),
         patch(
-            "src.server.handlers.chat.astream_ptc_workflow",
+            "src.server.handlers.chat.astream_agent_workflow",
             return_value=_empty_async_gen(),
         ),
         patch(
@@ -129,7 +129,7 @@ def _stub_downstream(owner_id, ws_owner=CALLER):
         yield
 
 
-_PTC_BODY = {
+_CHAT_BODY = {
     "workspace_id": "ws-placeholder",
     "messages": [{"role": "user", "content": "test query"}],
 }
@@ -139,7 +139,7 @@ async def _post(app, path: str, *, headers=None):
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as c:
-        return await c.post(path, json=_PTC_BODY, headers=headers or {})
+        return await c.post(path, json=_CHAT_BODY, headers=headers or {})
 
 
 # ---------------------------------------------------------------------------

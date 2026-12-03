@@ -44,8 +44,8 @@ def _make_config():
     return cfg
 
 
-def _stub_ptc_workflow(**kwargs):
-    """Stand-in for ``astream_ptc_workflow``: a dispatched generator yields the
+def _stub_agent_workflow(**kwargs):
+    """Stand-in for ``astream_agent_workflow``: a dispatched generator yields the
     post-START marker first (v4 2.4c — the handler primes to it before its
     202), a foreground one streams nothing."""
 
@@ -131,8 +131,8 @@ def _stub_workflow(release_burst=None, admit=None):
             return_value=wm,
         ),
         patch(
-            "src.server.handlers.chat.astream_ptc_workflow",
-            new=_stub_ptc_workflow,
+            "src.server.handlers.chat.astream_agent_workflow",
+            new=_stub_agent_workflow,
         ),
         patch(
             f"{THREADS_MOD}.observe_chat_stream",
@@ -350,7 +350,7 @@ async def test_priming_failure_retracts_intent_stamp(
         return _gen()
 
     with _stub_workflow() as stubs, patch(
-        "src.server.handlers.chat.astream_ptc_workflow", new=_failing_gen
+        "src.server.handlers.chat.astream_agent_workflow", new=_failing_gen
     ):
         resp = await _post(
             app,
@@ -391,7 +391,7 @@ async def test_dispatch_retransmit_race_adopts_existing_run(monkeypatch):
         return _gen()
 
     with _stub_workflow() as stubs, patch(
-        "src.server.handlers.chat.astream_ptc_workflow", new=_dup_gen
+        "src.server.handlers.chat.astream_agent_workflow", new=_dup_gen
     ):
         resp = await _post(
             app,
@@ -430,7 +430,7 @@ async def test_a_steered_hand_off_names_the_run_and_its_steer(monkeypatch):
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TOKEN)
 
     with _stub_workflow() as stubs, patch(
-        "src.server.handlers.chat.astream_ptc_workflow", new=_steering_gen
+        "src.server.handlers.chat.astream_agent_workflow", new=_steering_gen
     ):
         resp = await _post(
             _app(),
@@ -482,11 +482,11 @@ async def test_surface_rules_survive_only_a_service_token_request(monkeypatch, h
 
     def _capture(**kwargs):
         seen["request"] = kwargs["request"]
-        return _stub_ptc_workflow(**kwargs)
+        return _stub_agent_workflow(**kwargs)
 
     with (
         _stub_workflow(),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=_capture),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
     ):
         resp = await _post(
             app, headers=headers, body={**_BODY, "surface_rules": "Reply in one line."}
@@ -530,11 +530,11 @@ async def test_the_run_a_report_back_sends_for_reaches_only_a_service_turns_conf
 
     def _capture(**kwargs):
         seen.update(kwargs)
-        return _stub_ptc_workflow(**kwargs)
+        return _stub_agent_workflow(**kwargs)
 
     with (
         _stub_workflow(),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=_capture),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
     ):
         resp = await _post(
             app,
@@ -567,11 +567,11 @@ async def test_a_turn_naming_no_run_carries_none(monkeypatch):
 
     def _capture(**kwargs):
         seen.update(kwargs)
-        return _stub_ptc_workflow(**kwargs)
+        return _stub_agent_workflow(**kwargs)
 
     with (
         _stub_workflow(),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=_capture),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
     ):
         resp = await _post(app, headers={"X-Service-Token": TOKEN})
     assert resp.status_code == 200, resp.text
@@ -592,11 +592,11 @@ async def test_report_source_survives_only_a_service_token_request(monkeypatch, 
 
     def _capture(**kwargs):
         seen["request"] = kwargs["request"]
-        return _stub_ptc_workflow(**kwargs)
+        return _stub_agent_workflow(**kwargs)
 
     with (
         _stub_workflow(),
-        patch("src.server.handlers.chat.astream_ptc_workflow", new=_capture),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
     ):
         resp = await _post(
             app,

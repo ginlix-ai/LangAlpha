@@ -175,7 +175,7 @@ def test_widget_directive_image_and_skill_coexist_without_conflict():
 
 def test_onboarding_market_brief_lands_verbatim_in_the_kickoff_reminder():
     """The welcome flow sends the day's market brief as a directive beside the
-    onboarding skill and the screenshots. Composed the way the PTC run does it
+    onboarding skill and the screenshots. Composed the way the agent's run does it
     (attachments first, then the inline reminders), the brief reaches the user
     message whole, inside its reminder, after the user's text and images."""
     brief = (

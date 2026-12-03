@@ -1,4 +1,4 @@
-"""Unified configuration package for Open PTC Agent.
+"""Unified configuration package for the agent harness.
 
 This package consolidates all configuration-related code:
 - core.py: Core infrastructure configs (Daytona, E2B, MCP, Filesystem, Security, Logging)

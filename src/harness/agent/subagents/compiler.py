@@ -190,7 +190,7 @@ def _tool_gates(bound: frozenset[str]) -> dict[str, bool]:
 class SubagentCompiler:
     """Compile :class:`SubagentDefinition` instances into ``SubAgent`` TypedDicts.
 
-    Instances are created once per ``PTCAgent.create_agent()`` call and hold
+    Instances are created once per ``AgentBuilder.build()`` call and hold
     the runtime context (sandbox, tools, time, etc.) shared across all subagents.
     """
 

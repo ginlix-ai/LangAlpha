@@ -6,7 +6,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="class")]
 
 
 class TestExecuteBashCommand:
-    """PTCSandbox.execute_bash_command() -- shell command execution."""
+    """Sandbox.execute_bash_command() -- shell command execution."""
 
     async def test_bash_simple(self, shared_sandbox):
         wd = shared_sandbox._work_dir

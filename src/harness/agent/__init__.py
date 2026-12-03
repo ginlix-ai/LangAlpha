@@ -6,7 +6,7 @@ This package provides the PTC (Programmatic Tool Calling) agent pattern:
 - MCP tools accessed through execute_code tool
 
 Structure:
-- agent.py: Main PTCAgent using deepagent
+- agent.py: AgentBuilder, which builds the agent
 - backends/: Custom backends (SandboxBackend)
 - prompts/: Prompt templates (base, research)
 - tools/: Custom tools (execute_code, research)
@@ -41,14 +41,14 @@ from harness.config import (
     load_from_files,
 )
 
-# Heavy imports (PTCAgent, graph, subagents) are deferred to avoid pulling in
+# Heavy imports (AgentBuilder, graph, subagents) are deferred to avoid pulling in
 # the middleware chain and src.* dependencies at package import time.
 _LAZY_IMPORTS = {
-    "PTCAgent": ".agent",
+    "AgentBuilder": ".agent",
     "DaytonaBackend": ".backends",
     "SandboxBackend": ".backends",
     "SessionProvider": ".graph",
-    "build_ptc_graph": ".graph",
+    "build_agent_graph": ".graph",
     "SubagentCompiler": ".subagents",
     "SubagentDefinition": ".subagents",
     "SubagentRegistry": ".subagents",
@@ -73,10 +73,10 @@ __all__ = [
     "LLMConfig",
     "LLMDefinition",
     # Agent
-    "PTCAgent",
+    "AgentBuilder",
     # Graph factory
     "SessionProvider",
-    "build_ptc_graph",
+    "build_agent_graph",
     # Utilities
     "configure_logging",
     "SubagentCompiler",

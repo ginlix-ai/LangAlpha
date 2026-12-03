@@ -70,13 +70,13 @@ def _connector(name, **kw):
 
 
 def _make_sandbox(config):
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider(),
     ):
-        sandbox = PTCSandbox(config=config)
+        sandbox = Sandbox(config=config)
     return sandbox
 
 
@@ -1444,11 +1444,11 @@ def discovery_sandbox():
     runtime.upload_file = AsyncMock()
     provider = fake_provider()
     with patch(
-        "harness.core.sandbox.ptc_sandbox.create_provider", return_value=provider
+        "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ):
-        from harness.core.sandbox.ptc_sandbox import PTCSandbox
+        from harness.core.sandbox.sandbox import Sandbox
 
-        sandbox = PTCSandbox(config=config)
+        sandbox = Sandbox(config=config)
     sandbox.runtime = runtime
     sandbox.tool_generator = MagicMock()
     sandbox.tool_generator.generate_mcp_client_code = MagicMock(return_value="# client")

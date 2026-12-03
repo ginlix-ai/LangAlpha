@@ -30,7 +30,7 @@ from harness.config.core import (
 )
 from harness.core.sandbox.attach_only import SandboxNotRunning, attach_only
 from harness.core.sandbox.files import _classify_by_liveness
-from harness.core.sandbox.ptc_sandbox import PTCSandbox
+from harness.core.sandbox.sandbox import Sandbox
 from harness.core.sandbox.runtime import (
     HostUnavailablePolicy,
     RuntimeState,
@@ -151,7 +151,7 @@ async def test_a_transition_that_times_out_is_transient_not_gone(state, expected
     before recovering, which deletes the runtime — so raising it here destroyed
     a live sandbox mid-boot and restored it from the last DB backup.
     """
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _stuck_provider(state)
 
     # The waits are ~20s and ~10s of real sleeping; only the verdict is at issue.
@@ -198,7 +198,7 @@ async def test_a_stuck_transition_waits_while_the_outage_clock_runs(state):
     and until it runs out the start is a retry, as it always was. The read
     that found the sandbox there is told to the clock first, which is what
     ends a clock a sandbox stuck elsewhere left running."""
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _stuck_provider(state)
     sandbox.host_unavailable_policy = clock = _Clock(None)
 
@@ -231,7 +231,7 @@ def _reading(*reads: RuntimeState, then: RuntimeState):
 
 
 async def _reconnect_with(provider, clock) -> SandboxTransientError:
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = provider
     sandbox.host_unavailable_policy = clock
     with patch("asyncio.sleep", new=AsyncMock()):
@@ -306,7 +306,7 @@ async def test_a_transition_stuck_past_the_outage_rebuilds_and_keeps_the_sandbox
     and refuses every stop, so past the outage threshold it is lost like a
     host refusing starts: rebuilt from the backup, the old sandbox kept."""
     since = datetime(2026, 11, 12, 2, 9, tzinfo=timezone.utc)
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _stuck_provider(state)
     sandbox.host_unavailable_policy = _Clock(since)
 
@@ -327,7 +327,7 @@ async def test_a_transition_stuck_past_the_outage_rebuilds_and_keeps_the_sandbox
 )
 async def test_an_attach_only_reconnect_never_brings_a_sandbox_up(state):
     """A reader nobody waits on uses a sandbox only while it runs."""
-    sandbox = PTCSandbox(_config(), None)
+    sandbox = Sandbox(_config(), None)
     sandbox.provider = _stuck_provider(state)
 
     with attach_only(), patch("asyncio.sleep", new=AsyncMock()):

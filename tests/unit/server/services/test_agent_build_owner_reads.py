@@ -14,8 +14,8 @@ import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 
 from harness.agent import agent as agent_module
-from harness.agent.agent import PTCAgent
-from src.server.services.agent_build import build_ptc_graph_with_session
+from harness.agent.agent import AgentBuilder
+from src.server.services.agent_build import build_agent_graph_with_session
 from harness.agent.middleware.runtime_context.epoch import Workspace
 from harness.config.agent import AgentConfig, LLMConfig
 from harness.config.core import (
@@ -67,7 +67,7 @@ def _build(**kwargs) -> dict[str, MagicMock]:
         patch("harness.agent.agent.HandOff", spies["hand_off"]),
         patch("src.tools.thread_status.tool.build_thread_status_tool", spies["thread_status"]),
     ):
-        PTCAgent(config).create_agent(
+        AgentBuilder(config).build(
             sandbox=MagicMock(computer_root="/home/workspace", mounts_livefs=True),
             mcp_registry=MagicMock(),
             llm=llm,
@@ -105,7 +105,7 @@ async def test_the_graph_redacts_the_owners_vault_and_reads_the_senders_profile_
     session = MagicMock(mcp_tool_summary="summary")
     agent = MagicMock()
     with (
-        patch("src.server.services.agent_build.PTCAgent", return_value=agent),
+        patch("src.server.services.agent_build.AgentBuilder", return_value=agent),
         patch("src.server.services.agent_build._read_workspace_naming", AsyncMock(return_value=Workspace("A"))),
         patch("src.server.services.agent_build.fetch_user_data_counts", AsyncMock(return_value=None)) as counts,
         patch(
@@ -113,12 +113,12 @@ async def test_the_graph_redacts_the_owners_vault_and_reads_the_senders_profile_
             AsyncMock(return_value={"KEY": "synthetic-owner-value"}),
         ) as vault,
     ):
-        await build_ptc_graph_with_session(
+        await build_agent_graph_with_session(
             session=session, config=MagicMock(), user_id=SENDER, owner_id=OWNER,
             project=ProjectContext(WORKSPACE, "a"),
         )
     vault.assert_awaited_once_with(OWNER)
     counts.assert_awaited_once_with(SENDER)
-    built = agent.create_agent.call_args.kwargs
+    built = agent.build.call_args.kwargs
     assert (built["user_id"], built["owner_id"]) == (SENDER, OWNER)
     assert built["vault_secrets"] == {"KEY": "synthetic-owner-value"}

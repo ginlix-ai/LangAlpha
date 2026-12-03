@@ -19,7 +19,7 @@ from harness.core.sandbox.livefs_runtime import drive_protocol
 from harness.core.sandbox.retry import RetryPolicy
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 _EXEC_TIMEOUT_S = 90
 
@@ -160,19 +160,19 @@ def met(output: str, error: str) -> bool:
     return any(error in line and names_drive(line) for line in output.splitlines())
 
 
-async def answers(sandbox: PTCSandbox) -> bool | None:
+async def answers(sandbox: Sandbox) -> bool | None:
     """Whether the Drive answers at its path (None: the exec failed)."""
     return await mount_commands.probe(sandbox, PROBE, _ANSWERS)
 
 
-async def _run(sandbox: PTCSandbox, action: str, args: Sequence[str] = ()) -> MountOutcome:
+async def _run(sandbox: Sandbox, action: str, args: Sequence[str] = ()) -> MountOutcome:
     return await mount_commands.run(
         sandbox, action, args, private=drive_protocol.PRIVATE, timeout_s=_EXEC_TIMEOUT_S
     )
 
 
 async def _answer(
-    sandbox: PTCSandbox, action: str, args: Sequence[str], retry_policy: RetryPolicy
+    sandbox: Sandbox, action: str, args: Sequence[str], retry_policy: RetryPolicy
 ) -> dict[str, Any] | None:
     return mount_commands.parse(
         await mount_commands.execute(
@@ -186,13 +186,13 @@ async def _answer(
     )
 
 
-async def start(sandbox: PTCSandbox, *, base_url: str) -> MountOutcome:
+async def start(sandbox: Sandbox, *, base_url: str) -> MountOutcome:
     """Make the Drive mount serve ``base_url`` with current code, on the
     token the file mount installed."""
     return await _run(sandbox, "drive-start", ["--base-url", base_url])
 
 
-async def link(sandbox: PTCSandbox, targets: Sequence[str]) -> MountOutcome:
+async def link(sandbox: Sandbox, targets: Sequence[str]) -> MountOutcome:
     """Link exactly ``targets`` to the Drive mount, removing the ones an
     earlier call laid that this one leaves out."""
     args: list[str] = []
@@ -201,13 +201,13 @@ async def link(sandbox: PTCSandbox, targets: Sequence[str]) -> MountOutcome:
     return await _run(sandbox, "drive-link", args)
 
 
-async def stop(sandbox: PTCSandbox) -> MountOutcome:
+async def stop(sandbox: Sandbox) -> MountOutcome:
     """Remove the links and unmount: the Drive went off for this computer."""
     return await _run(sandbox, "drive-stop")
 
 
 async def _take(
-    sandbox: PTCSandbox, action: str, *args: str
+    sandbox: Sandbox, action: str, *args: str
 ) -> list[dict[str, Any]] | None:
     """The notices a command took off the computer; None when the exec
     failed. Not retried, since a take that ran and lost its answer must not
@@ -220,12 +220,12 @@ async def _take(
     return notes if isinstance(notes, list) else None
 
 
-async def take_notices(sandbox: PTCSandbox) -> list[dict[str, Any]] | None:
+async def take_notices(sandbox: Sandbox) -> list[dict[str, Any]] | None:
     """The daemon's notices the server has not had (``drive-notices``)."""
     return await _take(sandbox, "drive-notices")
 
 
-async def settle(sandbox: PTCSandbox, call_id: str) -> list[dict[str, Any]] | None:
+async def settle(sandbox: Sandbox, call_id: str) -> list[dict[str, Any]] | None:
     """Send ``call_id``'s saves still waiting and wait for their answers
     (``drive-settle``), then take the daemon's notices, as ``take_notices``."""
     return await _take(
@@ -238,6 +238,6 @@ async def settle(sandbox: PTCSandbox, call_id: str) -> list[dict[str, Any]] | No
     )
 
 
-async def status(sandbox: PTCSandbox) -> dict[str, Any] | None:
+async def status(sandbox: Sandbox) -> dict[str, Any] | None:
     """The daemon's own account of itself (``drive-status``)."""
     return await _answer(sandbox, "drive-status", (), RetryPolicy.SAFE)

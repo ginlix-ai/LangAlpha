@@ -1,6 +1,6 @@
 """Reconnecting a sandbox handle to its machine, and keeping to one at a time.
 
-The state lives on the ``PTCSandbox`` (``_reconnect_task``,
+The state lives on the ``Sandbox`` (``_reconnect_task``,
 ``_reconnects_running``, ``_reconnect_incomplete``, ``_kept_for_salvage``);
 these functions take it as their first argument, as ``assets.py`` and
 ``mcp_setup.py`` do. What a caller or test reaches through the sandbox
@@ -35,17 +35,17 @@ from harness.core.sandbox.runtime import (
 )
 
 if TYPE_CHECKING:
-    from harness.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
 logger = structlog.get_logger(__name__)
 
 
 async def reconnect(
-    sandbox: PTCSandbox,
+    sandbox: Sandbox,
     sandbox_id: str,
     on_state_observed: Callable[[str], None] | None = None,
 ) -> None:
-    """``PTCSandbox.reconnect``, which documents it."""
+    """``Sandbox.reconnect``, which documents it."""
     # Counted so a call that succeeds inside it, before it completes, is
     # not taken for the session serving again (``call_served``), and so a
     # transient inside it starts no second one (``ensure_connected``).
@@ -57,7 +57,7 @@ async def reconnect(
 
 
 async def _reconnect(
-    sandbox: PTCSandbox,
+    sandbox: Sandbox,
     sandbox_id: str,
     on_state_observed: Callable[[str], None] | None,
 ) -> None:
@@ -327,7 +327,7 @@ async def _reconnect(
 
 
 async def _start_runtime(
-    sandbox: PTCSandbox, sandbox_id: str, start: Callable[..., Any], *, timeout: int
+    sandbox: Sandbox, sandbox_id: str, start: Callable[..., Any], *, timeout: int
 ) -> None:
     """Start the sandbox, telling a recovering host apart from other failures.
 
@@ -357,7 +357,7 @@ async def _start_runtime(
         )
 
 
-async def _poll(sandbox: PTCSandbox, sandbox_id: str, previous: str) -> str:
+async def _poll(sandbox: Sandbox, sandbox_id: str, previous: str) -> str:
     """Read the sandbox's state again while waiting out a transition.
 
     Every move the wait sees is told to the outage clock, running included,
@@ -376,7 +376,7 @@ async def _poll(sandbox: PTCSandbox, sandbox_id: str, previous: str) -> str:
     return state
 
 
-async def _note_state(sandbox: PTCSandbox, sandbox_id: str, state: str) -> None:
+async def _note_state(sandbox: Sandbox, sandbox_id: str, state: str) -> None:
     """Tell the outage clock where the sandbox is, which ends one that caught
     it stuck elsewhere.
 
@@ -394,7 +394,7 @@ async def _note_state(sandbox: PTCSandbox, sandbox_id: str, state: str) -> None:
 
 
 async def _stuck(
-    sandbox: PTCSandbox,
+    sandbox: Sandbox,
     sandbox_id: str,
     transition: str,
     state: str,
@@ -412,7 +412,7 @@ async def _stuck(
 
 
 async def _wait_or_rebuild(
-    sandbox: PTCSandbox,
+    sandbox: Sandbox,
     sandbox_id: str,
     waiting: Exception,
     *,
@@ -450,7 +450,7 @@ async def _wait_or_rebuild(
     raise waiting from cause
 
 
-async def _confirm_host_back(sandbox: PTCSandbox, sandbox_id: str) -> None:
+async def _confirm_host_back(sandbox: Sandbox, sandbox_id: str) -> None:
     """End the outage clock the moment the sandbox is up, before anything runs on it.
 
     Later setup can fail and leave the sandbox up anyway, and a clock left
@@ -491,7 +491,7 @@ async def _confirm_host_back(sandbox: PTCSandbox, sandbox_id: str) -> None:
         sandbox._kept_for_salvage = False
 
 
-async def ensure_connected(sandbox: PTCSandbox) -> None:
+async def ensure_connected(sandbox: Sandbox) -> None:
     """Reconnect after a transient, joining a reconnect already in flight.
 
     A caller arriving while one runs takes its outcome, success or failure,
@@ -522,7 +522,7 @@ async def ensure_connected(sandbox: PTCSandbox) -> None:
     await asyncio.shield(task)
 
 
-async def _reconnect_fresh(sandbox: PTCSandbox, sandbox_id: str) -> None:
+async def _reconnect_fresh(sandbox: Sandbox, sandbox_id: str) -> None:
     # This only runs after a transient error, so the existing client may be
     # dead or stale.
     await sandbox._reset_provider()
@@ -534,7 +534,7 @@ async def _reconnect_fresh(sandbox: PTCSandbox, sandbox_id: str) -> None:
     sandbox._lost = None
 
 
-def _reconnect_settled(sandbox: PTCSandbox, task: asyncio.Task[None]) -> None:
+def _reconnect_settled(sandbox: Sandbox, task: asyncio.Task[None]) -> None:
     if sandbox._reconnect_task is task:
         sandbox._reconnect_task = None
     if not task.cancelled():
@@ -543,7 +543,7 @@ def _reconnect_settled(sandbox: PTCSandbox, task: asyncio.Task[None]) -> None:
         task.exception()
 
 
-def call_served(sandbox: PTCSandbox) -> None:
+def call_served(sandbox: Sandbox) -> None:
     """Record a call that reached the machine outside any reconnect.
 
     A reconnect that failed is not the last word: a machine back from an

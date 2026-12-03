@@ -1,10 +1,10 @@
-"""Open PTC Agent - PTC Core Infrastructure.
+"""The agent harness's core infrastructure.
 
 An open source implementation of Programmatic Tool Calling (PTC) with MCP,
 where agents generate executable Python code to interact with MCP servers.
 
 This package provides the core infrastructure:
-- PTCSandbox: Daytona sandbox management
+- Sandbox: the computer an agent's code runs on
 - MCPRegistry: MCP server connections and tool discovery
 - ToolFunctionGenerator: Convert MCP schemas to Python functions
 - Session/SessionManager: Session lifecycle management
@@ -18,7 +18,7 @@ __version__ = "0.1.0"
 from harness.config.core import CoreConfig
 
 from .mcp_registry import MCPRegistry, MCPToolInfo
-from .sandbox import PTCSandbox
+from .sandbox import Sandbox
 from .session import Session, SessionManager
 from .tool_generator import ToolFunctionGenerator
 
@@ -26,7 +26,7 @@ __all__ = [
     "CoreConfig",
     "MCPRegistry",
     "MCPToolInfo",
-    "PTCSandbox",
+    "Sandbox",
     "Session",
     "SessionManager",
     "ToolFunctionGenerator",

@@ -137,7 +137,7 @@ class FileOperationMiddleware(AgentMiddleware):
 
         logger.debug(f"[FILE_OP_MIDDLEWARE] Intercepting {tool_name} (id: {tool_call_id})")
 
-        # Hardcode agent name for now (PTCAgent is the main agent)
+        # Hardcode agent name for now (the main agent's)
         agent_name = "ptc"
 
         normalized = workspace_relative_path(file_path, self._work_dir)

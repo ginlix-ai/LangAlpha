@@ -638,7 +638,7 @@ def test_a_pack_imports_the_pack_api_by_the_names_it_lists(source):
     "source",
     [
         "import ptc_agent.agent.middleware.utils",
-        "from ptc_agent import PTCAgent",
+        "from ptc_agent import AgentBuilder",
         "import ptc_agent",
         "from src.observability import tracing",
         "import src.observability.tracing",

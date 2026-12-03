@@ -69,7 +69,7 @@ def _no_user_subagents(monkeypatch):
     """Stub each user's subagent rows, and their plugins' subagents, to none
     for unit tests.
 
-    ``resolve_llm_config`` reads them from Postgres on every PTC turn, and
+    ``resolve_llm_config`` reads them from Postgres on every agent turn, and
     unit tests have no pool. A user with no rows is also the case whose turn
     must match a build that never read any.
     """

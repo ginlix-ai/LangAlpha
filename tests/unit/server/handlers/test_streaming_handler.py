@@ -1359,7 +1359,7 @@ class _InFlightGraph:
 
 
 def _orchestrated(graph):
-    """The PTC shape: the real orchestrator around the graph."""
+    """The agent's shape: the real orchestrator around the graph."""
     from harness.agent.middleware.background_subagent.orchestrator import (
         BackgroundSubagentOrchestrator,
     )
@@ -1375,7 +1375,7 @@ _SHAPES = pytest.mark.parametrize(
 class TestGraphStreamClosedOnExit:
     """Every way out of the producer cancels the graph's work in flight
     before its caller, the executor about to finalize, regains control, with
-    the orchestrator between them as in a PTC turn."""
+    the orchestrator between them as in an agent turn."""
 
     def _make_handler(self, **kwargs):
         from src.server.services.runs.sse_producer import RunSSEProducer

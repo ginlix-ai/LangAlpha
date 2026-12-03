@@ -12,7 +12,7 @@ import structlog
 from harness.config.core import CoreConfig
 
 from .mcp_registry import MCPRegistry, get_global_registry
-from .sandbox import PTCSandbox
+from .sandbox import Sandbox
 from .sandbox.runtime import HostUnavailablePolicy
 
 logger = structlog.get_logger(__name__)
@@ -71,7 +71,7 @@ class Session:
         # ``config.mcp.servers`` to the resolved composite. Restored on stop() so
         # a restart re-resolves from built-ins, not the prior resolution.
         self._pristine_mcp_servers = list(config.mcp.servers)
-        self.sandbox: PTCSandbox | None = None
+        self.sandbox: Sandbox | None = None
         self.mcp_registry: MCPRegistry | None = None
         # The built-in registry this session connected/borrowed. ``mcp_registry``
         # above may be SWAPPED to a per-workspace composite that wraps this one;
@@ -84,7 +84,7 @@ class Session:
         self._initialized = False
 
         # Per-workspace MCP resolution, cached once per session (resolved by the
-        # WorkspaceManager under its lock, then re-used per turn so create_agent
+        # WorkspaceManager under its lock, then re-used per turn so the agent's build
         # never re-resolves or re-queries the DB). ``mcp_registry`` may be
         # swapped to a composite (built-ins + user servers) by the manager;
         # ``mcp_tool_summary`` is the precomputed prompt summary string;
@@ -175,7 +175,7 @@ class Session:
             sandbox_id: Optional existing sandbox ID to reconnect to instead of creating new
             on_state_observed: Optional sync callback invoked with the initial
                 sandbox state string when reconnecting (ignored on new-sandbox
-                path since state doesn't exist yet). See PTCSandbox.reconnect.
+                path since state doesn't exist yet). See Sandbox.reconnect.
             tier: Resource tier for creation and supported reconnect repairs.
                 Docker raises undersized CPU/RAM limits without replacing the container.
             auto_stop_minutes: Auto-stop interval override in minutes (0 for
@@ -208,7 +208,7 @@ class Session:
 
         if sandbox_id:
             # RECONNECT MODE: Run MCP connections and sandbox start in parallel
-            self.sandbox = PTCSandbox(
+            self.sandbox = Sandbox(
                 self.config,
                 None,
                 resource_tier=self.resource_tier or tier,
@@ -242,7 +242,7 @@ class Session:
             )
         else:
             # NEW SANDBOX MODE: Run workspace setup and MCP connect concurrently
-            self.sandbox = PTCSandbox(
+            self.sandbox = Sandbox(
                 self.config,
                 None,
                 resource_tier=self.resource_tier or tier,
@@ -311,7 +311,7 @@ class Session:
         # Create sandbox and fire Daytona reconnect in background FIRST —
         # reconnect() is pure Daytona API calls, doesn't need the MCP registry.
         # This lets the sandbox start while MCP subprocesses are connecting.
-        self.sandbox = PTCSandbox(
+        self.sandbox = Sandbox(
             self.config,
             mcp_registry=None,
             resource_tier=self.resource_tier,
@@ -341,11 +341,11 @@ class Session:
             f"borrowed_global={not self._owns_mcp_registry}",
         )
 
-    async def get_sandbox(self) -> PTCSandbox | None:
+    async def get_sandbox(self) -> Sandbox | None:
         """Get the sandbox for this session (initializes if needed).
 
         Returns:
-            PTCSandbox instance
+            Sandbox instance
         """
         if not self._initialized:
             await self.initialize()
@@ -440,7 +440,7 @@ class Session:
         self.direct_mcp_tools = {}
         self.turn_profile = None
         self.egress_binding = None
-        # Restore the pristine server list so a restart re-enters PTCSandbox with
+        # Restore the pristine server list so a restart re-enters Sandbox with
         # the unresolved built-ins, not the stale per-workspace resolution.
         self.config.mcp.servers = list(self._pristine_mcp_servers)
 
