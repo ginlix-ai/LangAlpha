@@ -577,6 +577,34 @@
       "write": "extra_body.reasoning_effort"
     }
   },
+  "minimax-m4": {
+    "model_id": "MiniMax-M4",
+    "provider": "minimax",
+    "display_name": "MiniMax M4",
+    "visible": true,
+    "speed": 4,
+    "intelligence": 3,
+    "context": 1000000,
+    "parameters": {
+      "max_tokens": 128000
+    },
+    "input_modalities": [
+      "text",
+      "image",
+      "video"
+    ],
+    "reasoning": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "high",
+      "write": "parameters.output_config.effort"
+    }
+  },
   "minimax-m3.1-flash": {
     "model_id": "MiniMax-M3.1-Flash",
     "provider": "minimax",
