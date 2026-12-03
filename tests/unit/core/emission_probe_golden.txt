@@ -16,7 +16,7 @@ except ImportError:
     def _call_mcp_tool(server_name: str, tool_name: str, arguments: dict[str, Any]) -> Any:
         raise NotImplementedError(
             "MCP client not initialized. "
-            "This module must be used within a PTC sandbox with mcp_client.py installed."
+            "This module must be used within the sandbox with mcp_client.py installed."
         )
 
 
@@ -106,7 +106,7 @@ except ImportError:
     def _call_mcp_tool(server_name: str, tool_name: str, arguments: dict[str, Any]) -> Any:
         raise NotImplementedError(
             "MCP client not initialized. "
-            "This module must be used within a PTC sandbox with mcp_client.py installed."
+            "This module must be used within the sandbox with mcp_client.py installed."
         )
 
 

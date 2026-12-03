@@ -49,7 +49,7 @@ A required input that cannot be sourced is written into the cell as required-and
 
 **Present each stage as you finish it.**
 
-A PTC turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are about to build next, and carry on unless the user objects. The point is that a wrong margin assumption surfaces while it is cheap to fix, not after 75 sensitivity formulas have been wired to it.
+A turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are about to build next, and carry on unless the user objects. The point is that a wrong margin assumption surfaces while it is cheap to fix, not after 75 sensitivity formulas have been wired to it.
 
 1. **Inputs** - revenue, margins, diluted shares, net debt, beta, risk-free rate, each with its source
 2. **Projections** - the projected top line and margin build, with the implied growth rates

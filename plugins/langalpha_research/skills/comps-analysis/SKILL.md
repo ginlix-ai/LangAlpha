@@ -152,7 +152,7 @@ Add by sector, and only what changes a conclusion:
 
 **Three sheets**: `Cover` first, then the comps table, then `Checks`. The cover's tiles are formulas linking to the selected statistic, the implied enterprise value, the implied equity value and the per-share value, and it is written once those cells are locked.
 
-Present each stage as you finish it rather than delivering the sheet complete. A PTC turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are building next, and carry on unless the user objects. A bad peer or a mismatched period surfaces before the statistics and the implied value are built on top of it.
+Present each stage as you finish it rather than delivering the sheet complete. A turn is not chat-interactive at every step, so this is not a blocking question: present the block, say what you are building next, and carry on unless the user objects. A bad peer or a mismatched period surfaces before the statistics and the implied value are built on top of it.
 
 1. **Peer set and structure** - the names, their roles and tiers, why each is comparable, and the column layout
 2. **Basis** - currency, scale, reported or adjusted, FX and calendarisation conventions
