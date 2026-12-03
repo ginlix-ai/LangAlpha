@@ -41,6 +41,18 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
   command line (`main` in `audience.py`, whose docstring has the command),
   which bumps the user's MCP config version so the change reaches their next
   turn.
+- `caller.py`: a caller value, `example_tenant_name`, which the same server
+  names in its `identity_headers` (`{X-Reader-Tenant: example_tenant_name}`,
+  beside the base's `{X-Caller-Id: user_id}`) to have the relay tell the
+  service, under that header, which tenant each request is for. Nothing the
+  computer or the config sends reaches the service under that name. A user
+  in no tenant (None) goes without the header; a tenant name a header cannot
+  carry refuses the call, as a store that cannot be read does.
+
+A pack's tests read what the relay would do through
+`src/server/pack_api/relay.py`: the headers a call carries (`wire_headers`),
+the arguments it forwards (`filled_arguments`), and whether a user is
+offered a server (`admits`).
 
 A pack imports the server only through `src/server/pack_api/`, the harness
 only through its public modules (`PUBLIC_MODULES` in `src/harness/__init__.py`)

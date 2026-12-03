@@ -9,7 +9,12 @@ from src.packs import HttpPart, Pack, ServerPart
 from src.packs.example.agent import AGENT
 
 if TYPE_CHECKING:
-    from src.server.pack_api.relay import ArgumentSource, AudienceSource, CredentialKind
+    from src.server.pack_api.relay import (
+        ArgumentSource,
+        AudienceSource,
+        CallerValue,
+        CredentialKind,
+    )
     from src.server.pack_api.user_data import UserData
 
 
@@ -43,6 +48,12 @@ def _audience_sources() -> Mapping[str, AudienceSource]:
     return {"example_roles": ROLES}
 
 
+def _caller_values() -> Mapping[str, CallerValue]:
+    from src.packs.example.caller import TENANT_NAME
+
+    return {"example_tenant_name": TENANT_NAME}
+
+
 PACK = Pack(
     name="example",
     agent=AGENT,
@@ -52,6 +63,7 @@ PACK = Pack(
         credential_kinds=_credential_kinds,
         argument_sources=_argument_sources,
         audience_sources=_audience_sources,
+        caller_values=_caller_values,
         # ``user_data.READING_LIST_FILE``, spelled out so the pack loads
         # without it.
         profile_files=("reading_list.json",),

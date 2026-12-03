@@ -399,6 +399,7 @@ _BUNDLE_ONLY = frozenset(
         "audience",
         "auth",
         "host_arguments",
+        "identity_headers",
         "readiness",
         "relay",
         "timeout_seconds",
@@ -460,10 +461,10 @@ def apply_server_metadata(
         if meta.tool_exposure_mode is not None:
             plan.config["tool_exposure_mode"] = meta.tool_exposure_mode
         # What only a shipped bundle may say of its server: a credential, the
-        # relay, its time limit, the arguments the host fills, who it is
-        # offered to, an allowlist, blueprints, readiness. Ignored on an
-        # upload, and said so, so the package's author does not take it for
-        # applied.
+        # relay, its time limit, the arguments the host fills, the caller's
+        # identity it sends, who it is offered to, an allowlist, blueprints,
+        # readiness. Ignored on an upload, and said so, so the package's
+        # author does not take it for applied.
         if diagnostics is not None:
             for field in sorted(_BUNDLE_ONLY & meta.model_fields_set):
                 diagnostics.append(

@@ -38,10 +38,12 @@ def withheld_from_holder(server: Any) -> bool:
     so every call there would be refused while its tools were offered. One
     reached with the operator's headers alone is the deployment's, and stays,
     unless the host fills some of its arguments from the caller
-    (``host_arguments``) or offers it only to some users (``audience``): the
-    holder's grant makes the holder the caller, not the member who spoke,
-    and the holder has no value and no role of its own. A word nothing
-    running declares is withheld. Its grant, tools, wording and bundle
+    (``host_arguments``), offers it only to some users (``audience``), or
+    names the caller to the vendor (``identity_headers``, ``user_id``
+    included): the holder's grant makes the holder the caller, not the
+    member who spoke, and the holder has no value and no role of its own,
+    and is never named to an outside service. A word nothing running
+    declares is withheld. Its grant, tools, wording and bundle
     skills go with it (``mcp_audience``), and the relay refuses a holder's
     grant to it that is left.
     """
@@ -50,7 +52,12 @@ def withheld_from_holder(server: Any) -> bool:
 
     if not server.relay_bound:
         return False
-    if server.source != "builtin" or server.host_arguments or server.audience is not None:
+    if (
+        server.source != "builtin"
+        or server.host_arguments
+        or server.audience is not None
+        or server.identity_headers
+    ):
         return True
     if server.auth in (None, DATA_TOKEN_AUTH):
         return False

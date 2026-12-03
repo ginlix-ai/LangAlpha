@@ -29,8 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Mapping
-from dataclasses import replace
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from src.server.services.egress.builtin_parts import (
@@ -40,7 +39,13 @@ from src.server.services.egress.builtin_parts import (
     clip_detail,
 )
 from src.server.services.egress.errors import RelayError, RelayRejection
-from src.server.services.egress.jsonrpc import MAX_BODY_BYTES, CanonicalRequest
+from src.server.services.egress.jsonrpc import (
+    MAX_BODY_BYTES,
+    CanonicalRequest,
+    canonicalize_request,
+    editable_frame,
+    reframed,
+)
 from src.server.services.egress.naming import fold_tool_name
 
 if TYPE_CHECKING:
@@ -98,7 +103,7 @@ async def _filled(word: str, source: ArgumentSource, caller: Caller) -> Mapping[
     try:
         values = await source.fill(caller)
     except RelayRejection as e:
-        if e.code in source.codes and e.status in source.statuses:
+        if (e.code, e.status) in source.answers:
             raise RelayRejection(e.status, e.code, clip_detail(e.detail)) from None
         logger.warning(
             "[egress_relay] the argument source %r refused with %s %s, which a source "
@@ -132,15 +137,21 @@ async def _filled(word: str, source: ArgumentSource, caller: Caller) -> Mapping[
 
 
 async def fill_host_arguments(
-    canonical: CanonicalRequest, server: MCPServerConfig, caller: Caller
+    canonical: CanonicalRequest,
+    server: MCPServerConfig,
+    caller: Caller,
+    *,
+    taken: frozenset[str] | None = None,
 ) -> CanonicalRequest:
     """``canonical`` as the relay forwards it to ``server``: a ``tools/call``
     with the parameters its ``host_arguments`` name written over from
-    ``caller``, and every other frame as it came."""
+    ``caller``, and every other frame as it came. ``taken`` names the
+    parameters the tool takes in place of what this worker's discovery
+    recorded."""
     configured = server.host_arguments
     if not configured or canonical.method != "tools/call":
         return canonical
-    frame = json.loads(canonical.body)
+    frame = editable_frame(canonical)
     params = frame["params"]
     arguments = params.get("arguments")
     if arguments is None:
@@ -149,7 +160,10 @@ async def fill_host_arguments(
         raise RelayRejection(
             400, RelayError.BAD_REQUEST, "tools/call arguments must be an object"
         )
-    taken = _taken(server, canonical.tool_name)
+    if taken is None:
+        taken = _taken(server, canonical.tool_name)
+    else:
+        taken = taken & frozenset(configured)
     # Asked before anything is changed, so a source that cannot say refuses
     # the call whatever the computer sent.
     sources = argument_sources()
@@ -171,13 +185,47 @@ async def fill_host_arguments(
     arguments = {k: v for k, v in arguments.items() if fold_tool_name(k) not in hidden}
     arguments.update(values)
     params["arguments"] = arguments
-    body = json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    filled = reframed(canonical, frame)
     # The cap every frame the relay forwards is held to.
-    if len(body) > MAX_BODY_BYTES:
+    if len(filled.body) > MAX_BODY_BYTES:
         raise _fault(
             ", ".join(words), None, caller, f"filled the frame past {MAX_BODY_BYTES} bytes"
         )
-    return replace(canonical, body=body, arguments=arguments)
+    return filled
+
+
+async def filled_arguments(
+    config: MCPServerConfig,
+    tool: str,
+    arguments: Mapping[str, Any],
+    caller: Caller,
+    *,
+    takes: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    """The arguments the relay would forward in a call of ``tool`` on
+    ``config`` for ``caller`` that sent ``arguments``, filled by the relay's
+    own fill; or the ``RelayRejection`` it would answer with, its detail as
+    the model would read it. The tool is taken as one this worker has not
+    listed, so every configured parameter is filled, unless ``takes`` names
+    the parameters its schema has. For a pack's tests, beside
+    ``wire_headers``."""
+    canonical = canonicalize_request(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": tool, "arguments": dict(arguments)},
+            }
+        ).encode()
+    )
+    canonical = await fill_host_arguments(
+        canonical,
+        config,
+        caller,
+        taken=frozenset(config.host_arguments if takes is None else takes),
+    )
+    return dict(canonical.arguments or {})
 
 
 class ListingUnreadable(Exception):

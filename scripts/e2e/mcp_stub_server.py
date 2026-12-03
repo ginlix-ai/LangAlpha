@@ -3,9 +3,9 @@
 
 For proving, on a running stack, what the egress relay and host discovery put
 on the wire toward an operator's built-in server: every HTTP request's
-headers, and every tool call's arguments, are appended to a JSONL file, one
-object a line. Nothing else in the stack is imported, only the ``mcp`` SDK the
-project pins.
+headers and the client its frame names, and every tool call's arguments, are
+appended to a JSONL file, one object a line. Nothing else in the stack is
+imported, only the ``mcp`` SDK the project pins.
 
 Tools:
   echo(tenant, q)  returns both, and the call's arguments are logged
@@ -147,16 +147,19 @@ def _build(args: argparse.Namespace, log: _Log) -> ASGIApp:
             await app(scope, receive, send)
             return
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        body = b""
+        if scope["method"] == "POST":
+            body, receive = await _buffered(receive)
         log.write(
             {
                 "kind": "request",
                 "method": scope["method"],
                 "path": scope["path"],
                 "headers": headers,
+                "client_info": _client_info(body),
             }
         )
         if args.refuse_rpc_error is not None and scope["method"] == "POST":
-            body, receive = await _buffered(receive)
             frame = _tool_call(body)
             if frame is not None:
                 log.write({"kind": "call", "tool": frame.get("params", {}).get("name")})
@@ -196,6 +199,24 @@ async def _buffered(receive: Receive) -> tuple[bytes, Receive]:
         return await receive()
 
     return body, again
+
+
+def _client_info(body: bytes) -> list[Any]:
+    """Every client name the frame gives: ``initialize``'s ``clientInfo``
+    and a request's ``_meta`` entry."""
+    try:
+        frame = json.loads(body)
+    except ValueError:
+        return []
+    params = frame.get("params") if isinstance(frame, dict) else None
+    if not isinstance(params, dict):
+        return []
+    meta = params.get("_meta")
+    found = [
+        params.get("clientInfo"),
+        meta.get("io.modelcontextprotocol/clientInfo") if isinstance(meta, dict) else None,
+    ]
+    return [info for info in found if info is not None]
 
 
 def _tool_call(body: bytes) -> dict[str, Any] | None:

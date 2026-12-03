@@ -1,15 +1,17 @@
 """What a part defines for the built-in MCP servers the operator's config
 declares: the credential kinds an ``auth`` word names, the argument sources a
 ``host_arguments`` word names, the audience sources an ``audience``'s
-``role_source`` names, and the headers such a server is sent, by the relay on
-a call and by host discovery alike.
+``role_source`` names, the caller values an ``identity_headers`` word names,
+and the headers such a server is sent, by the relay on a call and by host
+discovery alike.
 
 A built-in whose ``auth`` names a kind is reached only through the egress
 relay, on a ``platform_mcp`` grant, and the relay asks the kind for the
 caller's credential on every request, laid over the server's own configured
-headers. The kinds and sources are declared by the server's own parts and
-the packs (``ServerPart.credential_kinds``, ``ServerPart.argument_sources``,
-``ServerPart.audience_sources``) and read from the code on disk, the same on
+headers. The kinds, sources and values are declared by the server's own
+parts and the packs (``ServerPart.credential_kinds``,
+``ServerPart.argument_sources``, ``ServerPart.audience_sources``,
+``ServerPart.caller_values``) and read from the code on disk, the same on
 every worker. A word no running part declares stops the load of the
 operator's config, and leaves a bundle's server out (``McpWords``).
 
@@ -31,7 +33,13 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import src.packs as packs
 from harness.agent.host import CredentialPending, LentHeaders
 from harness.config import HeaderExpansionError, expand_headers
-from harness.config.core import CONFIG_WORD, DATA_TOKEN_AUTH, PARAMETER_NAME
+from harness.config.core import (
+    CONFIG_WORD,
+    DATA_TOKEN_AUTH,
+    PARAMETER_NAME,
+    RELAY_CLIENT_HEADERS,
+    header_key,
+)
 from harness.core.mcp_registry import fold_name
 from src.packs import PackError
 from src.server.services.egress.errors import RelayError, RelayRejection
@@ -160,7 +168,12 @@ class CredentialKind:
     also carry a header the operator configured for everyone (a shared key)
     answers False for an error status unless its body says which header was
     refused, or a wrong shared key would invalidate every user's good
-    credential in turn. Vendors echo a call's arguments, which the computer
+    credential in turn. The same holds on a server with ``identity_headers``,
+    which the probe sends as the call did: a vendor that answers a caller
+    value it does not accept (a stale id, an unknown tenant) with the status
+    or code it uses for a dead credential has that credential invalidated, so
+    such a kind answers True only for what is certainly the credential's
+    refusal. Vendors echo a call's arguments, which the computer
     chose, so it matches a structured field the vendor sets (an error code,
     a reason in ``error.data``), never free text. It is a plain function
     returning a bool, run on the server's event loop, so it is fast and
@@ -231,14 +244,17 @@ class ArgumentSource:
     carry, or a frame grown past the relay's request cap is a source fault,
     answered as the 503 below and logged by word and parameter.
 
-    When it cannot say, it raises ``RelayRejection`` with
-    ``CALLER_UNRESOLVED``: 403 when the person has no value (with a detail
-    saying how they get one, which the model reads after the code's hint, in
-    parentheses, clipped to 300 characters, as a credential kind's), 503 when
-    looking it up failed. Nothing is dialled and nothing falls back to an
-    unfilled call. Any other code or status, and any other exception, are
-    answered 503 ``CALLER_UNRESOLVED`` with nothing of them sent and only
-    their type logged.
+    When it cannot say, it raises ``RelayRejection`` with one of two codes.
+    ``CALLER_UNRESOLVED``: 403 when the person has no value and someone else
+    has to give them one (an operator putting them in a tenant), 503 when
+    looking it up failed. ``CREDENTIAL_MISSING``, 403 only, when the value
+    comes from the person's own sign-in and it is missing or has lapsed, so
+    signing in again is what they do. Either 403 carries a detail saying
+    what the user does, which the model reads after the code's hint, in
+    parentheses, clipped to 300 characters, as a credential kind's. Nothing
+    is dialled and nothing falls back to an unfilled call. Any other code or
+    status, and any other exception, are answered 503 ``CALLER_UNRESOLVED``
+    with nothing of them sent and only their type logged.
 
     A server naming a source needs a person, so a shared workspace's
     computer, whose calls are made for its holder, goes without it. Like a
@@ -246,12 +262,78 @@ class ArgumentSource:
     too, so it imports its readers where it runs.
     """
 
-    #: The code a source's refusal may carry, and the statuses it may have.
-    codes: ClassVar[frozenset[RelayError]] = frozenset({RelayError.CALLER_UNRESOLVED})
-    statuses: ClassVar[frozenset[int]] = frozenset({403, 503})
+    #: The code and status pairs a source's refusal may carry.
+    answers: ClassVar[frozenset[tuple[RelayError, int]]] = frozenset(
+        {
+            (RelayError.CALLER_UNRESOLVED, 403),
+            (RelayError.CALLER_UNRESOLVED, 503),
+            (RelayError.CREDENTIAL_MISSING, 403),
+        }
+    )
 
     params: frozenset[str]
     fill: Callable[[Caller], Awaitable[Mapping[str, Any]]]
+
+
+#: How long one ``CallerValue.value`` call may take before the request is
+#: refused. Read where it is used, so a test patching it here is obeyed.
+CALLER_VALUE_TIMEOUT_S = 5.0
+
+#: The longest value, in characters of printable ASCII, a ``CallerValue``
+#: may answer; a longer one refuses the request. Read where it is used.
+MAX_CALLER_VALUE_CHARS = 1024
+
+
+@dataclass(frozen=True, kw_only=True)
+class CallerValue:
+    """What a built-in's ``identity_headers`` send under a header whose word
+    is this value's: who the caller is, as a vendor that attributes,
+    limits or scopes per person reads it.
+
+    ``value(caller)`` is a coroutine function given the ``Caller`` (its user
+    is the grant's, never anything the frame says) that returns the value as
+    a string, or None when the caller has none, which leaves the header out
+    of the request. None is the only answer that does: spaces and tabs at
+    either end are trimmed, and a value that is then empty, longer than
+    ``MAX_CALLER_VALUE_CHARS``, or holds anything but printable ASCII (a
+    control character, a letter outside ASCII) refuses the request, as an
+    unread one does, since sending it without the header would tell the
+    vendor the person has none. A value that may not fit returns None itself
+    when leaving the header out is what it means. A comma is sent as it is,
+    and a vendor may read the header as a list. The server's log names the
+    server, the header, the word and the user, never the value. The relay
+    sends these last, over the server's configured headers and its
+    credential kind's, so nothing the computer sends and nothing configured
+    reaches the vendor under the same name.
+
+    It is asked on every request the relay sends to such a server, whatever
+    the method, once per word, and nothing is kept between requests. A call
+    that raises, answers anything but a string or None, or has not answered
+    within ``CALLER_VALUE_TIMEOUT_S`` refuses the request before anything is
+    dialled, answered 503 ``CALLER_UNRESOLVED`` with only the error's type
+    logged: a vendor that trusts the header would otherwise take a person
+    whose value could not be read for one who has none. It runs on the
+    server's event loop, so it must not block it (a file or a driver without
+    async goes through ``asyncio.to_thread``) and must let cancellation
+    through; an answer that arrives past the limit is discarded. The limit
+    is the cancellation's, so a value that swallows it holds the request.
+
+    The values name a person, so a shared workspace's computer, whose calls
+    are made for its holder rather than a person, goes without a server
+    that sends any. Like a credential kind's, ``value`` is read from packs on
+    disk that do not run too, so it imports its readers where it runs.
+    """
+
+    value: Callable[[Caller], Awaitable[str | None]]
+
+
+async def _user_id(caller: Caller) -> str | None:
+    return caller.user_id
+
+
+#: The caller value every deployment has (``USER_ID_VALUE``), declared by the
+#: server's own MCP part.
+USER_ID = CallerValue(value=_user_id)
 
 
 #: How long one ``AudienceSource.roles`` call may take before its answer is
@@ -342,6 +424,9 @@ _SOURCE_CALLS: Mapping[str, _Call] = MappingProxyType(
 )
 _AUDIENCE_CALLS: Mapping[str, _Call] = MappingProxyType(
     {"roles": _Call(awaited=True, args=("user_id",))}
+)
+_VALUE_CALLS: Mapping[str, _Call] = MappingProxyType(
+    {"value": _Call(awaited=True, args=("caller",))}
 )
 
 
@@ -445,10 +530,13 @@ def _kind_refusal(word: str, kind: Any) -> str | None:
         return ", which is the computer's own data token"
     if not isinstance(kind, CredentialKind):
         return f" as a {type(kind).__name__}, not a CredentialKind"
-    # The credential goes on the wire last, so a reserved name would
-    # override the pinned host, the framing, or the tool name the policy
-    # judged.
-    reserved = sorted({name.lower() for name in kind.sets} & RESERVED_HEADERS)
+    # The credential goes on the wire last but for the client the relay
+    # names, so a reserved name would override the pinned host, the framing,
+    # or the tool name the policy judged, and the client's would never be
+    # sent.
+    reserved = sorted(
+        {header_key(name) for name in kind.sets} & (RESERVED_HEADERS | RELAY_CLIENT_HEADERS)
+    )
     if reserved:
         return f" setting the header {reserved[0]!r}, which the relay keeps for itself"
     shape = function_refusal(kind, _KIND_CALLS)
@@ -525,12 +613,32 @@ def _audience_registry(declared: packs.Declared) -> _Registry:
     return _build(declared, "audience source", _audience_refusal)
 
 
+def value_registry() -> _Registry:
+    """The caller values of every part on disk, read where ``registry`` is."""
+    return _value_registry(packs.declared("caller_values"))
+
+
+def _value_refusal(word: str, value: Any) -> str | None:
+    if not isinstance(value, CallerValue):
+        return f" as {type(value).__name__!r}, not a CallerValue"
+    shape = function_refusal(value, _VALUE_CALLS)
+    if shape is not None:
+        return f" with {shape}"
+    return None
+
+
+@lru_cache(maxsize=8)
+def _value_registry(declared: packs.Declared) -> _Registry:
+    return _build(declared, "caller value", _value_refusal)
+
+
 #: What each config field's words name, and where they are declared.
 _FIELDS: Mapping[str, tuple[str, Callable[[], _Registry]]] = MappingProxyType(
     {
         "auth": ("credential kind", registry),
         "host_arguments": ("argument source", source_registry),
         "audience": ("audience source", audience_registry),
+        "identity_headers": ("caller value", value_registry),
     }
 )
 
@@ -553,6 +661,13 @@ def audience_sources() -> Mapping[str, AudienceSource]:
     ``role_source``, by word: the server's own parts' and the running
     packs'."""
     return audience_registry().running
+
+
+def caller_values() -> Mapping[str, CallerValue]:
+    """The caller values a server here may name in its
+    ``identity_headers``, by word: the server's own parts' and the running
+    packs'."""
+    return value_registry().running
 
 
 def declared_by_absent(field: str, word: str) -> bool:
@@ -613,6 +728,21 @@ def headers_refusal(word: str, header_names: list[str]) -> str | None:
         return (
             f"{overlap[0]!r} is set by the credential kind {word!r}, for its calls "
             f"and its discovery, so the configured value is never sent"
+        )
+    return None
+
+
+def identity_headers_refusal(word: str, header_names: list[str]) -> str | None:
+    """Why a server on the kind ``word`` cannot send its caller's values
+    under ``header_names``, None when it can: the relay lays them over what
+    the kind sets, so the kind's own value under that name would never be
+    sent, and a vendor reading ``_`` as ``-`` would take either."""
+    owned = {header_key(name) for name in owned_headers(credential_kinds().get(word))}
+    overlap = sorted(name for name in header_names if header_key(name) in owned)
+    if overlap:
+        return (
+            f"{overlap[0]!r} is set by the credential kind {word!r}, and the relay "
+            f"sends the caller's value under it in its place"
         )
     return None
 
@@ -709,39 +839,57 @@ async def call_credential(
     ``caller``, and the version of the kind's credential among them; or the
     ``RelayRejection`` the relay answers with.
 
-    Expanded before the kind is asked, so an unconfigured server costs no
-    credential request.
+    The configured headers, then the kind's over them, then the client and
+    the caller's identity (``caller_identity.client_headers``) over both,
+    whatever either spelt the name as (``header_key``), so nothing configured
+    or credentialed speaks for the caller. Expanded before the kind is asked, so an
+    unconfigured server costs no credential request, and the kind asked
+    before any caller value, so a credential the user must renew is what
+    they are told first.
     """
+    from src.server.services.egress.caller_identity import client_headers
+
     try:
         headers = builtin_headers(config, kind)
     except HeaderExpansionError as e:
         raise server_unconfigured(config.name, str(e)) from None
-    if kind is None:
-        return Credential(headers=headers)
-    word = config.auth or ""
-    try:
-        credential = await kind.credential_for(caller)
-    except RelayRejection as e:
-        raise _answered(kind, word, e) from None
-    except Exception as e:  # noqa: BLE001 - answered, and logged by type
-        # By type alone: a kind's error may quote what it read.
-        logger.warning(
-            "[egress_relay] the credential kind %r failed for user %s (%s)",
-            word, caller.user_id, type(e).__name__,
+    version: str | None = None
+    if kind is not None:
+        word = config.auth or ""
+        try:
+            credential = await kind.credential_for(caller)
+        except RelayRejection as e:
+            raise _answered(kind, word, e) from None
+        except Exception as e:  # noqa: BLE001 - answered, and logged by type
+            # By type alone: a kind's error may quote what it read.
+            logger.warning(
+                "[egress_relay] the credential kind %r failed for user %s (%s)",
+                word, caller.user_id, type(e).__name__,
+            )
+            raise _unavailable() from None
+        owned = owned_headers(kind)
+        headers.update(
+            {k.lower(): v for k, v in credential.headers.items() if k.lower() in owned}
         )
-        raise _unavailable() from None
-    owned = owned_headers(kind)
-    headers.update({k.lower(): v for k, v in credential.headers.items() if k.lower() in owned})
-    return Credential(headers=headers, version=credential.version)
+        version = credential.version
+    identity = await client_headers(config, caller)
+    # Every name the server keeps for its caller, sent or not: a caller with
+    # no value goes without the header, not with someone else's.
+    named = {header_key(name) for name in (*identity, *config.identity_headers)}
+    headers = {k: v for k, v in headers.items() if header_key(k) not in named}
+    headers.update(identity)
+    return Credential(headers=headers, version=version)
 
 
 async def wire_headers(
-    config: MCPServerConfig, kind: CredentialKind, caller: Caller
+    config: MCPServerConfig, kind: CredentialKind | None, caller: Caller
 ) -> dict[str, str]:
-    """The credential and configured headers the relay would attach to a
-    call to ``config`` for ``caller`` on ``kind``, merged as the relay
-    merges them (not the request headers it passes through from the
-    caller), or the ``RelayRejection`` it would answer with, its detail as
+    """The headers the relay would attach to a call to ``config`` for
+    ``caller`` on ``kind`` (None for a server with no credential kind),
+    merged as the relay merges them: the configured headers, the kind's, the
+    product as ``user-agent`` and the server's ``identity_headers``, every
+    name lower-cased (not the request headers it passes through from the
+    caller). Or the ``RelayRejection`` it would answer with, its detail as
     the model would read it. For a pack's tests, which see what reaches the
     vendor without the relay's own functions."""
     return dict((await call_credential(config, kind, caller)).headers)

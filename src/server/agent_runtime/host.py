@@ -142,8 +142,8 @@ class _ArtifactRecords:
 
 
 class _McpWords:
-    """The credential kinds, argument sources and audience sources the
-    server's own parts and the running packs declare
+    """The credential kinds, argument sources, audience sources and caller
+    values the server's own parts and the running packs declare
     (``src.server.services.egress.builtin_parts``)."""
 
     def refusal(self, field: str, word: str) -> str | None:
@@ -165,6 +165,11 @@ class _McpWords:
         from src.server.services.egress.builtin_parts import host_arguments_refusal
 
         return host_arguments_refusal(word, params)
+
+    def identity_headers_refusal(self, word: str, header_names: list[str]) -> str | None:
+        from src.server.services.egress.builtin_parts import identity_headers_refusal
+
+        return identity_headers_refusal(word, header_names)
 
 
 class _McpDiscovery:

@@ -43,11 +43,14 @@ from src.server.services.egress.credentials import (
 )
 from src.server.services.egress.policy_gate import PolicyGate
 from src.server.services.egress.jsonrpc import (
+    MAX_BODY_BYTES,
     CanonicalRequest,
     JsonRpcRejected,
     canonicalize_request,
+    with_client,
 )
 from src.server.services.egress.builtin_parts import Caller
+from src.server.services.egress.caller_identity import client_info
 from src.server.services.egress.host_arguments import fill_host_arguments
 from src.server.services.egress.platform_accounts import PlatformServer
 from src.server.services.egress.relay_jwt import (
@@ -442,8 +445,14 @@ async def prepare_relay(
             tool_name=canonical.tool_name,
         )
         # After every check of the frame as the computer wrote it, and
-        # before anything reads its arguments to act on them: the family's
-        # approval, the meter, the vendor.
+        # before anything reads it to act on it: the family's approval, the
+        # meter, the vendor. The deployment is the client a built-in's vendor
+        # deals with, whatever the computer called itself.
+        canonical = with_client(canonical, client_info)
+        if len(canonical.body) > MAX_BODY_BYTES:
+            raise RelayRejection(
+                400, RelayError.BAD_REQUEST, f"JSON-RPC body exceeds {MAX_BODY_BYTES} bytes"
+            )
         canonical = await fill_host_arguments(canonical, platform.config, caller)
 
     governed: GovernedFrame | None = None
@@ -571,7 +580,10 @@ def _vendor_headers(
         headers["mcp-method"] = prepared.canonical.method
         headers["mcp-name"] = prepared.canonical.tool_name or ""
     # Last, and never merged with what came in: the credential is the one part
-    # of this request the caller has no say in.
+    # of this request the caller has no say in. A built-in's carries the
+    # client and the caller's identity over everything else
+    # (``builtin_parts.call_credential``), and none of their names is in the
+    # allowlist above, so the computer can send no second copy.
     headers.update(prepared.credential.headers)
     return headers
 

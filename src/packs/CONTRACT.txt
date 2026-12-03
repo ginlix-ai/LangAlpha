@@ -27,6 +27,7 @@ src.packs.ServerPart.audience_sources: field Callable[[], Mapping[str, AudienceS
 src.packs.ServerPart.automation_text: field Callable[[str, Any], str | None] | None = None
 src.packs.ServerPart.automation_triggers: field tuple[str, ...] = ()
 src.packs.ServerPart.boot_checks: field tuple[Callable[[], None], ...] = ()
+src.packs.ServerPart.caller_values: field Callable[[], Mapping[str, CallerValue]] | None = None
 src.packs.ServerPart.chat_context: field Callable[[Any], ChatTurnContext | None] | None = None
 src.packs.ServerPart.chat_context_keys: field tuple[str, ...] = ()
 src.packs.ServerPart.command_outbox: field Callable[[], CommandOutboxTaker] | None = None
@@ -348,11 +349,14 @@ src.server.pack_api.relay.ArgumentSource.fill: required field Callable[[Caller],
 src.server.pack_api.relay.ArgumentSource.params: required field frozenset[str]
 src.server.pack_api.relay.AudienceSource: dataclass frozen
 src.server.pack_api.relay.AudienceSource.roles: required field Callable[[str], Awaitable[frozenset[str] | None]]
+src.server.pack_api.relay.CALLER_VALUE_TIMEOUT_S: constant float = 5.0
 src.server.pack_api.relay.Caller: dataclass frozen
 src.server.pack_api.relay.Caller.computer_id: required field #2 str | None
 src.server.pack_api.relay.Caller.server_name: required field #3 str
 src.server.pack_api.relay.Caller.tool_name: required field #4 str | None
 src.server.pack_api.relay.Caller.user_id: required field #1 str
+src.server.pack_api.relay.CallerValue: dataclass frozen
+src.server.pack_api.relay.CallerValue.value: required field Callable[[Caller], Awaitable[str | None]]
 src.server.pack_api.relay.Credential: dataclass frozen
 src.server.pack_api.relay.Credential.headers: required field #1 Mapping[str, str]
 src.server.pack_api.relay.Credential.version: field #2 str | None = None
@@ -366,6 +370,7 @@ src.server.pack_api.relay.CredentialKind.per_person: field bool = True
 src.server.pack_api.relay.CredentialKind.refused: field Callable[[int, bytes], bool] | None = None
 src.server.pack_api.relay.CredentialKind.sets: required field frozenset[str]
 src.server.pack_api.relay.CredentialPending: exception
+src.server.pack_api.relay.MAX_CALLER_VALUE_CHARS: constant int = 1024
 src.server.pack_api.relay.REFUSAL_SCAN_BYTES: constant int = 65536
 src.server.pack_api.relay.ROLE_LOOKUP_TIMEOUT_S: constant float = 5.0
 src.server.pack_api.relay.RelayError: enum
@@ -403,9 +408,11 @@ src.server.pack_api.relay.RelayError.VENDOR_REDIRECT: member 'vendor_redirect'
 src.server.pack_api.relay.RelayError.WALL_CLOCK: member 'wall_clock'
 src.server.pack_api.relay.RelayRejection: exception
 src.server.pack_api.relay.UNKNOWN_ROLES_MEMO_S: constant int = 20
+src.server.pack_api.relay.admits: async def (server: MCPServerConfig, user_id: str) -> bool
 src.server.pack_api.relay.discovery_wire_headers: async def (config: MCPServerConfig, kind: CredentialKind) -> dict[str, str]
+src.server.pack_api.relay.filled_arguments: async def (config: MCPServerConfig, tool: str, arguments: Mapping[str, Any], caller: Caller, *, takes: Iterable[str] | None = None) -> dict[str, Any]
 src.server.pack_api.relay.header: def (headers: Mapping[str, str] | None, name: str) -> str | None
-src.server.pack_api.relay.wire_headers: async def (config: MCPServerConfig, kind: CredentialKind, caller: Caller) -> dict[str, str]
+src.server.pack_api.relay.wire_headers: async def (config: MCPServerConfig, kind: CredentialKind | None, caller: Caller) -> dict[str, str]
 src.server.pack_api.runtime: module
 src.server.pack_api.runtime.llm_service: def () -> LLMService | None
 src.server.pack_api.runtime.long_term_store: def () -> Any | None
@@ -708,8 +715,10 @@ harness.config.core.auth_refusal
 harness.config.core.create_default_security_config
 harness.config.core.detect_provider_kind
 harness.config.core.docker_reachable
+harness.config.core.header_key
 harness.config.core.headers_refusal
 harness.config.core.host_arguments_refusal
+harness.config.core.identity_headers_refusal
 harness.config.core.kind_availability
 harness.config.core.kind_refusals
 harness.config.core.validate_sandbox_api_keys

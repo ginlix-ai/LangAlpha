@@ -322,6 +322,29 @@ CONFIG_WORD = re.compile(r"[a-z][a-z0-9_]*")
 #: hide, such as edge whitespace.
 PARAMETER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 
+#: What a header ``MCPServerConfig.identity_headers`` names is spelled as: an
+#: HTTP field name starting ``X-``, the prefix no standard field takes, and
+#: without ``_``, which a CGI or WSGI vendor reads as ``-`` (``header_key``).
+#: It does not keep out a name a proxy or a vendor's scheme reads
+#: (``X-Forwarded-For``, ``X-Api-Key``); naming one is the operator's call.
+IDENTITY_HEADER_NAME = re.compile(r"[Xx]-[!#$%&'*+.^`|~0-9A-Za-z-]+")
+
+
+def header_key(name: str) -> str:
+    """``name`` as a vendor may read it: without case, as HTTP compares
+    names, trimmed, and with ``_`` as ``-``, as a CGI or WSGI server merges
+    them into one variable. Two names with one key are one header there."""
+    return name.strip().lower().replace("_", "-")
+
+#: The value word every deployment has for ``identity_headers``: the id of the
+#: user a relayed call is for.
+USER_ID_VALUE = "user_id"
+
+#: Headers the relay sets on every call to a built-in it dials, after the
+#: configured headers and the credential kind's: the deployment's product
+#: name as the client.
+RELAY_CLIENT_HEADERS = frozenset({"user-agent"})
+
 #: The longest ``MCPServerConfig.timeout_seconds``. What outlasts a call (the
 #: relay's concurrency key, a paid call's hold) is sized from it.
 MAX_RELAY_TIMEOUT_S = 300
@@ -394,6 +417,33 @@ def host_arguments_refusal(arguments: Mapping[str, str]) -> str | None:
         if refusal is not None:
             return f"host_arguments: {refusal}"
     return None
+
+
+def identity_headers_refusal(server: "MCPServerConfig") -> str | None:
+    """Why ``server`` cannot send its caller's values under the headers its
+    ``identity_headers`` name, or None, said from the key on
+    (``identity_headers.<header>: ...``). The host says which value words
+    the application defines and which headers a credential kind sets; with
+    no host none is defined."""
+    from harness.agent.host import host
+
+    if not server.identity_headers:
+        return None
+    words = host().mcp_words
+    if words is None:
+        name, word = next(iter(server.identity_headers.items()))
+        return (
+            f"identity_headers.{name}: {word!r} names a caller value, and no "
+            f"application is installed to define one"
+        )
+    for name, word in server.identity_headers.items():
+        refusal = words.refusal("identity_headers", word)
+        if refusal is not None:
+            return f"identity_headers.{name}: {refusal}"
+    if server.auth in (None, DATA_TOKEN_AUTH):
+        return None
+    refusal = words.identity_headers_refusal(server.auth, list(server.identity_headers))
+    return None if refusal is None else f"identity_headers: {refusal}"
 
 
 def audience_refusal(audience: "MCPAudience | None") -> str | None:
@@ -576,6 +626,23 @@ class MCPServerConfig(BaseModel):
     # its url could call it around the relay. The skills of its bundle go
     # with it, so a limited server wants a bundle of its own.
     audience: MCPAudience | None = None
+    # Headers the relay sends with every request to this server saying who
+    # it is for, by header name (``X-`` and a token without ``_``), each with
+    # the word of the caller value the application defines for it:
+    # ``user_id`` is the user's id, and a pack may define more. They are laid
+    # over the configured headers and the credential kind's, so neither the
+    # computer nor the config can send another value under those names, and
+    # so a configured header or one the kind sets may not be named here, in
+    # any case and with ``_`` for ``-`` (``header_key``). A caller the
+    # application has no value for (None) goes without the header; a value
+    # that cannot be read, or cannot be sent as one header, refuses the call.
+    # A host's discovery of the server is for no one and sends none of them.
+    # Only for a built-in http server the relay dials with a credential of
+    # the deployment's, as ``host_arguments``: one anyone could call directly
+    # would believe whichever value they sent. They name a person to the
+    # vendor, so a shared workspace's computer, whose calls are its holder's,
+    # goes without the server.
+    identity_headers: dict[str, str] = Field(default_factory=dict)
 
     @property
     def relay_bound(self) -> bool:
@@ -620,6 +687,35 @@ class MCPServerConfig(BaseModel):
                 )
         return v
 
+    @field_validator("identity_headers")
+    @classmethod
+    def _identity_headers_are_names_and_words(cls, v: dict[str, str]) -> dict[str, str]:
+        from src.utils.egress_guard import RESERVED_HEADERS
+
+        seen: dict[str, str] = {}
+        for name, word in v.items():
+            if "_" in name:
+                raise ValueError(
+                    f"identity_headers: {name!r} holds '_', which many servers read "
+                    f"as '-': spell it with '-'"
+                )
+            if not IDENTITY_HEADER_NAME.fullmatch(name):
+                raise ValueError(
+                    f"identity_headers: {name!r} is not a header name starting X-"
+                )
+            if header_key(name) in RESERVED_HEADERS | RELAY_CLIENT_HEADERS:
+                raise ValueError(f"identity_headers: {name!r} is the relay's to set")
+            if not CONFIG_WORD.fullmatch(word):
+                raise ValueError(
+                    f"identity_headers.{name}: {word!r} is not a word: lower-case "
+                    f"letters, digits and underscores"
+                )
+            # Header names are compared without case on the wire, so two
+            # spellings would be one header sent twice.
+            if (other := seen.setdefault(header_key(name), name)) != name:
+                raise ValueError(f"identity_headers: {other!r} and {name!r} differ only in case")
+        return v
+
     def _needs_a_credentialed_relayed_builtin(self, key: str, around: str) -> None:
         # Only the relay holds what ``key`` asks, and only a server that
         # refuses a caller without the deployment's credential cannot be
@@ -646,6 +742,23 @@ class MCPServerConfig(BaseModel):
         if self.host_arguments:
             self._needs_a_credentialed_relayed_builtin(
                 "host_arguments", "with arguments of their own"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _identity_headers_need_a_credentialed_relayed_builtin(self) -> Self:
+        if not self.identity_headers:
+            return self
+        self._needs_a_credentialed_relayed_builtin(
+            "identity_headers", "naming whoever they like"
+        )
+        # The configured value would never be sent, and reads as if it were.
+        named = {header_key(name) for name in self.identity_headers}
+        configured = sorted(name for name in self.headers if header_key(name) in named)
+        if configured:
+            raise ValueError(
+                f"MCP server {self.name!r}: header {configured[0]!r} is configured and "
+                f"named in identity_headers; the relay sends the caller's value under it"
             )
         return self
 
@@ -719,12 +832,17 @@ class MCPServerConfig(BaseModel):
     @model_validator(mode="after")
     def _relayed_headers_leave_the_framing_to_the_relay(self) -> Self:
         # The relay lays these over a request it framed: a reserved name would
-        # override the pinned host, the framing, or the MCP session.
+        # override the pinned host, the framing, or the MCP session, and the
+        # client the relay names (``RELAY_CLIENT_HEADERS``) is laid over them.
         if self.source != "builtin" or not self.relay_bound:
             return self
         from src.utils.egress_guard import RESERVED_HEADERS
 
-        reserved = sorted(name for name in self.headers if name.lower() in RESERVED_HEADERS)
+        reserved = sorted(
+            name
+            for name in self.headers
+            if header_key(name) in RESERVED_HEADERS | RELAY_CLIENT_HEADERS
+        )
         if reserved:
             raise ValueError(
                 f"MCP server {self.name!r}: header {reserved[0]!r} is the relay's to set, "

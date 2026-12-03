@@ -152,9 +152,10 @@ class ArtifactRecords(Protocol):
 class McpWords(Protocol):
     """The words an MCP server's config may name that the application
     defines, such as the credential kind in ``auth``, the argument sources
-    in ``host_arguments`` and the audience source in ``audience``'s
-    ``role_source``, which the harness holds as opaque names. Without it, no
-    such word is accepted: nothing in the process could act on one."""
+    in ``host_arguments``, the audience source in ``audience``'s
+    ``role_source`` and the caller values in ``identity_headers``, which the
+    harness holds as opaque names. Without it, no such word is accepted:
+    nothing in the process could act on one."""
 
     def refusal(self, field: str, word: str) -> str | None:
         """Why ``word`` cannot stand in a server's ``field``, said so the
@@ -173,6 +174,11 @@ class McpWords(Protocol):
         """Why the argument source ``word`` cannot fill exactly ``params``
         of a server's ``host_arguments``, said so the operator can fix the
         config; None when it can."""
+
+    def identity_headers_refusal(self, word: str, header_names: list[str]) -> str | None:
+        """Why a server whose ``auth`` is ``word`` cannot send its caller's
+        values under ``header_names`` (its ``identity_headers``), said so the
+        operator can fix the config; None when it can."""
 
 
 class CredentialPending(Exception):

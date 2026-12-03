@@ -183,6 +183,14 @@ async def admitted(server: MCPServerConfig, user_id: str) -> bool:
     return _admits(audience, user_id, held) is True
 
 
+async def admits(server: MCPServerConfig, user_id: str) -> bool:
+    """Whether ``user_id`` is offered ``server``, as every resolve of their
+    servers and the relay judge it: a holder by what it goes without, a
+    person by the server's audience, an unknown answer a no. For a pack's
+    tests, beside ``wire_headers``."""
+    return server.name not in (await withheld_builtins([server], user_id)).names
+
+
 async def withheld_builtins(servers: Iterable[MCPServerConfig], user_id: str) -> Withheld:
     """The built-ins among ``servers`` that ``user_id`` goes without. Each
     source is asked once, all of them at once, so the wait is one lookup's
@@ -208,13 +216,6 @@ async def withheld_builtins(servers: Iterable[MCPServerConfig], user_id: str) ->
         if not admits:
             names.add(server.name)
     return Withheld(frozenset(names), unknown)
-
-
-def _builtins() -> list[MCPServerConfig]:
-    from src.server import runtime
-
-    config = runtime.agent_config
-    return [] if config is None else list(config.mcp.servers)
 
 
 def _builtins() -> list[MCPServerConfig]:

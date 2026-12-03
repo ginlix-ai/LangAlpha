@@ -108,7 +108,8 @@ async def test_the_relay_asks_and_the_accept_creates_the_account():
         assert await vendor_terms.accept(USER, "firecrawl") == {"vendor": "firecrawl"}
         partner.assert_awaited_once()
         assert (await credentials._platform_credential(CALLER, server)).headers == {
-            "authorization": "Bearer fc-new"
+            "authorization": "Bearer fc-new",
+            "user-agent": "LangAlpha",
         }
 
 

@@ -275,12 +275,12 @@ def reader_store(monkeypatch, tmp_path):
     return path
 
 
-def _reader_server():
+def _reader_server(**fields):
     from harness.config.core import MCPServerConfig
 
     return MCPServerConfig(
         name="reader", transport="http", url="https://reader.example.com/mcp",
-        auth="example_reader",
+        auth="example_reader", **fields,
     )
 
 
@@ -301,7 +301,8 @@ async def test_the_readers_calls_carry_each_users_own_token(reader_store):
 
     assert READER.missing() is None
     assert await wire_headers(_reader_server(), READER, _caller()) == {
-        "authorization": "Bearer token-of-the-user"
+        "authorization": "Bearer token-of-the-user",
+        "user-agent": "LangAlpha",
     }
     with pytest.raises(RelayRejection) as refused:
         await wire_headers(_reader_server(), READER, _caller("another-user"))
@@ -412,7 +413,8 @@ async def test_a_refused_token_is_invalidated_only_at_its_own_version(reader_sto
     # The refused call carried the first; the user has stored a second since.
     await READER.invalidate(_caller(), refused.version)
     assert await wire_headers(_reader_server(), READER, _caller()) == {
-        "authorization": "Bearer second"
+        "authorization": "Bearer second",
+        "user-agent": "LangAlpha",
     }
 
     current = await READER.credential_for(_caller())
@@ -499,19 +501,28 @@ def test_a_builtin_names_the_samples_argument_source(deploy):
 @pytest.mark.asyncio
 async def test_each_users_calls_are_filled_with_their_own_tenant(reader_store):
     from src.packs.example import reader_store as store
-    from src.packs.example.tenant import TENANT
-    from src.server.pack_api.relay import RelayError, RelayRejection
+    from src.server.pack_api.relay import RelayError, RelayRejection, filled_arguments
 
     store.put_in_tenant(reader_store, USER, "acme")
     # Storing a token keeps the tenant, and putting them in one keeps the token.
     store.store(reader_store, USER, "token-of-the-user")
     store.put_in_tenant(reader_store, "another-user", "globex")
 
-    assert await TENANT.fill(_caller()) == {"tenant": "acme"}
-    assert await TENANT.fill(_caller("another-user")) == {"tenant": "globex"}
+    server = _reader_server(host_arguments={"tenant": "example_tenant"})
+    # Whatever the call says, under any spelling, the caller's own goes.
+    sent = {"q": "x", "Tenant": "other", "tenant": "other"}
+
+    assert await filled_arguments(server, "search", sent, _caller()) == {
+        "q": "x", "tenant": "acme"
+    }
+    assert await filled_arguments(server, "search", sent, _caller("another-user")) == {
+        "q": "x", "tenant": "globex"
+    }
+    # A tool whose schema has no tenant gets none, the computer's taken out.
+    assert await filled_arguments(server, "ping", sent, _caller(), takes=()) == {"q": "x"}
     assert store.usable(reader_store, USER).token == "token-of-the-user"
     with pytest.raises(RelayRejection) as refused:
-        await TENANT.fill(_caller("a-user-in-no-tenant"))
+        await filled_arguments(server, "search", sent, _caller("a-user-in-no-tenant"))
     assert (refused.value.status, refused.value.code) == (403, RelayError.CALLER_UNRESOLVED)
     assert refused.value.detail == "they ask the operator to put them in a tenant"
 
@@ -609,6 +620,72 @@ async def test_each_users_roles_are_what_the_operator_gave(reader_store, monkeyp
     monkeypatch.delenv("EXAMPLE_READER_STORE")
     # Not set up here: no answer, which withholds.
     assert await ROLES.roles(USER) is None
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_only_a_reader_is_offered_the_reader(reader_store, monkeypatch):
+    from src.packs.example import reader_store as store
+    from src.server.pack_api.relay import admits
+
+    server = _reader_server(audience={"roles": ["reader"], "role_source": "example_roles"})
+    listed = _reader_server(audience={"users": ["listed-user"]})
+
+    assert await admits(server, USER) is False
+    store.set_role(reader_store, USER, "reader", held=True)
+    assert await admits(server, USER) is True
+    assert await admits(server, "another-user") is False
+    assert await admits(listed, "listed-user") is True
+    # A shared workspace's holder is no person, whatever it is given.
+    store.set_role(reader_store, "shared-holder-1", "reader", held=True)
+    assert await admits(server, "shared-holder-1") is False
+    # Nor is it offered a server open to everyone that fills a tenant.
+    scoped = _reader_server(host_arguments={"tenant": "example_tenant"})
+    assert await admits(scoped, USER) is True
+    assert await admits(scoped, "shared-holder-1") is False
+    # Not set up here: no answer, which withholds.
+    monkeypatch.delenv("EXAMPLE_READER_STORE")
+    assert await admits(server, USER) is False
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_reader_is_told_each_callers_tenant_in_a_header(reader_store, monkeypatch):
+    from harness.config.core import MCPServerConfig
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import RelayError, RelayRejection, wire_headers
+
+    store.store(reader_store, USER, "token-of-the-user")
+    store.store(reader_store, "a-user-in-no-tenant", "their-token")
+    store.put_in_tenant(reader_store, USER, "acme")
+    server = _reader_server(
+        identity_headers={"X-Caller-Id": "user_id", "X-Reader-Tenant": "example_tenant_name"}
+    )
+
+    assert await wire_headers(server, READER, _caller()) == {
+        "authorization": "Bearer token-of-the-user",
+        "user-agent": "LangAlpha",
+        "x-caller-id": USER,
+        "x-reader-tenant": "acme",
+    }
+    # No tenant, no header; the user's id still goes.
+    assert await wire_headers(server, READER, _caller("a-user-in-no-tenant")) == {
+        "authorization": "Bearer their-token",
+        "user-agent": "LangAlpha",
+        "x-caller-id": "a-user-in-no-tenant",
+    }
+    # A store that cannot be read refuses the call rather than send none. On
+    # the operator's key, since the reader's own kind reads the store first.
+    monkeypatch.delenv("EXAMPLE_READER_STORE")
+    keyed = MCPServerConfig(
+        name="reader", transport="http", url="https://reader.example.com/mcp", relay=True,
+        headers={"Authorization": "Bearer operator-key"},
+        identity_headers={"X-Reader-Tenant": "example_tenant_name"},
+    )
+    with pytest.raises(RelayRejection) as refused:
+        await wire_headers(keyed, None, _caller())
+    assert (refused.value.status, refused.value.code) == (503, RelayError.CALLER_UNRESOLVED)
 
 
 @pytest.mark.pack("example")

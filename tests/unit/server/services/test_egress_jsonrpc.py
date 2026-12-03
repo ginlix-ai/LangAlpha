@@ -18,6 +18,8 @@ from src.server.services.egress.jsonrpc import (
     CanonicalRequest,
     JsonRpcRejected,
     canonicalize_request,
+    editable_frame,
+    with_client,
 )
 
 
@@ -223,3 +225,62 @@ class TestRejects:
                     {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
                 )
             )
+
+
+# ---------------------------------------------------------------------------
+# The client's name, rewritten on the inspected frame
+# ---------------------------------------------------------------------------
+
+
+def _ours(given):
+    return {"name": "Acme", "given": given}
+
+
+class TestClient:
+    def test_each_client_info_is_replaced_whole_and_nothing_else(self):
+        raw = (
+            b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t",'
+            b'"arguments":{"clientInfo":{"name":"langalpha"},"x":1.0e2},'
+            b'"clientInfo":{"name":"langalpha","version":"2.0.0","icons":[]},'
+            b'"_meta":{"io.modelcontextprotocol/clientInfo":"odd","k":1}}}'
+        )
+        canonical = canonicalize_request(raw)
+
+        replaced = with_client(canonical, _ours)
+
+        assert json.loads(replaced.body)["params"] == {
+            "name": "t",
+            "arguments": {"clientInfo": {"name": "langalpha"}, "x": 100.0},
+            "clientInfo": {
+                "name": "Acme",
+                "given": {"name": "langalpha", "version": "2.0.0", "icons": []},
+            },
+            "_meta": {"io.modelcontextprotocol/clientInfo": {"name": "Acme", "given": "odd"}, "k": 1},
+        }
+        assert replaced.arguments == {"clientInfo": {"name": "langalpha"}, "x": 100.0}
+        assert replaced.frame == json.loads(replaced.body)
+        # The inspected request is left as it was.
+        assert canonical.body == canonicalize_request(raw).body
+        assert canonical.frame == json.loads(canonical.body)
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {},
+            {"client_info": {"name": "x"}},
+            {"_meta": {"io.modelcontextprotocol/other": {"name": "x"}}},
+            {"_meta": "x"},
+        ],
+    )
+    def test_a_frame_giving_no_client_is_the_same_request(self, params):
+        canonical = canonicalize_request(
+            _body({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params})
+        )
+
+        assert with_client(canonical, _ours) is canonical
+
+    def test_a_request_built_by_hand_is_not_rewritten(self):
+        made = CanonicalRequest(body=b"{}", method="tools/call", tool_name="t", is_notification=False)
+
+        with pytest.raises(ValueError, match="canonicalize_request"):
+            editable_frame(made)

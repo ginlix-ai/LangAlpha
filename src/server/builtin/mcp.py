@@ -1,6 +1,6 @@
 """MCP: the user's MCP servers, their connections and secrets, the relay a
-sandbox reaches a vendor through, and the credential kinds the base's own
-built-ins name."""
+sandbox reaches a vendor through, and the credential kinds and caller values
+the base's own built-ins name."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from src.packs import HttpPart, Pack, ServerPart
 from src.server.builtin._singleton import singleton
 
 if TYPE_CHECKING:
-    from src.server.services.egress.builtin_parts import CredentialKind
+    from src.server.services.egress.builtin_parts import CallerValue, CredentialKind
 
 
 def _http() -> HttpPart:
@@ -65,11 +65,19 @@ def _credential_kinds() -> Mapping[str, CredentialKind]:
     }
 
 
+def _caller_values() -> Mapping[str, CallerValue]:
+    from harness.config.core import USER_ID_VALUE
+    from src.server.services.egress.builtin_parts import USER_ID
+
+    return {USER_ID_VALUE: USER_ID}
+
+
 PACK = Pack(
     name="server.mcp",
     server=ServerPart(
         http=_http,
         credential_kinds=_credential_kinds,
+        caller_values=_caller_values,
         services=(
             # Refreshes expiring MCP OAuth connections ahead of the hot path; the
             # per-connection advisory try-lock dedups it across workers.

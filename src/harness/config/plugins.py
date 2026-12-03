@@ -37,6 +37,7 @@ from harness.config.core import (
     RelayTimeout,
     VaultBlueprint,
     host_arguments_refusal,
+    identity_headers_refusal,
 )
 from harness.config.file_utils import substitute_env_vars
 
@@ -78,6 +79,7 @@ class ServerMeta(BaseModel):
     timeout_seconds: RelayTimeout | None = None
     host_arguments: dict[str, str] = Field(default_factory=dict)
     audience: MCPAudience | None = None
+    identity_headers: dict[str, str] = Field(default_factory=dict)
 
     model_config = {"extra": "forbid"}
 
@@ -344,6 +346,7 @@ def _server(
         "timeout_seconds": meta.timeout_seconds,
         "host_arguments": dict(meta.host_arguments),
         "audience": meta.audience,
+        "identity_headers": dict(meta.identity_headers),
     }
     if transport == "stdio":
         return MCPServerConfig(
@@ -396,10 +399,11 @@ def _say_no_host() -> None:
 
 def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
     """Whether a word ``server`` names (its ``auth``, its ``host_arguments``,
-    its audience's ``role_source``) leaves it out here, said at the level its
-    cause deserves: a pack that does not run is expected, a process with no
-    application is said once, and a word nothing declares, or a source
-    filling other parameters than the server names, is a fault."""
+    its audience's ``role_source``, its ``identity_headers``' values) leaves
+    it out here, said at the level its cause deserves: a pack that does not
+    run is expected, a process with no application is said once, and a word
+    nothing declares, a source filling other parameters than the server
+    names, or a caller value under a header its kind sets, is a fault."""
     from harness.agent.host import host
 
     named = [
@@ -414,6 +418,7 @@ def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
             if server.audience is not None and server.audience.role_source is not None
             else []
         ),
+        *(("identity_headers", word) for word in dict.fromkeys(server.identity_headers.values())),
     ]
     if not named:
         return False
@@ -430,8 +435,9 @@ def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
         else:
             logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
         return True
-    # The audience's one check, its word, was asked above.
-    refusal = host_arguments_refusal(server.host_arguments)
+    # The audience's one check, its word, was asked above; what is left is
+    # what a word asks of the server beside it.
+    refusal = host_arguments_refusal(server.host_arguments) or identity_headers_refusal(server)
     if refusal is not None:
         logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
         return True
@@ -473,6 +479,7 @@ def read_bundled_servers() -> BundledServers:
                     or meta.timeout_seconds is not None
                     or bool(meta.host_arguments)
                     or meta.audience is not None
+                    or bool(meta.identity_headers)
                 )
                 (logger.error if asked_for_relay else logger.warning)(
                     "bundled plugin %s: server %r is unusable: %s",

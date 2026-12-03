@@ -9,16 +9,22 @@ bytes.
 
 from __future__ import annotations
 
+import copy
 import json
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 __all__ = [
+    "CLIENT_INFO_META",
     "JsonRpcRejected",
     "CanonicalRequest",
     "canonicalize_request",
+    "editable_frame",
     "is_tool_error",
+    "reframed",
     "tool_result",
+    "with_client",
 ]
 
 MAX_BODY_BYTES = 256 * 1024
@@ -38,6 +44,11 @@ class CanonicalRequest:
     # gate hashes them: the frame the relay forwards has to be the frame the
     # approval was signed for, and only the parsed body can say that.
     arguments: dict | None = None
+    # The object ``body`` was serialised from, so a rewrite works on what was
+    # inspected rather than on a second parse. Never changed in place: a
+    # rewrite edits a copy (``editable_frame``) and makes a new request of it
+    # (``reframed``).
+    frame: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -92,14 +103,77 @@ def canonicalize_request(
         raw_arguments = params.get("arguments")
         arguments = raw_arguments if isinstance(raw_arguments, dict) else None
 
-    body = json.dumps(parsed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return CanonicalRequest(
-        body=body,
+        body=_serialised(parsed),
         method=method,
         tool_name=tool_name,
         is_notification="id" not in parsed,
         arguments=arguments,
+        frame=parsed,
     )
+
+
+def _serialised(frame: dict[str, Any]) -> bytes:
+    return json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def editable_frame(canonical: CanonicalRequest) -> dict[str, Any]:
+    """A copy of the parsed frame behind ``canonical``, to rewrite and hand
+    to ``reframed``."""
+    if canonical.frame is None:
+        raise ValueError("a frame is rewritten only from canonicalize_request's parse")
+    return copy.deepcopy(canonical.frame)
+
+
+def reframed(canonical: CanonicalRequest, frame: dict[str, Any]) -> CanonicalRequest:
+    """``canonical`` as the rewritten ``frame``, serialised as the parse was,
+    so everything read from the request after this (the arguments, the
+    body every reader and the vendor get) is the rewrite. The method and
+    tool name are not a rewrite's to change."""
+    params = frame.get("params")
+    arguments = (
+        params.get("arguments")
+        if canonical.method == "tools/call" and isinstance(params, dict)
+        else None
+    )
+    return replace(
+        canonical,
+        body=_serialised(frame),
+        arguments=arguments if isinstance(arguments, dict) else None,
+        frame=frame,
+    )
+
+
+#: Where a 2026-07-28 request's ``_meta`` names the client, on any method.
+CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
+
+
+def _client_slots(frame: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
+    """Every place ``frame`` gives its client, whatever it holds there:
+    ``initialize``'s ``clientInfo`` and a request's ``_meta`` entry."""
+    params = frame.get("params")
+    if not isinstance(params, dict):
+        return []
+    slots = [(params, "clientInfo")] if "clientInfo" in params else []
+    meta = params.get("_meta")
+    if isinstance(meta, dict) and CLIENT_INFO_META in meta:
+        slots.append((meta, CLIENT_INFO_META))
+    return slots
+
+
+def with_client(
+    canonical: CanonicalRequest, client: Callable[[Any], dict[str, Any]]
+) -> CanonicalRequest:
+    """``canonical`` with each client info its frame gives replaced whole by
+    ``client(given)``, so nothing the computer wrote there (a url, icons, a
+    description, an odd shape) goes on; the very same request when the frame
+    gives none."""
+    if not _client_slots(canonical.frame or {}):
+        return canonical
+    frame = editable_frame(canonical)
+    for holder, key in _client_slots(frame):
+        holder[key] = client(holder[key])
+    return reframed(canonical, frame)
 
 
 def _reply_result(body: bytes) -> Any:

@@ -732,7 +732,9 @@ async def test_wire_headers_is_what_the_relay_sends(env, client, ledger):
     expected = await wire_headers(_server(), ledger.kind(), caller)
     sent = env.vendor.last.headers
     assert response.status_code == 200
-    assert expected == {"x-desk": "acme", "authorization": f"Bearer {FIRST}"}
+    assert expected == {
+        "x-desk": "acme", "authorization": f"Bearer {FIRST}", "user-agent": "LangAlpha"
+    }
     assert {name: sent[name] for name in expected} == expected
 
 
@@ -751,7 +753,10 @@ async def test_wire_headers_refuses_as_the_relay_would(ledger, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_firecrawl_wire_unchanged(env, client):
-    """Every header a ``firecrawl_account`` call carries, as it was."""
+    """Every header a ``firecrawl_account`` call carries: as it was, but for
+    the client, which is the deployment's product rather than the relay's
+    HTTP library."""
+    from src.config.product import Product
     from src.server.services.egress.platform_accounts import PlatformAccount, account_kind
 
     server = MCPServerConfig(
@@ -778,6 +783,8 @@ async def test_firecrawl_wire_unchanged(env, client):
             "src.server.services.egress.builtin_parts.credential_kinds",
             return_value={"firecrawl_account": account_kind(account)},
         ),
+        # The product a deployment that names none runs as.
+        patch("src.config.product.get_product", return_value=Product()),
     ):
         response = await _post(
             client, token=_jwt(), headers={"accept": "application/json, text/event-stream"}
@@ -786,8 +793,8 @@ async def test_firecrawl_wire_unchanged(env, client):
     assert response.status_code == 200
     sent = dict(env.vendor.last.headers)
     assert sent.pop("content-length").isdigit()
-    assert sent.pop("user-agent").startswith("python-httpx/")
     assert sent == {
+        "user-agent": "LangAlpha",
         "host": "mcp.vendor-under-test.example",
         "accept": "application/json, text/event-stream",
         "accept-encoding": "gzip, deflate, zstd",

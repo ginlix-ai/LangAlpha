@@ -298,7 +298,12 @@ async def _raises_value_error(caller: Caller) -> dict:
 
 
 async def _refuses_with_another_code(caller: Caller) -> dict:
-    raise RelayRejection(403, RelayError.CREDENTIAL_MISSING, "not a source's")
+    raise RelayRejection(403, RelayError.NEEDS_REAUTH, "not a source's")
+
+
+async def _misses_a_credential_as_unavailable(caller: Caller) -> dict:
+    # A missing sign-in is the person's to renew: 403 only.
+    raise RelayRejection(503, RelayError.CREDENTIAL_MISSING, "not a source's")
 
 
 async def _refuses_with_another_status(caller: Caller) -> dict:
@@ -343,6 +348,7 @@ async def _answers_unavailable(caller: Caller) -> dict:
     [
         _raises_value_error,
         _refuses_with_another_code,
+        _misses_a_credential_as_unavailable,
         _refuses_with_another_status,
         _fills_nothing,
         _fills_what_json_cannot_carry,

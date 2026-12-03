@@ -145,7 +145,8 @@ async def test_only_the_headers_a_kind_sets_reach_the_vendor():
         caller, PlatformServer(config=MCPServerConfig(name="ledger", **HTTP), kind=kind)
     )
 
-    assert credential.headers == {"authorization": "Bearer t"}
+    # The client the relay names goes with every call, whatever the kind sets.
+    assert credential.headers == {"authorization": "Bearer t", "user-agent": "LangAlpha"}
     kind.credential_for.assert_awaited_once_with(caller)
 
 

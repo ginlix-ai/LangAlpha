@@ -275,6 +275,7 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         auth_refusal,
         headers_refusal,
         host_arguments_refusal,
+        identity_headers_refusal,
     )
     from harness.config.plugins import absent_server_names, read_bundled_servers
 
@@ -381,8 +382,10 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
             raise ConfigRefused(
                 f"agent_config.yaml mcp.servers[{server.get('name')}].headers: {refusal}"
             )
-        refusal = host_arguments_refusal(merged.host_arguments) or audience_refusal(
-            merged.audience
+        refusal = (
+            host_arguments_refusal(merged.host_arguments)
+            or audience_refusal(merged.audience)
+            or identity_headers_refusal(merged)
         )
         if refusal is not None:
             raise ConfigRefused(f"agent_config.yaml mcp.servers[{server.get('name')}].{refusal}")

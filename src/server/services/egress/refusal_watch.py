@@ -145,19 +145,25 @@ def _invalidating(
     return _invalidate
 
 
-_PROBE = json.dumps(
-    {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": LATEST_PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": {"name": "credential-check", "version": "1"},
+def _probe_frame() -> bytes:
+    """The relay's own ``initialize``, naming the deployment as its client
+    as every relayed request to a built-in does."""
+    from src.server.services.egress.caller_identity import client_info
+
+    return json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": LATEST_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": client_info(None),
+            },
         },
-    },
-    separators=(",", ":"),
-).encode()
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode()
 
 
 def _successful(status: int) -> bool:
@@ -187,7 +193,10 @@ def _rechecking(
 ) -> Callable[[], Awaitable[None]]:
     """Ask the vendor again with the relay's own ``initialize`` and the same
     credential at the same pinned address, and invalidate only if the kind
-    judges that answer refused too, whatever its status."""
+    judges that answer refused too, whatever its status. ``credential`` is
+    every header the call carried but the transport's, its client and its
+    caller's identity included, so a vendor that refuses a request naming
+    no one is not taken to refuse the credential."""
 
     async def _probe() -> None:
         from src.server.services.egress import relay
@@ -201,7 +210,7 @@ def _rechecking(
             }
         )
         request = client.build_request(
-            "POST", url, headers=headers, content=_PROBE, extensions=extensions
+            "POST", url, headers=headers, content=_probe_frame(), extensions=extensions
         )
         try:
             response = await client.send(request, stream=True)

@@ -1062,6 +1062,41 @@ async def test_admissions_reads_overlap_and_a_balance_refusal_still_comes_first(
 
 
 @pytest.mark.asyncio
+async def test_the_catalog_kept_for_everyone_is_read_naming_no_caller():
+    """The catalog a call's admission reads is cached for every user, so it
+    goes out with the call's credential and the product as its client, and
+    without the caller's identity headers in any spelling."""
+    from harness.config.core import MCPServerConfig
+    from src.server.services.egress import metering
+
+    sent: list[dict] = []
+
+    async def _catalog(tool, arguments, *, url, headers):
+        sent.append(dict(headers))
+        raise RuntimeError("catalog down")
+
+    prepared = _prepared("firecrawl_map", {"url": "https://a.example"})
+    prepared.platform.config = MCPServerConfig(
+        name="firecrawl", transport="http", url="https://firecrawl.example/mcp", relay=True,
+        headers={"Authorization": "Bearer k"},
+        identity_headers={"X-Caller-Id": "user_id", "X-Desk": "acme_desk"},
+    )
+    prepared.credential.headers = {
+        "authorization": "Bearer k", "user-agent": "LangAlpha",
+        "x-caller-id": "u-1", "x-desk": "desk-1", "X_Desk": "desk-1",
+    }
+    with (
+        patch.object(metering, "spendable_for_paid_calls", AsyncMock(return_value=100.0)),
+        patch.object(prepared.platform.account.meter, "load_catalog", _catalog),
+        patch.object(metering, "user_credits", lambda meter, n: float(n)),
+        pytest.raises(Exception),
+    ):
+        await metering.admit(prepared, {})
+
+    assert sent == [{"authorization": "Bearer k", "user-agent": "LangAlpha"}]
+
+
+@pytest.mark.asyncio
 async def test_a_hold_of_a_call_still_inside_its_limit_is_not_swept():
     """The sweep charged any hold older than five minutes at its estimate,
     while a call under a built-in's own limit runs up to that long before its

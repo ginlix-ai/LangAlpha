@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from src.server.services.egress.builtin_parts import (
         ArgumentSource,
         AudienceSource,
+        CallerValue,
         CredentialKind,
     )
     from src.server.services.mcp_config import ResolvedMCP
@@ -215,6 +216,15 @@ class ServerPart:
     the same rules for a word. What ``roles`` is asked and may answer, how
     often, and what a pack writing roles owes, is on ``AudienceSource``.
 
+    ``caller_values`` returns the caller values the pack defines, by the word
+    an operator's MCP server names for a header in its ``identity_headers``:
+    what the egress relay sends under that header with every request, for
+    the caller, over every other header, so a vendor can tell who each call
+    is for. The server's own MCP part declares ``user_id``. It is read like
+    ``credential_kinds``, from packs on disk that do not run too, with the
+    same rules for a word. What ``value`` is asked and may answer, and what
+    a failed read does, is on ``CallerValue``.
+
     ``outbox_alerts`` returns the pack's alerts in the hook outbox, by hook
     type (``src.server.database.runs.alerts``): the notices its watchers owe
     a thread, which a live turn takes in and an executor that cannot wake the
@@ -324,6 +334,7 @@ class ServerPart:
     credential_kinds: Callable[[], Mapping[str, CredentialKind]] | None = None
     argument_sources: Callable[[], Mapping[str, ArgumentSource]] | None = None
     audience_sources: Callable[[], Mapping[str, AudienceSource]] | None = None
+    caller_values: Callable[[], Mapping[str, CallerValue]] | None = None
     outbox_alerts: Callable[[], Mapping[str, OutboxAlert]] | None = None
     pending_work: Callable[[], PendingWork] | None = None
     turn_profile: Callable[[ResolvedMCP], Mapping[str, Any] | None] | None = None

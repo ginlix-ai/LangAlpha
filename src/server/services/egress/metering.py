@@ -36,6 +36,7 @@ from src.server.database.relayed_sources import stage
 from src.server.dependencies.principal import CALL_HEADER
 from src.server.dependencies.usage_limits import spendable_credits
 from src.server.services.egress.errors import Dispatch, RelayError, RelayRejection
+from src.server.services.egress.caller_identity import without_caller
 from src.server.services.egress.naming import header
 from src.server.services.egress.jsonrpc import is_tool_error, tool_result
 from src.server.services.livefs import outcomes
@@ -506,6 +507,8 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
     unavailable = RelayRejection(
         503, RelayError.CREDIT_CHECK_UNAVAILABLE, _UNAVAILABLE, retry_after=30
     )
+    # The catalog is kept for every user, so it is read naming no one.
+    catalog_headers = without_caller(prepared.platform.config, prepared.credential.headers)
     # Unpriced, every call would be charged nothing and the balance would
     # bound nothing, while the vendor bills the deployment for each.
     per_unit = user_credits(meter, 1)
@@ -522,7 +525,7 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
     spendable, catalog = await asyncio.gather(
         spendable_for_paid_calls(grant["user_id"]),
         meter.load_catalog(
-            tool, arguments, url=grant["destination_url"], headers=prepared.credential.headers
+            tool, arguments, url=grant["destination_url"], headers=catalog_headers
         ),
         return_exceptions=True,
     )

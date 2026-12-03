@@ -101,9 +101,9 @@ def check_clashes() -> None:
 
     One of these parts naming ``tables`` is refused too: its tables are the
     base chain's, and only a pack's are held to a chain of their own. The
-    credential kinds, argument sources and audience sources are read here as
-    well, so a word two parts declare stops the process before its MCP config
-    names one."""
+    credential kinds, argument sources, audience sources and caller values
+    are read here as well, so a word two parts declare stops the process
+    before its MCP config names one."""
     from src.server.services.egress import builtin_parts
 
     for part in BUILTIN:
@@ -117,3 +117,4 @@ def check_clashes() -> None:
     builtin_parts.registry()
     builtin_parts.source_registry()
     builtin_parts.audience_registry()
+    builtin_parts.value_registry()
