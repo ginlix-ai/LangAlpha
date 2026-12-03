@@ -45,13 +45,13 @@ def _declaring(name: str, *words: str, kind: CredentialKind = KIND) -> Pack:
 
 
 def test_an_unknown_server_key_stops_the_load_naming_it():
-    with pytest.raises(ConfigRefused, match=r"mcp\.servers\[warehouse\]\.relay is not a key"):
-        create_mcp_config(_section({"name": "warehouse", **HTTP, "relay": True}))
+    with pytest.raises(ConfigRefused, match=r"mcp\.servers\[warehouse\]\.relayed is not a key"):
+        create_mcp_config(_section({"name": "warehouse", **HTTP, "relayed": True}))
 
 
 def test_an_unknown_mcp_key_stops_the_load_naming_it():
-    with pytest.raises(ConfigRefused, match=r"mcp\.private_networks is not an MCP setting"):
-        create_mcp_config(_section(private_networks=["10.0.0.0/8"]))
+    with pytest.raises(ConfigRefused, match=r"mcp\.private_network is not an MCP setting"):
+        create_mcp_config(_section(private_network=["10.0.0.0/8"]))
 
 
 def test_an_undeclared_word_stops_the_load_naming_the_key():

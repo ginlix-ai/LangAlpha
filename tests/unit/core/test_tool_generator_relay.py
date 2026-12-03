@@ -143,6 +143,21 @@ class TestRelayBoundEmission:
         assert "_HTTP_CALL_BUDGET = 65.0" in code
         assert "httpx.Client(timeout=_HTTP_CALL_BUDGET)" in code
 
+    def test_client_config_has_no_url_or_headers_for_relay_builtin(self):
+        gen = ToolFunctionGenerator()
+        server = MCPServerConfig(
+            name="warehouse",
+            transport="http",
+            url="http://10.0.0.5:9091/mcp",
+            headers={"Authorization": "Bearer ${WAREHOUSE_TOKEN}"},
+            relay=True,
+        )
+        entry = gen.generate_client_config([server])["servers"]["warehouse"]
+        assert entry == {"transport": "http", "untrusted": False, "relay_bound": True}
+        code = gen.generate_mcp_client_code([server], working_dir="/work")
+        assert "10.0.0.5" not in code
+        assert "WAREHOUSE_TOKEN" not in code
+
     def test_builtin_only_config_has_no_relay_binding(self):
         # The runtime module always ships the relay/vault helpers (static
         # file); what a builtin-only workspace must never get is a relay-bound
@@ -257,3 +272,39 @@ class TestUserSourceTreatment:
         url, headers = ns["_resolve_http"](ns["_SERVER_CONFIGS"]["plain_user_srv"])
         assert url == "https://api.example.test/mcp"
         assert headers["Authorization"] == "Bearer sekret"
+
+
+class TestBuiltinRemoteHash:
+    """The hash of a remote built-in's entry sits in the computer's manifest,
+    where code there can read it, so it carries nothing a guess could recover
+    the address of a relayed server from."""
+
+    @staticmethod
+    def _hash(*servers):
+        import types
+
+        from harness.core.sandbox.assets import _compute_builtin_remote_config_hash
+
+        return _compute_builtin_remote_config_hash(
+            types.SimpleNamespace(_builtin_servers=lambda: list(servers))
+        )
+
+    def test_a_relayed_servers_address_is_not_in_it(self):
+        def relayed(url):
+            return MCPServerConfig(name="warehouse", transport="http", url=url, relay=True)
+
+        assert self._hash(relayed("http://10.0.0.5:9091/mcp")) == self._hash(
+            relayed("http://10.0.0.6:9092/mcp")
+        )
+
+    def test_turning_relay_on_moves_it_and_a_direct_servers_address_still_does(self):
+        def direct(url):
+            return MCPServerConfig(name="news", transport="http", url=url)
+
+        assert self._hash(direct("https://a.example.com/mcp")) != self._hash(
+            direct("https://b.example.com/mcp")
+        )
+        on = MCPServerConfig(
+            name="news", transport="http", url="https://a.example.com/mcp", relay=True
+        )
+        assert self._hash(on) != self._hash(direct("https://a.example.com/mcp"))

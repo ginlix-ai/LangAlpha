@@ -3,7 +3,8 @@ declares: the credential kinds an ``auth`` word names.
 
 A built-in whose ``auth`` names a kind is reached only through the egress
 relay, on a ``platform_mcp`` grant, and the relay asks the kind for the
-caller's credential on every request. The kinds are declared by the server's
+caller's credential on every request, laid over the server's own configured
+headers. The kinds are declared by the server's
 own parts and the packs (``ServerPart.credential_kinds``) and read from the
 code on disk, the same on every worker. A word no running part declares
 stops the load of the operator's config, and leaves a bundle's server out
@@ -68,7 +69,9 @@ class CredentialKind:
     framing, the MCP protocol's), and the relay sends no other header from
     it. ``configured`` says, at startup, whether the deployment holds what
     any caller's credential needs; a server on a kind that does not is
-    turned off and said so.
+    turned off and said so. ``per_person`` says the credential is the
+    caller's own, so a shared workspace's computer, whose calls are made for
+    its holder rather than a person, goes without the server.
 
     Every call on such a server is held to what any platform grant is: a
     suspended user is refused, and only the server's ``tools`` and the
@@ -80,6 +83,7 @@ class CredentialKind:
     sets: frozenset[str]
     credential_for: Callable[[Caller], Awaitable[Credential]]
     configured: Callable[[], bool] = _always
+    per_person: bool = True
 
 
 @dataclass(frozen=True)

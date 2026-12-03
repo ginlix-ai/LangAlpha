@@ -350,6 +350,7 @@ src.server.pack_api.relay.Credential.headers: required field #1 Mapping[str, str
 src.server.pack_api.relay.CredentialKind: dataclass frozen
 src.server.pack_api.relay.CredentialKind.configured: field Callable[[], bool] = ...
 src.server.pack_api.relay.CredentialKind.credential_for: required field Callable[[Caller], Awaitable[Credential]]
+src.server.pack_api.relay.CredentialKind.per_person: field bool = True
 src.server.pack_api.relay.CredentialKind.sets: required field frozenset[str]
 src.server.pack_api.relay.RelayError: enum
 src.server.pack_api.relay.RelayError.ACCOUNT_SUSPENDED: member 'account_suspended'
@@ -625,6 +626,7 @@ harness.config.DaytonaConfig
 harness.config.DockerConfig
 harness.config.E2BConfig
 harness.config.FilesystemConfig
+harness.config.HeaderExpansionError
 harness.config.LLMConfig
 harness.config.LLMDefinition
 harness.config.LoggingConfig
@@ -682,6 +684,7 @@ harness.config.core.kind_availability
 harness.config.core.kind_refusals
 harness.config.core.validate_sandbox_api_keys
 harness.config.ensure_config_dir
+harness.config.expand_headers
 harness.config.file_utils: module
 harness.config.file_utils.ConfigContext
 harness.config.file_utils.clear_config_cache
@@ -751,6 +754,7 @@ harness.core.mcp_registry.SchemaOnlyRegistry
 harness.core.mcp_registry.build_composite_registry
 harness.core.mcp_registry.classify_startup_failure
 harness.core.mcp_registry.clear_global_registry
+harness.core.mcp_registry.connector_networks
 harness.core.mcp_registry.follow_config
 harness.core.mcp_registry.get_global_registry
 harness.core.mcp_registry.reconnect_builtin_remote

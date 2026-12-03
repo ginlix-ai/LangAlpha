@@ -77,6 +77,19 @@ def _find(
     return _find(after, kinds, implicit=implicit) if after else None
 
 
+def quotes_the_request(error: BaseException) -> bool:
+    """Whether ``error`` carries a request the client refused to frame, whose
+    message quotes the header it refused, credential and all. A server's
+    malformed answer (``RemoteProtocolError``) quotes only the server."""
+    return _find(error, (httpx2.LocalProtocolError,), implicit=True) is not None
+
+
+def loggable(error: BaseException) -> str:
+    """What a log may say of ``error``: its type alone when it quotes the
+    request, its message otherwise."""
+    return type(error).__name__ if quotes_the_request(error) else str(error)
+
+
 def _leaf(error: BaseException) -> BaseException:
     while isinstance(error, BaseExceptionGroup) and error.exceptions:
         error = error.exceptions[0]
@@ -93,6 +106,20 @@ def classify_remote_failure(error: BaseException, http_status: int | None) -> Re
     verification; a 5xx, a 408 or 429, a refused or dropped connection, or a
     timeout is what a server in the middle of a restart looks like.
     """
+    # Before anything that would repeat the message: h11 quotes a header value
+    # it refuses, and that value is the server's credential.
+    if (protocol := _find(error, (httpx2.LocalProtocolError,), implicit=True)) is not None:
+        return RemoteFailure(
+            f"the request could not be framed ({type(protocol).__name__}); "
+            "check the headers configured for it",
+            False,
+        )
+    if http_status is not None and 300 <= http_status < 400:
+        return RemoteFailure(
+            f"server answered with a redirect (HTTP {http_status}), which is not followed; "
+            "check its URL",
+            False,
+        )
     if http_status is not None and http_status >= 400:
         if http_status >= 500 or http_status in (408, 429):
             return RemoteFailure(f"server unavailable (HTTP {http_status})", True)

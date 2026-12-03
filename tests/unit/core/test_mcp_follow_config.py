@@ -124,3 +124,32 @@ async def test_no_registry_before_boot_is_left_alone(connects):
     await follow_config(_config(_server("price")))
 
     assert get_global_registry() is None
+
+
+async def test_a_server_whose_address_changed_is_connected_under_the_new_one(connects):
+    # A relayed server's grant names its address, and only a resolve rewrites
+    # it; publishing a successor is what makes every workspace resolve again.
+    booted = _booted(_config(_server("price"), _server("ledger")))
+    moved = MCPServerConfig(
+        name="ledger", transport="http", url="http://127.0.0.1:2/ledger", source="builtin"
+    )
+
+    await follow_config(_config(_server("price"), moved))
+
+    successor = get_global_registry()
+    assert successor is not booted
+    assert connects.names == ["ledger"]
+    assert successor.connectors["ledger"].config.url == "http://127.0.0.1:2/ledger"
+    assert successor.connectors["price"] is booted.connectors["price"]
+
+
+async def test_a_redeclared_server_that_is_down_keeps_no_old_snapshot(connects):
+    connects.down.add("ledger")
+    _booted(_config(_server("price"), _server("ledger")))
+    moved = MCPServerConfig(
+        name="ledger", transport="http", url="http://127.0.0.1:2/ledger", source="builtin"
+    )
+
+    await follow_config(_config(_server("price"), moved))
+
+    assert list(get_global_registry().connectors) == ["price"]

@@ -332,14 +332,16 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
             continue
         position = index.get(fields.get("name"))
         if position is None:
-            config = MCPServerConfig(**fields)
+            config = _refused_unless_valid(fields.get("name"), MCPServerConfig, fields)
             index[config.name] = len(mcp_servers)
             mcp_servers.append(config)
             continue
         # Re-validate the merged whole rather than model_copy(update=...),
         # which would write the YAML values in unchecked.
         base = mcp_servers[position]
-        mcp_servers[position] = MCPServerConfig(**{**base.model_dump(), **fields})
+        mcp_servers[position] = _refused_unless_valid(
+            base.name, MCPServerConfig, {**base.model_dump(), **fields}
+        )
         overridden += 1
         logger.info(
             "agent_config.yaml overrides bundled MCP server %r: %s",
@@ -359,13 +361,37 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         "MCP servers configured: %d (%d bundled, %d added, %d overridden)",
         len(mcp_servers), bundled, len(mcp_servers) - bundled, overridden,
     )
-    return MCPConfig(
-        servers=mcp_servers,
-        tool_discovery_enabled=data["tool_discovery_enabled"],
-        lazy_load=data.get("lazy_load", True),
-        cache_duration=data.get("cache_duration"),
-        tool_exposure_mode=data.get("tool_exposure_mode", "summary"),
+    return _refused_unless_valid(
+        None,
+        MCPConfig,
+        {
+            "servers": mcp_servers,
+            "tool_discovery_enabled": data["tool_discovery_enabled"],
+            "lazy_load": data.get("lazy_load", True),
+            "cache_duration": data.get("cache_duration"),
+            "tool_exposure_mode": data.get("tool_exposure_mode", "summary"),
+            "private_networks": data.get("private_networks") or [],
+        },
     )
+
+
+def _refused_unless_valid(name: str | None, model: type, fields: dict[str, Any]) -> Any:
+    """``model(**fields)``, or ``ConfigRefused`` naming where in the file.
+
+    A server the operator wrote that does not validate is not one to leave
+    out quietly: a ``relay`` that cannot be honoured, or a private network
+    list reaching link-local, would otherwise run as something else.
+    """
+    from pydantic import ValidationError
+
+    from harness.config.core import ConfigRefused
+
+    try:
+        return model(**fields)
+    except ValidationError as e:
+        where = f"mcp.servers[{name}]" if name is not None else "mcp"
+        reasons = "; ".join(error["msg"] for error in e.errors())
+        raise ConfigRefused(f"agent_config.yaml {where}: {reasons}") from e
 
 
 def create_logging_config(data: dict[str, Any]) -> LoggingConfig:

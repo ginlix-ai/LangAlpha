@@ -384,6 +384,10 @@ def materialize_binds(
         target[bind.field] = f"{bind.prefix}${{vault:{bind.secret_name}}}"
 
 
+#: ``ServerMeta`` keys an uploaded plugin may not set (see its comments).
+_BUNDLE_ONLY = frozenset({"auth", "relay", "tools", "vault_blueprints"})
+
+
 def apply_server_metadata(
     extension: LangalphaExtension,
     plans: list[McpEntryPlan],
@@ -435,3 +439,14 @@ def apply_server_metadata(
             plan.config[field] = value
         if meta.tool_exposure_mode is not None:
             plan.config["tool_exposure_mode"] = meta.tool_exposure_mode
+        # What only a shipped bundle may say of its server: a credential, the
+        # relay, an allowlist, blueprints. Ignored on an upload, and said so,
+        # so the package's author does not take it for applied.
+        if diagnostics is not None:
+            for field in sorted(_BUNDLE_ONLY & meta.model_fields_set):
+                diagnostics.append(
+                    _diag(
+                        "server_meta_bundle_only", key,
+                        f"{field} is read from a shipped bundle only; ignored",
+                    )
+                )

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
 __all__ = [
+    "NEVER_LISTED",
     "EgressBlockedError",
     "EgressResolutionError",
     "MCP_PROTOCOL_HEADERS",
@@ -160,6 +161,71 @@ _NOT_GLOBAL = (
 )
 
 
+#: Where no listed network ever reaches: link-local, where cloud metadata
+#: answers. An operator's list admits private addresses, and one too wide
+#: (``10.0.0.0/8`` on a cloud whose metadata the route table puts in reach,
+#: or a typo) must still never hand a relayed credential to it.
+NEVER_LISTED = (
+    ipaddress.IPv4Network("169.254.0.0/16"),
+    ipaddress.IPv6Network("fe80::/10"),
+)
+
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def _embedded_ipv4(ip: Address) -> ipaddress.IPv4Address | None:
+    if ip.version == 6 and any(ip in net for net in _EMBEDS_IPV4):
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+
+
+#: IPv6 ranges that carry an IPv4 address elsewhere than their last 32 bits,
+#: or under a prefix of the network's own choosing: 6to4 (bits 16-48), Teredo
+#: (its server's and its client's), and local-use NAT64, which a network may
+#: map anywhere. A list reaching into one could carry link-local past the
+#: floor, so none may be listed.
+_CARRIES_IPV4 = (
+    ipaddress.IPv6Network("2002::/16"),
+    ipaddress.IPv6Network("2001::/32"),
+    ipaddress.IPv6Network("64:ff9b:1::/48"),
+)
+
+
+def _carried_ipv4(ip: Address) -> list[ipaddress.IPv4Address]:
+    if ip.version != 6:
+        return []
+    carried = [_embedded_ipv4(ip), ip.sixtofour]
+    if ip.teredo is not None:
+        carried.extend(ip.teredo)
+    return [v4 for v4 in carried if v4 is not None]
+
+
+def never_listed(ip: Address) -> bool:
+    """Whether ``ip`` is in :data:`NEVER_LISTED`, or carries an address that is."""
+    if any(ip in net for net in NEVER_LISTED):
+        return True
+    return any(never_listed(v4) for v4 in _carried_ipv4(ip))
+
+
+def overlaps_never_listed(network: Network) -> bool:
+    """Whether a network an operator lists reaches into :data:`NEVER_LISTED`,
+    including through the IPv6 forms that carry an IPv4 address."""
+    floor: list[Network] = [*NEVER_LISTED, *_CARRIES_IPV4]
+    for v4 in (n for n in NEVER_LISTED if n.version == 4):
+        for prefix in _EMBEDS_IPV4:
+            floor.append(
+                ipaddress.IPv6Network(
+                    (int(prefix.network_address) | int(v4.network_address), 96 + v4.prefixlen)
+                )
+            )
+    return any(network.version == net.version and network.overlaps(net) for net in floor)
+
+
+def _listed(ip: Address, networks: tuple[Network, ...]) -> bool:
+    return any(ip.version == net.version and ip in net for net in networks)
+
+
 def is_public_address(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     # is_global covers private/loopback/link-local/reserved/unspecified AND
     # CGNAT; the write-time validator stops there, this adds _NOT_GLOBAL.
@@ -176,6 +242,7 @@ async def resolve_public_ips(
     *,
     port: int = 443,
     allow_non_global: bool = False,
+    allowed_networks: tuple[Network, ...] = (),
     executor: Executor | None = None,
 ) -> list[str]:
     """Resolve ``host`` and return its addresses, rejecting non-global ones.
@@ -184,9 +251,14 @@ async def resolve_public_ips(
 
     Every resolved address must pass — a name that maps to one public and one
     private address is an attack shape, not a configuration.
+
+    ``allowed_networks`` are networks the operator listed: every address may
+    then instead be inside one of them, though never in
+    :data:`NEVER_LISTED`. A name resolving partly inside them and partly
+    outside is refused, as a public and private mix is.
     """
     candidate = _candidate(host)
-    literal = _literal_ips(host, candidate, allow_non_global)
+    literal = _literal_ips(host, candidate, allow_non_global, allowed_networks)
     if literal is not None:
         return literal
 
@@ -206,7 +278,7 @@ async def resolve_public_ips(
     # before any lookup, as UnicodeError, and resolves to nothing all the same.
     except (OSError, UnicodeError) as exc:
         raise EgressResolutionError(f"egress to {host!r} is blocked: DNS resolution failed") from exc
-    return _checked_ips(host, infos, allow_non_global)
+    return _checked_ips(host, infos, allow_non_global, allowed_networks)
 
 
 def resolve_public_ips_sync(
@@ -214,11 +286,12 @@ def resolve_public_ips_sync(
     *,
     port: int = 443,
     allow_non_global: bool = False,
+    allowed_networks: tuple[Network, ...] = (),
 ) -> list[str]:
     """:func:`resolve_public_ips` for a caller already off the event loop (a
     synchronous HTTP transport), so one policy covers both client shapes."""
     candidate = _candidate(host)
-    literal = _literal_ips(host, candidate, allow_non_global)
+    literal = _literal_ips(host, candidate, allow_non_global, allowed_networks)
     if literal is not None:
         return literal
     try:
@@ -227,38 +300,67 @@ def resolve_public_ips_sync(
         )
     except (OSError, UnicodeError) as exc:
         raise EgressResolutionError(f"egress to {host!r} is blocked: DNS resolution failed") from exc
-    return _checked_ips(host, infos, allow_non_global)
+    return _checked_ips(host, infos, allow_non_global, allowed_networks)
 
 
 def _candidate(host: str) -> str:
     return host.lower().rstrip(".").strip("[]")
 
 
-def _literal_ips(host: str, candidate: str, allow_non_global: bool) -> list[str] | None:
+def _literal_ips(
+    host: str,
+    candidate: str,
+    allow_non_global: bool,
+    allowed_networks: tuple[Network, ...] = (),
+) -> list[str] | None:
     try:
         literal = ipaddress.ip_address(candidate)
     except ValueError:
         return None
-    if not allow_non_global and not is_public_address(literal):
-        raise EgressBlockedError(
-            f"egress to {host!r} is blocked: non-global address"
-        )
+    _admitted(host, [literal], allow_non_global, allowed_networks, "is")
     return [str(literal)]
 
 
-def _checked_ips(host: str, infos, allow_non_global: bool) -> list[str]:
-    ips: list[str] = []
+def _checked_ips(
+    host: str, infos, allow_non_global: bool, allowed_networks: tuple[Network, ...] = ()
+) -> list[str]:
+    addrs: list[Address] = []
     for _family, _type, _proto, _canon, sockaddr in infos:
         addr = ipaddress.ip_address(sockaddr[0])
-        if not allow_non_global and not is_public_address(addr):
-            raise EgressBlockedError(
-                f"egress to {host!r} is blocked: resolves to a non-global address"
-            )
-        if str(addr) not in ips:
-            ips.append(str(addr))
-    if not ips:
+        if addr not in addrs:
+            addrs.append(addr)
+    if not addrs:
         raise EgressResolutionError(f"egress to {host!r} is blocked: no addresses resolved")
-    return ips
+    _admitted(host, addrs, allow_non_global, allowed_networks, "resolves to")
+    return [str(addr) for addr in addrs]
+
+
+def _admitted(
+    host: str,
+    addrs: list[Address],
+    allow_non_global: bool,
+    allowed_networks: tuple[Network, ...],
+    verb: str,
+) -> None:
+    """Refuse ``addrs`` unless every one passes, and all on the same side of
+    the operator's list."""
+    if allowed_networks and any(never_listed(addr) for addr in addrs):
+        raise EgressBlockedError(
+            f"egress to {host!r} is blocked: {verb} a link-local address"
+        )
+    listed = [_listed(addr, allowed_networks) for addr in addrs]
+    if any(listed) and not all(listed):
+        raise EgressBlockedError(
+            f"egress to {host!r} is blocked: {verb} addresses partly outside the listed networks"
+        )
+    if all(listed):
+        return
+    if not allow_non_global and not all(is_public_address(addr) for addr in addrs):
+        raise EgressBlockedError(
+            f"egress to {host!r} is blocked: {verb} a non-global address"
+            if verb == "resolves to"
+            else f"egress to {host!r} is blocked: non-global address"
+        )
 
 
 async def pin_public_url(
@@ -266,11 +368,17 @@ async def pin_public_url(
     *,
     allow_non_global: bool = False,
     require_https: bool = True,
+    allowed_networks: tuple[Network, ...] = (),
 ) -> PinnedTarget:
     """Validate ``url`` and return it pinned to one validated resolved IP.
 
     Callers send the request with ``PinnedTarget.pinned_kwargs()``, which
     carries the pinned URL, the restored Host authority and the SNI extension.
+
+    ``allowed_networks`` admit the addresses inside them (see
+    :func:`resolve_public_ips`), and with ``require_https`` plain http only
+    when every address the name resolves to is inside one: off the operator's
+    networks a credential never travels in the clear.
     """
     try:
         parts = urlsplit(url)
@@ -280,7 +388,7 @@ async def pin_public_url(
         # input, not a fault. ``http://[bad`` raises here rather than
         # returning something to reject.
         raise EgressBlockedError(f"egress url is not parseable: {e}") from e
-    if require_https and parts.scheme != "https":
+    if require_https and parts.scheme != "https" and not allowed_networks:
         raise EgressBlockedError("egress requires https")
     if parts.scheme not in ("https", "http"):
         raise EgressBlockedError(f"egress scheme {parts.scheme!r} is not allowed")
@@ -297,7 +405,19 @@ async def pin_public_url(
         # ``parts.port`` parses lazily, so a port that is out of range or not
         # a number survives urlsplit and raises on this read instead.
         raise EgressBlockedError(f"egress url has an unusable port: {e}") from e
-    ips = await resolve_public_ips(host, port=port, allow_non_global=allow_non_global)
+    if allowed_networks:
+        ips = await resolve_public_ips(
+            host, port=port, allow_non_global=allow_non_global,
+            allowed_networks=allowed_networks,
+        )
+    else:
+        ips = await resolve_public_ips(host, port=port, allow_non_global=allow_non_global)
+    if (
+        require_https
+        and parts.scheme != "https"
+        and not all(_listed(ipaddress.ip_address(a), allowed_networks) for a in ips)
+    ):
+        raise EgressBlockedError("egress requires https outside the listed networks")
     ip = ips[0]
 
     ip_netloc = f"[{ip}]" if ":" in ip else ip

@@ -240,7 +240,16 @@ def _compute_builtin_remote_config_hash(sandbox: "Sandbox") -> str:
             {
                 "name": server.name,
                 "transport": server.transport,
-                "url": server.url or "",
+                **(
+                    # A relayed server's entry carries no url, and this hash
+                    # sits where code on the computer reads it, which could
+                    # recover a private address by guessing. Its grant, not
+                    # the entry, follows a new address. Turning ``relay`` on
+                    # still moves the hash, so a computer stops dialling it.
+                    {"relay": True}
+                    if getattr(server, "relay", False)
+                    else {"url": server.url or ""}
+                ),
                 "auth": getattr(server, "auth", None),
             },
             sort_keys=True,

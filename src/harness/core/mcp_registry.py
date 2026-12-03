@@ -9,6 +9,7 @@ documented import surface.
 import asyncio
 import os
 import random
+import re
 import sys
 from types import TracebackType
 from typing import Any
@@ -22,13 +23,35 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
 # The SDK's own httpx factory (sse_client's default); no public re-export yet.
-from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.shared._httpx_utils import (
+    MCP_DEFAULT_SSE_READ_TIMEOUT,
+    MCP_DEFAULT_TIMEOUT,
+    create_mcp_http_client,
+)
 
-from harness.config.core import CoreConfig, MCPServerConfig
+from harness.config.core import CoreConfig, MCPConfig, MCPServerConfig
+from harness.config.header_env import (
+    HeaderExpansionError,
+    expand_headers,
+    legacy_expand_headers,
+)
+from src.utils.egress_guard import (
+    EgressBlockedError,
+    EgressResolutionError,
+    Network,
+    PinnedTarget,
+    pin_public_url,
+)
 from src.observability.tracing import tracer as _otel_tracer
 
 from .mcp_composite import SchemaOnlyRegistry, build_composite_registry
-from .mcp_diagnostics import StderrTail, classify_remote_failure, classify_startup_failure
+from .mcp_diagnostics import (
+    StderrTail,
+    classify_remote_failure,
+    classify_startup_failure,
+    loggable,
+    quotes_the_request,
+)
 from .mcp_schema import MCPToolInfo, client_identity
 
 logger = structlog.get_logger(__name__)
@@ -67,6 +90,39 @@ def _stdio_launch(command: str, args: list[str]) -> tuple[str, list[str]]:
     return command, args
 
 
+class _PinnedTransport(httpx2.AsyncBaseTransport):
+    """Sends every request to the address ``target`` pinned, under its name
+    (Host and SNI), and refuses any other origin: the relay's pin, for the
+    client discovery holds open."""
+
+    def __init__(self, target: PinnedTarget, inner: httpx2.AsyncBaseTransport) -> None:
+        pinned = httpx2.URL(target.url)
+        self._origin = (pinned.scheme, target.host.lower(), pinned.port)
+        self._target = target
+        self._inner = inner
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        url = request.url
+        if (url.scheme, (url.host or "").lower(), url.port) != self._origin:
+            raise EgressBlockedError(f"discovery refused a request to {url.host!r}")
+        request.url = url.copy_with(host=self._target.ip)
+        request.headers["Host"] = self._target.authority
+        request.extensions = {**request.extensions, "sni_hostname": self._target.host}
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def connector_networks(config: CoreConfig, server: MCPServerConfig) -> tuple[Network, ...]:
+    """The networks ``server`` may be dialled on: the operator's list, for a
+    server that opted into the relay; none for any other."""
+    mcp = getattr(config, "mcp", None)
+    if not server.relay or not isinstance(mcp, MCPConfig):
+        return ()
+    return mcp.allowed_networks
+
+
 class MCPServerConnector:
     """Connector for an individual MCP server.
 
@@ -76,8 +132,17 @@ class MCPServerConnector:
     fallback.
     """
 
-    def __init__(self, config: MCPServerConfig, *, quiet: bool = False) -> None:
+    def __init__(
+        self,
+        config: MCPServerConfig,
+        *,
+        quiet: bool = False,
+        networks: tuple[Network, ...] = (),
+    ) -> None:
         self.config = config
+        # Where the operator lets a relayed server sit off the public
+        # internet (``MCPConfig.private_networks``); empty for any other.
+        self.networks = networks
         # A background reconnect logs one line of its own per attempt, so the
         # per-failure warning (and a 4xx's traceback) would repeat it every
         # minute for as long as the server stays down.
@@ -152,27 +217,23 @@ class MCPServerConnector:
         return base_env
 
     def _expand_url(self) -> str | None:
-        """Return the URL with ``${VAR}`` placeholders expanded, or None if unconfigured."""
-        if not self.config.url:
+        """The URL, or None if unconfigured.
+
+        Config load expanded its ``${VAR}`` once; expanding again here could
+        address another URL than the one a relay grant is written for.
+        """
+        url = self.config.url
+        if not url:
             return None
-
-        expanded_url = os.path.expandvars(self.config.url)
-
-        if "${" in self.config.url and expanded_url != self.config.url:
-            logger.debug(
-                "Expanded URL environment variables",
-                server=self.config.name,
-            )
-
-        # Warn if expansion failed (env var not set)
-        if "${" in expanded_url:
+        if "${" in url and self._operator_declared:
+            # The variables, not the url: an operator's server may sit at an
+            # address the log's readers should not learn.
             logger.warning(
                 "URL contains unexpanded environment variables - check if env var is set",
                 server=self.config.name,
-                url=self.config.url,
+                variables=re.findall(r"\$\{([^}]*)\}", url),
             )
-
-        return expanded_url
+        return url
 
     async def __aenter__(self) -> "MCPServerConnector":
         """Start the background connection task and wait for it to be ready."""
@@ -238,11 +299,34 @@ class MCPServerConnector:
         if task.done() and not task.cancelled():
             task.exception()  # retrieved; the attempt records its own failure
 
+    @property
+    def _operator_declared(self) -> bool:
+        # This process's environment holds the deployment's own keys: only a
+        # server the operator declared may name them.
+        return self.config.source == "builtin"
+
+    @property
+    def _pinned(self) -> bool:
+        # A server the computer never dials holds a credential the relay
+        # guards on every call; discovery sends it too, so it is dialled the
+        # way the relay dials: pinned, no redirect, no proxy.
+        return self._operator_declared and self.config.relay_bound
+
     def _resolve_headers(self) -> dict[str, str] | None:
-        """Config headers with ``${VAR}`` values expanded; None when empty."""
+        """Config headers with ``${VAR}`` expanded; None when empty.
+
+        Strictly for a server that opted into the relay (raising
+        ``HeaderExpansionError`` naming the variable); with the shell's own
+        grammar for any other built-in, where an unset variable stays as its
+        text; and not at all for a server the operator did not declare.
+        """
         if not self.config.headers:
             return None
-        return {k: os.path.expandvars(v) for k, v in self.config.headers.items()}
+        if not self._operator_declared:
+            return dict(self.config.headers)
+        if self.config.relay:
+            return expand_headers(self.config.name, self.config.headers)
+        return legacy_expand_headers(self.config.headers)
 
     def _tracks(self, request: httpx2.Request) -> bool:
         # Streamable HTTP's GET listen stream and DELETE teardown are optional
@@ -266,12 +350,35 @@ class MCPServerConnector:
         headers: dict[str, str] | None = None,
         timeout: httpx2.Timeout | None = None,
         auth: httpx2.Auth | None = None,
+        *,
+        pinned: PinnedTarget | None = None,
     ) -> httpx2.AsyncClient:
-        """The SDK's client, with a hook keeping the status its errors drop."""
-        client = create_mcp_http_client(headers=headers, timeout=timeout, auth=auth)
+        """The SDK's client, with a hook keeping the status its errors drop;
+        for a ``pinned`` target, one that dials only that address."""
+        if pinned is None:
+            client = create_mcp_http_client(headers=headers, timeout=timeout, auth=auth)
+        else:
+            client = httpx2.AsyncClient(
+                headers=headers,
+                timeout=timeout or httpx2.Timeout(MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT),
+                auth=auth,
+                follow_redirects=False,
+                trust_env=False,
+                transport=_PinnedTransport(pinned, self._dial_transport()),
+            )
         client.event_hooks["request"].append(self._note_request)
         client.event_hooks["response"].append(self._note_response)
         return client
+
+    def _dial_transport(self) -> httpx2.AsyncBaseTransport:
+        return httpx2.AsyncHTTPTransport()
+
+    async def _pin(self, url: str) -> PinnedTarget:
+        """``url`` pinned as the relay pins it, on the networks this server
+        may use."""
+        if self.networks:
+            return await pin_public_url(url, require_https=True, allowed_networks=self.networks)
+        return await pin_public_url(url, require_https=True)
 
     async def _serve(self, client: Client, *, retry_discovery: bool = False) -> None:
         """Discover tools, signal readiness, and hold the connection open."""
@@ -315,7 +422,9 @@ class MCPServerConnector:
 
                 # Custom headers ride on a preconfigured httpx client;
                 # streamable_http_client takes no headers of its own.
-                async with self._http_client(headers=self._resolve_headers()) as http_client:
+                headers = self._resolve_headers()
+                pinned = await self._pin(url) if self._pinned else None
+                async with self._http_client(headers=headers, pinned=pinned) as http_client:
                     async with Client(
                         streamable_http_client(url, http_client=http_client)
                     ) as client:
@@ -373,6 +482,13 @@ class MCPServerConnector:
 
             if self.config.transport == "stdio":
                 self.failure_reason = classify_startup_failure(e, stderr_tail) or str(e)
+            elif isinstance(e, HeaderExpansionError):
+                # The deployment's setting, which waiting does not change.
+                self.failure_reason, self.failure_transient = str(e), False
+            elif isinstance(e, EgressBlockedError):
+                # Names the host, never the url or a header.
+                self.failure_reason = f"address refused: {e}"
+                self.failure_transient = isinstance(e, EgressResolutionError)
             else:
                 self.failure_reason, self.failure_transient = classify_remote_failure(
                     e, self._last_http_status
@@ -391,10 +507,11 @@ class MCPServerConnector:
             (logger.debug if self._quiet else logger.error)(
                 "Failed to connect to MCP server",
                 server=self.config.name,
-                error=str(e),
+                error=loggable(e),
                 error_type=type(e).__name__,
                 diagnosis=self.failure_reason,
-                traceback=error_details,
+                # A protocol error's traceback quotes the header it refused.
+                traceback=None if quotes_the_request(e) else error_details,
                 stderr_tail=stderr_tail or None,
             )
         finally:
@@ -436,7 +553,7 @@ class MCPServerConnector:
             logger.error(
                 "Failed to discover tools",
                 server=self.config.name,
-                error=str(e),
+                error=loggable(e),
             )
             span.record_exception(e)
             raise
@@ -508,7 +625,7 @@ class MCPServerConnector:
                     server=self.config.name,
                     attempt=attempt + 1,
                     wait_time=wait_time,
-                    error=str(e),
+                    error=loggable(e),
                 )
                 await asyncio.sleep(wait_time)
 
@@ -669,7 +786,7 @@ class MCPRegistry:
                     diagnosis=connector.failure_reason,
                 )
             await asyncio.sleep(delay)
-            connector = MCPServerConnector(connector.config)
+            connector = MCPServerConnector(connector.config, networks=connector.networks)
             self.connectors[name] = connector
 
     async def connect_all(self, *, retry_builtin_remote: bool = False) -> None:
@@ -701,7 +818,9 @@ class MCPRegistry:
         )
 
         for server_config in enabled_servers:
-            connector = MCPServerConnector(server_config)
+            connector = MCPServerConnector(
+                server_config, networks=connector_networks(self.config, server_config)
+            )
             self.connectors[server_config.name] = connector
 
         connector_names = list(self.connectors.keys())
@@ -872,14 +991,17 @@ async def reconnect_builtin_remote() -> None:
     try:
         async with asyncio.TaskGroup() as group:
             for config in configs:
-                group.create_task(_reconnect_one(config), name=f"mcp-reconnect-{config.name}")
+                group.create_task(
+                    _reconnect_one(config, connector_networks(registry.config, config)),
+                    name=f"mcp-reconnect-{config.name}",
+                )
     except Exception:
         # Only a bug gets here; without the log the worker would stay degraded
         # with nothing saying why the reconnects stopped.
         logger.exception("Background reconnect of built-in MCP servers stopped")
 
 
-async def _reconnect_one(config: MCPServerConfig) -> None:
+async def _reconnect_one(config: MCPServerConfig, networks: tuple[Network, ...] = ()) -> None:
     loop = asyncio.get_running_loop()
     started = loop.time()
     delay = HEAL_INITIAL_DELAY_S
@@ -891,11 +1013,11 @@ async def _reconnect_one(config: MCPServerConfig) -> None:
         if current is None or config.name not in current.failed_builtin_remote:
             return
         attempt += 1
-        connector = MCPServerConnector(config, quiet=True)
+        connector = MCPServerConnector(config, quiet=True, networks=networks)
         try:
             await connector.connect(timeout=MCPRegistry.BUILTIN_REMOTE_ATTEMPT_TIMEOUT_S)
         except Exception as e:
-            reason = connector.failure_reason or str(e)
+            reason = connector.failure_reason or loggable(e)
             transient = connector.failure_transient
             delay = min(delay * 2, HEAL_MAX_DELAY_S) if transient else HEAL_MAX_DELAY_S
             if attempt == 1:
@@ -954,6 +1076,11 @@ async def follow_config(config: CoreConfig) -> None:
     is left out rather than recorded as failed, since no heal runs for it and the
     health check would fail until a restart. It is tried again by the next save
     that changes a key, since a save that changes nothing rebuilds nothing.
+
+    A server whose declaration changed (an address, a header, ``relay``) is
+    connected again under the new one, and publishing the successor is what
+    has every workspace resolve again, which rewrites the relay grants to the
+    new address; its old snapshot is never kept under the new declaration.
     """
     current = get_global_registry()
     if current is None:
@@ -962,15 +1089,24 @@ async def follow_config(config: CoreConfig) -> None:
     on = {s.name for s in enabled}
     known = set(current.connectors) | set(current.failed_builtin_remote)
     added = [s for s in enabled if s.name not in known]
-    if not added and known <= on:
+    redeclared = [
+        s for s in enabled
+        if s.name in current.connectors and current.connectors[s.name].config != s
+    ]
+    if not added and not redeclared and known <= on:
         return
-    fresh = MCPRegistry(config.model_copy(update={"mcp": config.mcp.model_copy(update={"servers": added})}))
-    if added:
+    connect = [*added, *redeclared]
+    fresh = MCPRegistry(config.model_copy(update={"mcp": config.mcp.model_copy(update={"servers": connect})}))
+    if connect:
         await fresh.connect_all()
         await fresh.freeze()
     # Re-read after the awaits: a heal may have published a successor meanwhile.
     current = get_global_registry() or current
-    connectors = {**current.connectors, **fresh.connectors}
+    stale = {s.name for s in redeclared}
+    connectors = {
+        **{k: v for k, v in current.connectors.items() if k not in stale},
+        **fresh.connectors,
+    }
     successor = MCPRegistry(config)
     successor.connectors = {s.name: connectors[s.name] for s in enabled if s.name in connectors}
     successor.failed_builtin_remote = {
@@ -980,7 +1116,8 @@ async def follow_config(config: CoreConfig) -> None:
     set_global_registry(successor)
     logger.info(
         "MCP servers follow the saved keys",
-        added=sorted(fresh.connectors),
-        failed=sorted({s.name for s in added} - set(fresh.connectors)),
+        added=sorted(set(fresh.connectors) - stale),
+        redeclared=sorted(stale & set(fresh.connectors)),
+        failed=sorted({s.name for s in connect} - set(fresh.connectors)),
         dropped=sorted(known - on),
     )

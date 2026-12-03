@@ -242,8 +242,10 @@ def _effective_server(
         discovery_uses_secrets=bool(getattr(srv, "discovery_uses_secrets", False)),
         command=srv.command,
         args=list(srv.args or []),
-        # An organization connector's address is the relay's to dial.
-        url=None if origin is Origin.ORG else srv.url,
+        # An organization connector's address, and a relayed built-in's, is
+        # the relay's to dial; the latter may be on the deployment's own
+        # network, which is none of a user's business.
+        url=None if origin is Origin.ORG or (origin is Origin.BUILTIN and srv.relay) else srv.url,
         config_version=config_version,
     )
 

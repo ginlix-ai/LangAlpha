@@ -326,8 +326,8 @@ class TestFreezeAndGlobalRegistry:
         # Patch __aenter__ via MCPServerConnector creation hook
         original_init = MCPServerConnector.__init__
 
-        def patched_init(self, cfg):
-            original_init(self, cfg)
+        def patched_init(self, cfg, **kw):
+            original_init(self, cfg, **kw)
             should_fail = cfg.name == "beta"
             if should_fail:
                 async def failing(*a, **kw):

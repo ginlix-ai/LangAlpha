@@ -420,7 +420,7 @@ async def prepare_relay(
     # not dial costs no credential request (an organization's shared one is
     # asked of the auth service on every call), and the address pinned here
     # is the one ``open_upstream`` dials.
-    target = await _pin_destination(grant)
+    target = await _pin_destination(grant, platform)
     caller = (
         Caller(
             user_id=grant["user_id"],
@@ -444,8 +444,18 @@ async def prepare_relay(
     )
 
 
-async def _pin_destination(grant: Mapping[str, Any]) -> PinnedTarget:
+async def _pin_destination(
+    grant: Mapping[str, Any], platform: PlatformServer | None
+) -> PinnedTarget:
+    # Only a built-in's address is the operator's own, so only there may the
+    # networks the operator listed be dialled, and over http. A user's and an
+    # organization's address are public over https whatever is listed.
+    networks = platform.networks if platform is not None else ()
     try:
+        if networks:
+            return await pin_public_url(
+                grant["destination_url"], require_https=True, allowed_networks=networks
+            )
         return await pin_public_url(grant["destination_url"], require_https=True)
     except EgressBlockedError as e:
         # The destination was validated at grant creation; a failure here is

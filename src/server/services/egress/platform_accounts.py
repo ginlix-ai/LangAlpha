@@ -14,9 +14,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from harness.config.core import DATA_TOKEN_AUTH
 from src.server.services.egress import builtin_parts
 from src.server.services.egress.builtin_parts import Caller, Credential, CredentialKind
 from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
+from src.utils.egress_guard import Network
 
 logger = logging.getLogger(__name__)
 
@@ -109,10 +111,13 @@ def platform_accounts() -> dict[str, PlatformAccount]:
 @dataclass(frozen=True)
 class PlatformServer:
     """A platform grant's built-in as the operator's config declares it now,
-    with the credential kind its ``auth`` names."""
+    with the credential kind its ``auth`` names (None for one the relay
+    reaches with its configured headers alone), and the networks the
+    operator lets the relay dial built-ins on."""
 
     config: MCPServerConfig
-    kind: CredentialKind
+    kind: CredentialKind | None
+    networks: tuple[Network, ...] = ()
 
     @property
     def account(self) -> PlatformAccount | None:
@@ -127,26 +132,30 @@ def meter_for_vendor(vendor: str) -> Meter | None:
 
 
 def disable_unreachable_platform_servers(config: Any) -> None:
-    """Turn off, at startup, each server on a credential kind that no call
-    could reach: the egress relay is off (no ``EGRESS_RELAY_SECRET``), or the
-    deployment lacks what the kind's credentials need
-    (``CredentialKind.configured``).
+    """Turn off, at startup, each relay-bound built-in no call could reach:
+    the egress relay is off (no ``EGRESS_RELAY_SECRET``), or the deployment
+    lacks what its credential kind needs (``CredentialKind.configured``).
 
-    The relay is the only path to such a server, and it sends the caller's
-    credential from the kind: the sandbox is given no vendor URL and no key.
-    Left on, its tools are listed and every call fails, so it is turned off
-    and said so instead.
+    The relay is the only path to such a server: the sandbox is given no
+    vendor URL and no key. Left on, its tools are listed and every call
+    fails, so it is turned off and said so instead.
     """
     from src.config.env import EGRESS_RELAY_SECRET
 
     kinds = builtin_parts.credential_kinds()
     servers = getattr(getattr(config, "mcp", None), "servers", None) or []
     for server in servers:
-        kind = kinds.get(server.auth or "") if server.enabled else None
-        if kind is None:
+        if not server.enabled or server.source != "builtin" or not server.relay_bound:
             continue
+        kind = kinds.get(server.auth or "")
         if not EGRESS_RELAY_SECRET:
             reason = "it is reached only through the egress relay, and EGRESS_RELAY_SECRET is unset"
+        elif kind is None:
+            if server.auth in (None, DATA_TOKEN_AUTH):
+                continue
+            # Refused at load; a config built another way still never runs
+            # on a word with nothing behind it.
+            reason = f"no running part declares the credential kind {server.auth!r}"
         elif not kind.configured():
             needs = (
                 kind.account.name

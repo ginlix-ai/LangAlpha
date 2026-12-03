@@ -293,6 +293,22 @@ def warn_retired_compaction_keys(config: Any, source: str | Path) -> None:
         )
 
 
+def _keep_mcp_header_references(raw: dict[str, Any], processed: dict[str, Any]) -> None:
+    """Put each MCP server's ``headers`` back as written, ``${VAR}`` and all.
+
+    They are expanded where they are sent, strictly (``header_env``): expanded
+    here, a variable unset or empty would already be gone, and the value would
+    sit in the config object every reader of it holds.
+    """
+    raw_servers = (raw.get("mcp") or {}).get("servers") if isinstance(raw.get("mcp"), dict) else None
+    servers = (processed.get("mcp") or {}).get("servers") if isinstance(processed.get("mcp"), dict) else None
+    if not isinstance(raw_servers, list) or not isinstance(servers, list):
+        return
+    for written, server in zip(raw_servers, servers, strict=True):
+        if isinstance(written, dict) and isinstance(server, dict) and "headers" in written:
+            server["headers"] = written["headers"]
+
+
 def load_yaml_config(file_path: str, use_cache: bool = True) -> dict[str, Any]:
     """Load and process YAML configuration file with env var substitution.
 
@@ -333,6 +349,7 @@ def load_yaml_config(file_path: str, use_cache: bool = True) -> dict[str, Any]:
         return {}
 
     processed_config = _process_dict(raw_config)
+    _keep_mcp_header_references(raw_config, processed_config)
 
     logger.debug(f"Loaded configuration from {file_path} (settings: {len(processed_config)})")
 

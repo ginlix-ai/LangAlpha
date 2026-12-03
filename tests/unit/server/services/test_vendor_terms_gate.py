@@ -56,8 +56,17 @@ def _server():
     from src.server.services.egress import credentials
     from src.server.services.egress.builtin_parts import credential_kinds
 
+    from harness.config.core import MCPServerConfig
+
     return credentials.PlatformServer(
-        config=AsyncMock(), kind=credential_kinds()["firecrawl_account"]
+        config=MCPServerConfig(
+            name="firecrawl",
+            transport="http",
+            url="https://mcp.firecrawl.dev/v2/mcp",
+            headers={"Authorization": "Bearer ${FIRECRAWL_API_KEY}"},
+            auth="firecrawl_account",
+        ),
+        kind=credential_kinds()["firecrawl_account"],
     )
 
 

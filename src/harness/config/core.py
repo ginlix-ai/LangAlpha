@@ -383,6 +383,16 @@ class MCPServerConfig(BaseModel):
     # The tools this server exposes, when it lists more than the agent should
     # see. None exposes every tool the server lists.
     tools: list[str] | None = None
+    # A built-in http server the computer never dials: its calls go through
+    # the egress relay, which sends ``headers`` expanded from the backend's
+    # environment on each one, so neither the url nor a header value reaches
+    # the computer. Its headers are expanded strictly (``header_env``): a
+    # variable unset or empty fails the server, and a value the grammar
+    # refuses has no escape, so a literal like that goes in a variable. Only
+    # such a server may be dialled on ``MCPConfig.private_networks``, and over
+    # http there; one on a credential kind (``auth``) that lives on a private
+    # network sets ``relay`` too.
+    relay: bool = False
 
     @property
     def relay_bound(self) -> bool:
@@ -394,6 +404,7 @@ class MCPServerConfig(BaseModel):
         return (
             self.oauth_connection_id is not None
             or self.source == "org"
+            or self.relay
             or self.auth not in (None, DATA_TOKEN_AUTH)
         )
 
@@ -417,6 +428,39 @@ class MCPServerConfig(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def _relay_is_builtin_http_only(self) -> Self:
+        # The relay dials streamable HTTP with the deployment's environment
+        # behind it, so only a server the operator declared, at an address.
+        if not self.relay:
+            return self
+        if self.source != "builtin" or self.transport != "http" or not self.url:
+            raise ValueError(
+                f"MCP server {self.name!r}: relay needs a built-in http server with a url"
+            )
+        if self.auth == DATA_TOKEN_AUTH:
+            raise ValueError(
+                f"MCP server {self.name!r}: relay cannot go with auth {DATA_TOKEN_AUTH!r}, "
+                f"which the computer sends on a server it dials itself"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _relayed_headers_leave_the_framing_to_the_relay(self) -> Self:
+        # The relay lays these over a request it framed: a reserved name would
+        # override the pinned host, the framing, or the MCP session.
+        if self.source != "builtin" or not self.relay_bound:
+            return self
+        from src.utils.egress_guard import RESERVED_HEADERS
+
+        reserved = sorted(name for name in self.headers if name.lower() in RESERVED_HEADERS)
+        if reserved:
+            raise ValueError(
+                f"MCP server {self.name!r}: header {reserved[0]!r} is the relay's to set, "
+                f"not the config's"
+            )
+        return self
+
 
 class MCPConfig(BaseModel):
     """MCP server configurations.
@@ -430,6 +474,34 @@ class MCPConfig(BaseModel):
     lazy_load: bool = True
     cache_duration: int | None = None
     tool_exposure_mode: Literal["summary", "detailed"] = "summary"
+    # Networks (CIDR) where the relay, and discovery, may dial a built-in
+    # that sets ``relay``, over http as well as https. Anywhere else it dials public addresses only, over
+    # https; link-local is never reachable, and a list reaching into it is
+    # refused. Loopback is reachable only when listed.
+    private_networks: list[str] = Field(default_factory=list)
+
+    @field_validator("private_networks")
+    @classmethod
+    def _networks_are_networks(cls, v: list[str]) -> list[str]:
+        from src.utils.egress_guard import overlaps_never_listed
+
+        for written in v:
+            try:
+                network = ipaddress.ip_network(written, strict=True)
+            except ValueError as e:
+                raise ValueError(f"private_networks: {written!r} is not a network: {e}") from e
+            if overlaps_never_listed(network):
+                raise ValueError(
+                    f"private_networks: {written!r} reaches link-local addresses "
+                    f"(169.254.0.0/16, fe80::/10), or an IPv6 range that can carry "
+                    f"them (6to4, Teredo, local-use NAT64), which the relay never dials"
+                )
+        return v
+
+    @property
+    def allowed_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """``private_networks`` as networks, for the relay's pin."""
+        return tuple(ipaddress.ip_network(n) for n in self.private_networks)
 
 
 class LoggingConfig(BaseModel):

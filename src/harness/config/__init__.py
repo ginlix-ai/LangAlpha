@@ -46,6 +46,9 @@ from harness.config.core import (
     SSHConfig,
 )
 
+# An operator-declared MCP server's headers, read from the environment
+from harness.config.header_env import HeaderExpansionError, expand_headers
+
 # File-based loading
 from harness.config.loaders import (
     generate_config_template,
@@ -80,11 +83,13 @@ __all__ = [
     "DockerConfig",
     "E2BConfig",
     "FilesystemConfig",
+    "HeaderExpansionError",
     "LLMConfig",
     "LLMDefinition",
     "LoggingConfig",
     "MCPConfig",
     "MCPServerConfig",
+    "expand_headers",
     "SandboxConfig",
     "SSHConfig",
     "SecurityConfig",

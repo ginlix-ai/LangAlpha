@@ -32,12 +32,25 @@ def shared_profile(profile: Optional[dict[str, Any]]) -> Optional[dict[str, Any]
 def withheld_from_holder(server: Any) -> bool:
     """Whether a shared workspace's computer goes without this built-in.
 
-    One the relay reaches with a vendor account the host keeps per user
-    (``relay_bound``) needs a person to own that account and accept its terms,
-    and the holder is none, so every call there would be refused while its
-    tools were offered. Its grant, tools and wording go with it.
+    One the relay reaches with a credential that is a person's own (a kind
+    that is ``per_person``, such as a vendor account the host keeps per user
+    and whose terms the user accepts) needs a person, and the holder is none,
+    so every call there would be refused while its tools were offered. One
+    reached with the operator's headers alone is the deployment's, and stays.
+    A word nothing running declares is withheld. Its grant, tools and wording
+    go with it.
     """
-    return bool(server.relay_bound)
+    from harness.config.core import DATA_TOKEN_AUTH
+    from src.server.services.egress.builtin_parts import credential_kinds
+
+    if not server.relay_bound:
+        return False
+    if server.source != "builtin":
+        return True
+    if server.auth in (None, DATA_TOKEN_AUTH):
+        return False
+    kind = credential_kinds().get(server.auth)
+    return kind is None or kind.per_person
 
 
 def holder_withheld_skills() -> frozenset[str]:

@@ -306,6 +306,51 @@ async def test_list_effective_servers_masks_and_decorates(client):
 
 
 @pytest.mark.asyncio
+async def test_list_shows_no_address_of_a_relayed_builtin(client):
+    """The relay alone dials it, and its address may be on the deployment's
+    own network."""
+    ws = _ws()
+    relayed = MCPServerConfig(
+        name="warehouse", transport="http", url="http://10.0.0.5:9091/mcp",
+        headers={"Authorization": "Bearer ${WAREHOUSE_TOKEN}"}, relay=True,
+    )
+    resolved = resolved_mcp(builtins=[relayed], inherited=[])
+    with (
+        patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
+        patch("src.server.runtime.agent_config", _agent_config([relayed])),
+        patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
+        patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
+    ):
+        resp = await client.get(f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers")
+
+    assert resp.status_code == 200
+    (server,) = resp.json()["servers"]
+    assert server["url"] is None and server["headers"] == {}
+    assert "10.0.0.5" not in resp.text and "WAREHOUSE_TOKEN" not in resp.text
+
+
+@pytest.mark.asyncio
+async def test_list_keeps_the_address_of_a_builtin_not_relayed(client):
+    """One on a credential kind alone did not opt in, and reads as before."""
+    ws = _ws()
+    keyed = MCPServerConfig(
+        name="crawl", transport="http", url="https://mcp.vendor.example/mcp",
+        auth="firecrawl_account",
+    )
+    resolved = resolved_mcp(builtins=[keyed], inherited=[])
+    with (
+        patch("src.server.app.mcp_servers.db_get_workspace", new=AsyncMock(return_value=ws)),
+        patch("src.server.runtime.agent_config", _agent_config([keyed])),
+        patch("src.server.app.mcp_servers.resolve_mcp_config", new=AsyncMock(return_value=resolved)),
+        patch("src.server.app.mcp_servers.get_tool_schemas", new=AsyncMock(return_value=[])),
+    ):
+        resp = await client.get(f"/api/v1/workspaces/{ws['workspace_id']}/mcp/servers")
+
+    (server,) = resp.json()["servers"]
+    assert server["url"] == "https://mcp.vendor.example/mcp"
+
+
+@pytest.mark.asyncio
 async def test_list_surfaces_applied_config_version(client):
     """The running session's applied version flows into the response so the UI
     can show a version-accurate "synced/applying" state instead of a timer."""

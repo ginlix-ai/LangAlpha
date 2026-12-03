@@ -65,6 +65,7 @@ class ServerMeta(BaseModel):
     icon: str | None = None
     # Bundles only, like ``vault_blueprints``: see MCPServerConfig.
     auth: str | None = None
+    relay: bool = False
     tools: list[str] | None = None
 
     model_config = {"extra": "forbid"}
@@ -323,6 +324,7 @@ def _server(
         "vault_blueprints": list(meta.vault_blueprints),
         "tools": meta.tools,
         "auth": meta.auth,
+        "relay": meta.relay,
     }
     if transport == "stdio":
         return MCPServerConfig(
@@ -331,11 +333,13 @@ def _server(
             args=_expand(list(entry.get("args") or [])),
             env=_expand(dict(entry.get("env") or {})),
         )
-    return MCPServerConfig(
-        **common,
-        url=_expand(entry.get("url")),
-        headers=_expand(dict(entry.get("headers") or {})),
-    )
+    # Headers keep their ``${VAR}``: they are expanded where they are sent
+    # (``header_env``). Run through config load's substitution all the same,
+    # for what it refuses: a variable a release renamed, which stops the boot
+    # as it does anywhere else in config.
+    headers = dict(entry.get("headers") or {})
+    _expand(headers)
+    return MCPServerConfig(**common, url=_expand(entry.get("url")), headers=headers)
 
 
 def _staged_entrypoint(server: MCPServerConfig) -> str | None:
@@ -421,7 +425,9 @@ def read_bundled_servers() -> BundledServers:
             try:
                 server = _server(key, entry, meta)
             except (TypeError, ValueError) as e:
-                logger.warning(
+                # One that asked for the relay is left out like one whose
+                # credential cannot be attached: said as a fault.
+                (logger.error if meta.relay else logger.warning)(
                     "bundled plugin %s: server %r is unusable: %s",
                     bundle.name, key, e,
                 )

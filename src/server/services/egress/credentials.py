@@ -4,9 +4,11 @@ A grant stores a reference, never a value, so this is where the kinds part
 company: ``oauth_mcp`` mints a bearer from the connection's token store,
 ``header_mcp`` expands the catalog row's own headers against the user's vault,
 the tier the row's probe verdict was earned against, ``platform_mcp`` sends
-what the built-in's credential kind gives for the caller, which no sandbox
-file carries, and ``org_mcp`` asks the auth service for a shared connector's
-headers or mints the member's own bearer, after reading the account again.
+the built-in's configured headers, expanded from the backend's environment,
+with what its credential kind gives for the caller over them, none of which
+any sandbox file carries, and ``org_mcp`` asks the auth service for a shared
+connector's headers or mints the member's own bearer, after reading the
+account again.
 All are read fresh on every call, which is what makes a rotated key and a
 revoked connection take effect on the next request rather than at the next
 sync. A header value also rides the sandbox's vault file for every workspace
@@ -48,6 +50,8 @@ from src.server.services.mcp_oauth.lifecycle import (
     TokenUnavailable,
     ensure_fresh_access_token,
 )
+from harness.config.core import DATA_TOKEN_AUTH, MCPConfig
+from harness.config import HeaderExpansionError, expand_headers
 from src.utils.egress_guard import RESERVED_HEADERS
 
 if TYPE_CHECKING:
@@ -311,26 +315,71 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
     account, have to stop the relay spending the key before the next sync
     retires the grant.
     """
+    from src.server import runtime
     from src.server.services.mcp_config import account_disabled_builtins
 
     name = grant.get("server_name") or ""
     server = _builtin_server(name)
-    kind = builtin_parts.credential_kinds().get(server.auth or "") if server is not None else None
-    if server is None or kind is None:
-        raise _unconfigured(name, "the built-in is gone or holds no per-user credential")
+    if server is None or not server.relay_bound:
+        raise _unconfigured(name, "the built-in is gone or is not reached through the relay")
+    kind = None
+    if server.auth not in (None, DATA_TOKEN_AUTH):
+        kind = builtin_parts.credential_kinds().get(server.auth)
+        if kind is None:
+            raise _unconfigured(name, "no running part declares its credential kind")
     if server.url != grant.get("destination_url"):
         raise _unconfigured(name, "the built-in now points somewhere else")
     if name in await account_disabled_builtins(grant["user_id"]):
         raise _unconfigured(name, "the user has switched it off")
-    return PlatformServer(config=server, kind=kind)
+    # The operator's networks are for a server that opted into the relay; a
+    # vendor's address on a credential kind alone stays public, whatever its
+    # DNS answers.
+    mcp = getattr(runtime.agent_config, "mcp", None)
+    networks = mcp.allowed_networks if server.relay and isinstance(mcp, MCPConfig) else ()
+    return PlatformServer(config=server, kind=kind, networks=networks)
+
+
+def _server_unconfigured(name: str, why: str) -> RelayRejection:
+    """A built-in the deployment has not given what its headers name: the
+    operator's to fix, so the caller is told no more than that."""
+    logger.warning("[egress_relay] built-in %r is not configured: %s", name, why)
+    return RelayRejection(
+        503,
+        RelayError.CREDENTIAL_UNAVAILABLE,
+        "this server is not configured on this deployment",
+    )
 
 
 async def _platform_credential(caller: Caller, platform: PlatformServer) -> VendorCredential:
-    credential = await platform.kind.credential_for(caller)
+    """The server's configured headers, expanded from the backend's
+    environment, with what its credential kind gives for the caller over
+    them.
+
+    The headers the kind sets are left out of the configured ones before
+    expanding, so a variable only discovery needs (the account's shared key)
+    is never one a call depends on. Expanded before the kind is asked, so an
+    unconfigured server costs no credential request.
+    """
+    kind = platform.kind
     # Only the headers the kind owns: whatever else it returned would reach
     # the vendor on a name no one declared. The reserved ones never, as for
     # the other kinds, though a kind naming one is refused at load.
-    owned = {name.lower() for name in platform.kind.sets} - RESERVED_HEADERS
-    return VendorCredential(
-        headers={k.lower(): v for k, v in credential.headers.items() if k.lower() in owned}
-    )
+    owned = {name.lower() for name in kind.sets} - RESERVED_HEADERS if kind is not None else set()
+    configured = {
+        k: v for k, v in platform.config.headers.items() if k.lower() not in owned
+    }
+    try:
+        expanded = expand_headers(platform.config.name, configured)
+    except HeaderExpansionError as e:
+        raise _server_unconfigured(platform.config.name, str(e)) from None
+    # Lower-cased for the reason ``_header_credential`` gives; the reserved
+    # names are refused at load and never sent whatever reached here.
+    headers = {
+        k.lower(): v for k, v in expanded.items() if k.lower() not in RESERVED_HEADERS
+    }
+    if kind is not None:
+        credential = await kind.credential_for(caller)
+        headers.update(
+            {k.lower(): v for k, v in credential.headers.items() if k.lower() in owned}
+        )
+    return VendorCredential(headers=headers)
