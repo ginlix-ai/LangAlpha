@@ -38,38 +38,22 @@ def withheld_from_holder(server: Any) -> bool:
     so every call there would be refused while its tools were offered. One
     reached with the operator's headers alone is the deployment's, and stays,
     unless the host fills some of its arguments from the caller
-    (``host_arguments``): the holder's grant makes the holder the caller, not
-    the member who spoke, and the holder has no value of its own. A word
-    nothing running declares is withheld. Its grant, tools and wording go
-    with it, and the relay refuses a holder's grant to it that is left.
+    (``host_arguments``) or offers it only to some users (``audience``): the
+    holder's grant makes the holder the caller, not the member who spoke,
+    and the holder has no value and no role of its own. A word nothing
+    running declares is withheld. Its grant, tools, wording and bundle
+    skills go with it (``mcp_audience``), and the relay refuses a holder's
+    grant to it that is left.
     """
     from harness.config.core import DATA_TOKEN_AUTH
     from src.server.services.egress.builtin_parts import credential_kinds
 
     if not server.relay_bound:
         return False
-    if server.source != "builtin" or server.host_arguments:
+    if server.source != "builtin" or server.host_arguments or server.audience is not None:
         return True
     if server.auth in (None, DATA_TOKEN_AUTH):
         return False
     kind = credential_kinds().get(server.auth)
     return kind is None or kind.per_person
 
-
-def holder_withheld_skills() -> frozenset[str]:
-    """The skills shipped in the same bundle as a built-in the holder goes
-    without (:func:`withheld_from_holder`): they teach that server's use, so
-    a computer without it carries none of them."""
-    from src.server import runtime
-    from src.server.services.plugins.bundled import enforcement_owners
-
-    config = runtime.agent_config
-    if config is None:
-        return frozenset()
-    owners = enforcement_owners()
-    bundles = {
-        owners.servers[s.name]
-        for s in config.mcp.servers
-        if withheld_from_holder(s) and s.name in owners.servers
-    }
-    return frozenset(name for name, bundle in owners.skills.items() if bundle in bundles)

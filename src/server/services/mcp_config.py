@@ -44,9 +44,8 @@ from urllib.parse import urlsplit
 from harness.config.core import MCPServerConfig
 from src.server.database.mcp_oauth import SERVABLE, ConnectionStatus
 from src.server.database.org_keys import org_key
-from src.server.database.shared_workspaces import is_holder
 from src.server.services.account_contract import OrgConnector
-from src.server.services.shared_workspaces.holder import withheld_from_holder
+from src.server.services.mcp_audience import withheld_builtins
 from src.server.services.tool_binding import (
     BindingPlan,
     inputs_from_row,
@@ -208,6 +207,14 @@ class ResolvedMCP:
     #: The organization's connectors this set was resolved from, for the
     #: host-side discovery an acquire kicks for those not yet discovered.
     org_connectors: tuple[OrgConnector, ...] = ()
+    #: Built-ins this user goes without (``mcp_audience``): left out of
+    #: ``entries`` rather than listed as off, since no switch of theirs could
+    #: turn one on. Their names stay reserved.
+    withheld_builtin_names: frozenset[str] = frozenset()
+    #: Whether an audience source gave no answer, so a built-in the user is
+    #: admitted to may be withheld: a set to serve this turn and not to keep.
+    #: Read by the computer's view alone, so no pack's contract.
+    _audience_unknown: bool = False
 
     def _names(self, origin: Origin, state: State) -> frozenset[str]:
         return frozenset(
@@ -222,6 +229,13 @@ class ResolvedMCP:
     @cached_property
     def disabled_builtin_names(self) -> frozenset[str]:
         return self._names(Origin.BUILTIN, State.DISABLED)
+
+    @cached_property
+    def hidden_builtin_names(self) -> frozenset[str]:
+        """Built-ins the workspace has none of: switched off, or withheld.
+        The built-in registry carries every one, so whatever is built on it
+        for the workspace leaves these out."""
+        return self.disabled_builtin_names | self.withheld_builtin_names
 
     @cached_property
     def binding_plans_by_name(self) -> dict[str, BindingPlan]:
@@ -426,10 +440,6 @@ async def resolve_mcp_config(
         if getattr(s, "enabled", True)
     ]
     builtin_name_set = {s.name for s in builtin_servers}
-    if is_holder(user_id):
-        # Not a disable a member could undo: the holder's computer never
-        # carries them, so they are left out rather than listed as off.
-        builtin_servers = [s for s in builtin_servers if not withheld_from_holder(s)]
 
     # Version is read BEFORE the rows (READ COMMITTED, not a snapshot) so a
     # concurrent mutation can only skew toward (older version, newer rows) —
@@ -450,14 +460,20 @@ async def resolve_mcp_config(
     # when the policy that gates it is unknown: an outage must not resolve a
     # set the policy narrows as if it did not.
     # The organization's list reads nothing unless the deployment serves it.
-    user_rows, connections, user_disabled_builtins, connectors = await asyncio.gather(
+    # Who the user is decides some built-ins too (``mcp_audience``): read
+    # after the version like the rows, so a role written with its bump can
+    # only pair with an older version, which the next acquire re-resolves.
+    user_rows, connections, user_disabled_builtins, connectors, withheld = await asyncio.gather(
         user_tier_rows(user_id),
         list_connections(user_id),
         account_disabled_builtins(user_id),
         org_connectors.org_connectors_for(user_id),
+        withheld_builtins(builtin_servers, user_id),
     )
     if user_rows is None or connectors is None:
         raise platform_client.quota_service_unavailable()
+    # Not a disable the user could undo, so left out rather than listed as off.
+    builtin_servers = [s for s in builtin_servers if s.name not in withheld.names]
 
     # Short-circuit: nothing user-level and no workspace rows ⇒ the effective
     # set IS the built-in list (same objects, no copies).
@@ -468,6 +484,8 @@ async def resolve_mcp_config(
                 for s in builtin_servers
             ),
             version=version,
+            withheld_builtin_names=withheld.names,
+            _audience_unknown=withheld.unknown,
         )
 
     # A revoked connection is history, not a claim on the row: it neither binds
@@ -745,6 +763,8 @@ async def resolve_mcp_config(
         version=version,
         org_digest=org_connectors.org_digest(connectors),
         org_connectors=tuple(connectors),
+        withheld_builtin_names=withheld.names,
+        _audience_unknown=withheld.unknown,
     )
 
 

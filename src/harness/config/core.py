@@ -396,6 +396,94 @@ def host_arguments_refusal(arguments: Mapping[str, str]) -> str | None:
     return None
 
 
+def audience_refusal(audience: "MCPAudience | None") -> str | None:
+    """Why a built-in cannot name ``audience``'s ``role_source``, or None,
+    said from the key on (``audience.role_source: ...``). The host says which
+    words the application defines; with no host none is."""
+    from harness.agent.host import host
+
+    if audience is None or audience.role_source is None:
+        return None
+    word = audience.role_source
+    words = host().mcp_words
+    if words is None:
+        return (
+            f"audience.role_source: {word!r} names an audience source, and no "
+            f"application is installed to define one"
+        )
+    refusal = words.refusal("audience", word)
+    return None if refusal is None else f"audience.role_source: {refusal}"
+
+
+def _audience_names(field: str, names: list[str]) -> list[str]:
+    for name in names:
+        # Compared as written, so an edge space or a control character would
+        # be a name no user id or role ever equals.
+        if not name or name != name.strip() or any(ord(c) < 32 or ord(c) == 127 for c in name):
+            raise ValueError(f"{name!r} is not a {field}: no edge spaces or control characters")
+    return names
+
+
+class MCPAudience(BaseModel):
+    """Who a built-in is offered to: each user listed in ``users`` by id, and
+    each user who holds one of ``roles``, as the audience source the word
+    ``role_source`` names says. Ids and roles are compared exactly as
+    written. Anyone else, and anyone the source cannot answer for, gets none
+    of the server's tools, wrappers, docs or prompt text, does not find it in
+    the built-in list, the plugin cards, the vault's suggested secrets or
+    the subagent settings, and is refused every call to it by the relay. Its
+    name stays reserved, so a route that takes any server's name still
+    knows it. A shared workspace's computer, whose calls are made for no
+    person, goes without it.
+
+    Skills go with a bundle, not a server: whoever goes without a server
+    goes without every skill its bundle ships, from their computers, the
+    skills listing and pages and the subagent settings. An open server
+    sharing a bundle with a limited one costs those users its skills too, so
+    give a limited server a bundle of its own."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    users: list[str] = Field(default_factory=list)
+    roles: list[str] = Field(default_factory=list)
+    role_source: str | None = None
+
+    @field_validator("users")
+    @classmethod
+    def _users_are_ids(cls, v: list[str]) -> list[str]:
+        return _audience_names("user id", v)
+
+    @field_validator("roles")
+    @classmethod
+    def _roles_are_names(cls, v: list[str]) -> list[str]:
+        return _audience_names("role", v)
+
+    @field_validator("role_source")
+    @classmethod
+    def _role_source_is_a_word(cls, v: str | None) -> str | None:
+        if v is not None and not CONFIG_WORD.fullmatch(v):
+            raise ValueError(f"{v!r} is not a word: lower-case letters, digits and underscores")
+        return v
+
+    @model_validator(mode="after")
+    def _admits_someone(self) -> Self:
+        # An audience admitting no one would take the server from every user
+        # without a word, which reads as the server being down.
+        if not self.users and not self.roles:
+            raise ValueError(
+                "names no user and no role, so it would offer the server to no one; "
+                "list users or roles, or switch the server off with enabled: false"
+            )
+        if self.roles and self.role_source is None:
+            raise ValueError(
+                "roles needs role_source, the word of the audience source that says "
+                "which roles a user holds"
+            )
+        if self.role_source is not None and not self.roles:
+            raise ValueError("role_source is asked only which roles a user holds, and no roles are listed")
+        return self
+
+
 class MCPServerConfig(BaseModel):
     """Configuration for a single MCP server."""
 
@@ -481,6 +569,13 @@ class MCPServerConfig(BaseModel):
     # (configured headers or a credential kind): without one, anyone who
     # learnt its url could call it with arguments of their own.
     host_arguments: dict[str, str] = Field(default_factory=dict)
+    # Who this server is offered to (``MCPAudience``); None offers it to
+    # every user. Only for a built-in http server the relay dials with a
+    # credential of the deployment's, as ``host_arguments``: the relay is
+    # where the audience holds, and without a credential anyone who learnt
+    # its url could call it around the relay. The skills of its bundle go
+    # with it, so a limited server wants a bundle of its own.
+    audience: MCPAudience | None = None
 
     @property
     def relay_bound(self) -> bool:
@@ -525,12 +620,10 @@ class MCPServerConfig(BaseModel):
                 )
         return v
 
-    @model_validator(mode="after")
-    def _host_arguments_need_a_credentialed_relayed_builtin(self) -> Self:
-        # Only the relay fills them, and only a server that refuses a caller
-        # without the deployment's credential cannot be called around it.
-        if not self.host_arguments:
-            return self
+    def _needs_a_credentialed_relayed_builtin(self, key: str, around: str) -> None:
+        # Only the relay holds what ``key`` asks, and only a server that
+        # refuses a caller without the deployment's credential cannot be
+        # called around it.
         if (
             self.source != "builtin"
             or self.transport != "http"
@@ -538,15 +631,28 @@ class MCPServerConfig(BaseModel):
             or not self.relay_bound
         ):
             raise ValueError(
-                f"MCP server {self.name!r}: host_arguments needs a built-in http server "
+                f"MCP server {self.name!r}: {key} needs a built-in http server "
                 f"with a url that the relay dials (relay: true, or an auth credential kind)"
             )
         if not self.headers and self.auth in (None, DATA_TOKEN_AUTH):
             raise ValueError(
-                f"MCP server {self.name!r}: host_arguments needs a credential the relay "
+                f"MCP server {self.name!r}: {key} needs a credential the relay "
                 f"sends (configured headers, or an auth credential kind), or anyone who "
-                f"learnt its url could call it with arguments of their own"
+                f"learnt its url could call it {around}"
             )
+
+    @model_validator(mode="after")
+    def _host_arguments_need_a_credentialed_relayed_builtin(self) -> Self:
+        if self.host_arguments:
+            self._needs_a_credentialed_relayed_builtin(
+                "host_arguments", "with arguments of their own"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _audience_needs_a_credentialed_relayed_builtin(self) -> Self:
+        if self.audience is not None:
+            self._needs_a_credentialed_relayed_builtin("audience", "whoever they are")
         return self
 
     @model_validator(mode="after")

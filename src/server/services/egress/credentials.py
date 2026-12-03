@@ -313,12 +313,13 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
 
     Read per request rather than trusted from the grant row, for the reason
     the other kinds re-read their row: a deploy that drops the server, its
-    credential or its address, and a user who switches it off for the
-    account, have to stop the relay spending the key before the next sync
-    retires the grant.
+    credential or its address, a user who switches it off for the account,
+    and one its audience no longer admits, have to stop the relay spending
+    the key before the next sync retires the grant.
     """
     from src.server import runtime
     from src.server.database.shared_workspaces import is_holder
+    from src.server.services.mcp_audience import admitted
     from src.server.services.mcp_config import account_disabled_builtins
     from src.server.services.shared_workspaces.holder import withheld_from_holder
 
@@ -340,6 +341,19 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
         raise _unconfigured(name, "the built-in now points somewhere else")
     if name in await account_disabled_builtins(grant["user_id"]):
         raise _unconfigured(name, "the user has switched it off")
+    # Last of the refusals that read nothing of the frame, since it may wait
+    # on a source, and before any that do: a user the audience does not
+    # admit, with a grant written while it did or a frame written by hand,
+    # learns nothing of the server's tools from a refusal, and gets the
+    # answer a grant that is not there gets. A refusal above may answer
+    # otherwise, of the user's own grant and the deployment's config only.
+    # Read now; only an unknown answer is kept, briefly (``mcp_audience``).
+    if server.audience is not None and not await admitted(server, grant["user_id"]):
+        logger.info(
+            "[egress_relay] built-in %r refused for user %s: its audience does not admit them",
+            name, grant["user_id"],
+        )
+        raise RelayRejection(404, RelayError.NOT_FOUND)
     # The operator's networks are for a server that opted into the relay; a
     # vendor's address on a credential kind alone stays public, whatever its
     # DNS answers.

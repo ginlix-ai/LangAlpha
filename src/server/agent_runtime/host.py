@@ -142,8 +142,9 @@ class _ArtifactRecords:
 
 
 class _McpWords:
-    """The credential kinds and argument sources the server's own parts and
-    the running packs declare (``src.server.services.egress.builtin_parts``)."""
+    """The credential kinds, argument sources and audience sources the
+    server's own parts and the running packs declare
+    (``src.server.services.egress.builtin_parts``)."""
 
     def refusal(self, field: str, word: str) -> str | None:
         from src.server.services.egress.builtin_parts import word_refusal

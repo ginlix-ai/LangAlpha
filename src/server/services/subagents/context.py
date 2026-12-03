@@ -270,9 +270,10 @@ async def _skill_names(user_id: str) -> frozenset[str]:
 
     A platform skill behind a feature the user hasn't turned on is left out,
     as is one no subagent gets, as the turn's subagent registry leaves both
-    out. Workspace skills are left out too: a subagent's settings are
-    user-wide, so a name only one workspace has would be missing everywhere
-    else.
+    out, and one shipped beside a built-in the user goes without
+    (``mcp_audience``), as their computer is never given it. Workspace
+    skills are left out too: a subagent's settings are user-wide, so a name
+    only one workspace has would be missing everywhere else.
     """
     from harness.agent.middleware.skills import (
         get_skill_registry,
@@ -281,8 +282,11 @@ async def _skill_names(user_id: str) -> frozenset[str]:
     from src.config.features import default_feature_enabled
     from src.server.database.user_skills import list_user_skills
     from src.server.services.features import effective_flags_for_user
+    from src.server.services.mcp_audience import withheld_skills
 
-    flags, rows = await asyncio.gather(effective_flags_for_user(user_id), list_user_skills(user_id))
+    flags, rows, withheld = await asyncio.gather(
+        effective_flags_for_user(user_id), list_user_skills(user_id), withheld_skills(user_id)
+    )
 
     def feature_enabled(key: str) -> bool:
         return flags[key] if key in flags else default_feature_enabled(key)
@@ -290,7 +294,7 @@ async def _skill_names(user_id: str) -> frozenset[str]:
     platform = {
         name
         for name, skill in get_skill_registry(feature_resolver=feature_enabled).items()
-        if not skill.hidden
+        if not skill.hidden and name not in withheld
     }
     own = {row["name"] for row in rows}
     return frozenset(platform | own) - subagent_withheld_skills()
@@ -304,11 +308,13 @@ async def _connectors(
     A brokerage is told apart by its address, never its name, which is the
     user's to edit; the same join the relay's policy makes. A server of the
     user's own the policy withholds, or one at a host whose pack does not run
-    here, reads as off, as a turn reads it.
+    here, reads as off, as a turn reads it, and a built-in the user goes
+    without (``mcp_audience``) is not listed, as a turn never names it.
     """
     from src.server.database.mcp_oauth import ConnectionStatus, list_connections
     from src.server.database.mcp_servers import list_catalog_servers
     from src.server.services import connector_families
+    from src.server.services.mcp_audience import withheld_builtins
     from src.server.services.mcp_config import account_disabled_builtins
     from src.server.services.policy import USER_CONNECTORS, governed_by_user_connectors
     from src.server.services.account import policy_for
@@ -319,10 +325,12 @@ async def _connectors(
 
         raise quota_service_unavailable()
     allowed = policy.allows(USER_CONNECTORS)
-    disabled, rows, connections = await asyncio.gather(
+    builtins = [s for s in agent_config.mcp.servers if getattr(s, "enabled", True)]
+    disabled, rows, connections, withheld = await asyncio.gather(
         account_disabled_builtins(user_id),
         list_catalog_servers(user_id),
         list_connections(user_id),
+        withheld_builtins(builtins, user_id),
     )
     live = {
         c["server_name"]
@@ -331,8 +339,8 @@ async def _connectors(
     }
     out: list[Connector] = [
         Connector(s.name, "builtin", _label(s.name), s.name not in disabled)
-        for s in agent_config.mcp.servers
-        if getattr(s, "enabled", True)
+        for s in builtins
+        if s.name not in withheld.names
     ]
     connected = False
     for row in rows:

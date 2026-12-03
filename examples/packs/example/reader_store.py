@@ -10,8 +10,9 @@ that lock; a write replaces the whole file, so a reader never sees half of
 one.
 
 Each user's row also keeps the tenant the operator put them in, which the
-argument source (``tenant.py``) fills into the service's calls; storing a
-token keeps it.
+argument source (``tenant.py``) fills into the service's calls, and the roles
+the operator gave them, which the audience source (``audience.py``) reads to
+say who the service is offered to; storing a token keeps both.
 
 It imports nothing but the standard library, so it also runs as a script,
 which is how a user's token and tenant are stored without an HTTP route that
@@ -113,9 +114,13 @@ def store(path: Path, user_id: str, token: str) -> str:
     with _locked(path):
         rows = _read(path)
         row = {"token": token, "version": version, "stored_at": time.time()}
-        tenant = _tenant(rows.get(user_id))
+        before = rows.get(user_id)
+        tenant = _tenant(before)
         if tenant is not None:
             row["tenant"] = tenant
+        roles = _roles(before)
+        if roles:
+            row["roles"] = sorted(roles)
         rows[user_id] = row
         _write(path, rows)
     return version
@@ -138,6 +143,35 @@ def put_in_tenant(path: Path, user_id: str, tenant: str) -> None:
         row = rows.get(user_id)
         rows[user_id] = {**(row if isinstance(row, dict) else {}), "tenant": tenant}
         _write(path, rows)
+
+
+def _roles(row: object) -> frozenset[str]:
+    roles = row.get("roles") if isinstance(row, dict) else None
+    if not isinstance(roles, list):
+        return frozenset()
+    return frozenset(role for role in roles if isinstance(role, str) and role)
+
+
+def roles_of(path: Path, user_id: str) -> frozenset[str]:
+    """The roles the operator gave ``user_id``, none for none."""
+    return _roles(_read(path).get(user_id))
+
+
+def set_role(path: Path, user_id: str, role: str, *, held: bool) -> bool:
+    """Give ``user_id`` the ``role``, or take it away, keeping the rest of
+    their row; whether that changed what they hold."""
+    with _locked(path):
+        rows = _read(path)
+        row = rows.get(user_id)
+        row = dict(row) if isinstance(row, dict) else {}
+        roles = _roles(row)
+        changed = roles | {role} if held else roles - {role}
+        if changed == roles:
+            return False
+        row["roles"] = sorted(changed)
+        rows[user_id] = row
+        _write(path, rows)
+        return True
 
 
 def invalidate(path: Path, user_id: str, version: str | None) -> bool:

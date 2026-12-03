@@ -11,7 +11,7 @@ from harness.agent.middleware.skills import SkillsMiddleware
 from harness.agent.middleware.skills.registry import build_effective_skill_registry
 from src.server.handlers.chat.request_prep import turn_skill_names
 from tests.unit.packs.deployment import runs
-from src.server.services.user_skills import shared_computer_withheld
+from src.server.services.user_skills import computer_withheld_skills
 
 _FINANCE = runs("finance")
 # Declared by the bundles every deployment reads, finance's own bundle adding
@@ -23,9 +23,10 @@ OWN_DATA = {"dashboard-page", "onboarding", "x-api"} | (
 REGISTERED = {"portfolio-diagnosis", "dashboard-page", "onboarding"} if _FINANCE else set()
 
 
-def test_bundles_declare_the_skills_that_need_own_data():
-    assert shared_computer_withheld("shared-0000") == OWN_DATA
-    assert shared_computer_withheld("b7000000") == frozenset()
+@pytest.mark.asyncio
+async def test_bundles_declare_the_skills_that_need_own_data():
+    assert await computer_withheld_skills("shared-0000") == OWN_DATA
+    assert await computer_withheld_skills("b7000000") == frozenset()
 
 
 def test_registry_and_slash_commands_leave_them_out():
@@ -89,7 +90,8 @@ async def test_a_shared_workspaces_computer_is_not_given_them(monkeypatch):
     assert person["disabled_skills"] == frozenset({"pdf"})
 
 
-def test_a_shared_workspaces_computer_goes_without_a_per_user_account_bundles_skills(
+@pytest.mark.asyncio
+async def test_a_shared_workspaces_computer_goes_without_a_per_user_account_bundles_skills(
     monkeypatch,
 ):
     """The skills shipped beside a built-in the holder goes without teach only
@@ -107,5 +109,5 @@ def test_a_shared_workspaces_computer_goes_without_a_per_user_account_bundles_sk
         runtime, "agent_config", types.SimpleNamespace(mcp=MCPConfig(servers=[firecrawl]))
     )
 
-    assert shared_computer_withheld("shared-0000") == OWN_DATA | {"data-catalog"}
-    assert shared_computer_withheld("b7000000") == frozenset()
+    assert await computer_withheld_skills("shared-0000") == OWN_DATA | {"data-catalog"}
+    assert await computer_withheld_skills("b7000000") == frozenset()

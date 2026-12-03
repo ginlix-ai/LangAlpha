@@ -24,6 +24,20 @@ if TYPE_CHECKING:
     from src.server.services.computer_manager._bringup import BringUp
 
 
+def builtin_without(registry: Any, hidden: frozenset[str] = frozenset()) -> Any:
+    """The built-in registry less ``hidden`` and less every built-in with an
+    audience: what a workspace is given when no resolve of its own stands
+    behind its view, which cannot say whom an audience admits. The registry
+    itself when there is nothing to leave out."""
+    from harness.core.mcp_registry import build_composite_registry
+    from src.server.services.mcp_audience import audience_limited
+
+    names = frozenset(hidden) | audience_limited()
+    if registry is None or not names:
+        return registry
+    return build_composite_registry(registry, [], {}, names)
+
+
 # This cache stores which projects this process has already materialised on a
 # sandbox, not authority over any of it: every step behind it is guarded by its
 # own on-disk marker.
@@ -203,18 +217,34 @@ class WorkspaceToolView:
         return current is not None and builtin_registry_of(self.mcp_registry) is not current
 
     @classmethod
-    def builtin_only(cls, workspace_id: str, session: Session) -> "WorkspaceToolView":
+    def builtin_only(
+        cls, workspace_id: str, session: Session, owner_id: str | None = None
+    ) -> "WorkspaceToolView":
         """What a project gets when its own composite never installed: the
-        built-in servers and no directly bound tools, never a sibling's set."""
+        built-in servers and no directly bound tools, never a sibling's set.
+        Without those its audiences leave out (``builtin_without``), and,
+        unless ``owner_id`` (the computer's owner, None when this worker has
+        not resolved for it) is a person, without those a shared workspace's
+        holder goes without, as its resolve would leave them out."""
+        from src.server.database.shared_workspaces import is_holder
+        from src.server.services.mcp_audience import audience_limited
+        from src.server.services.shared_workspaces.holder import withheld_from_holder
+
+        servers = tuple(getattr(session, "_pristine_mcp_servers", ()) or ())
+        hidden = audience_limited()
+        if owner_id is None or is_holder(owner_id):
+            hidden |= frozenset(s.name for s in servers if withheld_from_holder(s))
         return cls(
             workspace_id=workspace_id,
             session=session,
-            mcp_registry=session._builtin_mcp_registry or session.mcp_registry,
+            mcp_registry=builtin_without(
+                session._builtin_mcp_registry or session.mcp_registry, hidden
+            ),
             mcp_tool_summary=None,
             direct_mcp_tools=MappingProxyType({}),
             egress_binding=None,
             mcp_config_version=None,
-            mcp_servers=tuple(getattr(session, "_pristine_mcp_servers", ()) or ()),
+            mcp_servers=tuple(s for s in servers if s.name not in hidden),
             mcp_settled_servers=frozenset(),
         )
 
@@ -246,6 +276,9 @@ class MachineState:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     session: Optional[Session] = None
     meta: Optional[SessionMetadata] = None
+    # Whom the machine's workspaces resolve their servers for, as the last
+    # resolve here named them; a view no resolve stands behind reads it.
+    owner_id: Optional[str] = None
     # Which folder holds the machine's root files; see _layout_root_owner_dir.
     # A machine's root owner never changes, so one read per machine per process
     # is enough. root_owner_read distinguishes "read, has none" from "unread",

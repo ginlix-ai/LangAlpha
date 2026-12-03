@@ -151,10 +151,10 @@ class ArtifactRecords(Protocol):
 @runtime_checkable
 class McpWords(Protocol):
     """The words an MCP server's config may name that the application
-    defines, such as the credential kind in ``auth`` and the argument
-    sources in ``host_arguments``, which the harness holds
-    as opaque names. Without it, no such word is accepted: nothing in the
-    process could act on one."""
+    defines, such as the credential kind in ``auth``, the argument sources
+    in ``host_arguments`` and the audience source in ``audience``'s
+    ``role_source``, which the harness holds as opaque names. Without it, no
+    such word is accepted: nothing in the process could act on one."""
 
     def refusal(self, field: str, word: str) -> str | None:
         """Why ``word`` cannot stand in a server's ``field``, said so the

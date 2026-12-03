@@ -61,6 +61,7 @@ from src.server.models.skill import (
     SkillsResponse,
 )
 from src.server.services import skill_archive_storage
+from src.server.services.mcp_audience import withheld_skills
 from src.server.services.features import (
     get_disabled_builtin_skills,
     get_skill_command_overrides,
@@ -234,6 +235,15 @@ async def _require_owned_workspace(workspace_id: str, user_id: str) -> None:
     require_workspace_owner(await db_get_workspace(workspace_id), user_id=user_id)
 
 
+async def _offered_platform_skills(user_id: str | None) -> list[dict]:
+    """The platform skills listed to ``user_id``: less those shipped beside a
+    built-in server they go without, which teach its use
+    (``mcp_audience.withheld_skills``; with no user, every audience-limited
+    server's)."""
+    withheld = await withheld_skills(user_id)
+    return [entry for entry in list_skills() if entry["name"] not in withheld]
+
+
 async def _assemble_skills(
     user_id: str,
     include_disabled: bool,
@@ -242,7 +252,7 @@ async def _assemble_skills(
     """The merged listing for one scope: platform + user tier, plus — inside a
     workspace — that workspace's rows shadowing same-named user skills and its
     disables of inherited ones."""
-    platform = list_skills()
+    platform = await _offered_platform_skills(user_id)
     disabled_builtins = await get_disabled_builtin_skills(user_id)
     overrides = await get_skill_command_overrides(user_id)
     bundles = await _bundle_state(user_id)
@@ -337,7 +347,7 @@ async def _assemble_all_scopes(user_id: str, include_disabled: bool) -> dict:
         disables_by_name.setdefault(d["name"], []).append(d["workspace_id"])
 
     skills: list[SkillInfo] = []
-    for entry in list_skills():
+    for entry in await _offered_platform_skills(user_id):
         user_dis = entry["name"] in disabled_builtins
         if user_dis and not include_disabled:
             continue
@@ -407,7 +417,7 @@ async def get_skills(
     if user_id is None:
         # No attribution here: the bundle a skill came from is only meaningful
         # next to the switch that turns it off, and this view has no account.
-        return {"skills": [_platform_info(s) for s in list_skills()]}
+        return {"skills": [_platform_info(s) for s in await _offered_platform_skills(None)]}
     return await _assemble_skills(user_id, include_disabled, workspace_id)
 
 
@@ -712,8 +722,10 @@ async def _skill_folder(
     # account tier only, matching the row branch above: this reads a skill's
     # source for management, and a workspace deny-list scopes where a skill
     # runs, not whether its owner may look at it.
+    # One withheld from the reader answers as a name that is no skill.
     registry = build_effective_skill_registry(
         disabled_skills=await get_disabled_builtin_skills(user_id)
+        | await withheld_skills(user_id)
     )
     skill = registry.get(name)
     # The configured drop-in root, not the field default: an operator who

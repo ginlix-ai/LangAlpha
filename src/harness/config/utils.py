@@ -271,6 +271,7 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         ConfigRefused,
         MCPConfig,
         MCPServerConfig,
+        audience_refusal,
         auth_refusal,
         headers_refusal,
         host_arguments_refusal,
@@ -296,6 +297,13 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
                 raise ConfigRefused(
                     f"agent_config.yaml mcp.servers[{label}].{key} is not a key of an MCP server"
                 )
+        # ``audience:`` left empty reads as null, which would offer the server
+        # to everyone where the operator meant to narrow it.
+        if "audience" in server and server["audience"] is None:
+            raise ConfigRefused(
+                f"agent_config.yaml mcp.servers[{label}].audience is empty; list users "
+                f"or roles in it, or leave the key out to offer the server to everyone"
+            )
     # The bundles under plugins/ are where the shipped servers are declared;
     # what is left in YAML is the operator's own list. A name that appears in
     # both is an override: the YAML keys are laid over the bundled server and
@@ -373,7 +381,9 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
             raise ConfigRefused(
                 f"agent_config.yaml mcp.servers[{server.get('name')}].headers: {refusal}"
             )
-        refusal = host_arguments_refusal(merged.host_arguments)
+        refusal = host_arguments_refusal(merged.host_arguments) or audience_refusal(
+            merged.audience
+        )
         if refusal is not None:
             raise ConfigRefused(f"agent_config.yaml mcp.servers[{server.get('name')}].{refusal}")
     logger.info(

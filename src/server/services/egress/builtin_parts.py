@@ -1,14 +1,16 @@
 """What a part defines for the built-in MCP servers the operator's config
 declares: the credential kinds an ``auth`` word names, the argument sources a
-``host_arguments`` word names, and the headers such a server is sent, by the
-relay on a call and by host discovery alike.
+``host_arguments`` word names, the audience sources an ``audience``'s
+``role_source`` names, and the headers such a server is sent, by the relay on
+a call and by host discovery alike.
 
 A built-in whose ``auth`` names a kind is reached only through the egress
 relay, on a ``platform_mcp`` grant, and the relay asks the kind for the
 caller's credential on every request, laid over the server's own configured
 headers. The kinds and sources are declared by the server's own parts and
-the packs (``ServerPart.credential_kinds``, ``ServerPart.argument_sources``)
-and read from the code on disk, the same on every worker. A word no running part declares stops the load of the
+the packs (``ServerPart.credential_kinds``, ``ServerPart.argument_sources``,
+``ServerPart.audience_sources``) and read from the code on disk, the same on
+every worker. A word no running part declares stops the load of the
 operator's config, and leaves a bundle's server out (``McpWords``).
 
 This module is what a pack's declaration imports, so it imports little
@@ -252,6 +254,70 @@ class ArgumentSource:
     fill: Callable[[Caller], Awaitable[Mapping[str, Any]]]
 
 
+#: How long one ``AudienceSource.roles`` call may take before its answer is
+#: taken as unknown.
+ROLE_LOOKUP_TIMEOUT_S = 5.0
+
+#: How long an unknown answer for one user from one source is remembered, so
+#: the source is not asked for that user again until it has passed.
+UNKNOWN_ROLES_MEMO_S = 20
+
+
+@dataclass(frozen=True, kw_only=True)
+class AudienceSource:
+    """What says which roles a user holds, for a built-in whose ``audience``
+    lists ``roles`` and names this source's word as its ``role_source``. A
+    user holding any of the listed roles is offered the server; a user listed
+    by id in the audience's ``users`` is offered it without the source being
+    asked.
+
+    ``roles(user_id)`` is a coroutine function returning the roles the user
+    holds as a ``frozenset`` of strings, compared exactly with the ones the
+    config lists; an empty set when they hold none; and None when it cannot
+    say (a read that failed). Unknown withholds the server as surely as no
+    role does, and so does an answer of another type or a call that raises,
+    which is logged by its type alone.
+
+    It runs on the server's event loop, so it must not block it (a file or a
+    driver without async goes through ``asyncio.to_thread``), and must let
+    cancellation through. It is held to ``ROLE_LOOKUP_TIMEOUT_S``: cut off
+    then, and an answer that still arrives later is discarded as unknown.
+
+    It is asked on every relayed request to such a server, after the cheap
+    refusals and before anything is dialled; wherever a user's servers are
+    resolved (each turn on a workspace whose config has moved, the built-in
+    and plugin listings, the skills listing and pages, the vault's
+    blueprints, the subagent settings), once per word each time; and on every
+    turn, for the skills a computer is given, when the server's bundle ships
+    skills. A set of roles is never kept between those calls, so a role taken
+    away is refused at the relay on the very next request; a source that
+    adds a cache of its own makes every revocation wait out its lifetime, and
+    says so. Only "unknown" is kept, for ``UNKNOWN_ROLES_MEMO_S`` per word
+    and user, while Redis answers: an outage then costs one bounded lookup
+    per user per that time rather than one per turn and per request, and the
+    server is withheld throughout. An unknown answer at a resolve also
+    retires the user's grant to the server until a resolve that admits them
+    mints it again.
+
+    A turn's tools, wrappers, docs and prompt are resolved again only when
+    the workspace's MCP config version moves, so whatever writes a user's
+    roles bumps every workspace of theirs in the same transaction
+    (``src.server.pack_api.mcp_catalog.bump_user_versions``, after
+    ``src.server.pack_api.db.lock_user_writes``), for a role gained as well
+    as one lost: either is seen on the user's next turn, or, on a computer
+    with a session already open, within the 30 s it goes between reads of
+    that version. Where roles change
+    without such a write (a source that reads another service), a warm
+    computer shows neither a gain nor a loss until something else moves the
+    version, though the relay follows the source on every request.
+
+    Like a credential kind's, ``roles`` is read from packs on disk that do
+    not run too, so it imports its readers where it runs.
+    """
+
+    roles: Callable[[str], Awaitable[frozenset[str] | None]]
+
+
 @dataclass(frozen=True)
 class _Call:
     """How the base calls one of a part's functions: awaited or not, and
@@ -273,6 +339,9 @@ _KIND_CALLS: Mapping[str, _Call] = MappingProxyType(
 )
 _SOURCE_CALLS: Mapping[str, _Call] = MappingProxyType(
     {"fill": _Call(awaited=True, args=("caller",))}
+)
+_AUDIENCE_CALLS: Mapping[str, _Call] = MappingProxyType(
+    {"roles": _Call(awaited=True, args=("user_id",))}
 )
 
 
@@ -436,11 +505,32 @@ def _source_registry(declared: packs.Declared) -> _Registry:
     return _build(declared, "argument source", _source_refusal)
 
 
+def audience_registry() -> _Registry:
+    """The audience sources of every part on disk, read where ``registry``
+    is."""
+    return _audience_registry(packs.declared("audience_sources"))
+
+
+def _audience_refusal(word: str, source: Any) -> str | None:
+    if not isinstance(source, AudienceSource):
+        return f" as {type(source).__name__!r}, not an AudienceSource"
+    shape = function_refusal(source, _AUDIENCE_CALLS)
+    if shape is not None:
+        return f" with {shape}"
+    return None
+
+
+@lru_cache(maxsize=8)
+def _audience_registry(declared: packs.Declared) -> _Registry:
+    return _build(declared, "audience source", _audience_refusal)
+
+
 #: What each config field's words name, and where they are declared.
 _FIELDS: Mapping[str, tuple[str, Callable[[], _Registry]]] = MappingProxyType(
     {
         "auth": ("credential kind", registry),
         "host_arguments": ("argument source", source_registry),
+        "audience": ("audience source", audience_registry),
     }
 )
 
@@ -456,6 +546,13 @@ def argument_sources() -> Mapping[str, ArgumentSource]:
     ``host_arguments``, by word: the server's own parts' and the running
     packs'."""
     return source_registry().running
+
+
+def audience_sources() -> Mapping[str, AudienceSource]:
+    """The audience sources a server here may name as its audience's
+    ``role_source``, by word: the server's own parts' and the running
+    packs'."""
+    return audience_registry().running
 
 
 def declared_by_absent(field: str, word: str) -> bool:

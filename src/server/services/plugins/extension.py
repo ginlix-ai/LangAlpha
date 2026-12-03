@@ -233,11 +233,20 @@ def _entry(
     if not isinstance(item, dict):
         report("extension_invalid", at, "is not an object; ignored")
         return None
+    ignored: frozenset[str] = frozenset()
+    if model is ServerMeta:
+        # Never read from an upload, so never judged: a value a bundle could
+        # not carry costs the block nothing. Still marked as given, which
+        # ``apply_server_metadata`` reports as ignored.
+        ignored = _BUNDLE_ONLY & item.keys()
+        item = {key: value for key, value in item.items() if key not in ignored}
     try:
-        return model.model_validate(_known_keys(model, item, at, report))
+        parsed = model.model_validate(_known_keys(model, item, at, report))
     except ValidationError as e:
         report("extension_invalid", at, f"{_reasons(e)}; ignored")
         return None
+    parsed.model_fields_set.update(ignored)
+    return parsed
 
 
 def _reasons(error: ValidationError, *, under: int = 0) -> str:
@@ -387,6 +396,7 @@ def materialize_binds(
 #: ``ServerMeta`` keys an uploaded plugin may not set (see its comments).
 _BUNDLE_ONLY = frozenset(
     {
+        "audience",
         "auth",
         "host_arguments",
         "readiness",
@@ -450,9 +460,10 @@ def apply_server_metadata(
         if meta.tool_exposure_mode is not None:
             plan.config["tool_exposure_mode"] = meta.tool_exposure_mode
         # What only a shipped bundle may say of its server: a credential, the
-        # relay, its time limit, the arguments the host fills, an allowlist,
-        # blueprints, readiness. Ignored on an upload, and said so, so the
-        # package's author does not take it for applied.
+        # relay, its time limit, the arguments the host fills, who it is
+        # offered to, an allowlist, blueprints, readiness. Ignored on an
+        # upload, and said so, so the package's author does not take it for
+        # applied.
         if diagnostics is not None:
             for field in sorted(_BUNDLE_ONLY & meta.model_fields_set):
                 diagnostics.append(

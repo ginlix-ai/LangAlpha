@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 
 from harness.config.core import (
     DATA_TOKEN_AUTH,
+    MCPAudience,
     MCPServerConfig,
     RelayTimeout,
     VaultBlueprint,
@@ -76,6 +77,7 @@ class ServerMeta(BaseModel):
     readiness: Literal["required", "optional"] = "required"
     timeout_seconds: RelayTimeout | None = None
     host_arguments: dict[str, str] = Field(default_factory=dict)
+    audience: MCPAudience | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -307,6 +309,10 @@ def _server_metas(block: dict[str, Any], bundle: str) -> dict[str, ServerMeta | 
     metas: dict[str, ServerMeta | None] = {}
     for key, payload in declared.items():
         try:
+            if isinstance(payload, dict) and "audience" in payload and payload["audience"] is None:
+                # Written as null it would offer the server to everyone,
+                # where the bundle meant to narrow it.
+                raise ValueError("audience is null; list users or roles, or leave the key out")
             metas[key] = ServerMeta(**payload)
         except (TypeError, ValueError) as e:
             logger.warning(
@@ -337,6 +343,7 @@ def _server(
         "readiness": meta.readiness,
         "timeout_seconds": meta.timeout_seconds,
         "host_arguments": dict(meta.host_arguments),
+        "audience": meta.audience,
     }
     if transport == "stdio":
         return MCPServerConfig(
@@ -388,11 +395,11 @@ def _say_no_host() -> None:
 
 
 def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
-    """Whether a word ``server`` names (its ``auth``, its ``host_arguments``)
-    leaves it out here, said at the level its cause deserves: a pack that
-    does not run is expected, a process with no application is said once,
-    and a word nothing declares, or a source filling other parameters than
-    the server names, is a fault."""
+    """Whether a word ``server`` names (its ``auth``, its ``host_arguments``,
+    its audience's ``role_source``) leaves it out here, said at the level its
+    cause deserves: a pack that does not run is expected, a process with no
+    application is said once, and a word nothing declares, or a source
+    filling other parameters than the server names, is a fault."""
     from harness.agent.host import host
 
     named = [
@@ -402,6 +409,11 @@ def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
             else []
         ),
         *(("host_arguments", word) for word in dict.fromkeys(server.host_arguments.values())),
+        *(
+            [("audience", server.audience.role_source)]
+            if server.audience is not None and server.audience.role_source is not None
+            else []
+        ),
     ]
     if not named:
         return False
@@ -418,6 +430,7 @@ def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
         else:
             logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
         return True
+    # The audience's one check, its word, was asked above.
     refusal = host_arguments_refusal(server.host_arguments)
     if refusal is not None:
         logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
@@ -456,7 +469,10 @@ def read_bundled_servers() -> BundledServers:
                 # One that asked for the relay is left out like one whose
                 # credential cannot be attached: said as a fault.
                 asked_for_relay = (
-                    meta.relay or meta.timeout_seconds is not None or bool(meta.host_arguments)
+                    meta.relay
+                    or meta.timeout_seconds is not None
+                    or bool(meta.host_arguments)
+                    or meta.audience is not None
                 )
                 (logger.error if asked_for_relay else logger.warning)(
                     "bundled plugin %s: server %r is unusable: %s",

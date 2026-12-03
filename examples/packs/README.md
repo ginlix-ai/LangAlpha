@@ -32,6 +32,15 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
   never sees the parameter, and a user in no tenant is refused before
   anything is dialled. The tenant is kept on the user's row in the same file,
   put there from the command line.
+- `audience.py`: an audience source, `example_roles`, which the same server
+  names as its audience's `role_source`
+  (`audience: {roles: [reader], role_source: example_roles}`) to be offered
+  only to users holding the `reader` role. A user without it has no tool,
+  wrapper or doc for the server, and the relay refuses their calls to it. The
+  roles are kept on the user's row in the same file, given and taken from the
+  command line (`main` in `audience.py`, whose docstring has the command),
+  which bumps the user's MCP config version so the change reaches their next
+  turn.
 
 A pack imports the server only through `src/server/pack_api/`, the harness
 only through its public modules (`PUBLIC_MODULES` in `src/harness/__init__.py`)

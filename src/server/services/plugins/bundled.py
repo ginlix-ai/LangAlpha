@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from harness.agent.parts import AgentPart, absent, installed
@@ -312,12 +313,20 @@ def _bundle_mark(bundle: Bundle) -> str | None:
 
 
 def _info(
-    bundle: Bundle, disabled: Collection[str], icon_url: str | None
+    bundle: Bundle,
+    disabled: Collection[str],
+    icon_url: str | None,
+    withheld: Mapping[str, Collection[str]] = MappingProxyType({}),
 ) -> PluginInfo | None:
     manifest: dict[str, Any] = bundle.manifest
     name = _name(bundle)
     if name is None:
         logger.warning("bundled plugin: %s has no usable name", bundle.path)
+        return None
+    components = _components(bundle)
+    shown = [c for c in components if c.name not in withheld.get(c.kind, ())]
+    if components and not shown:
+        # Everything it brings is withheld from this reader.
         return None
     author = manifest.get("author")
     keywords = manifest.get("keywords")
@@ -336,15 +345,21 @@ def _info(
         keywords=[
             k for k in (keywords if isinstance(keywords, list) else []) if isinstance(k, str)
         ],
-        components=_components(bundle),
+        components=shown,
     )
 
 
-async def list_bundled(disabled: Collection[str] = ()) -> list[PluginInfo]:
+async def list_bundled(
+    disabled: Collection[str] = (),
+    withheld: Mapping[str, Collection[str]] = MappingProxyType({}),
+) -> list[PluginInfo]:
     """Every bundle under ``plugins/``, name-ordered. Never raises.
 
     ``disabled`` is the caller's own switched-off set; a bundle absent from it
-    is enabled, which is what makes a fresh account cost no rows.
+    is enabled, which is what makes a fresh account cost no rows. ``withheld``
+    names, by component kind (``mcp``, ``skill``), what the caller goes
+    without (``mcp_audience``): each card leaves it out, and a bundle left
+    with nothing to show is not listed.
 
     Never raises, per bundle: this answers one endpoint that lists every
     package a user has, so a manifest nobody validated must cost that package
@@ -354,7 +369,9 @@ async def list_bundled(disabled: Collection[str] = ()) -> list[PluginInfo]:
     out: list[PluginInfo] = []
     for bundle in bundles():
         try:
-            info = _info(bundle, disabled, await source_icon_url(_bundle_mark(bundle)))
+            info = _info(
+                bundle, disabled, await source_icon_url(_bundle_mark(bundle)), withheld
+            )
         except (TypeError, ValueError) as e:  # pydantic's error is a ValueError
             logger.warning("bundled plugin: %s is unusable: %s", bundle.path, e)
             continue

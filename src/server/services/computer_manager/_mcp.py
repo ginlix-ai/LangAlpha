@@ -38,6 +38,7 @@ from src.server.services.computer_manager._types import (
     ComputerBinding,
     MachineTarget,
     WorkspaceToolView,
+    builtin_without,
 )
 from src.server.services.user_skills.reconcile import (
     SkillSaved,
@@ -310,6 +311,8 @@ class McpSecretsMixin:
         sandbox = session.sandbox
         if sandbox is None:
             return None
+        if user_id:
+            self._machine(binding.computer_id).owner_id = user_id
         workspace_id = binding.workspace_id
         prior = self._workspace_tool_view(binding.computer_id, workspace_id, session)
         if prior is None:
@@ -396,7 +399,9 @@ class McpSecretsMixin:
             if prior is not None:
                 self._mirror_tool_view_on_session(session, prior)
             else:
-                session.mcp_registry = session._builtin_mcp_registry
+                session.mcp_registry = builtin_without(
+                    session._builtin_mcp_registry, resolved.hidden_builtin_names
+                )
                 session.mcp_tool_summary = None
                 session.direct_mcp_tools = {}
                 session.turn_profile = None
@@ -405,7 +410,7 @@ class McpSecretsMixin:
                 session.mcp_config_workspace_id = None
                 session.mcp_settled_servers = set()
                 if session.sandbox is not None:
-                    session.sandbox.mcp_registry = session._builtin_mcp_registry
+                    session.sandbox.mcp_registry = session.mcp_registry
             self._machine(binding.computer_id).resolve_superseded.add(workspace_id)
             return None
         if egress_bind is not RelayBind.APPLIED:
@@ -504,7 +509,7 @@ class McpSecretsMixin:
             builtin_registry,
             untrusted_servers,
             tool_schemas,
-            resolved.disabled_builtin_names,
+            resolved.hidden_builtin_names,
         )
 
         try:
@@ -519,7 +524,12 @@ class McpSecretsMixin:
             mcp_tool_summary=tool_summary,
             direct_mcp_tools=MappingProxyType(dict(direct_mcp_tools)),
             egress_binding=egress_binding,
-            mcp_config_version=resolved.version,
+            # A built-in may be withheld only because its audience source did
+            # not answer: such a set serves this turn, and is resolved again at
+            # the next acquire rather than kept until the version moves.
+            mcp_config_version=(
+                None if getattr(resolved, "_audience_unknown", False) is True else resolved.version
+            ),
             mcp_servers=tuple(resolved.servers),
             mcp_settled_servers=frozenset(settled),
             turn_profile=pack_turn_profile(resolved),

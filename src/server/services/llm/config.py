@@ -558,7 +558,7 @@ async def load_user_context(
     workspace owner's (``owner_id``), who is the sender when no workspace is
     named.
     """
-    from src.server.services.user_skills import load_user_skill_bundle, shared_computer_withheld
+    from src.server.services.user_skills import computer_withheld_skills, load_user_skill_bundle
 
     # Reuses this turn's prefs read; plan gates fetch the platform tier lazily
     # inside the flag resolver, only when a plan feature exists.
@@ -572,7 +572,7 @@ async def load_user_context(
     bundle = await load_user_skill_bundle(owner_id or user_id, workspace_id)
     config.user_skills = list(bundle.skills)
     config.disabled_skills = bundle.disabled_builtins
-    config.withheld_skills = shared_computer_withheld(owner_id or user_id)
+    config.withheld_skills = await computer_withheld_skills(owner_id or user_id)
     config.user_skill_dir = bundle.dir
     config.workspace_skill_dir = bundle.workspace_dir
     config.skill_command_overrides = dict(bundle.command_overrides)

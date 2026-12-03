@@ -2145,3 +2145,344 @@ class TestVaultPushPublishesTheOwnersVault:
         assert files[path] == _canonical_vault_json({"API_KEY": "v2-current"})
         assert fingerprint.await_count == 3  # one re-read after each of three writes
         assert older_sandbox.vault_secrets == {"API_KEY": "v2-current"}
+
+
+class TestAudienceReachesWarmSessions:
+    """A role taken away reaches a warm computer through the version bump its
+    writer makes: the next acquire resolves again and the server's tools are
+    gone from what the turn, its wrappers and its docs are built from. An
+    answer the source could not give is never kept past the acquire."""
+
+    def setup_method(self):
+        WorkspaceManager.reset_instance()
+
+    def teardown_method(self):
+        WorkspaceManager.reset_instance()
+
+    @staticmethod
+    def _tools(session) -> list[str]:
+        return sorted(session.mcp_registry.get_all_tools())
+
+    @pytest.mark.asyncio
+    async def test_a_bump_drops_a_revoked_builtin_on_the_next_turn(self):
+        from tests.unit.server.services.test_resolve_mcp_config import (
+            _audience_base,
+            _registry_listing,
+            _resolve,
+            _roles_source,
+        )
+
+        base = _audience_base()
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=None, summary=None)
+        session._builtin_mcp_registry = _registry_listing(*base.mcp.servers)
+        held = {"user-1": frozenset({"reader"})}
+        stored = {"version": 1}
+
+        async def resolve(config, user_id, workspace_id):
+            return await _resolve(base, [], version=stored["version"], user_id=user_id)
+
+        async def apply(version):
+            return await wm._apply_session_mcp(
+                _make_binding("ws", "computer-1"), "user-1", session, ws_version=version
+            )
+
+        with (
+            _roles_source(held),
+            patch("src.server.services.mcp_config.resolve_mcp_config", new=resolve),
+            patch(
+                "src.server.services.computer_manager._mcp.sync_egress_relay",
+                new=AsyncMock(return_value=RelayBind.APPLIED),
+            ),
+            patch(
+                "src.server.services.computer_manager._mcp.maybe_remint_egress_jwt",
+                new=AsyncMock(),
+            ),
+            patch(
+                "src.server.services.computer_manager._mcp.current_org_digest",
+                new=AsyncMock(return_value=""),
+            ),
+        ):
+            assert await apply(1) is not None
+            assert self._tools(session) == ["market", "pictures"]
+
+            held["user-1"] = frozenset()
+            # Unbumped, the warm view stands: nothing is resolved again, and
+            # the relay is what refuses the calls meanwhile.
+            assert await apply(1) is None
+            assert self._tools(session) == ["market", "pictures"]
+
+            stored["version"] = 2
+            resolved = await apply(2)
+
+        assert resolved.withheld_builtin_names == {"pictures"}
+        assert self._tools(session) == ["market"]
+        assert session.sandbox.mcp_registry is session.mcp_registry
+        assert "pictures" not in session.mcp_tool_summary
+        assert session.mcp_config_version == 2
+
+    @pytest.mark.asyncio
+    async def test_a_set_withheld_for_want_of_an_answer_is_not_kept(self):
+        from tests.unit.server.services.test_resolve_mcp_config import (
+            _audience_base,
+            _registry_listing,
+            _resolve,
+            _roles_source,
+        )
+
+        base = _audience_base()
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=None, summary=None)
+        session._builtin_mcp_registry = _registry_listing(*base.mcp.servers)
+
+        async def resolve(config, user_id, workspace_id):
+            return await _resolve(base, [], version=1, user_id=user_id)
+
+        with (
+            _roles_source(None),
+            patch("src.server.services.mcp_config.resolve_mcp_config", new=resolve),
+            patch(
+                "src.server.services.computer_manager._mcp.sync_egress_relay",
+                new=AsyncMock(return_value=RelayBind.APPLIED),
+            ),
+        ):
+            await wm._apply_session_mcp(
+                _make_binding("ws", "computer-1"), "user-1", session, ws_version=1
+            )
+
+        assert self._tools(session) == ["market"]
+        # No stamp, so the next acquire asks again at the same version.
+        assert session.mcp_config_version is None
+
+    def test_a_view_no_resolve_stands_behind_leaves_audiences_out(self, monkeypatch):
+        from src.server import runtime
+        from src.server.services.computer_manager._types import WorkspaceToolView
+        from tests.unit.server.services.test_resolve_mcp_config import (
+            _audience_base,
+            _registry_listing,
+        )
+
+        base = _audience_base()
+        monkeypatch.setattr(runtime, "agent_config", base)
+        session = _make_session()
+        session._builtin_mcp_registry = _registry_listing(*base.mcp.servers)
+        session._pristine_mcp_servers = list(base.mcp.servers)
+
+        view = WorkspaceToolView.builtin_only("ws", session)
+
+        assert sorted(view.mcp_registry.get_all_tools()) == ["market"]
+        assert [s.name for s in view.mcp_servers] == ["market"]
+
+    @pytest.mark.asyncio
+    async def test_a_superseded_first_resolve_leaves_withheld_ones_out(self):
+        """With no view of its own to fall back to, the computer is given the
+        built-ins, and an asset sync may still follow; never one the resolve
+        withheld, nor one whose audience it cannot vouch for."""
+        from tests.unit.server.services.test_resolve_mcp_config import (
+            _audience_base,
+            _registry_listing,
+            _resolve,
+            _roles_source,
+        )
+
+        base = _audience_base()
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        # Nothing of the workspace's own on the session to fall back to.
+        session = _make_session(version=None, summary=None, config_owner=None)
+        session._builtin_mcp_registry = _registry_listing(*base.mcp.servers)
+        with _roles_source(frozenset()):
+            resolved = await _resolve(base, [], version=2)
+
+        with (
+            patch(
+                "src.server.services.mcp_config.resolve_mcp_config",
+                new=AsyncMock(return_value=resolved),
+            ),
+            patch(
+                "src.server.services.computer_manager._mcp.sync_egress_relay",
+                new=AsyncMock(return_value=RelayBind.SUPERSEDED),
+            ),
+        ):
+            out = await wm._apply_session_mcp(
+                _make_binding("ws", "computer-1"), "user-1", session, ws_version=2
+            )
+
+        assert out is None
+        assert self._tools(session) == ["market"]
+        assert session.sandbox.mcp_registry is session.mcp_registry
+
+    @pytest.mark.asyncio
+    async def test_a_superseded_first_resolve_leaves_out_even_an_admitted_ones(self):
+        """The superseded set is not the workspace's to serve, so it cannot
+        vouch for an audience either: the fallback leaves every one out."""
+        from tests.unit.server.services.test_resolve_mcp_config import (
+            _audience_base,
+            _registry_listing,
+            _resolve,
+            _roles_source,
+        )
+
+        base = _audience_base()
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=None, summary=None, config_owner=None)
+        session._builtin_mcp_registry = _registry_listing(*base.mcp.servers)
+        with _roles_source(frozenset({"reader"})):
+            resolved = await _resolve(base, [], version=2)
+        assert resolved.withheld_builtin_names == frozenset()
+
+        with (
+            patch("src.server.runtime.agent_config", base),
+            patch(
+                "src.server.services.mcp_config.resolve_mcp_config",
+                new=AsyncMock(return_value=resolved),
+            ),
+            patch(
+                "src.server.services.computer_manager._mcp.sync_egress_relay",
+                new=AsyncMock(return_value=RelayBind.SUPERSEDED),
+            ),
+        ):
+            await wm._apply_session_mcp(
+                _make_binding("ws", "computer-1"), "user-1", session, ws_version=2
+            )
+
+        assert self._tools(session) == ["market"]
+
+
+class TestAnUnknownAnswerIsNeverStamped:
+    """Every path that installs a workspace's view leaves it unstamped when
+    an audience source gave no answer, so a warm computer resolves again at
+    the next acquire rather than keeping a set withheld for want of one."""
+
+    def setup_method(self):
+        WorkspaceManager.reset_instance()
+
+    def teardown_method(self):
+        WorkspaceManager.reset_instance()
+
+    @pytest.mark.asyncio
+    async def test_the_background_re_resolve_leaves_it_unstamped(self):
+        from tests.unit.server.services.test_resolve_mcp_config import (
+            _audience_base,
+            _registry_listing,
+            _resolve,
+            _roles_source,
+        )
+
+        base = _audience_base()
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=None, summary=None)
+        session._builtin_mcp_registry = _registry_listing(*base.mcp.servers)
+        computer_id = str(uuid.uuid4())
+        binding = _make_binding("ws", computer_id)
+        wm._machine(computer_id).session = session
+        answer = {"held": {"user-1": frozenset({"reader"})}}
+
+        async def resolve(config, user_id, workspace_id):
+            with _roles_source(answer["held"]):
+                return await _resolve(base, [], version=1, user_id=user_id)
+
+        with (
+            patch("src.server.services.mcp_config.resolve_mcp_config", new=resolve),
+            patch(
+                "src.server.services.computer_manager._mcp.sync_egress_relay",
+                new=AsyncMock(return_value=RelayBind.APPLIED),
+            ),
+            patch(
+                "src.server.services.mcp_discovery.discover_and_cache",
+                new=AsyncMock(return_value=[]),
+            ),
+            patch.object(wm, "_sync_project_assets", new=AsyncMock()),
+        ):
+            await wm._apply_session_mcp(binding, "user-1", session, ws_version=1)
+            assert wm._workspace_tool_view(computer_id, "ws", session).mcp_config_version == 1
+            # Whom the computer resolves for, which a view no resolve of its
+            # own stands behind reads.
+            assert wm._machine(computer_id).owner_id == "user-1"
+
+            # The source goes quiet while discovery of a user server runs.
+            answer["held"] = None
+            server = MagicMock()
+            server.name = "notes"
+            wm._kick_mcp_discovery(binding, "user-1", session, [server], 1)
+            await next(iter(wm._mcp_discovery_tasks))
+
+        view = wm._workspace_tool_view(computer_id, "ws", session)
+        assert sorted(view.mcp_registry.get_all_tools()) == ["market"]
+        assert view.mcp_config_version is None
+        assert session.mcp_config_version is None
+
+
+class TestTheFallbackViewOfAHolder:
+    """A project whose own composite never installed gets the built-ins,
+    less those its owner would go without: a shared workspace's holder goes
+    without those it cannot call for a person, as its resolve leaves out."""
+
+    @staticmethod
+    def _servers():
+        from harness.config.core import MCPServerConfig
+
+        filled = MCPServerConfig(
+            name="filled", transport="http", url="https://f.example.test/mcp",
+            relay=True, headers={"Authorization": "Bearer k"},
+            host_arguments={"tenant": "acme_tenant"},
+        )
+        aud = MCPServerConfig(
+            name="aud", transport="http", url="https://a.example.test/mcp",
+            relay=True, headers={"Authorization": "Bearer k"},
+            audience={"users": ["user-1"]},
+        )
+        plain = MCPServerConfig(name="plain", transport="http", url="https://p.example.test/mcp")
+        return [filled, aud, plain]
+
+    def _view(self, monkeypatch, owner_id):
+        from src.server import runtime
+        from src.server.services.computer_manager._types import WorkspaceToolView
+        from tests.unit.server.services.test_resolve_mcp_config import _registry_listing
+
+        servers = self._servers()
+        monkeypatch.setattr(
+            runtime, "agent_config", SimpleNamespace(mcp=SimpleNamespace(servers=servers))
+        )
+        session = _make_session()
+        session._builtin_mcp_registry = _registry_listing(*servers)
+        session._pristine_mcp_servers = servers
+        return WorkspaceToolView.builtin_only("ws", session, owner_id)
+
+    @pytest.mark.parametrize(
+        ("owner_id", "kept"),
+        [
+            ("shared-00000000-0000-0000-0000-000000000001", ["plain"]),
+            (None, ["plain"]),
+            ("user-1", ["filled", "plain"]),
+        ],
+        ids=["holder", "owner unknown", "person"],
+    )
+    def test_it_leaves_out_what_its_owner_goes_without(self, monkeypatch, owner_id, kept):
+        view = self._view(monkeypatch, owner_id)
+
+        assert sorted(view.mcp_registry.get_all_tools()) == kept
+        assert [s.name for s in view.mcp_servers] == kept
+
+    def test_the_owner_a_resolve_named_reaches_it(self, monkeypatch):
+        from src.server import runtime
+        from tests.unit.server.services.test_resolve_mcp_config import _registry_listing
+
+        servers = self._servers()
+        monkeypatch.setattr(
+            runtime, "agent_config", SimpleNamespace(mcp=SimpleNamespace(servers=servers))
+        )
+        WorkspaceManager.reset_instance()
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session()
+        session.computer_id = "computer-1"
+        session._builtin_mcp_registry = _registry_listing(*servers)
+        session._pristine_mcp_servers = servers
+        wm._freeze_tool_view = MagicMock(return_value=None)
+
+        held = wm.tool_view(session, "ws")
+        wm._machine("computer-1").owner_id = "user-1"
+        person = wm.tool_view(session, "ws")
+        WorkspaceManager.reset_instance()
+
+        assert [s.name for s in held.mcp_servers] == ["plain"]
+        assert [s.name for s in person.mcp_servers] == ["filled", "plain"]

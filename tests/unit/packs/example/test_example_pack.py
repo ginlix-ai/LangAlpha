@@ -526,3 +526,129 @@ def test_a_tenant_is_put_from_the_command_line(reader_store, monkeypatch):
 
     assert store.main(["tenant", USER]) == 0
     assert store.tenant_of(reader_store, USER) == "acme"
+
+
+def test_a_builtin_names_the_samples_audience_source(deploy):
+    deploy("example")
+    from harness.config.utils import create_mcp_config
+    from src.packs.example.audience import ROLES
+    from src.server.services.egress.builtin_parts import audience_sources
+
+    (server,) = (
+        s
+        for s in create_mcp_config({
+            "tool_discovery_enabled": True,
+            "servers": [{
+                "name": "reader", "transport": "http",
+                "url": "https://reader.example.com/mcp", "auth": "example_reader",
+                "audience": {"roles": ["reader"], "role_source": "example_roles"},
+            }],
+        }).servers
+        if s.name == "reader"
+    )
+
+    assert audience_sources()[server.audience.role_source] is ROLES
+
+
+class _Bumps:
+    """A connection that records what the bump's transaction runs."""
+
+    def __init__(self) -> None:
+        self.statements: list[tuple[str, tuple]] = []
+
+    def connect(self):
+        from contextlib import asynccontextmanager
+
+        record = self.statements
+
+        class _Cursor:
+            async def execute(self, sql, params=()):
+                record.append((" ".join(sql.split()), params))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        class _Transaction:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        class _Conn:
+            def cursor(self):
+                return _Cursor()
+
+            def transaction(self):
+                return _Transaction()
+
+        @asynccontextmanager
+        async def opened():
+            yield _Conn()
+
+        return opened()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_each_users_roles_are_what_the_operator_gave(reader_store, monkeypatch):
+    from src.packs.example import reader_store as store
+    from src.packs.example.audience import ROLES
+
+    store.store(reader_store, USER, "token-of-the-user")
+    store.set_role(reader_store, USER, "reader", held=True)
+    # Storing a token again keeps the roles, and a role keeps the token.
+    store.store(reader_store, USER, "a-newer-token")
+
+    assert await ROLES.roles(USER) == frozenset({"reader"})
+    assert await ROLES.roles("a-user-with-no-row") == frozenset()
+    assert store.usable(reader_store, USER).token == "a-newer-token"
+    monkeypatch.delenv("EXAMPLE_READER_STORE")
+    # Not set up here: no answer, which withholds.
+    assert await ROLES.roles(USER) is None
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_role_change_bumps_versions(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.audience import change_role
+
+    db = _Bumps()
+
+    assert await change_role(USER, "reader", held=True, connect=db.connect) is True
+    assert store.roles_of(reader_store, USER) == {"reader"}
+    assert db.statements == [
+        ("SELECT pg_advisory_xact_lock(hashtext(%s::text))", (USER,)),
+        (
+            "UPDATE workspaces SET mcp_config_version = mcp_config_version + 1 "
+            "WHERE user_id = %s",
+            (USER,),
+        ),
+    ]
+
+    # Again: nothing changes, and the bump is made all the same, so a run
+    # whose bump failed is mended by running it again.
+    assert await change_role(USER, "reader", held=True, connect=db.connect) is False
+    assert len(db.statements) == 4
+
+    assert await change_role(USER, "reader", held=False, connect=db.connect) is True
+    assert store.roles_of(reader_store, USER) == frozenset()
+    assert len(db.statements) == 6
+
+
+@pytest.mark.pack("example")
+def test_a_role_is_given_and_taken_from_the_command_line(reader_store):
+    from src.packs.example import audience
+    from src.packs.example import reader_store as store
+
+    db = _Bumps()
+
+    assert audience.main(["grant", USER, "reader"], connect=db.connect) == 0
+    assert store.roles_of(reader_store, USER) == {"reader"}
+    assert audience.main(["revoke", USER, "reader"], connect=db.connect) == 0
+    assert store.roles_of(reader_store, USER) == frozenset()
+    assert audience.main(["promote", USER, "reader"], connect=db.connect) == 2

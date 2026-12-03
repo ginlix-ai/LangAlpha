@@ -417,18 +417,21 @@ async def load_user_skill_bundle(
     )
 
 
-def shared_computer_withheld(owner_id: str | None) -> frozenset[str]:
-    """Skills a shared workspace's computer does not carry, since no turn
-    there may use the data they work on (``skills_needing_own_data``) or the
-    built-in servers they teach (``holder_withheld_skills``); a person's
-    computer carries every one. The one place the rule is decided: a turn
-    reads it off its config (``withheld_skills``), the computer's sync from
-    its owner here."""
-    if not is_holder(owner_id):
+async def computer_withheld_skills(owner_id: str | None) -> frozenset[str]:
+    """Skills a computer is not given: on a shared workspace's, those whose
+    work is the sender's own data (``skills_needing_own_data``), which no
+    turn there may use; on anyone's, those shipped beside a built-in server
+    its owner goes without (``mcp_audience.withheld_skills``). The one place
+    the rule is decided: a turn reads it off its config (``withheld_skills``),
+    the computer's sync from its owner here."""
+    if not owner_id:
         return frozenset()
-    from src.server.services.shared_workspaces.holder import holder_withheld_skills
+    from src.server.services.mcp_audience import withheld_skills
 
-    return skills_needing_own_data() | holder_withheld_skills()
+    taught = await withheld_skills(owner_id)
+    if not is_holder(owner_id):
+        return taught
+    return skills_needing_own_data() | taught
 
 
 def skills_delivery_signature(
@@ -461,7 +464,7 @@ async def sandbox_skill_sync_params(
     # Account-level disables only. A workspace's own disables are applied to
     # its link view by the reconciler; pruning them from the shared directory
     # would take the skill from every sibling workspace on the computer.
-    disabled = bundle.account_disabled_builtins | shared_computer_withheld(user_id)
+    disabled = bundle.account_disabled_builtins | await computer_withheld_skills(user_id)
     if disabled:
         params["disabled_skills"] = disabled
     if bundle.dir:

@@ -207,7 +207,10 @@ class SessionCacheMixin:
             f"Workspace {workspace_id} has no tool configuration of its own on "
             f"computer {computer_id}; the turn runs with the built-in servers only"
         )
-        return WorkspaceToolView.builtin_only(workspace_id, session)
+        machine = self._machine_if_known(computer_id)
+        return WorkspaceToolView.builtin_only(
+            workspace_id, session, machine.owner_id if machine is not None else None
+        )
 
     def _drop_session(self, computer_id: str) -> None:
         machine = self._machines.get(computer_id)
