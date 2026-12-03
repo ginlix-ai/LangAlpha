@@ -351,11 +351,11 @@ src.server.pack_api.relay.Credential.version: field #2 str | None = None
 src.server.pack_api.relay.CredentialKind: dataclass frozen
 src.server.pack_api.relay.CredentialKind.credential_for: required field Callable[[Caller], Awaitable[Credential]]
 src.server.pack_api.relay.CredentialKind.discovery_headers: field Callable[[], Awaitable[Credential]] | None = None
-src.server.pack_api.relay.CredentialKind.discovery_refused: field Callable[[Credential], Awaitable[None]] | None = None
+src.server.pack_api.relay.CredentialKind.discovery_refused: field Callable[[Credential, int], Awaitable[None]] | None = None
 src.server.pack_api.relay.CredentialKind.invalidate: field Callable[[Caller, str | None], Awaitable[None]] | None = None
 src.server.pack_api.relay.CredentialKind.missing: field Callable[[], str | None] = ...
 src.server.pack_api.relay.CredentialKind.per_person: field bool = True
-src.server.pack_api.relay.CredentialKind.refused: field Callable[[bytes], bool] | None = None
+src.server.pack_api.relay.CredentialKind.refused: field Callable[[int, bytes], bool] | None = None
 src.server.pack_api.relay.CredentialKind.sets: required field frozenset[str]
 src.server.pack_api.relay.CredentialPending: exception
 src.server.pack_api.relay.REFUSAL_SCAN_BYTES: constant int = 65536
@@ -391,6 +391,7 @@ src.server.pack_api.relay.RelayError.UPSTREAM_UNREACHABLE: member 'upstream_unre
 src.server.pack_api.relay.RelayError.VENDOR_REDIRECT: member 'vendor_redirect'
 src.server.pack_api.relay.RelayError.WALL_CLOCK: member 'wall_clock'
 src.server.pack_api.relay.RelayRejection: exception
+src.server.pack_api.relay.discovery_wire_headers: async def (config: MCPServerConfig, kind: CredentialKind) -> dict[str, str]
 src.server.pack_api.relay.header: def (headers: Mapping[str, str] | None, name: str) -> str | None
 src.server.pack_api.relay.wire_headers: async def (config: MCPServerConfig, kind: CredentialKind, caller: Caller) -> dict[str, str]
 src.server.pack_api.runtime: module
@@ -769,6 +770,7 @@ harness.core.mcp_registry.build_composite_registry
 harness.core.mcp_registry.classify_startup_failure
 harness.core.mcp_registry.clear_global_registry
 harness.core.mcp_registry.connector_networks
+harness.core.mcp_registry.discovery_headers
 harness.core.mcp_registry.follow_config
 harness.core.mcp_registry.get_global_registry
 harness.core.mcp_registry.heal_down_servers

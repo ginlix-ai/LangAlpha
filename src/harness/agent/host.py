@@ -184,8 +184,9 @@ class LentHeaders:
     fault is the credential lent, not the server or the deployment."""
 
     headers: Mapping[str, str]
-    #: Called once for a refusal; it returns at once, and never raises.
-    refused: Callable[[], None] | None = None
+    #: Called once for a refusal, with its status; it returns at once, and
+    #: never raises.
+    refused: Callable[[int], None] | None = None
 
 
 @runtime_checkable

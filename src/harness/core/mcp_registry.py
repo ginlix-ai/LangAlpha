@@ -29,7 +29,7 @@ from mcp.shared._httpx_utils import (
     create_mcp_http_client,
 )
 
-from harness.agent.host import CredentialPending, LentHeaders, host
+from harness.agent.host import CredentialPending, LentHeaders, McpDiscovery, host
 from harness.config.core import CoreConfig, MCPConfig, MCPServerConfig
 from harness.config.header_env import (
     HeaderExpansionError,
@@ -65,6 +65,7 @@ __all__ = [
     "build_composite_registry",
     "classify_startup_failure",
     "clear_global_registry",
+    "discovery_headers",
     "follow_config",
     "get_global_registry",
     "heal_down_servers",
@@ -124,6 +125,50 @@ def connector_networks(config: CoreConfig, server: MCPServerConfig) -> tuple[Net
     if not server.relay or not isinstance(mcp, MCPConfig):
         return ()
     return mcp.allowed_networks
+
+
+def _operator_declared(config: MCPServerConfig) -> bool:
+    # This process's environment holds the deployment's own keys: only a
+    # server the operator declared may name them.
+    return config.source == "builtin"
+
+
+def _pinned(config: MCPServerConfig) -> bool:
+    # A server the computer never dials holds a credential the relay guards
+    # on every call; discovery sends it too, so it is dialled the way the
+    # relay dials: pinned, no redirect, no proxy.
+    return _operator_declared(config) and config.relay_bound
+
+
+def _configured_headers(config: MCPServerConfig) -> dict[str, str] | None:
+    """Config headers with ``${VAR}`` expanded; None when empty.
+
+    Strictly for a server that opted into the relay (raising
+    ``HeaderExpansionError`` naming the variable); with the shell's own
+    grammar for any other built-in, where an unset variable stays as its
+    text; and not at all for a server the operator did not declare.
+    """
+    if not config.headers:
+        return None
+    if not _operator_declared(config):
+        return dict(config.headers)
+    if config.relay:
+        return expand_headers(config.name, config.headers)
+    return legacy_expand_headers(config.headers)
+
+
+async def discovery_headers(
+    config: MCPServerConfig, lender: McpDiscovery | None
+) -> tuple[dict[str, str] | None, LentHeaders | None]:
+    """What discovery sends to ``config``, and what was lent among it: for
+    a relay-bound built-in, what ``lender`` lends when it lends anything,
+    else the configured headers. The connector's own choice, for a caller
+    that needs to see what a connector would send without dialling."""
+    if lender is not None and _pinned(config):
+        lent = await lender.headers(config)
+        if lent is not None:
+            return dict(lent.headers) or None, lent
+    return _configured_headers(config), None
 
 
 class MCPServerConnector:
@@ -310,43 +355,18 @@ class MCPServerConnector:
 
     @property
     def _operator_declared(self) -> bool:
-        # This process's environment holds the deployment's own keys: only a
-        # server the operator declared may name them.
-        return self.config.source == "builtin"
+        return _operator_declared(self.config)
 
     @property
     def _pinned(self) -> bool:
-        # A server the computer never dials holds a credential the relay
-        # guards on every call; discovery sends it too, so it is dialled the
-        # way the relay dials: pinned, no redirect, no proxy.
-        return self._operator_declared and self.config.relay_bound
+        return _pinned(self.config)
 
     async def _discovery_headers(self) -> dict[str, str] | None:
-        """What discovery sends: for a relay-bound built-in, what the
-        application lends when it lends anything (``Host.mcp_discovery``),
-        else the configured headers."""
-        lender = host().mcp_discovery if self._pinned else None
-        if lender is not None:
-            self._lent = await lender.headers(self.config)
-            if self._lent is not None:
-                return dict(self._lent.headers) or None
-        return self._resolve_headers()
+        headers, self._lent = await discovery_headers(self.config, host().mcp_discovery)
+        return headers
 
     def _resolve_headers(self) -> dict[str, str] | None:
-        """Config headers with ``${VAR}`` expanded; None when empty.
-
-        Strictly for a server that opted into the relay (raising
-        ``HeaderExpansionError`` naming the variable); with the shell's own
-        grammar for any other built-in, where an unset variable stays as its
-        text; and not at all for a server the operator did not declare.
-        """
-        if not self.config.headers:
-            return None
-        if not self._operator_declared:
-            return dict(self.config.headers)
-        if self.config.relay:
-            return expand_headers(self.config.name, self.config.headers)
-        return legacy_expand_headers(self.config.headers)
+        return _configured_headers(self.config)
 
     def _tracks(self, request: httpx2.Request) -> bool:
         # Streamable HTTP's GET listen stream and DELETE teardown are optional
@@ -531,7 +551,7 @@ class MCPServerConnector:
                 )
                 if self._lent.refused is not None:
                     try:
-                        self._lent.refused()
+                        self._lent.refused(self._last_http_status)
                     except Exception as told:  # noqa: BLE001 - a log line, never the attempt's outcome
                         logger.warning(
                             "Telling the credential kind of a refused discovery failed",

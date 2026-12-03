@@ -16,6 +16,7 @@ beyond the types it names.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
@@ -63,7 +64,11 @@ class Credential:
     ``sets``, lower-cased, and hands ``version`` back to ``invalidate``, so a
     credential renewed since this one was read is not the one invalidated.
     A ``version`` of None says the kind keeps none, and then cannot tell a
-    renewed credential from a refused one: a kind that invalidates sets it."""
+    renewed credential from a refused one: a kind that invalidates sets it.
+
+    A credential lent for discovery comes back to ``discovery_refused`` on
+    its own, with no caller, so its ``version`` alone has to say which
+    credential was lent."""
 
     headers: Mapping[str, str]
     version: str | None = None
@@ -96,13 +101,13 @@ class CredentialKind:
     credential is missing or has lapsed and only they can renew it, with a
     detail saying how; ``SERVER_UNCONFIGURED`` (503) when the deployment
     lacks what the kind needs; ``CREDENTIAL_UNAVAILABLE`` (503 with
-    ``retry_after``) for a fault a retry may clear. The detail reaches the
-    model after the code's hint, stripped of control characters, its
-    whitespace collapsed and clipped to 300 characters, so it says what the
-    user does in the kind's own words, quoting neither the credential nor
-    anything the vendor said. Any other code, and any other exception, is
-    answered as ``CREDENTIAL_UNAVAILABLE`` with nothing of it sent and only
-    its type logged.
+    ``retry_after``) for a fault a retry may clear. The detail is stripped
+    of control characters, its whitespace collapsed and clipped to 300
+    characters, and the model reads it after the code's hint, in
+    parentheses, so it says what the user does in the kind's own words,
+    quoting neither the credential nor anything the vendor said. Any other
+    code, and any other exception, is answered as ``CREDENTIAL_UNAVAILABLE``
+    with nothing of it sent and only its type logged.
 
     ``missing`` says, at startup, what the deployment lacks for any caller's
     credential, in words for the operator's log that name a setting and
@@ -119,32 +124,56 @@ class CredentialKind:
     out under it, so what is lent is best a service credential, and never
     one person's view. None discovers with the configured headers alone. It
     raises ``CredentialPending`` when there is nothing to lend yet. When the
-    server refuses what was lent (a 401 or 403), ``discovery_refused`` is
-    told, with the credential, so the kind stops lending that one. Either
-    way the server is awaiting a credential, which does not fail readiness,
-    and each worker asks again about every minute.
+    server refuses what was lent with a 401 or 403, ``discovery_refused`` is
+    told, with the credential and the status, so the kind can stop lending
+    that one; the server's answer is not read, so a kind whose discovery
+    also sends a header the operator configured for everyone stops lending
+    without taking the credential as dead, as ``refused`` leaves such
+    statuses alone. Either way the server is awaiting a credential, which
+    does not fail readiness, and each worker asks again about every minute.
+    Where the kind keeps "stop lending that one" is its own: in its storage,
+    so every worker stops at once, or in process memory, which serves only
+    because every worker asks the vendor itself and a wrong guess costs one
+    refused listing.
 
-    ``refused`` judges a reply to ``tools/call`` that completed and is at
-    most ``REFUSAL_SCAN_BYTES``, whatever its status, for a vendor that
-    refuses a lapsed credential inside a normal answer. Vendors echo a
-    call's arguments, which the computer chose, so it matches a structured
-    field the vendor sets (an error code, a reason in ``error.data``), never
-    free text; it runs on the server's event loop, so it is fast and linear
-    in the body. When it says so, ``invalidate`` is called with the caller
-    and the ``Credential.version`` the call carried. A vendor's 401 or 403
-    invalidates later, not at once: the relay first asks the vendor again
-    with a frame it writes itself and the same credential, since the
-    computer can shape a frame that draws a refusal unrelated to the
-    credential, and calls ``invalidate`` only if that is refused too. The
-    call's own reply passes through untouched either way; the next call is
-    the one refused.
+    ``refused`` and ``invalidate`` come together or not at all: only the
+    kind's own judgement invalidates, and a status by itself does nothing.
+    ``refused`` is shown a relayed reply's status and body once the body has
+    all arrived within ``REFUSAL_SCAN_BYTES``; a longer or unfinished one is
+    never judged. It sees an error status on any method, since a computer
+    whose credential lapsed is refused at its handshake and never reaches a
+    ``tools/call``, and a 2xx only on a ``tools/call``. A ``tools/call``
+    answered 2xx that it judges refused (a vendor that refuses a lapsed
+    credential inside a normal answer) invalidates at once. An error status
+    it judges refused, a 401 or 403 most often, invalidates only once the
+    relay has asked the vendor again, with an ``initialize`` it writes
+    itself carrying the same credential to the same address, and
+    ``refused``, asked about that answer as it was about the call's,
+    whatever its status, judges it refused too: the computer writes the
+    call's frame, and can shape one that draws a refusal unrelated to the
+    credential. A kind matching how its vendor refuses a ``tools/call``
+    recognises how it refuses an ``initialize`` as well. A kind whose calls
+    also carry a header the operator configured for everyone (a shared key)
+    answers False for an error status unless its body says which header was
+    refused, or a wrong shared key would invalidate every user's good
+    credential in turn. Vendors echo a call's arguments, which the computer
+    chose, so it matches a structured field the vendor sets (an error code,
+    a reason in ``error.data``), never free text. It is a plain function
+    returning a bool, run on the server's event loop, so it is fast and
+    linear in the body; only ``True`` counts as refused. ``invalidate`` is
+    called with the caller and the ``Credential.version`` the call carried.
+    The call's own reply passes through untouched either way; the next call
+    is the one refused.
 
-    ``invalidate`` and ``discovery_refused`` run apart from any request,
-    under a time limit, and may be called more than once for one version,
-    so each is idempotent. A failure in any of these functions is logged by
-    its type alone and goes no further. A kind that invalidates or judges
-    replies is ``per_person``: one person's computer must never revoke a
-    credential everyone shares.
+    ``credential_for``, ``discovery_headers``, ``discovery_refused`` and
+    ``invalidate`` are coroutine functions (``async def``), and ``missing``
+    and ``refused`` plain ones; a kind declaring one the other way is
+    refused where the process puts its parts together. ``invalidate`` and
+    ``discovery_refused`` run apart from any request, under a time limit,
+    and may be called more than once for one version, so each is
+    idempotent. A failure in any of these functions is logged by its type
+    alone and goes no further. A kind that invalidates is ``per_person``:
+    one person's computer must never revoke a credential everyone shares.
 
     These functions are read from packs on disk that do not run too, so a
     kind's module imports its readers (the pack's tables, its settings) in
@@ -171,9 +200,37 @@ class CredentialKind:
     missing: Callable[[], str | None] = _ready
     per_person: bool = True
     discovery_headers: Callable[[], Awaitable[Credential]] | None = None
-    discovery_refused: Callable[[Credential], Awaitable[None]] | None = None
-    refused: Callable[[bytes], bool] | None = None
+    discovery_refused: Callable[[Credential, int], Awaitable[None]] | None = None
+    refused: Callable[[int, bytes], bool] | None = None
     invalidate: Callable[[Caller, str | None], Awaitable[None]] | None = None
+
+
+#: The kind's functions that are awaited, and those that are called.
+_AWAITED = ("credential_for", "discovery_headers", "discovery_refused", "invalidate")
+_CALLED = ("missing", "refused")
+
+
+def _is_coroutine_function(fn: object) -> bool:
+    # A callable object counts by its ``__call__``.
+    return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(
+        getattr(fn, "__call__", None)
+    )
+
+
+def _shape_refusal(kind: CredentialKind) -> str | None:
+    """Which of ``kind``'s functions is the wrong shape, if one is: an awaited
+    one that is not a coroutine function would fail every time it is used,
+    and a called one that is would answer with a coroutine, which ``missing``
+    reads as words and ``refused`` as truthy."""
+    for name in _AWAITED:
+        fn = getattr(kind, name)
+        if fn is not None and not _is_coroutine_function(fn):
+            return f"``{name}`` a plain function; it is awaited, so it is an ``async def``"
+    for name in _CALLED:
+        fn = getattr(kind, name)
+        if fn is not None and _is_coroutine_function(fn):
+            return f"``{name}`` an ``async def``; it is called, so it is a plain function"
+    return None
 
 
 @dataclass(frozen=True)
@@ -224,15 +281,26 @@ def _registry(declared: packs.Declared) -> _Registry:
                     f"{packs.owner_words(part)} declares the credential kind {word!r} "
                     f"setting the header {reserved[0]!r}, which the relay keeps for itself"
                 )
-            # Judging a reply serves only to invalidate what it refused.
-            if kind.refused is not None and kind.invalidate is None:
+            shape = _shape_refusal(kind)
+            if shape is not None:
                 raise PackError(
                     f"{packs.owner_words(part)} declares the credential kind {word!r} "
-                    f"with ``refused`` and no ``invalidate``"
+                    f"with {shape}"
+                )
+            # Judging a reply serves only to invalidate what it refused, and
+            # only the kind's judgement invalidates.
+            if (kind.refused is None) != (kind.invalidate is None):
+                given, missing = (
+                    ("refused", "invalidate") if kind.refused is not None
+                    else ("invalidate", "refused")
+                )
+                raise PackError(
+                    f"{packs.owner_words(part)} declares the credential kind {word!r} "
+                    f"with ``{given}`` and no ``{missing}``"
                 )
             # A credential shared by everyone, revoked because one person's
             # computer drew a refusal, would be revoked for everyone.
-            if (kind.refused is not None or kind.invalidate is not None) and not kind.per_person:
+            if kind.invalidate is not None and not kind.per_person:
                 raise PackError(
                     f"{packs.owner_words(part)} declares the credential kind {word!r} "
                     f"invalidating a credential that is not per person"
@@ -431,10 +499,10 @@ async def wire_headers(
     return dict((await call_credential(config, kind, caller)).headers)
 
 
-async def discovery_headers_for(config: MCPServerConfig) -> LentHeaders | None:
-    """The headers to list ``config``'s tools with when its kind lends a
+async def lent_headers(config: MCPServerConfig, kind: CredentialKind | None) -> LentHeaders | None:
+    """The headers to list ``config``'s tools with when ``kind`` lends a
     credential, merged as a call's are, and whom to tell if the server
-    refuses it; None for any other server, which discovers with its
+    refuses it; None when it lends nothing, and discovery sends the
     configured headers alone (``harness.agent.host.McpDiscovery``).
 
     Raises ``CredentialPending`` while the kind has nothing to lend, and
@@ -443,9 +511,6 @@ async def discovery_headers_for(config: MCPServerConfig) -> LentHeaders | None:
     """
     from src.server.services.egress.refusal_watch import discovery_refused
 
-    if config.source != "builtin" or not config.relay_bound:
-        return None
-    kind = credential_kinds().get(config.auth or "")
     if kind is None or kind.discovery_headers is None:
         return None
     try:
@@ -461,3 +526,37 @@ async def discovery_headers_for(config: MCPServerConfig) -> LentHeaders | None:
         headers=builtin_headers(config, kind, lent.headers),
         refused=discovery_refused(kind, config.name, lent),
     )
+
+
+async def discovery_headers_for(config: MCPServerConfig) -> LentHeaders | None:
+    """What host discovery lends ``config`` (``lent_headers``) on its kind
+    as this deployment declares it; None for a server that is not a
+    relay-bound built-in."""
+    if config.source != "builtin" or not config.relay_bound:
+        return None
+    return await lent_headers(config, credential_kinds().get(config.auth or ""))
+
+
+@dataclass(frozen=True)
+class _Lending:
+    kind: CredentialKind
+
+    async def headers(self, config: MCPServerConfig) -> LentHeaders | None:
+        return await lent_headers(config, self.kind)
+
+
+async def discovery_wire_headers(config: MCPServerConfig, kind: CredentialKind) -> dict[str, str]:
+    """The headers host discovery would send to list ``config``'s tools on
+    ``kind``, exactly as the connector dials them, chosen by its own
+    function: what the kind lends, merged as a call's are and so with every
+    name lower-cased, or the configured headers alone, spelt as configured,
+    when it lends nothing. For a pack's tests, beside ``wire_headers``.
+
+    Raises ``CredentialPending`` while the kind has nothing to lend,
+    ``HeaderExpansionError`` for a configured header the deployment has not
+    set, and ``RuntimeError`` naming the kind and the error's type for any
+    other failure of its ``discovery_headers``."""
+    from harness.core.mcp_registry import discovery_headers
+
+    headers, _ = await discovery_headers(config, _Lending(kind))
+    return headers or {}

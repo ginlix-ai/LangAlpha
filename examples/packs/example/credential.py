@@ -5,8 +5,21 @@ Each user has a token of their own (``reader_store``), which every call sends
 as a bearer. The service lists the same tools for everyone, so its tools are
 listed with the newest token not marked refused; until there is one, the
 server awaits a credential. When the service answers a call with its
-signed-out error, that token is marked refused, and the user's next call is
-refused before it leaves, with how they renew it.
+signed-out error, or with a plain 401, that token is marked refused, and the
+user's next call is refused before it leaves, with how they renew it. A 401
+counts here because the token is the only credential a call carries; it is
+marked only once the relay's own probe with that token is refused too. A
+token lent to list the tools is marked refused on a 401 the same way, and a
+403 is left alone there as on a call: this service answers 403 for what an
+account may not do, not for a token it no longer takes.
+
+A kind whose calls also carry a header the operator configured for everyone
+(a shared key beside the user's token) leaves statuses alone: a 401 there
+may mean the shared key is wrong, and taking it as the user's would mark
+every user's good token refused in turn, telling each to sign in again,
+which cannot help. Such a kind judges only a marker that names the user's
+credential, in a 2xx or in the error's body, and when a token it lent to list
+the tools is refused, only stops lending it rather than marking it refused.
 
 What lending for discovery discloses: every worker's boot and background
 reconnect list the tools under that one user's token, so the service sees
@@ -75,11 +88,11 @@ async def _discovery_headers() -> Credential:
     return Credential(headers={"authorization": f"Bearer {stored.token}"}, version=stored.version)
 
 
-async def _discovery_refused(lent: Credential) -> None:
+async def _discovery_refused(lent: Credential, status: int) -> None:
     from src.packs.example.reader_store import invalidate_version, store_path
 
     path = store_path()
-    if path is not None and lent.version is not None:
+    if status == 401 and path is not None and lent.version is not None:
         await asyncio.to_thread(invalidate_version, path, lent.version)
 
 
@@ -100,9 +113,14 @@ def _frames(body: bytes) -> list[dict]:
     return frames
 
 
-def _refused(body: bytes) -> bool:
-    """The service's signed-out error, by its code and its reason. Never a
-    message's text: a service may echo the call's arguments there."""
+def _refused(status: int, body: bytes) -> bool:
+    """A 401, or a 2xx holding the service's signed-out error, by its code
+    and its reason. Never a message's text: a service may echo the call's
+    arguments there."""
+    if status == 401:
+        return True
+    if not 200 <= status < 300:
+        return False
     for frame in _frames(body):
         error = frame.get("error")
         if not isinstance(error, dict) or error.get("code") != SIGNED_OUT_CODE:

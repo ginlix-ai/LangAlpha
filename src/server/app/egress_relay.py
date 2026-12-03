@@ -187,7 +187,7 @@ async def relay(grant_id: str, request: Request) -> Response:
     complete = False
     # Apart from the meter's buffer, which keeps only a paid call's 200: this
     # keeps any answer of a kind that judges replies, and at most 64 KiB.
-    watch = watch_for(prepared)
+    watch = watch_for(prepared, upstream.status_code)
 
     async def stream() -> AsyncIterator[bytes]:
         nonlocal complete

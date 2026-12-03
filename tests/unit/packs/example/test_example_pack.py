@@ -325,14 +325,19 @@ async def test_the_reader_awaits_a_token_to_list_its_tools(reader_store):
     lent = await READER.discovery_headers()
     assert (dict(lent.headers), lent.version) == ({"authorization": "Bearer newer"}, newer)
 
-    # The service refused the one lent: the next lent is the one before it,
-    # and the user's own calls are refused until they store another.
-    await READER.discovery_refused(lent)
+    # A 403 is what an account may not do, as on a call: left alone.
+    await READER.discovery_refused(lent, 403)
+    assert (await READER.discovery_headers()).version == newer
+    assert store.usable(reader_store, USER) is not None
+
+    # A 401 refused the one lent: the next lent is the one before it, and
+    # the user's own calls are refused until they store another.
+    await READER.discovery_refused(lent, 401)
     lent = await READER.discovery_headers()
     assert dict(lent.headers) == {"authorization": "Bearer older"}
     assert store.usable(reader_store, USER) is None
 
-    await READER.discovery_refused(lent)
+    await READER.discovery_refused(lent, 401)
     with pytest.raises(CredentialPending):
         await READER.discovery_headers()
 
@@ -358,8 +363,39 @@ def test_the_reader_knows_a_signed_out_answer(frame, refused):
     from src.packs.example.credential import READER
 
     body = json.dumps({"jsonrpc": "2.0", "id": 1, **frame}).encode()
-    assert READER.refused(body) is refused
-    assert READER.refused(b"event: message\ndata: " + body + b"\n\n") is refused
+    assert READER.refused(200, body) is refused
+    assert READER.refused(200, b"event: message\ndata: " + body + b"\n\n") is refused
+
+
+@pytest.mark.pack("example")
+@pytest.mark.parametrize(
+    ("status", "refused"),
+    [(401, True), (403, False), (429, False), (500, False), (200, False)],
+)
+def test_the_reader_takes_a_plain_401_as_its_token_refused(status, refused):
+    from src.packs.example.credential import READER
+
+    assert READER.refused(status, b"unauthorized") is refused
+    # The signed-out marker counts only in an answer, not in an error status's body.
+    marked = json.dumps({"jsonrpc": "2.0", "id": 1, "error": _SIGNED_OUT}).encode()
+    assert READER.refused(500, marked) is False
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_discovery_sends_the_lent_token_where_a_call_sends_the_users(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import CredentialPending, discovery_wire_headers
+
+    server = _reader_server()
+    with pytest.raises(CredentialPending):
+        await discovery_wire_headers(server, READER)
+
+    store.store(reader_store, "first-user", "older")
+    store.store(reader_store, USER, "newer")
+
+    assert await discovery_wire_headers(server, READER) == {"authorization": "Bearer newer"}
 
 
 @pytest.mark.pack("example")

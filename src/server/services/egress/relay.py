@@ -49,7 +49,6 @@ from src.server.services.egress.jsonrpc import (
 )
 from src.server.services.egress.builtin_parts import Caller
 from src.server.services.egress.platform_accounts import PlatformServer
-from src.server.services.egress.refusal_watch import recheck_refused
 from src.server.services.egress.relay_jwt import (
     CALLER_HOST,
     RelayClaims,
@@ -693,12 +692,11 @@ async def open_upstream(
         # but a row nothing re-probes stays healthy on the Plugins page and in
         # later turns while every call fails, so the relay schedules the probe
         # that records the refusal as ``credential_rejected`` and the sync that
-        # follows retires the grant; a built-in's credential kind is told
-        # once the vendor refuses the credential again on a frame the relay
-        # writes, so its next call is refused before any dial.
+        # follows retires the grant. A built-in's credential kind judges the
+        # reply itself (``refusal_watch``): the status alone cannot say which
+        # of the call's headers the vendor refused.
         if response.status_code in (401, 403):
             _schedule_credential_recheck(prepared.grant)
-            recheck_refused(prepared)
         return response
     if response.status_code != 401:
         return response

@@ -1,30 +1,35 @@
 """Telling a credential kind its credential was refused.
 
-A vendor may refuse a lapsed credential with a 401 or 403, or inside an
-answer that is otherwise normal. Either way the call's own reply goes to the
-sandbox as it came, and the kind is told apart from it
-(``CredentialKind.invalidate``), with the version the call carried, so the
-call after it is refused before any dial rather than spent on a credential
-the vendor no longer takes.
+Only the kind judges: a vendor's status says nothing by itself, since a
+call's headers carry more than the caller's credential (a key the operator
+configured for everyone, say), and only the kind's author knows which one a
+vendor's refusal is about. The kind is shown a relayed reply with its status
+(``CredentialKind.refused``); the reply goes to the sandbox as it came
+either way.
 
-The computer writes the frame, so neither signal is taken at its word. Only
-a ``tools/call`` reply is judged. A 401 or 403 is first asked again with a
-frame the relay writes itself (``initialize``, the same credential, the same
-pinned address), and only a second refusal invalidates: a frame shaped to
-draw a 403 that has nothing to do with the credential (a gateway rule, a
-tool the account may not use) draws none from that probe.
+A ``tools/call`` answered 2xx that the kind judges refused is told to it at
+once (``CredentialKind.invalidate``), with the version the call carried, so
+the next call is refused before any dial. An error status the kind judges
+refused, on any method, is not taken at its word, since the computer writes
+the frame: the relay asks the vendor again with a frame it writes itself
+(``initialize``, the same credential, the same pinned address), and the
+kind is told only if it judges that answer refused too. Every method is
+watched because a computer whose credential lapsed never gets past its
+handshake to a ``tools/call``.
 
-Every such check runs apart from the call, under a time limit, once at a
-time for one credential (user, server, version).
+Every such check runs apart from the call, under a time limit, and one
+probe and one invalidation at a time for one credential (user, server,
+version).
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
+import itertools
 import json
 import logging
-import itertools
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING
 
 import httpx
@@ -39,6 +44,7 @@ from src.server.services.egress.builtin_parts import (
 
 if TYPE_CHECKING:
     from src.server.services.egress.relay import PreparedRelay
+    from src.utils.egress_guard import PinnedTarget
 
 logger = logging.getLogger(__name__)
 
@@ -52,11 +58,6 @@ DRAIN_TIMEOUT_S = 2.0
 # ends. Execution context only: losing one costs a later call refused again.
 _running: dict[tuple[str, ...], asyncio.Task[None]] = {}
 _judgements = itertools.count()
-
-
-def _invalidation(caller: Caller, version: str | None) -> tuple[str, ...]:
-    # One check of one credential at a time, whichever signal started it.
-    return ("invalidate", caller.user_id, caller.server_name, str(version))
 
 
 def _detach(key: tuple[str, ...], work: Callable[[], Awaitable[None]], what: str) -> None:
@@ -77,7 +78,9 @@ def _detach(key: tuple[str, ...], work: Callable[[], Awaitable[None]], what: str
 
     task = asyncio.ensure_future(_bounded())
     _running[key] = task
-    task.add_done_callback(lambda done: _running.pop(key, None) if _running.get(key) is done else None)
+    task.add_done_callback(
+        lambda done: _running.pop(key, None) if _running.get(key) is done else None
+    )
 
 
 async def drain(timeout: float = DRAIN_TIMEOUT_S) -> None:
@@ -94,13 +97,38 @@ async def drain(timeout: float = DRAIN_TIMEOUT_S) -> None:
     await asyncio.gather(*pending, return_exceptions=True)
 
 
-def _kind_of(prepared: PreparedRelay) -> tuple[CredentialKind, Caller] | None:
+def _kind_of(prepared: PreparedRelay) -> tuple[CredentialKind, Caller, str] | None:
     platform, caller = prepared.platform, prepared.caller
     if platform is None or caller is None or platform.kind is None:
         return None
-    if platform.kind.invalidate is None:
+    if platform.kind.refused is None or platform.kind.invalidate is None:
         return None
-    return platform.kind, caller
+    return platform.kind, caller, platform.config.auth or ""
+
+
+# Words whose ``refused`` answered something other than a bool, so the log
+# says so once per process rather than once per reply.
+_odd_answers: set[str] = set()
+
+
+def _judged_refused(kind: CredentialKind, word: str, status: int, body: bytes) -> bool:
+    """Whether ``kind`` judges this answer refused: only a ``True`` counts,
+    since a coroutine or any other truthy answer would invalidate every good
+    credential."""
+    assert kind.refused is not None
+    answer = kind.refused(status, body)
+    if answer is True or answer is False:
+        return answer
+    if inspect.iscoroutine(answer):
+        answer.close()
+    if word not in _odd_answers:
+        _odd_answers.add(word)
+        logger.warning(
+            "[egress_relay] the credential kind %r judged a reply with a %s, not a "
+            "bool; taken as not refused",
+            word, type(answer).__name__,
+        )
+    return False
 
 
 def _invalidating(
@@ -132,17 +160,34 @@ _PROBE = json.dumps(
 ).encode()
 
 
-def recheck_refused(prepared: PreparedRelay) -> None:
-    """The vendor answered a platform grant's call 401 or 403: ask it again
-    with the relay's own ``initialize`` and the same credential, and tell
-    the kind only if that is refused too."""
-    found = _kind_of(prepared)
-    if found is None:
-        return
-    kind, caller = found
-    version = prepared.credential.version
-    credential = dict(prepared.credential.headers)
-    target = prepared.target
+def _successful(status: int) -> bool:
+    return 200 <= status < 300
+
+
+async def _read_bounded(response: httpx.Response) -> bytes | None:
+    """The probe's answer, or None past ``REFUSAL_SCAN_BYTES``, which the
+    kind is never shown, as for a call's."""
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in response.aiter_bytes():
+        size += len(chunk)
+        if size > REFUSAL_SCAN_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _rechecking(
+    kind: CredentialKind,
+    word: str,
+    caller: Caller,
+    version: str | None,
+    credential: Mapping[str, str],
+    target: PinnedTarget,
+) -> Callable[[], Awaitable[None]]:
+    """Ask the vendor again with the relay's own ``initialize`` and the same
+    credential at the same pinned address, and invalidate only if the kind
+    judges that answer refused too, whatever its status."""
 
     async def _probe() -> None:
         from src.server.services.egress import relay
@@ -166,9 +211,12 @@ def recheck_refused(prepared: PreparedRelay) -> None:
                 caller.server_name, type(e).__name__,
             )
             return
-        status = response.status_code
-        await response.aclose()
-        if status not in (401, 403):
+        try:
+            status = response.status_code
+            body = await _read_bounded(response)
+        finally:
+            await response.aclose()
+        if body is None or not _judged_refused(kind, word, status, body):
             logger.info(
                 "[egress_relay] %r refused a call of user %s but not the credential "
                 "itself (HTTP %s); left as it is",
@@ -177,26 +225,22 @@ def recheck_refused(prepared: PreparedRelay) -> None:
             return
         await _invalidating(kind, caller, version, "the vendor refused it twice")()
 
-    _detach(
-        _invalidation(caller, version),
-        _probe,
-        f"checking the credential of user {caller.user_id} for {caller.server_name!r}",
-    )
+    return _probe
 
 
 def discovery_refused(
     kind: CredentialKind, server: str, credential: Credential
-) -> Callable[[], None] | None:
-    """What host discovery calls when ``server`` refuses the credential
-    ``kind`` lent it, so the kind stops lending that one."""
+) -> Callable[[int], None] | None:
+    """What host discovery calls with the status when ``server`` refuses
+    the credential ``kind`` lent it, so the kind can stop lending that one."""
     told = kind.discovery_refused
     if told is None:
         return None
 
-    def _refused() -> None:
+    def _refused(status: int) -> None:
         _detach(
             ("discovery", server, str(credential.version)),
-            lambda: told(credential),
+            lambda: told(credential, status),
             f"telling the credential kind of {server!r} its lent credential was refused",
         )
 
@@ -204,15 +248,29 @@ def discovery_refused(
 
 
 class RefusalWatch:
-    """A ``tools/call`` reply kept for its kind's ``refused``, up to
+    """A relayed reply kept for its kind's ``refused``, up to
     ``REFUSAL_SCAN_BYTES``; past that nothing is kept and nothing judged."""
 
-    __slots__ = ("_caller", "_chunks", "_kind", "_over", "_size", "_version")
+    __slots__ = (
+        "_caller", "_chunks", "_credential", "_kind", "_over", "_size", "_target",
+        "_version", "_word",
+    )
 
-    def __init__(self, kind: CredentialKind, caller: Caller, version: str | None) -> None:
+    def __init__(
+        self,
+        kind: CredentialKind,
+        word: str,
+        caller: Caller,
+        version: str | None,
+        credential: Mapping[str, str],
+        target: PinnedTarget,
+    ) -> None:
         self._kind = kind
+        self._word = word
         self._caller = caller
         self._version = version
+        self._credential = credential
+        self._target = target
         self._chunks: list[bytes] = []
         self._size = 0
         self._over = False
@@ -229,25 +287,35 @@ class RefusalWatch:
 
     def finish(self, status: int | None, *, complete: bool) -> None:
         """Judge the reply apart from the response, once it has all gone
-        out: only one that ended normally, and not a 401 or 403, which is
-        checked on its own (``recheck_refused``)."""
+        out, and only one that ended normally."""
         body = b"".join(self._chunks)
         self._chunks.clear()
-        if self._over or not complete or status is None or status in (401, 403):
+        if self._over or not complete or status is None:
             return
-        kind, caller, version = self._kind, self._caller, self._version
+        kind, word, caller, version = self._kind, self._word, self._caller, self._version
+        credential, target = self._credential, self._target
+        what = f"the credential of user {caller.user_id} for {caller.server_name!r}"
 
         async def _judge() -> None:
-            assert kind.refused is not None
-            if kind.refused(body):
+            if not _judged_refused(kind, word, status, body):
+                return
+            # One of each at a time for one credential: a probe under way for
+            # an earlier error never holds up a refusal the kind read in an
+            # answer, which needs no probe.
+            if _successful(status):
                 _detach(
-                    _invalidation(caller, version),
+                    ("invalidate", caller.user_id, caller.server_name, str(version)),
                     _invalidating(kind, caller, version, "a refusal in its reply"),
-                    f"invalidating the credential of user {caller.user_id} "
-                    f"for {caller.server_name!r}",
+                    f"invalidating {what}",
+                )
+            else:
+                _detach(
+                    ("probe", caller.user_id, caller.server_name, str(version)),
+                    _rechecking(kind, word, caller, version, credential, target),
+                    f"checking {what}",
                 )
 
-        # Every reply is judged; only the invalidation is one at a time.
+        # Every reply is judged; only what follows is one at a time.
         _detach(
             ("judge", str(next(_judgements))),
             _judge,
@@ -255,13 +323,21 @@ class RefusalWatch:
         )
 
 
-def watch_for(prepared: PreparedRelay) -> RefusalWatch | None:
-    """The watch a platform grant's ``tools/call`` reply is fed to, when its
-    kind judges replies; None for any other call."""
-    if prepared.canonical.method != "tools/call":
-        return None
+def watch_for(prepared: PreparedRelay, status: int) -> RefusalWatch | None:
+    """The watch a platform grant's reply, answered ``status``, is fed to
+    when its kind judges replies: any method's error, and a ``tools/call``'s
+    2xx. None for a 2xx of any other method, which is never a call's answer."""
     found = _kind_of(prepared)
-    if found is None or found[0].refused is None:
+    if found is None:
         return None
-    kind, caller = found
-    return RefusalWatch(kind, caller, prepared.credential.version)
+    if _successful(status) and prepared.canonical.method != "tools/call":
+        return None
+    kind, caller, word = found
+    return RefusalWatch(
+        kind,
+        word,
+        caller,
+        prepared.credential.version,
+        dict(prepared.credential.headers),
+        prepared.target,
+    )

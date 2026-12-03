@@ -4,9 +4,10 @@ refused told to the kind apart from the call.
 
 The call's own reply always reaches the sandbox as the vendor sent it; what a
 refusal changes is the next call, which the kind then refuses before any
-dial. Only a ``tools/call`` reply is judged, a vendor's 401 or 403 is asked
-again with the relay's own frame before it counts, and a reply cut short, or
-too long to judge, never invalidates.
+dial. Only the kind judges, and only a ``tools/call`` reply: a status does
+nothing by itself, an error status the kind judges refused is asked again
+with the relay's own frame before it counts, and a reply cut short, or too
+long to judge, never invalidates.
 """
 
 from __future__ import annotations
@@ -69,7 +70,9 @@ class _Ledger:
     def __init__(self) -> None:
         self.rows: dict[str, tuple[str, str]] = {USER_ID: (FIRST, "v1")}
         self.invalidated: list[tuple[str, str | None]] = []
-        self.judged: list[bytes] = []
+        self.judged: list[tuple[int, bytes]] = []
+        #: The error statuses this vendor uses for the token alone.
+        self.refusing: frozenset[int] = frozenset({401, 403})
 
     async def credential_for(self, caller: Caller) -> Credential:
         row = self.rows.get(caller.user_id)
@@ -81,9 +84,13 @@ class _Ledger:
             headers={"Authorization": f"Bearer {token}", "X-Extra": token}, version=version
         )
 
-    def refused(self, body: bytes) -> bool:
+    def refused(self, status: int, body: bytes) -> bool:
         # A field the vendor sets, never words a tool's answer may carry.
-        self.judged.append(body)
+        self.judged.append((status, body))
+        if status in self.refusing:
+            return True
+        if not 200 <= status < 300:
+            return False
         text = body.decode()
         payloads = [text] if text.startswith("{") else [
             line[5:] for line in text.splitlines() if line.startswith("data:")
@@ -218,7 +225,9 @@ async def test_refusal_in_complete_200_invalidates_with_version(env, client, led
     # The call's own answer is the vendor's, untouched.
     assert first.status_code == 200
     assert first.json() == refusal
+    # A 2xx the kind judges refused is not asked again.
     assert ledger.invalidated == [(USER_ID, "v1")]
+    assert env.vendor.sends == 1
     # The next call is the one refused, before any dial.
     second = await _post(client, token=_jwt())
     assert (second.status_code, _error(second)) == (403, "credential_missing")
@@ -237,7 +246,7 @@ async def test_a_refusal_split_across_chunks_is_judged_once_on_the_whole_reply(
     await _settled()
 
     assert response.status_code == 200
-    assert ledger.judged == [b"data: " + frame + b"\n\n"]
+    assert ledger.judged == [(200, b"data: " + frame + b"\n\n")]
     assert ledger.invalidated == [(USER_ID, "v1")]
 
 
@@ -319,7 +328,27 @@ async def test_words_in_a_tools_answer_never_invalidate(env, client, ledger):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 403])
-async def test_a_vendor_refusal_refused_again_invalidates_with_version(
+async def test_a_status_the_kind_does_not_judge_refused_does_nothing(
+    env, client, ledger, status
+):
+    # A kind whose calls also carry the operator's shared key: a 401 may be
+    # about that key, so its author leaves statuses alone.
+    ledger.refusing = frozenset()
+    env.set_vendor(_vendor_json(status=status, body={"error": "unauthorized"}))
+
+    response = await _post(client, token=_jwt())
+    await _settled()
+
+    assert response.status_code == status
+    assert [judged for judged, _ in ledger.judged] == [status]
+    assert env.vendor.sends == 1
+    assert ledger.invalidated == []
+    assert USER_ID in ledger.rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403])
+async def test_a_status_the_kind_judges_refused_is_asked_again_and_then_invalidates(
     env, client, ledger, status
 ):
     env.set_vendor(_vendor_json(status=status, body={"error": "signed out"}))
@@ -329,13 +358,14 @@ async def test_a_vendor_refusal_refused_again_invalidates_with_version(
 
     assert response.status_code == status
     assert ledger.invalidated == [(USER_ID, "v1")]
-    # Told once: its body is not judged as well.
-    assert ledger.judged == []
+    # The kind judged the call's answer and then the probe's.
+    assert [judged for judged, _ in ledger.judged] == [status, status]
     call, probe = env.vendor.requests
     # Asked again with the relay's own frame, the same credential, the same
     # pinned address.
     assert json.loads(probe.content)["method"] == "initialize"
     assert probe.headers["authorization"] == f"Bearer {FIRST}"
+    assert probe.headers["x-desk"] == call.headers["x-desk"]
     assert (probe.url, probe.headers["host"]) == (call.url, call.headers["host"])
     assert probe.extensions.get("sni_hostname") == call.extensions.get("sni_hostname")
 
@@ -354,8 +384,176 @@ async def test_a_refusal_the_credential_alone_does_not_draw_leaves_it(
 
     assert response.status_code == status
     assert env.vendor.sends == 2
+    # The probe's 2xx is shown to the kind as the call's was, and it says no.
+    assert [judged for judged, _ in ledger.judged] == [status, 200]
     assert ledger.invalidated == []
     assert USER_ID in ledger.rows
+
+
+@pytest.mark.asyncio
+async def test_a_probe_answered_2xx_the_kind_judges_refused_invalidates(env, client, ledger):
+    # A vendor that refuses a lapsed credential inside a normal answer does
+    # so to the probe's ``initialize`` too.
+    env.set_vendor(_vendor_json(status=401), _vendor_json(body=_signed_out()))
+
+    await _post(client, token=_jwt())
+    await _settled()
+
+    assert [judged for judged, _ in ledger.judged] == [401, 200]
+    assert ledger.invalidated == [(USER_ID, "v1")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["initialize", "tools/list"])
+async def test_a_refused_handshake_is_probed_and_invalidates(env, client, ledger, method):
+    # A computer whose credential lapsed is refused at its handshake and
+    # never reaches a ``tools/call``.
+    env.set_vendor(_vendor_json(status=401, body={"error": "unauthorized"}))
+
+    response = await _post(client, token=_jwt(), body=_rpc(method))
+    await _settled()
+
+    assert response.status_code == 401
+    assert env.vendor.sends == 2
+    assert ledger.invalidated == [(USER_ID, "v1")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 500])
+async def test_any_error_status_the_kind_judges_refused_is_probed(env, client, ledger, status):
+    ledger.refusing = frozenset({status})
+    env.set_vendor(_vendor_json(status=status), _vendor_json(status=status))
+
+    await _post(client, token=_jwt())
+    await _settled()
+
+    assert env.vendor.sends == 2
+    assert [judged for judged, _ in ledger.judged] == [status, status]
+    assert ledger.invalidated == [(USER_ID, "v1")]
+
+
+class _Stalled(httpx.AsyncByteStream):
+    """A body that never comes."""
+
+    async def __aiter__(self):
+        await asyncio.Event().wait()
+        yield b""
+
+
+def _unreachable() -> httpx.Response:
+    raise httpx.ConnectError("refused")
+
+
+def _stalled() -> httpx.Response:
+    return httpx.Response(401, headers={"content-type": "application/json"}, stream=_Stalled())
+
+
+def _oversized() -> httpx.Response:
+    return httpx.Response(401, content=b"x" * (REFUSAL_SCAN_BYTES + 1))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "probe", [_unreachable, _stalled, _oversized], ids=["unreachable", "timed out", "over the cap"]
+)
+async def test_a_probe_with_no_answer_to_judge_leaves_the_credential(
+    env, client, ledger, probe
+):
+    env.set_vendor(_vendor_json(status=401), probe)
+
+    with patch.object(refusal_watch, "CHECK_TIMEOUT_S", 0.2):
+        response = await _post(client, token=_jwt())
+        await _settled()
+
+    assert response.status_code == 401
+    assert env.vendor.sends == 2
+    # Only the call's answer was judged; the kind is never shown the probe's.
+    assert [judged for judged, _ in ledger.judged] == [401]
+    assert ledger.invalidated == []
+    assert USER_ID in ledger.rows
+
+
+@pytest.mark.asyncio
+async def test_a_kind_raising_on_the_probes_answer_leaves_the_credential(
+    env, client, ledger, caplog
+):
+    def _refused(status, body):
+        ledger.judged.append((status, body))
+        if len(ledger.judged) > 1:
+            raise ValueError(f"cannot read {FIRST}")
+        return True
+
+    env.set_vendor(_vendor_json(status=401, body={"error": "unauthorized"}), _vendor_json(status=401))
+    with (
+        patch(
+            "src.server.services.egress.builtin_parts.credential_kinds",
+            side_effect=lambda: {WORD: ledger.kind(refused=_refused)},
+        ),
+        caplog.at_level(logging.INFO),
+    ):
+        response = await _post(client, token=_jwt())
+        await _settled()
+
+    assert response.status_code == 401
+    assert response.json() == {"error": "unauthorized"}
+    assert len(ledger.judged) == 2
+    assert ledger.invalidated == []
+    assert "ValueError" in caplog.text and FIRST not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_probe_under_way_never_holds_up_a_refusal_in_an_answer(env, client, ledger):
+    released = asyncio.Event()
+
+    class _Held(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await released.wait()
+            yield b'{"jsonrpc":"2.0","id":1,"result":{}}'
+
+    def _held_probe() -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "application/json"}, stream=_Held())
+
+    env.set_vendor(_vendor_json(status=401), _held_probe, _vendor_json(body=_signed_out()))
+    await _post(client, token=_jwt())
+    while env.vendor.sends < 2:
+        await asyncio.sleep(0)
+
+    # The answer says the credential is refused while the probe waits.
+    try:
+        await _post(client, token=_jwt())
+        async with asyncio.timeout(5):
+            while not ledger.invalidated:
+                await asyncio.sleep(0)
+        assert ledger.invalidated == [(USER_ID, "v1")]
+    finally:
+        released.set()
+        await _settled()
+
+
+@pytest.mark.asyncio
+async def test_a_probe_the_kind_does_not_judge_refused_leaves_it(env, client, ledger):
+    """The kind reads the probe's answer as it read the call's: here the
+    vendor names which credential it refused, and the probe's 401 is about
+    the operator's shared key."""
+    user_expired = {"error": {"code": -32001, "data": {"reason": "user_token_expired"}}}
+    shared_wrong = {"error": {"code": -32001, "data": {"reason": "shared_key_invalid"}}}
+    ledger.refusing = frozenset()
+
+    def _refused(status, body):
+        ledger.judged.append((status, body))
+        return status == 401 and json.loads(body) == user_expired
+
+    env.set_vendor(_vendor_json(status=401, body=user_expired), _vendor_json(status=401, body=shared_wrong))
+    with patch(
+        "src.server.services.egress.builtin_parts.credential_kinds",
+        side_effect=lambda: {WORD: ledger.kind(refused=_refused)},
+    ):
+        await _post(client, token=_jwt())
+        await _settled()
+
+    assert env.vendor.sends == 2
+    assert len(ledger.judged) == 2
+    assert ledger.invalidated == []
 
 
 @pytest.mark.asyncio
@@ -420,8 +618,9 @@ async def test_shutdown_cancels_what_has_not_finished(env, client, ledger):
         side_effect=lambda: {WORD: ledger.kind(invalidate=_stuck)},
     ):
         await _post(client, token=_jwt())
-        while not any(key[0] == "invalidate" for key in refusal_watch._running):
-            await asyncio.sleep(0)
+        async with asyncio.timeout(5):
+            while not any(key[0] != "judge" for key in refusal_watch._running):
+                await asyncio.sleep(0)
         await refusal_watch.drain(timeout=0.05)
 
     assert cancelled.is_set()
@@ -447,7 +646,7 @@ async def test_invalidate_raising_is_logged_without_the_credential(
         await _settled()
 
     assert response.status_code == 200
-    assert "invalidating the credential" in caplog.text and "failed" in caplog.text
+    assert "invalidating the credential of user" in caplog.text and "failed" in caplog.text
     assert "RuntimeError" in caplog.text
     assert FIRST not in caplog.text
 
@@ -648,12 +847,21 @@ def test_a_kind_that_judges_replies_and_invalidates_nothing_is_refused(deploy):
         deploy("acme", on_disk=[_declaring(_Ledger().kind(invalidate=None))])
 
 
+def test_a_kind_that_invalidates_without_judging_is_refused(deploy):
+    # Only the kind's own judgement invalidates: a status alone never does.
+    with pytest.raises(PackError, match="with ``invalidate`` and no ``refused``"):
+        deploy("acme", on_disk=[_declaring(_Ledger().kind(refused=None))])
+
+
 def test_a_kind_that_invalidates_a_shared_credential_is_refused(deploy):
     # One caller's refusal would sign every user out of a shared credential.
     with pytest.raises(PackError, match="not per person"):
         deploy("acme", on_disk=[_declaring(_Ledger().kind(per_person=False))])
-    with pytest.raises(PackError, match="not per person"):
-        deploy("acme", on_disk=[_declaring(_Ledger().kind(per_person=False, refused=None))])
+    # A shared credential the kind never judges is one it may send.
+    deploy(
+        "acme",
+        on_disk=[_declaring(_Ledger().kind(per_person=False, refused=None, invalidate=None))],
+    )
 
 
 def test_an_override_of_a_bundled_servers_headers_is_checked_too(deploy, monkeypatch):
@@ -673,3 +881,63 @@ def test_an_override_of_a_bundled_servers_headers_is_checked_too(deploy, monkeyp
 
     with pytest.raises(ConfigRefused, match=r"mcp\.servers\[ledger\]\.headers: 'Authorization'"):
         create_mcp_config(section)
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_is_not_a_bool_is_not_a_refusal(env, client, ledger, caplog):
+    class _Odd:
+        """A pack's mistake: ``refused`` answering what is merely truthy."""
+
+        def __call__(self, status, body):
+            ledger.judged.append((status, body))
+            return "no"
+
+    refusal_watch._odd_answers.discard(WORD)
+    env.set_vendor(_vendor_json())
+    with (
+        patch(
+            "src.server.services.egress.builtin_parts.credential_kinds",
+            side_effect=lambda: {WORD: ledger.kind(refused=_Odd())},
+        ),
+        caplog.at_level(logging.WARNING),
+    ):
+        for _ in range(2):
+            assert (await _post(client, token=_jwt())).status_code == 200
+            await _settled()
+
+    assert len(ledger.judged) == 2
+    assert ledger.invalidated == []
+    assert caplog.text.count("not a bool") == 1
+
+
+async def _async_refused(status, body):
+    return False
+
+
+class _AsyncCall:
+    async def __call__(self, status, body):
+        return False
+
+
+def _sync_invalidate(caller, version):
+    return None
+
+
+@pytest.mark.parametrize(
+    ("override", "refusal"),
+    [
+        ({"refused": _async_refused}, "``refused`` an ``async def``"),
+        ({"refused": _AsyncCall()}, "``refused`` an ``async def``"),
+        ({"invalidate": _sync_invalidate}, "``invalidate`` a plain function"),
+        (
+            {"discovery_refused": lambda credential, status: None},
+            "``discovery_refused`` a plain function",
+        ),
+        ({"missing": AsyncMock(return_value=None)}, "``missing`` an ``async def``"),
+    ],
+)
+def test_a_kind_whose_function_is_the_wrong_shape_is_refused(deploy, override, refusal):
+    # An ``async def refused`` answers a coroutine, which is truthy: every
+    # good credential would be invalidated at its first answer.
+    with pytest.raises(PackError, match=refusal):
+        deploy("acme", on_disk=[_declaring(_Ledger().kind(**override))])

@@ -188,10 +188,10 @@ class ServerPart:
     function imports nothing but the kinds' definitions, and a kind's own
     functions import its readers where they run. No two parts on disk
     declare one word, none declares ``data_token``, the computer's own data
-    token, no kind sets a header the relay keeps for itself, none judges
-    replies (``refused``) without ``invalidate``, and none that is not
-    ``per_person`` judges or invalidates at all. What each of a
-    kind's functions is asked and may answer is on ``CredentialKind``.
+    token, no kind sets a header the relay keeps for itself, ``refused``
+    and ``invalidate`` come together or not at all, and none that is not
+    ``per_person`` sets them. What each of a kind's functions is asked and
+    may answer is on ``CredentialKind``.
 
     ``outbox_alerts`` returns the pack's alerts in the hook outbox, by hook
     type (``src.server.database.runs.alerts``): the notices its watchers owe

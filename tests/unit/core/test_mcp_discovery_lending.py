@@ -22,6 +22,7 @@ from harness.config.core import MCPServerConfig
 from harness.core.mcp_registry import MCPRegistry, MCPServerConnector
 from src.packs import Pack, ServerPart
 from src.server.services.egress import refusal_watch
+from src.server.pack_api.relay import discovery_wire_headers
 from src.server.services.egress.builtin_parts import Credential, CredentialKind
 from tests.unit.config.test_mcp_relay_config import _Dialled, _resolving
 
@@ -125,7 +126,8 @@ async def test_a_refused_lent_credential_awaits_another_and_tells_the_kind(
         ("MCP server refused the credential lent for discovery", "ledger", WORD)
     ]
     told.assert_awaited_once()
-    assert told.await_args.args[0].version == "v7"
+    lent, told_status = told.await_args.args
+    assert (lent.version, told_status) == ("v7", status)
     assert LENT not in repr(logs)
 
 
@@ -211,3 +213,26 @@ async def test_without_an_application_discovery_sends_the_configured_headers(
     lend.assert_not_awaited()
     assert "authorization" not in dialled.requests[0].headers
     assert dialled.requests[0].headers["x-desk"] == "acme"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lends", [True, False])
+async def test_a_packs_discovery_headers_are_what_discovery_dials(lending, dialled, lends):
+    lend = _lent(Authorization=f"Bearer {LENT}", **{"X-Other": "no"}) if lends else None
+    lending(lend)
+    server = _server(headers={"X-Desk": "${LEDGER_DESK}", "Authorization": "Bearer shared"})
+    connector = MCPServerConnector(server, quiet=True)
+
+    with _resolving("93.184.216.34"), pytest.raises(Exception):
+        await connector.connect(timeout=5)
+
+    expected = await discovery_wire_headers(server, _kind(lend))
+    sent = dialled.requests[0].headers
+    assert {name: sent[name] for name in expected} == expected
+    # Spelt as the connector sends them: a lent merge lower-cases every
+    # name, the configured headers alone keep the config's spelling.
+    assert expected == (
+        {"x-desk": "acme", "authorization": f"Bearer {LENT}"}
+        if lends
+        else {"X-Desk": "acme", "Authorization": "Bearer shared"}
+    )

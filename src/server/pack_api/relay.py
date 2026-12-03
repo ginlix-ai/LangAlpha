@@ -7,6 +7,7 @@ from src.server.services.egress.builtin_parts import REFUSAL_SCAN_BYTES as REFUS
 from src.server.services.egress.builtin_parts import Caller as Caller
 from src.server.services.egress.builtin_parts import Credential as Credential
 from src.server.services.egress.builtin_parts import CredentialKind as CredentialKind
+from src.server.services.egress.builtin_parts import discovery_wire_headers as discovery_wire_headers
 from src.server.services.egress.builtin_parts import wire_headers as wire_headers
 from src.server.services.egress.errors import RelayError as RelayError
 from src.server.services.egress.errors import RelayRejection as RelayRejection
@@ -20,6 +21,7 @@ __all__ = [
     "CredentialPending",
     "RelayError",
     "RelayRejection",
+    "discovery_wire_headers",
     "header",
     "wire_headers",
 ]
