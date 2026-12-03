@@ -155,6 +155,21 @@ class _McpWords:
 
         return declared_by_absent(field, word)
 
+    def headers_refusal(self, word: str, header_names: list[str]) -> str | None:
+        from src.server.services.egress.builtin_parts import headers_refusal
+
+        return headers_refusal(word, header_names)
+
+
+class _McpDiscovery:
+    """What a built-in's credential kind lends for listing its tools
+    (``CredentialKind.discovery_headers``)."""
+
+    async def headers(self, config: Any) -> Mapping[str, str] | None:
+        from src.server.services.egress.builtin_parts import discovery_headers_for
+
+        return await discovery_headers_for(config)
+
 
 HOST = Host(
     commands=_CommandLedger(),
@@ -164,4 +179,5 @@ HOST = Host(
     usage=_UsageRecords(),
     artifacts=_ArtifactRecords(),
     mcp_words=_McpWords(),
+    mcp_discovery=_McpDiscovery(),
 )

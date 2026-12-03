@@ -29,6 +29,7 @@ from mcp.shared._httpx_utils import (
     create_mcp_http_client,
 )
 
+from harness.agent.host import CredentialPending, LentHeaders, host
 from harness.config.core import CoreConfig, MCPConfig, MCPServerConfig
 from harness.config.header_env import (
     HeaderExpansionError,
@@ -66,8 +67,10 @@ __all__ = [
     "clear_global_registry",
     "follow_config",
     "get_global_registry",
+    "heal_down_servers",
     "reconnect_builtin_remote",
     "set_global_registry",
+    "stop_healing",
 ]
 
 
@@ -166,6 +169,12 @@ class MCPServerConnector:
         # Whether connecting again could succeed (a remote server restarting),
         # as opposed to a fault every attempt would repeat.
         self.failure_transient: bool = False
+        # The application had no credential to lend for discovery yet
+        # (``CredentialPending``), or the server refused the one it lent:
+        # awaiting one, not failed.
+        self.credential_pending: bool = False
+        # What the application lent for this attempt's discovery, if anything.
+        self._lent: LentHeaders | None = None
         self._last_http_status: int | None = None
 
         logger.debug("Initialized MCPServerConnector", server=config.name)
@@ -312,6 +321,17 @@ class MCPServerConnector:
         # way the relay dials: pinned, no redirect, no proxy.
         return self._operator_declared and self.config.relay_bound
 
+    async def _discovery_headers(self) -> dict[str, str] | None:
+        """What discovery sends: for a relay-bound built-in, what the
+        application lends when it lends anything (``Host.mcp_discovery``),
+        else the configured headers."""
+        lender = host().mcp_discovery if self._pinned else None
+        if lender is not None:
+            self._lent = await lender.headers(self.config)
+            if self._lent is not None:
+                return dict(self._lent.headers) or None
+        return self._resolve_headers()
+
     def _resolve_headers(self) -> dict[str, str] | None:
         """Config headers with ``${VAR}`` expanded; None when empty.
 
@@ -422,7 +442,7 @@ class MCPServerConnector:
 
                 # Custom headers ride on a preconfigured httpx client;
                 # streamable_http_client takes no headers of its own.
-                headers = self._resolve_headers()
+                headers = await self._discovery_headers()
                 pinned = await self._pin(url) if self._pinned else None
                 async with self._http_client(headers=headers, pinned=pinned) as http_client:
                     async with Client(
@@ -439,10 +459,11 @@ class MCPServerConnector:
                 # SSE connections need discovery retry due to endpoint event
                 # timing. Headers are resolved exactly as on the http arm — an
                 # authenticated SSE server 401s without them.
+                headers = await self._discovery_headers()
                 async with Client(
                     sse_client(
                         url,
-                        headers=self._resolve_headers(),
+                        headers=headers,
                         httpx_client_factory=self._http_client,
                     )
                 ) as client:
@@ -480,6 +501,44 @@ class MCPServerConnector:
                 # subprocess's traceback into the deque.
                 stderr_tail = stderr_capture.tail(drain=True)
 
+            if isinstance(e, CredentialPending):
+                # Nothing was dialled; the application says when to expect it.
+                self.credential_pending = True
+                self.failure_reason = f"awaiting a credential: {e}"
+                self.failure_transient = False
+                self._ready.set()
+                (logger.debug if self._quiet else logger.info)(
+                    "MCP server awaits a credential",
+                    server=self.config.name,
+                    diagnosis=self.failure_reason,
+                )
+                return
+            if self._lent is not None and self._last_http_status in (401, 403):
+                # The lent credential, which one person's lapse can spoil, not
+                # the server or the operator's config: awaiting another.
+                self.credential_pending = True
+                self.failure_reason = (
+                    f"the credential lent to list its tools was refused "
+                    f"(HTTP {self._last_http_status})"
+                )
+                self.failure_transient = False
+                self._ready.set()
+                logger.warning(
+                    "MCP server refused the credential lent for discovery",
+                    server=self.config.name,
+                    kind=self.config.auth,
+                    status=self._last_http_status,
+                )
+                if self._lent.refused is not None:
+                    try:
+                        self._lent.refused()
+                    except Exception as told:  # noqa: BLE001 - a log line, never the attempt's outcome
+                        logger.warning(
+                            "Telling the credential kind of a refused discovery failed",
+                            server=self.config.name,
+                            error_type=type(told).__name__,
+                        )
+                return
             if self.config.transport == "stdio":
                 self.failure_reason = classify_startup_failure(e, stderr_tail) or str(e)
             elif isinstance(e, HeaderExpansionError):
@@ -678,6 +737,10 @@ class MCPRegistry:
         # publishes a successor without the entry, so this is its readiness
         # answer; it says nothing about any other worker.
         self.failed_builtin_remote: dict[str, str] = {}
+        # Built-in remote servers whose credential had nothing to lend for
+        # discovery yet, name -> why. Healed like a failed one, at the slowest
+        # pace, but not a failure: readiness does not wait on them.
+        self.awaiting_credential: dict[str, str] = {}
 
         logger.debug("Initialized MCPRegistry")
 
@@ -843,6 +906,9 @@ class MCPRegistry:
             if isinstance(result, Exception):
                 connector = self.connectors.pop(name, None)
                 reason = getattr(connector, "failure_reason", None) or str(result)
+                if getattr(connector, "credential_pending", False):
+                    self.awaiting_credential[name] = reason
+                    continue
                 failed.append((name, reason))
                 if connector is not None and self._is_builtin_remote(connector.config):
                     self.failed_builtin_remote[name] = reason
@@ -859,6 +925,12 @@ class MCPRegistry:
                 "Built-in remote MCP servers unavailable; serving without their tools",
                 servers=sorted(self.failed_builtin_remote),
                 errors=list(self.failed_builtin_remote.values()),
+            )
+        if self.awaiting_credential:
+            logger.info(
+                "Built-in remote MCP servers await a credential; serving without their tools",
+                servers=sorted(self.awaiting_credential),
+                reasons=list(self.awaiting_credential.values()),
             )
 
         logger.debug("MCP servers connected", servers=list(self.connectors.keys()))
@@ -901,6 +973,25 @@ class MCPRegistry:
         successor.failed_builtin_remote = {
             k: v for k, v in self.failed_builtin_remote.items() if k != name
         }
+        successor.awaiting_credential = {
+            k: v for k, v in self.awaiting_credential.items() if k != name
+        }
+        successor._frozen = True
+        return successor
+
+    def _still_down(self, name: str) -> bool:
+        return name in self.failed_builtin_remote or name in self.awaiting_credential
+
+    def _down_as(self, name: str, reason: str, *, pending: bool) -> "MCPRegistry":
+        """A frozen copy with ``name`` recorded as awaiting a credential or
+        as failed, whichever its last attempt said, and not as the other."""
+        successor = MCPRegistry(self.config)
+        successor.connectors = dict(self.connectors)
+        failed = {k: v for k, v in self.failed_builtin_remote.items() if k != name}
+        awaiting = {k: v for k, v in self.awaiting_credential.items() if k != name}
+        (awaiting if pending else failed)[name] = reason
+        successor.failed_builtin_remote = failed
+        successor.awaiting_credential = awaiting
         successor._frozen = True
         return successor
 
@@ -968,60 +1059,132 @@ def clear_global_registry() -> None:
 
 # Built-in remote servers still down after boot's retry budget are retried for
 # as long as the process runs: about 5, 10, 20 and 40 s apart, then every
-# minute, jittered so the workers of a fleet do not reconnect in lockstep.
+# minute, jittered so the workers of a fleet do not reconnect in lockstep. One
+# awaiting a credential is retried every minute from the start: what it waits
+# for is a person signing in.
 HEAL_INITIAL_DELAY_S = 5.0
 HEAL_MAX_DELAY_S = 60.0
 HEAL_JITTER = 0.2
 
 
+# One background reconnect per down server, by name; tracked so a reload's
+# newly down server joins the ones boot left, and shutdown stops them all.
+# Execution context only: nothing reads it to decide what is down.
+_healing: dict[str, asyncio.Task[None]] = {}
+
+
+def heal_down_servers() -> list[asyncio.Task[None]]:
+    """Start a background reconnect for each failed or awaiting built-in
+    remote server of the global registry that has none running; return the
+    reconnect of every such server."""
+    registry = get_global_registry()
+    if registry is None:
+        return []
+    tasks: list[asyncio.Task[None]] = []
+    for config in registry.config.mcp.servers:
+        if not registry._still_down(config.name):
+            continue
+        task = _healing.get(config.name)
+        if task is None or task.done():
+            task = asyncio.create_task(
+                _reconnect_one(config, connector_networks(registry.config, config)),
+                name=f"mcp-reconnect-{config.name}",
+            )
+            _healing[config.name] = task
+            task.add_done_callback(
+                lambda done, name=config.name: _healing.pop(name, None)
+                if _healing.get(name) is done
+                else None
+            )
+        tasks.append(task)
+    return tasks
+
+
+async def stop_healing() -> None:
+    """Cancel every background reconnect and wait for each to close its
+    attempt, for shutdown."""
+    tasks = list(_healing.values())
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def reconnect_builtin_remote() -> None:
-    """Reconnect this worker's failed built-in remote servers, each on its own.
+    """Reconnect this worker's failed built-in remote servers, and those
+    awaiting a credential, each on its own, until none is left or this is
+    cancelled, which cancels them.
 
     A server that answers is published as it would have been at boot: its
     tools frozen into a successor of the global registry, without its
-    ``failed_builtin_remote`` entry. Runs until none is left or it is
-    cancelled. A 4xx is retried too, at the slow rate, because the fault is
-    usually the other side's deployment and fixing it should not need this
-    process restarted.
+    ``failed_builtin_remote`` or ``awaiting_credential`` entry. A 4xx is
+    retried too, at the slow rate, because the fault is usually the other
+    side's deployment and fixing it should not need this process restarted.
+
+    Every worker runs its own, from its own boot and its own reloads
+    (``follow_config``): a credential a person stores reaches each worker at
+    that worker's next attempt, since the credential is read where the
+    application keeps it, not passed between processes.
     """
-    registry = get_global_registry()
-    if registry is None or not registry.failed_builtin_remote:
+    tasks = heal_down_servers()
+    if not tasks:
         return
-    configs = [s for s in registry.config.mcp.servers if s.name in registry.failed_builtin_remote]
     try:
-        async with asyncio.TaskGroup() as group:
-            for config in configs:
-                group.create_task(
-                    _reconnect_one(config, connector_networks(registry.config, config)),
-                    name=f"mcp-reconnect-{config.name}",
-                )
-    except Exception:
-        # Only a bug gets here; without the log the worker would stay degraded
-        # with nothing saying why the reconnects stopped.
-        logger.exception("Background reconnect of built-in MCP servers stopped")
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+    except asyncio.CancelledError:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    for result in results:
+        if isinstance(result, Exception):
+            # Only a bug gets here; without the log the worker would stay
+            # degraded with nothing saying why the reconnects stopped.
+            logger.error(
+                "Background reconnect of a built-in MCP server stopped",
+                error_type=type(result).__name__,
+                exc_info=result,
+            )
 
 
 async def _reconnect_one(config: MCPServerConfig, networks: tuple[Network, ...] = ()) -> None:
     loop = asyncio.get_running_loop()
     started = loop.time()
-    delay = HEAL_INITIAL_DELAY_S
+    booted = get_global_registry()
+    pending = booted is not None and config.name in booted.awaiting_credential
+    delay = HEAL_MAX_DELAY_S if pending else HEAL_INITIAL_DELAY_S
     last_reason: str | None = None
     attempt = 0
     while True:
         await asyncio.sleep(delay * random.uniform(1 - HEAL_JITTER, 1 + HEAL_JITTER))
         current = get_global_registry()
-        if current is None or config.name not in current.failed_builtin_remote:
+        if current is None or not current._still_down(config.name):
             return
+        # As declared now: a save that redeclared the server while it was
+        # down (``follow_config``) keeps it here, under the new declaration.
+        declared = next((s for s in current.config.mcp.servers if s.name == config.name), None)
+        if declared is not None and declared != config:
+            config, networks = declared, connector_networks(current.config, declared)
         attempt += 1
         connector = MCPServerConnector(config, quiet=True, networks=networks)
         try:
             await connector.connect(timeout=MCPRegistry.BUILTIN_REMOTE_ATTEMPT_TIMEOUT_S)
         except Exception as e:
             reason = connector.failure_reason or loggable(e)
+            pending = connector.credential_pending
             transient = connector.failure_transient
             delay = min(delay * 2, HEAL_MAX_DELAY_S) if transient else HEAL_MAX_DELAY_S
+            # A server that now has a credential and fails is failed, and one
+            # whose credential went is awaiting again: readiness reads which.
+            # Nothing between the read and the install yields.
+            current = get_global_registry()
+            if (
+                current is not None
+                and current._still_down(config.name)
+                and (config.name in current.awaiting_credential) != pending
+            ):
+                set_global_registry(current._down_as(config.name, reason, pending=pending))
             if attempt == 1:
-                log = logger.warning
+                log = logger.info if pending else logger.warning
             elif reason != last_reason:
                 log = logger.info
             else:
@@ -1051,7 +1214,7 @@ async def _reconnect_one(config: MCPServerConfig, networks: tuple[Network, ...] 
         # successor meanwhile, and the swap below must build on it. Nothing
         # between the read and the install yields, so the swap is atomic.
         current = get_global_registry()
-        if current is None or config.name not in current.failed_builtin_remote:
+        if current is None or not current._still_down(config.name):
             return
         successor = current._succeeded_by(connector)
         set_global_registry(successor)
@@ -1062,6 +1225,7 @@ async def _reconnect_one(config: MCPServerConfig, networks: tuple[Network, ...] 
             attempts=attempt,
             retried_for_s=round(loop.time() - started, 1),
             still_failed=sorted(successor.failed_builtin_remote),
+            still_awaiting=sorted(successor.awaiting_credential),
         )
         return
 
@@ -1072,10 +1236,10 @@ async def follow_config(config: CoreConfig) -> None:
     For keys saved after boot, which turn servers on or off: one newly on is
     connected and frozen as at boot, one now off is dropped, and the rest keep
     their snapshots. Without it a server the boot turned off for a missing key
-    stays missing from every session until a restart. One that fails to connect
-    is left out rather than recorded as failed, since no heal runs for it and the
-    health check would fail until a restart. It is tried again by the next save
-    that changes a key, since a save that changes nothing rebuilds nothing.
+    stays missing from every session until a restart. A built-in remote one
+    that fails, or awaits a credential, is recorded as boot records it and
+    healed in the background (``heal_down_servers``), so it comes up when it
+    answers without a restart or another save.
 
     A server whose declaration changed (an address, a header, ``relay``) is
     connected again under the new one, and publishing the successor is what
@@ -1087,7 +1251,11 @@ async def follow_config(config: CoreConfig) -> None:
         return
     enabled = [s for s in config.mcp.servers if s.enabled]
     on = {s.name for s in enabled}
-    known = set(current.connectors) | set(current.failed_builtin_remote)
+    known = (
+        set(current.connectors)
+        | set(current.failed_builtin_remote)
+        | set(current.awaiting_credential)
+    )
     added = [s for s in enabled if s.name not in known]
     redeclared = [
         s for s in enabled
@@ -1112,8 +1280,19 @@ async def follow_config(config: CoreConfig) -> None:
     successor.failed_builtin_remote = {
         k: v for k, v in current.failed_builtin_remote.items() if k in on
     }
+    successor.awaiting_credential = {
+        k: v for k, v in current.awaiting_credential.items() if k in on
+    }
+    for name, reason in fresh.failed_builtin_remote.items():
+        successor.failed_builtin_remote[name] = reason
+        successor.awaiting_credential.pop(name, None)
+    for name, reason in fresh.awaiting_credential.items():
+        successor.awaiting_credential[name] = reason
+        successor.failed_builtin_remote.pop(name, None)
     successor._frozen = True
     set_global_registry(successor)
+    if fresh.failed_builtin_remote or fresh.awaiting_credential:
+        heal_down_servers()
     logger.info(
         "MCP servers follow the saved keys",
         added=sorted(set(fresh.connectors) - stale),

@@ -132,7 +132,7 @@ async def test_unset_header_variable_refused_before_dial(
         response = await _post(client, token=_jwt())
 
     assert response.status_code == 503
-    assert _error(response) == "credential_unavailable"
+    assert _error(response) == "server_unconfigured"
     assert response.text == "this server is not configured on this deployment"
     assert env.vendor.sends == 0
     assert "WAREHOUSE_TOKEN" in caplog.text

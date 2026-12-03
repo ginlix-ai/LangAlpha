@@ -340,6 +340,17 @@ def auth_refusal(word: str | None) -> str | None:
     return words.refusal("auth", word)
 
 
+def headers_refusal(server: "MCPServerConfig") -> str | None:
+    """Why ``server`` cannot configure the headers it does beside its
+    ``auth`` word, or None; the host judges a word it defines."""
+    from harness.agent.host import host
+
+    words = host().mcp_words
+    if server.auth in (None, DATA_TOKEN_AUTH) or words is None or not server.headers:
+        return None
+    return words.headers_refusal(server.auth, list(server.headers))
+
+
 class MCPServerConfig(BaseModel):
     """Configuration for a single MCP server."""
 
@@ -393,6 +404,11 @@ class MCPServerConfig(BaseModel):
     # http there; one on a credential kind (``auth``) that lives on a private
     # network sets ``relay`` too.
     relay: bool = False
+    # Whether this worker's readiness waits on the server, for a built-in
+    # remote one: ``required`` makes ``/health`` 503 while it has failed
+    # discovery, ``optional`` leaves it 200 and names it as degraded. A
+    # server awaiting a credential fails neither.
+    readiness: Literal["required", "optional"] = "required"
 
     @property
     def relay_bound(self) -> bool:
@@ -442,6 +458,19 @@ class MCPServerConfig(BaseModel):
             raise ValueError(
                 f"MCP server {self.name!r}: relay cannot go with auth {DATA_TOKEN_AUTH!r}, "
                 f"which the computer sends on a server it dials itself"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _readiness_is_builtin_remote_only(self) -> Self:
+        # Only a built-in remote server is waited for at boot and healed in
+        # the background, so only its failure is readiness's to weigh.
+        if self.readiness == "optional" and (
+            self.source != "builtin" or self.transport not in ("http", "sse")
+        ):
+            raise ValueError(
+                f"MCP server {self.name!r}: readiness 'optional' needs a built-in "
+                f"http or sse server"
             )
         return self
 

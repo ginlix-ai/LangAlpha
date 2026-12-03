@@ -30,6 +30,7 @@ from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.egress.jsonrpc import MAX_BODY_BYTES
 from src.server.services.egress.limits import acquire_slot
 from src.server.services.egress.metering import MeteredCall, admit
+from src.server.services.egress.refusal_watch import watch_for
 from src.server.services.egress.relay import (
     MAX_RESPONSE_BYTES,
     WALL_CLOCK_S,
@@ -167,6 +168,9 @@ async def relay(grant_id: str, request: Request) -> Response:
         raise
 
     complete = False
+    # Apart from the meter's buffer, which keeps only a paid call's 200: this
+    # keeps any answer of a kind that judges replies, and at most 64 KiB.
+    watch = watch_for(prepared)
 
     async def stream() -> AsyncIterator[bytes]:
         nonlocal complete
@@ -215,6 +219,8 @@ async def relay(grant_id: str, request: Request) -> Response:
                 if metered is not None:
                     # The cap above bounds what is kept.
                     metered.observe(chunk)
+                if watch is not None:
+                    watch.observe(chunk)
                 yield chunk
         finally:
             # Starlette runs this generator inside an anyio cancel scope that
@@ -233,6 +239,11 @@ async def relay(grant_id: str, request: Request) -> Response:
                 # read all of it.
                 if metered is not None:
                     await metered.finish(upstream.status_code, complete=complete)
+            # Last, after the slot and the connection are released, so nothing
+            # it does can hold either; it only starts work apart from the
+            # response.
+            if watch is not None:
+                watch.finish(upstream.status_code, complete=complete)
 
     return StreamingResponse(
         stream(),

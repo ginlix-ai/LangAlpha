@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from harness.config.core import DATA_TOKEN_AUTH
 from src.server.services.egress import builtin_parts
@@ -59,6 +59,8 @@ class AccountKind(CredentialKind):
     account's meter, and the account is created only once the user accepts
     the vendor's terms."""
 
+    codes: ClassVar[frozenset[RelayError]] = CredentialKind.codes | {RelayError.TERMS_REQUIRED}
+
     account: PlatformAccount
 
 
@@ -90,10 +92,15 @@ def account_kind(account: PlatformAccount) -> AccountKind:
             ) from e
         return Credential(headers={"authorization": f"Bearer {key}"})
 
+    def missing() -> str | None:
+        if account.configured():
+            return None
+        return f"the keys or settings {account.name} needs are not configured"
+
     return AccountKind(
         sets=frozenset({"authorization"}),
         credential_for=credential_for,
-        configured=account.configured,
+        missing=missing,
         account=account,
     )
 
@@ -134,7 +141,7 @@ def meter_for_vendor(vendor: str) -> Meter | None:
 def disable_unreachable_platform_servers(config: Any) -> None:
     """Turn off, at startup, each relay-bound built-in no call could reach:
     the egress relay is off (no ``EGRESS_RELAY_SECRET``), or the deployment
-    lacks what its credential kind needs (``CredentialKind.configured``).
+    lacks what its credential kind needs (``CredentialKind.missing``).
 
     The relay is the only path to such a server: the sandbox is given no
     vendor URL and no key. Left on, its tools are listed and every call
@@ -156,13 +163,12 @@ def disable_unreachable_platform_servers(config: Any) -> None:
             # Refused at load; a config built another way still never runs
             # on a word with nothing behind it.
             reason = f"no running part declares the credential kind {server.auth!r}"
-        elif not kind.configured():
-            needs = (
-                kind.account.name
+        elif (missing := kind.missing()) is not None:
+            reason = (
+                missing
                 if isinstance(kind, AccountKind)
-                else f"the credential kind {server.auth!r}"
+                else f"its credential kind {server.auth!r} cannot run here: {missing}"
             )
-            reason = f"the keys or settings {needs} needs are not configured"
         else:
             continue
         server.enabled = False

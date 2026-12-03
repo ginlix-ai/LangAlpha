@@ -67,6 +67,7 @@ class ServerMeta(BaseModel):
     auth: str | None = None
     relay: bool = False
     tools: list[str] | None = None
+    readiness: Literal["required", "optional"] = "required"
 
     model_config = {"extra": "forbid"}
 
@@ -325,6 +326,7 @@ def _server(
         "tools": meta.tools,
         "auth": meta.auth,
         "relay": meta.relay,
+        "readiness": meta.readiness,
     }
     if transport == "stdio":
         return MCPServerConfig(

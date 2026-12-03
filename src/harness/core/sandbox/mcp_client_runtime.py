@@ -485,6 +485,8 @@ _RELAY_ERROR_HINTS = {
     "policy_withheld": "the policy set for this account by the user's organization or this deployment does not allow this call, or could not be read, so no call was made; retrying will not help, tell the user",
     "account_suspended": "this account's access through the user's organization has ended, so no call was made; retrying will not help, tell the user",
     "credential_unavailable": "this service's account for the user could not be set up; retry later, and tell the user if it keeps failing",
+    "credential_missing": "the user's own sign-in for this service is missing or has expired, so no call was made; tell the user rather than retrying",
+    "server_unconfigured": "this deployment has not set up what this server needs, so no call was made; retrying will not help, tell the user",
     "terms_required": "the user has not accepted this service's terms yet; the app is asking them now, so tell the user to accept there, and call again only after they say they have",
     "credits_exhausted": "the user is out of credits, so paid calls are refused; tell the user rather than retrying",
     "credit_check_unavailable": "the user's credit balance could not be checked; retry shortly",

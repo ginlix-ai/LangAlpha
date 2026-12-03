@@ -2,15 +2,20 @@
 
 Sessions borrow the global registry frozen at boot, so the config alone does
 not reach them: a successor is published with the newly enabled servers
-connected and the disabled ones gone, the others kept as they were.
+connected and the disabled ones gone, the others kept as they were. One
+turned on while it is down, or awaiting a credential, is carried on the
+successor and healed as a server down at boot is.
 """
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
+import pytest_asyncio
 from pydantic import BaseModel
 
 import harness.core.mcp_registry as mcp_registry
+from harness.agent.host import CredentialPending
 from harness.config.core import MCPConfig, MCPServerConfig
 from harness.core.mcp_registry import (
     MCPRegistry,
@@ -18,6 +23,7 @@ from harness.core.mcp_registry import (
     follow_config,
     get_global_registry,
     set_global_registry,
+    stop_healing,
 )
 from harness.core.mcp_schema import MCPToolInfo
 
@@ -30,12 +36,17 @@ class _Config(BaseModel):
 
 @pytest.fixture
 def connects(monkeypatch):
-    """The servers each connect attempt reached, failing those named in ``down``."""
+    """The servers each connect attempt reached, failing those named in
+    ``down`` and leaving those in ``awaiting`` awaiting a credential."""
     monkeypatch.setattr(mcp_registry, "_GLOBAL_REGISTRY", None)
-    seen = SimpleNamespace(names=[], down=set())
+    seen = SimpleNamespace(names=[], down=set(), awaiting=set())
 
     async def fake_connect(self, timeout=None):
         seen.names.append(self.config.name)
+        if self.config.name in seen.awaiting:
+            self.credential_pending = True
+            self.failure_reason = "awaiting a credential: nobody yet"
+            raise CredentialPending("nobody yet")
         if self.config.name in seen.down:
             self.failure_reason = "refused"
             raise RuntimeError("refused")
@@ -93,22 +104,56 @@ async def test_a_server_turned_off_leaves_the_registry(connects):
     assert connects.names == []
 
 
-async def test_a_turned_on_server_that_is_down_is_tried_again_at_the_next_save(connects):
+@pytest_asyncio.fixture
+async def healing(monkeypatch):
+    """The background heal, on a clock short enough to watch."""
+    monkeypatch.setattr(mcp_registry, "HEAL_INITIAL_DELAY_S", 0.01)
+    monkeypatch.setattr(mcp_registry, "HEAL_MAX_DELAY_S", 0.01)
+    yield
+    await stop_healing()
+
+
+async def _until(condition) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+async def test_a_turned_on_server_that_is_down_is_healed(connects, healing):
     connects.down.add("crawl")
     _booted(_config(_server("price"), _server("crawl", enabled=False)))
-    on = _config(_server("price"), _server("crawl"))
 
-    await follow_config(on)
+    await follow_config(_config(_server("price"), _server("crawl")))
 
     successor = get_global_registry()
     assert list(successor.connectors) == ["price"]
-    assert successor.failed_builtin_remote == {}
+    assert successor.failed_builtin_remote == {"crawl": "refused"}
 
     connects.down.clear()
-    await follow_config(on)
+    await _until(lambda: "crawl" in get_global_registry().connectors)
 
-    assert list(get_global_registry().connectors) == ["price", "crawl"]
-    assert connects.names == ["crawl", "crawl"]
+    assert get_global_registry().failed_builtin_remote == {}
+
+
+async def test_a_turned_on_server_awaiting_a_credential_comes_up_once_there_is_one(
+    connects, healing
+):
+    connects.awaiting.add("ledger")
+    _booted(_config(_server("price"), _server("ledger", enabled=False)))
+
+    await follow_config(_config(_server("price"), _server("ledger")))
+
+    successor = get_global_registry()
+    assert successor.awaiting_credential == {"ledger": "awaiting a credential: nobody yet"}
+    assert successor.failed_builtin_remote == {}
+    attempts = connects.names.count("ledger")
+    await _until(lambda: connects.names.count("ledger") > attempts)
+    assert "ledger" in get_global_registry().awaiting_credential
+
+    connects.awaiting.clear()
+    await _until(lambda: "ledger" in get_global_registry().connectors)
+
+    assert get_global_registry().awaiting_credential == {}
 
 
 async def test_the_same_servers_keep_the_registry(connects):

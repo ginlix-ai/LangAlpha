@@ -31,6 +31,8 @@ class RelayError(StrEnum):
     POLICY_WITHHELD = "policy_withheld"
     ACCOUNT_SUSPENDED = "account_suspended"
     CREDENTIAL_UNAVAILABLE = "credential_unavailable"
+    CREDENTIAL_MISSING = "credential_missing"
+    SERVER_UNCONFIGURED = "server_unconfigured"
     TERMS_REQUIRED = "terms_required"
     # metering.admit
     CREDITS_EXHAUSTED = "credits_exhausted"

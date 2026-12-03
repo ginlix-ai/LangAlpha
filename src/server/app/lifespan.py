@@ -837,21 +837,25 @@ async def _lifespan(
     # is a fault in the pack, and stops the boot.
     await _enter_services(_pack_parts, pack_services)
 
-    # A built-in remote server still down after boot's retry budget is retried
-    # in the background, so this worker heals when it answers instead of
-    # serving without its tools until a restart. Last, so nothing above can
-    # fail startup with the task running.
+    # A built-in remote server still down after boot's retry budget, or
+    # awaiting a credential, is retried in the background, so this worker
+    # heals when it answers instead of serving without its tools until a
+    # restart. Last, so nothing above can fail startup with the task running.
     from harness.core.mcp_registry import get_global_registry, reconnect_builtin_remote
 
     mcp_reconnect: asyncio.Task[None] | None = None
     booted_registry = get_global_registry()
-    if booted_registry is not None and booted_registry.failed_builtin_remote:
+    if booted_registry is not None and (
+        booted_registry.failed_builtin_remote or booted_registry.awaiting_credential
+    ):
         mcp_reconnect = asyncio.create_task(
             reconnect_builtin_remote(), name="mcp-builtin-reconnect"
         )
         logger.info(
             "Reconnecting built-in MCP servers in the background: %s",
-            ", ".join(sorted(booted_registry.failed_builtin_remote)),
+            ", ".join(
+                sorted({*booted_registry.failed_builtin_remote, *booted_registry.awaiting_credential})
+            ),
         )
 
     # Startup leaves ~700k import-time objects (pydantic schemas, routes,
@@ -889,6 +893,10 @@ async def _lifespan(
     if mcp_reconnect is not None:
         mcp_reconnect.cancel()
         await asyncio.gather(mcp_reconnect, return_exceptions=True)
+    # And those a settings reload started since.
+    from harness.core.mcp_registry import stop_healing
+
+    await stop_healing()
     settle.cancel()
     await asyncio.gather(settle, return_exceptions=True)
     # After the packs' services, one of which may have started a refresh.
@@ -921,6 +929,14 @@ async def _lifespan(
         await ToolsetSweeper.get_instance().stop()
     except Exception as e:
         logger.warning(f"Error stopping ToolsetSweeper: {e}")
+
+    try:
+        # Before the client its probes dial with closes.
+        from src.server.services.egress.refusal_watch import drain
+
+        await drain()
+    except Exception as e:
+        logger.warning(f"Error finishing the relay's credential checks: {e}")
 
     try:
         from src.server.services.egress.relay import close_relay_client

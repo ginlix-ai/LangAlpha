@@ -17,6 +17,11 @@ Switches:
   --slow SECONDS        sleep that long before answering a tool call
   --refuse TEXT         answer every tool call with TEXT in a 200
   --refuse-as-error     ... marked as a tool error (isError) rather than a result
+  --refuse-rpc-error CODE
+                        answer every tool call with a JSON-RPC error of CODE,
+                        its message TEXT from --refuse (default "refused")
+  --refuse-data JSON    ... and this object as the error's data, the field a
+                        credential kind's ``refused`` matches
   --require-token-env VAR
                         answer 401 to any request whose Authorization is not
                         "Bearer <value of VAR in this process's environment>"
@@ -63,6 +68,8 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--slow", type=float, default=0.0)
     parser.add_argument("--refuse", default=None)
     parser.add_argument("--refuse-as-error", action="store_true")
+    parser.add_argument("--refuse-rpc-error", type=int, default=None)
+    parser.add_argument("--refuse-data", type=json.loads, default=None)
     parser.add_argument("--require-token-env", default=None)
     parser.add_argument("--allowed-host", action="append", default=None)
     return parser.parse_args(argv)
@@ -140,6 +147,13 @@ def _build(args: argparse.Namespace, log: _Log) -> ASGIApp:
                 "headers": headers,
             }
         )
+        if args.refuse_rpc_error is not None and scope["method"] == "POST":
+            body, receive = await _buffered(receive)
+            frame = _tool_call(body)
+            if frame is not None:
+                log.write({"kind": "call", "tool": frame.get("params", {}).get("name")})
+                await _rpc_error(send, frame.get("id"), args)
+                return
         if token is not None and headers.get("authorization") != f"Bearer {token}":
             await send(
                 {
@@ -153,6 +167,52 @@ def _build(args: argparse.Namespace, log: _Log) -> ASGIApp:
         await app(scope, receive, send)
 
     return recorded
+
+
+async def _buffered(receive: Receive) -> tuple[bytes, Receive]:
+    """The request's body, and a ``receive`` that hands it on again."""
+    chunks: list[bytes] = []
+    more = True
+    while more:
+        message = await receive()
+        chunks.append(message.get("body", b""))
+        more = message.get("more_body", False)
+    body = b"".join(chunks)
+    sent = False
+
+    async def again() -> dict[str, Any]:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return body, again
+
+
+def _tool_call(body: bytes) -> dict[str, Any] | None:
+    try:
+        frame = json.loads(body)
+    except ValueError:
+        return None
+    if isinstance(frame, dict) and frame.get("method") == "tools/call":
+        return frame
+    return None
+
+
+async def _rpc_error(send: Send, rpc_id: Any, args: argparse.Namespace) -> None:
+    error: dict[str, Any] = {"code": args.refuse_rpc_error, "message": args.refuse or "refused"}
+    if args.refuse_data is not None:
+        error["data"] = args.refuse_data
+    body = json.dumps({"jsonrpc": "2.0", "id": rpc_id, "error": error}).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [(b"content-type", b"application/json")],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
 
 
 def main(argv: list[str] | None = None) -> None:

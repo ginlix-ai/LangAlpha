@@ -51,7 +51,6 @@ from src.server.services.mcp_oauth.lifecycle import (
     ensure_fresh_access_token,
 )
 from harness.config.core import DATA_TOKEN_AUTH, MCPConfig
-from harness.config import HeaderExpansionError, expand_headers
 from src.utils.egress_guard import RESERVED_HEADERS
 
 if TYPE_CHECKING:
@@ -71,6 +70,9 @@ class VendorCredential:
 
     headers: Mapping[str, str] = field(default_factory=dict)
     token: AccessToken | None = None
+    #: The version of a credential kind's credential among the headers,
+    #: which ``CredentialKind.invalidate`` is handed back.
+    version: str | None = None
 
 
 async def resolve_vendor_credential(
@@ -339,47 +341,9 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
     return PlatformServer(config=server, kind=kind, networks=networks)
 
 
-def _server_unconfigured(name: str, why: str) -> RelayRejection:
-    """A built-in the deployment has not given what its headers name: the
-    operator's to fix, so the caller is told no more than that."""
-    logger.warning("[egress_relay] built-in %r is not configured: %s", name, why)
-    return RelayRejection(
-        503,
-        RelayError.CREDENTIAL_UNAVAILABLE,
-        "this server is not configured on this deployment",
-    )
-
-
 async def _platform_credential(caller: Caller, platform: PlatformServer) -> VendorCredential:
     """The server's configured headers, expanded from the backend's
     environment, with what its credential kind gives for the caller over
-    them.
-
-    The headers the kind sets are left out of the configured ones before
-    expanding, so a variable only discovery needs (the account's shared key)
-    is never one a call depends on. Expanded before the kind is asked, so an
-    unconfigured server costs no credential request.
-    """
-    kind = platform.kind
-    # Only the headers the kind owns: whatever else it returned would reach
-    # the vendor on a name no one declared. The reserved ones never, as for
-    # the other kinds, though a kind naming one is refused at load.
-    owned = {name.lower() for name in kind.sets} - RESERVED_HEADERS if kind is not None else set()
-    configured = {
-        k: v for k, v in platform.config.headers.items() if k.lower() not in owned
-    }
-    try:
-        expanded = expand_headers(platform.config.name, configured)
-    except HeaderExpansionError as e:
-        raise _server_unconfigured(platform.config.name, str(e)) from None
-    # Lower-cased for the reason ``_header_credential`` gives; the reserved
-    # names are refused at load and never sent whatever reached here.
-    headers = {
-        k.lower(): v for k, v in expanded.items() if k.lower() not in RESERVED_HEADERS
-    }
-    if kind is not None:
-        credential = await kind.credential_for(caller)
-        headers.update(
-            {k.lower(): v for k, v in credential.headers.items() if k.lower() in owned}
-        )
-    return VendorCredential(headers=headers)
+    them (``builtin_parts.call_credential``)."""
+    credential = await builtin_parts.call_credential(platform.config, platform.kind, caller)
+    return VendorCredential(headers=dict(credential.headers), version=credential.version)

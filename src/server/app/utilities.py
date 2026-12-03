@@ -30,8 +30,11 @@ async def health_check():
     A built-in remote MCP server that failed boot discovery makes this a 503,
     not only a body field: readiness probes read the status code, and this
     process serves without that server's tools until its background reconnect
-    gets through. Each worker discovers and reconnects on its own, so the
-    answer is this worker's.
+    gets through. One the operator marked ``readiness: optional`` leaves it
+    200 with the server named as degraded, and one awaiting its first
+    credential leaves it 200 with the server named as awaiting. The body names
+    servers and never why: a diagnosis can name an address. Each worker
+    discovers and reconnects on its own, so the answer is this worker's.
 
     ``capabilities`` names what whatever restarts the server may rely on:
     ``restart_resume_v1`` is a process that hands its running work over when
@@ -67,12 +70,31 @@ async def health_check():
         result["status"] = "degraded"
 
     registry = get_global_registry()
-    if registry is not None and registry.failed_builtin_remote:
-        result["mcp"] = {
-            "status": "degraded",
-            "failed_servers": sorted(registry.failed_builtin_remote),
-        }
-        result["status"] = "unhealthy"
-        return JSONResponse(result, status_code=503)
+    failed = sorted(getattr(registry, "failed_builtin_remote", None) or {})
+    awaiting = sorted(getattr(registry, "awaiting_credential", None) or {})
+    if failed or awaiting:
+        mcp: dict[str, object] = {"status": "degraded" if failed else "awaiting_credential"}
+        if failed:
+            mcp["failed_servers"] = failed
+        if awaiting:
+            mcp["awaiting_credential"] = awaiting
+        result["mcp"] = mcp
+        optional = _optional_servers(registry)
+        if any(name not in optional for name in failed):
+            result["status"] = "unhealthy"
+            return JSONResponse(result, status_code=503)
+        if failed:
+            result["status"] = "degraded"
 
     return result
+
+
+def _optional_servers(registry: object) -> set[str]:
+    """The servers whose failure readiness does not wait on. A name the
+    config no longer declares counts as required."""
+    servers = getattr(getattr(getattr(registry, "config", None), "mcp", None), "servers", None)
+    return {
+        server.name
+        for server in servers or ()
+        if getattr(server, "readiness", "required") == "optional"
+    }

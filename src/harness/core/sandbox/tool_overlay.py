@@ -526,13 +526,15 @@ async def install_tool_modules(
         for name, entry in (my_config.get("servers") or {}).items()
         if name in tools_by_server
     }
-    # A built-in server this worker never reached is missing from its registry,
-    # not from the workspace, and a worker that did reach it may have installed
-    # it; the reconcile leaves whatever the sandbox holds for it.
-    unreached = (
-        getattr(builtin_registry_of(mcp_registry), "failed_builtin_remote", None)
-        or {}
-    )
+    # A built-in server this worker never reached (failed, or awaiting a
+    # credential) is missing from its registry, not from the workspace, and a
+    # worker that did reach it may have installed it; the reconcile leaves
+    # whatever the sandbox holds for it.
+    builtins = builtin_registry_of(mcp_registry)
+    unreached = {
+        **(getattr(builtins, "failed_builtin_remote", None) or {}),
+        **(getattr(builtins, "awaiting_credential", None) or {}),
+    }
     held = sorted(
         s.name for s in enabled_servers if s.name in unreached and s.name not in tools_by_server
     )

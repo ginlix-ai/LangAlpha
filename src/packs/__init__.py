@@ -185,9 +185,13 @@ class ServerPart:
     declares stops the config load, and one an absent pack declares is
     refused as that pack's. Like ``connector_families`` it is called for a
     pack on disk that does not run, only to recognise its words, so the
-    function imports nothing but the kinds' definitions. No two parts on
-    disk declare one word, none declares ``data_token``, the computer's own
-    data token, and no kind sets a header the relay keeps for itself.
+    function imports nothing but the kinds' definitions, and a kind's own
+    functions import its readers where they run. No two parts on disk
+    declare one word, none declares ``data_token``, the computer's own data
+    token, no kind sets a header the relay keeps for itself, none judges
+    replies (``refused``) without ``invalidate``, and none that is not
+    ``per_person`` judges or invalidates at all. What each of a
+    kind's functions is asked and may answer is on ``CredentialKind``.
 
     ``outbox_alerts`` returns the pack's alerts in the hook outbox, by hook
     type (``src.server.database.runs.alerts``): the notices its watchers owe

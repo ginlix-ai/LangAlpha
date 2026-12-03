@@ -10,13 +10,16 @@ does without one.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, fields
 from datetime import datetime
-from typing import Any, Protocol, get_args, get_type_hints, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, get_args, get_type_hints, runtime_checkable
 
 from harness.agent.provenance.trace import RelayBatch
+
+if TYPE_CHECKING:
+    from harness.config.core import MCPServerConfig
 
 
 @runtime_checkable
@@ -160,6 +163,42 @@ class McpWords(Protocol):
         """Whether a part this deployment does not run declares ``word``, so
         a server naming it is expected to go without here."""
 
+    def headers_refusal(self, word: str, header_names: list[str]) -> str | None:
+        """Why a server whose ``auth`` is ``word`` cannot configure
+        ``header_names``, said so the operator can fix the config; None when
+        it can."""
+
+
+class CredentialPending(Exception):
+    """Raised by ``McpDiscovery.headers`` when a server's credential has
+    nothing to lend yet, such as before any user has signed in to its
+    service: the server is awaiting a credential, which does not fail
+    readiness, rather than failed. The message is for the operator's log."""
+
+
+@dataclass(frozen=True)
+class LentHeaders:
+    """The headers to list a server's tools with, as the application lends
+    them, and what to tell it when the server refuses them (a 401 or 403):
+    the server is then awaiting a credential rather than failed, since the
+    fault is the credential lent, not the server or the deployment."""
+
+    headers: Mapping[str, str]
+    #: Called once for a refusal; it returns at once, and never raises.
+    refused: Callable[[], None] | None = None
+
+
+@runtime_checkable
+class McpDiscovery(Protocol):
+    """The headers the application lends for listing a built-in server's
+    tools, for a server reached only through the egress relay. Without it,
+    each such server discovers with its configured headers alone."""
+
+    async def headers(self, config: MCPServerConfig) -> LentHeaders | None:
+        """Every header to list ``config``'s tools with, or None to use its
+        configured ones; raises ``CredentialPending`` when the application
+        has nothing to lend yet. They never leave this process."""
+
 
 @dataclass(frozen=True)
 class Host:
@@ -173,6 +212,7 @@ class Host:
     usage: UsageRecords | None = None
     artifacts: ArtifactRecords | None = None
     mcp_words: McpWords | None = None
+    mcp_discovery: McpDiscovery | None = None
 
 
 _host = Host()

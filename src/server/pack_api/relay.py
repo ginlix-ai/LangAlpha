@@ -1,11 +1,25 @@
 """Refusing a governed call at the egress relay, reading its headers, and
-the credential kinds a pack's built-in servers name."""
+the credential kinds a pack's built-in servers name, with what a pack's
+tests read of them."""
 
+from harness.agent.host import CredentialPending as CredentialPending
+from src.server.services.egress.builtin_parts import REFUSAL_SCAN_BYTES as REFUSAL_SCAN_BYTES
 from src.server.services.egress.builtin_parts import Caller as Caller
 from src.server.services.egress.builtin_parts import Credential as Credential
 from src.server.services.egress.builtin_parts import CredentialKind as CredentialKind
+from src.server.services.egress.builtin_parts import wire_headers as wire_headers
 from src.server.services.egress.errors import RelayError as RelayError
 from src.server.services.egress.errors import RelayRejection as RelayRejection
 from src.server.services.egress.naming import header as header
 
-__all__ = ["Caller", "Credential", "CredentialKind", "RelayError", "RelayRejection", "header"]
+__all__ = [
+    "REFUSAL_SCAN_BYTES",
+    "Caller",
+    "Credential",
+    "CredentialKind",
+    "CredentialPending",
+    "RelayError",
+    "RelayRejection",
+    "header",
+    "wire_headers",
+]

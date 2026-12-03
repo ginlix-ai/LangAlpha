@@ -149,9 +149,13 @@ async def test_only_the_headers_a_kind_sets_reach_the_vendor():
     kind.credential_for.assert_awaited_once_with(caller)
 
 
-def test_a_server_on_a_kind_whose_deployment_lacks_its_settings_is_turned_off(deploy):
+def test_a_server_on_a_kind_whose_deployment_lacks_its_settings_is_turned_off(
+    deploy, caplog
+):
     unset = CredentialKind(
-        sets=frozenset({"authorization"}), credential_for=AsyncMock(), configured=lambda: False
+        sets=frozenset({"authorization"}),
+        credential_for=AsyncMock(),
+        missing=lambda: "ACME_TICKET_KEY is not set",
     )
     deploy(
         "acme", "tenant",
@@ -162,10 +166,15 @@ def test_a_server_on_a_kind_whose_deployment_lacks_its_settings_is_turned_off(de
         MCPServerConfig(name="desk", **HTTP, auth="tenant_ticket"),
     ]))
 
-    with patch("src.config.env.EGRESS_RELAY_SECRET", "secret"):
+    with patch("src.config.env.EGRESS_RELAY_SECRET", "secret"), caplog.at_level(logging.WARNING):
         disable_unreachable_platform_servers(config)
 
     assert [s.enabled for s in config.mcp.servers] == [False, True]
+    # The kind's own words, so the operator learns which setting.
+    assert (
+        "MCP server 'ledger' is turned off: its credential kind 'acme_ticket' cannot "
+        "run here: ACME_TICKET_KEY is not set"
+    ) in caplog.text
 
 
 class TestBundledWords:

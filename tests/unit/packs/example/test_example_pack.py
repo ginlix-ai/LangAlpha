@@ -8,6 +8,7 @@ Run with ``LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -263,5 +264,174 @@ def test_a_builtin_names_the_samples_credential_kind(deploy, monkeypatch):
     )
 
     assert credential_kinds()[server.auth] is READER
-    monkeypatch.delenv("EXAMPLE_READER_TOKEN", raising=False)
-    assert not READER.configured()
+    monkeypatch.delenv("EXAMPLE_READER_STORE", raising=False)
+    assert READER.missing() == "EXAMPLE_READER_STORE is not set"
+
+
+@pytest.fixture
+def reader_store(monkeypatch, tmp_path):
+    path = tmp_path / "reader.json"
+    monkeypatch.setenv("EXAMPLE_READER_STORE", str(path))
+    return path
+
+
+def _reader_server():
+    from harness.config.core import MCPServerConfig
+
+    return MCPServerConfig(
+        name="reader", transport="http", url="https://reader.example.com/mcp",
+        auth="example_reader",
+    )
+
+
+def _caller(user: str = USER):
+    from src.server.pack_api.relay import Caller
+
+    return Caller(user_id=user, computer_id=None, server_name="reader", tool_name="search")
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_readers_calls_carry_each_users_own_token(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import RelayError, RelayRejection, wire_headers
+
+    store.store(reader_store, USER, "token-of-the-user")
+
+    assert READER.missing() is None
+    assert await wire_headers(_reader_server(), READER, _caller()) == {
+        "authorization": "Bearer token-of-the-user"
+    }
+    with pytest.raises(RelayRejection) as refused:
+        await wire_headers(_reader_server(), READER, _caller("another-user"))
+    assert (refused.value.status, refused.value.code) == (403, RelayError.CREDENTIAL_MISSING)
+    assert "renew" in refused.value.detail
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_the_reader_awaits_a_token_to_list_its_tools(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import CredentialPending
+
+    with pytest.raises(CredentialPending):
+        await READER.discovery_headers()
+
+    store.store(reader_store, "first-user", "older")
+    newer = store.store(reader_store, USER, "newer")
+
+    lent = await READER.discovery_headers()
+    assert (dict(lent.headers), lent.version) == ({"authorization": "Bearer newer"}, newer)
+
+    # The service refused the one lent: the next lent is the one before it,
+    # and the user's own calls are refused until they store another.
+    await READER.discovery_refused(lent)
+    lent = await READER.discovery_headers()
+    assert dict(lent.headers) == {"authorization": "Bearer older"}
+    assert store.usable(reader_store, USER) is None
+
+    await READER.discovery_refused(lent)
+    with pytest.raises(CredentialPending):
+        await READER.discovery_headers()
+
+
+_SIGNED_OUT = {"code": -32001, "message": "signed out", "data": {"reason": "reader_signed_out"}}
+
+
+@pytest.mark.pack("example")
+@pytest.mark.parametrize(
+    ("frame", "refused"),
+    [
+        ({"error": _SIGNED_OUT}, True),
+        # Only the code and the reason the service sets, never words: a
+        # message or a tool's text may echo what the call asked.
+        ({"error": {**_SIGNED_OUT, "data": {"reason": "rate_limited"}}}, False),
+        ({"error": {**_SIGNED_OUT, "code": -32000}}, False),
+        ({"error": {"code": -32000, "message": "reader_signed_out"}}, False),
+        ({"result": {"isError": True, "content": [{"type": "text", "text": "reader_signed_out"}]}}, False),
+        ({"result": {"content": [{"type": "text", "text": json.dumps({"error": _SIGNED_OUT})}]}}, False),
+    ],
+)
+def test_the_reader_knows_a_signed_out_answer(frame, refused):
+    from src.packs.example.credential import READER
+
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, **frame}).encode()
+    assert READER.refused(body) is refused
+    assert READER.refused(b"event: message\ndata: " + body + b"\n\n") is refused
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_a_refused_token_is_invalidated_only_at_its_own_version(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.credential import READER
+    from src.server.pack_api.relay import RelayRejection, wire_headers
+
+    store.store(reader_store, USER, "first")
+    refused = await READER.credential_for(_caller())
+    store.store(reader_store, USER, "second")
+
+    # The refused call carried the first; the user has stored a second since.
+    await READER.invalidate(_caller(), refused.version)
+    assert await wire_headers(_reader_server(), READER, _caller()) == {
+        "authorization": "Bearer second"
+    }
+
+    current = await READER.credential_for(_caller())
+    await READER.invalidate(_caller(), current.version)
+    with pytest.raises(RelayRejection):
+        await wire_headers(_reader_server(), READER, _caller())
+
+
+@pytest.mark.pack("example")
+def test_a_token_is_stored_from_the_command_line(reader_store, monkeypatch):
+    import io
+
+    from src.packs.example import reader_store as store
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("cli-token\n"))
+
+    assert store.main(["store", USER]) == 0
+    assert store.usable(reader_store, USER).token == "cli-token"
+
+
+@pytest.mark.pack("example")
+def test_writers_in_many_threads_lose_no_write(reader_store):
+    """Workers write one file: each read-modify-write holds the lock, so no
+    store overwrites another's and an invalidation sees the version it
+    guards."""
+    import threading
+
+    from src.packs.example import reader_store as store
+
+    users = [f"user-{n}" for n in range(24)]
+    versions: dict[str, str] = {}
+    start = threading.Barrier(len(users))
+
+    def _store(user: str) -> None:
+        start.wait()
+        versions[user] = store.store(reader_store, user, f"token-{user}")
+
+    threads = [threading.Thread(target=_store, args=(user,)) for user in users]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert {user: store.usable(reader_store, user).version for user in users} == versions
+
+    start = threading.Barrier(len(users))
+
+    def _invalidate(user: str) -> None:
+        start.wait()
+        store.invalidate(reader_store, user, versions[user])
+
+    threads = [threading.Thread(target=_invalidate, args=(user,)) for user in users]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert all(store.usable(reader_store, user) is None for user in users)

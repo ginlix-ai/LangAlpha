@@ -347,16 +347,24 @@ src.server.pack_api.relay.Caller.tool_name: required field #4 str | None
 src.server.pack_api.relay.Caller.user_id: required field #1 str
 src.server.pack_api.relay.Credential: dataclass frozen
 src.server.pack_api.relay.Credential.headers: required field #1 Mapping[str, str]
+src.server.pack_api.relay.Credential.version: field #2 str | None = None
 src.server.pack_api.relay.CredentialKind: dataclass frozen
-src.server.pack_api.relay.CredentialKind.configured: field Callable[[], bool] = ...
 src.server.pack_api.relay.CredentialKind.credential_for: required field Callable[[Caller], Awaitable[Credential]]
+src.server.pack_api.relay.CredentialKind.discovery_headers: field Callable[[], Awaitable[Credential]] | None = None
+src.server.pack_api.relay.CredentialKind.discovery_refused: field Callable[[Credential], Awaitable[None]] | None = None
+src.server.pack_api.relay.CredentialKind.invalidate: field Callable[[Caller, str | None], Awaitable[None]] | None = None
+src.server.pack_api.relay.CredentialKind.missing: field Callable[[], str | None] = ...
 src.server.pack_api.relay.CredentialKind.per_person: field bool = True
+src.server.pack_api.relay.CredentialKind.refused: field Callable[[bytes], bool] | None = None
 src.server.pack_api.relay.CredentialKind.sets: required field frozenset[str]
+src.server.pack_api.relay.CredentialPending: exception
+src.server.pack_api.relay.REFUSAL_SCAN_BYTES: constant int = 65536
 src.server.pack_api.relay.RelayError: enum
 src.server.pack_api.relay.RelayError.ACCOUNT_SUSPENDED: member 'account_suspended'
 src.server.pack_api.relay.RelayError.BAD_REQUEST: member 'bad_request'
 src.server.pack_api.relay.RelayError.CHARGES_PENDING: member 'charges_pending'
 src.server.pack_api.relay.RelayError.COST_EXCEEDS_BALANCE: member 'cost_exceeds_balance'
+src.server.pack_api.relay.RelayError.CREDENTIAL_MISSING: member 'credential_missing'
 src.server.pack_api.relay.RelayError.CREDENTIAL_UNAVAILABLE: member 'credential_unavailable'
 src.server.pack_api.relay.RelayError.CREDITS_EXHAUSTED: member 'credits_exhausted'
 src.server.pack_api.relay.RelayError.CREDIT_CHECK_UNAVAILABLE: member 'credit_check_unavailable'
@@ -376,6 +384,7 @@ src.server.pack_api.relay.RelayError.POLICY_WITHHELD: member 'policy_withheld'
 src.server.pack_api.relay.RelayError.REFRESH_IN_PROGRESS: member 'refresh_in_progress'
 src.server.pack_api.relay.RelayError.RELAY_AUTH: member 'relay_auth'
 src.server.pack_api.relay.RelayError.RELAY_DISABLED: member 'relay_disabled'
+src.server.pack_api.relay.RelayError.SERVER_UNCONFIGURED: member 'server_unconfigured'
 src.server.pack_api.relay.RelayError.TERMS_REQUIRED: member 'terms_required'
 src.server.pack_api.relay.RelayError.TOOL_BLOCKED: member 'tool_blocked'
 src.server.pack_api.relay.RelayError.UPSTREAM_UNREACHABLE: member 'upstream_unreachable'
@@ -383,6 +392,7 @@ src.server.pack_api.relay.RelayError.VENDOR_REDIRECT: member 'vendor_redirect'
 src.server.pack_api.relay.RelayError.WALL_CLOCK: member 'wall_clock'
 src.server.pack_api.relay.RelayRejection: exception
 src.server.pack_api.relay.header: def (headers: Mapping[str, str] | None, name: str) -> str | None
+src.server.pack_api.relay.wire_headers: async def (config: MCPServerConfig, kind: CredentialKind, caller: Caller) -> dict[str, str]
 src.server.pack_api.runtime: module
 src.server.pack_api.runtime.llm_service: def () -> LLMService | None
 src.server.pack_api.runtime.long_term_store: def () -> Any | None
@@ -578,7 +588,10 @@ harness.agent.graph.fetch_user_data_counts
 harness.agent.host: module
 harness.agent.host.ArtifactRecords
 harness.agent.host.CommandLedger
+harness.agent.host.CredentialPending
 harness.agent.host.Host
+harness.agent.host.LentHeaders
+harness.agent.host.McpDiscovery
 harness.agent.host.McpWords
 harness.agent.host.ProvenanceStore
 harness.agent.host.ReportsPending
@@ -680,6 +693,7 @@ harness.config.core.auth_refusal
 harness.config.core.create_default_security_config
 harness.config.core.detect_provider_kind
 harness.config.core.docker_reachable
+harness.config.core.headers_refusal
 harness.config.core.kind_availability
 harness.config.core.kind_refusals
 harness.config.core.validate_sandbox_api_keys
@@ -757,8 +771,10 @@ harness.core.mcp_registry.clear_global_registry
 harness.core.mcp_registry.connector_networks
 harness.core.mcp_registry.follow_config
 harness.core.mcp_registry.get_global_registry
+harness.core.mcp_registry.heal_down_servers
 harness.core.mcp_registry.reconnect_builtin_remote
 harness.core.mcp_registry.set_global_registry
+harness.core.mcp_registry.stop_healing
 harness.core.paths: module
 harness.core.paths.SandboxLayout
 harness.core.paths.WorkspaceLayout
