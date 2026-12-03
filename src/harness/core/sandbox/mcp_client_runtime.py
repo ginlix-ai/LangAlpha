@@ -1,4 +1,4 @@
-"""MCP client runtime for the PTC sandbox.
+"""MCP client runtime for the sandbox.
 
 Static: ALL per-workspace variance (server set, working dir, trace caps) is
 applied by ``_apply_config_dict`` from a generated JSON epilogue that
@@ -52,7 +52,7 @@ _PROTO: dict[str, dict] = {}
 # same question and `_server_identity` reads whichever one applies.
 _SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo"
 
-_CLIENT_INFO = {"name": "open-ptc-client", "version": "2.0.0"}
+_CLIENT_INFO = {"name": "langalpha", "version": "2.0.0"}
 # Modern spec revisions this client speaks, newest first.
 _MODERN_VERSIONS = ("2026-07-28",)
 # Version offered on the legacy initialize fallback — the latest handshake
@@ -126,7 +126,7 @@ _RESULT_BODY_MAX_BYTES: int
 _RESULT_BODY_TRACE_BUDGET_BYTES: int
 _CONFIG_VERSION: int
 
-# Fallback copy of ptc_agent.core.paths.SandboxLayout, for the standalone
+# Fallback copy of harness.core.paths.SandboxLayout, for the standalone
 # import (lint, unit tests, a hand-run client). The host ships the real values
 # in the generated epilogue's "layout" block, keyed by layout class, and a unit
 # test holds these equal to the layout object so the two can never drift.
@@ -2286,7 +2286,11 @@ def _workspace_view() -> dict | None:
             candidates.append(entry + "/" + pkg_name + "/" + basename)
     for base in (os.getcwd(), _WORK_DIR):
         candidates.append(base + "/" + _WS_LAYOUT["MCP_CLIENT_CONFIG_FILE"])
-    configured = os.environ.get("PTC_WORKSPACE_CONFIG")
+    # A server of a later release sets this name, and one of this release or an
+    # earlier one PTC_WORKSPACE_CONFIG.
+    configured = os.environ.get("LANGALPHA_WORKSPACE_CONFIG") or os.environ.get(
+        "PTC_WORKSPACE_CONFIG"
+    )
     if configured:
         # Never fall through to a root owner's config when this project's is missing.
         candidates = [configured]
@@ -2314,9 +2318,10 @@ def _require_enabled(server_name: str) -> None:
     silent pass: a workspace that quietly reached a sibling's connector would
     be indistinguishable from one that had it enabled all along.
 
-    ``PTC_ALLOWED_SERVERS``, when set, narrows that further for a subagent the
-    user limited. A sibling agent shares these wrappers, so the limit is
-    checked here at call time, never by withholding a module.
+    ``LANGALPHA_ALLOWED_SERVERS`` or ``PTC_ALLOWED_SERVERS``, when set, narrows
+    that further for a subagent the user limited. A sibling agent shares these
+    wrappers, so the limit is checked here at call time, never by withholding a
+    module.
     """
     view = _workspace_view()
     if view is None:
@@ -2327,7 +2332,12 @@ def _require_enabled(server_name: str) -> None:
     if isinstance(servers, dict) and server_name not in servers:
         msg = f"MCP server '{server_name}' is not enabled for this workspace"
         raise RuntimeError(msg)
-    allowed = os.environ.get("PTC_ALLOWED_SERVERS")
+    allowed = os.environ.get("LANGALPHA_ALLOWED_SERVERS")
+    if allowed is None:
+        # What a server of this release or an earlier one sets; a server of a
+        # later release sets this name. Set but empty still allows nothing, so
+        # absent is told apart from empty.
+        allowed = os.environ.get("PTC_ALLOWED_SERVERS")
     if allowed is not None and server_name not in allowed.split(","):
         msg = (
             f"MCP server '{server_name}' is not available to this subagent; "
@@ -2490,15 +2500,20 @@ def _start_supervisor(path: str) -> bool:
     with _supervisor_start_lock:
         if _socket_alive(path):
             return True
-        # PTC_TURN_CWD is dropped with the trace file and the subagent's
+        # LANGALPHA_TURN_CWD is dropped with the trace file and the subagent's
         # server limit: each names this one caller, and the daemon outlives it
         # serving every workspace on the computer, so inheriting any would pin
-        # it to whichever turn happened to start it. (_shared.TURN_CWD_ENV;
-        # this file ships into the sandbox and cannot import it.)
+        # it to whichever turn happened to start it. Each under both its
+        # names: a server of a later release sets the LANGALPHA_ one.
+        # (_shared.PREVIOUS_ENV_NAMES; this file ships into the sandbox and
+        # cannot import it.)
         _CALLER_ONLY_ENV = (
             "MCP_TRACE_FILE",
+            "LANGALPHA_TURN_CWD",
             "PTC_TURN_CWD",
+            "LANGALPHA_WORKSPACE_CONFIG",
             "PTC_WORKSPACE_CONFIG",
+            "LANGALPHA_ALLOWED_SERVERS",
             "PTC_ALLOWED_SERVERS",
         )
         env = {k: v for k, v in os.environ.items() if k not in _CALLER_ONLY_ENV}

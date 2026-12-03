@@ -225,7 +225,7 @@ async def run() -> dict[str, Any]:
             # Earlier migrations read the bundled servers; keep them as shipped.
             config = Path(tmp) / "agent_config.yaml"
             config.write_text("{}\n")
-            mp.setenv("PTC_CONFIG_FILE", str(config))
+            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
             await _alembic(uri, "upgrade", "062")
             await _execute(uri, _seed())
 

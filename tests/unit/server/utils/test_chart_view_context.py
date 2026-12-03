@@ -1,6 +1,6 @@
 """The chart views a request carries, as its turn's jobs get them: the latest
 view of each chart (SYMBOL:timeframe), at most eight, as compact JSON in
-``PTC_CHART_VIEWS``."""
+``LANGALPHA_CHART_VIEWS``."""
 
 import json
 

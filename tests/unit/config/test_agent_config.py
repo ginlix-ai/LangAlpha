@@ -17,7 +17,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from harness.config import agent as agent_module
 from harness.config.agent import (
+    DEFAULT_USER_SKILLS_DIR,
+    PREVIOUS_USER_SKILLS_DIR,
     AgentConfig,
     LLMConfig,
     LLMDefinition,
@@ -25,6 +28,7 @@ from harness.config.agent import (
     SubagentConfig,
     SubagentsConfig,
     CompactionConfig,
+    host_skill_dirs,
 )
 from harness.config.core import (
     CoreConfig,
@@ -359,15 +363,58 @@ class TestSkillsConfig:
     def test_defaults(self):
         cfg = SkillsConfig()
         assert cfg.enabled is True
-        assert cfg.user_skills_dir == "~/.ptc-agent/skills"
+        assert cfg.user_skills_dir == DEFAULT_USER_SKILLS_DIR
+        assert DEFAULT_USER_SKILLS_DIR.endswith("/langalpha/skills")
 
     def test_local_skill_dirs(self):
         # Bundles are patched away for this package (see conftest), so what is
-        # left is the operator's own directory and nothing else.
+        # left is the operator's own directory, after the earlier releases' one.
         cfg = SkillsConfig()
-        dirs = cfg.local_skill_dirs()
-        assert len(dirs) == 1
-        assert "ptc-agent/skills" in dirs[0]
+        assert cfg.local_skill_dirs() == [
+            str(Path(PREVIOUS_USER_SKILLS_DIR).expanduser()),
+            str(Path(DEFAULT_USER_SKILLS_DIR).expanduser()),
+        ]
+
+    def test_a_folder_of_the_operators_own_is_the_only_one(self, tmp_path):
+        cfg = SkillsConfig(user_skills_dir=str(tmp_path))
+        assert cfg.local_skill_dirs() == [str(tmp_path)]
+
+    @pytest.mark.parametrize(
+        ("made", "wins"),
+        [
+            (("default",), "default"),
+            (("previous",), "previous"),
+            (("default", "previous"), "default"),
+        ],
+    )
+    def test_a_skill_in_either_folder_loads_and_the_default_one_wins(
+        self, monkeypatch, tmp_path, made, wins
+    ):
+        folders = {"default": tmp_path / "config", "previous": tmp_path / "ptc-agent"}
+        monkeypatch.setattr(agent_module, "DEFAULT_USER_SKILLS_DIR", str(folders["default"]))
+        monkeypatch.setattr(agent_module, "PREVIOUS_USER_SKILLS_DIR", str(folders["previous"]))
+        for name in made:
+            (folders[name] / "memo").mkdir(parents=True)
+            (folders[name] / "memo" / "SKILL.md").write_text(name)
+
+        dirs = host_skill_dirs(str(folders["default"]))
+
+        # Last wins, as every reader of the list resolves a name.
+        found = [d for d in dirs if (d / "memo" / "SKILL.md").exists()]
+        assert found[-1] == folders[wins]
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root searches any folder")
+    def test_a_skills_folder_that_cannot_be_searched_is_left_out(self, tmp_path):
+        """Skill sync probes every folder listed, and on Python 3.13 a probe
+        under an unsearchable config home raises."""
+        locked = tmp_path / "xdg"
+        (locked / "langalpha" / "skills").mkdir(parents=True)
+        locked.chmod(0o000)
+        try:
+            dirs = host_skill_dirs(str(locked / "langalpha" / "skills"))
+            assert locked / "langalpha" / "skills" not in dirs
+        finally:
+            locked.chmod(0o700)
 
     def test_the_sources_do_not_depend_on_the_working_directory(
         self, monkeypatch, tmp_path

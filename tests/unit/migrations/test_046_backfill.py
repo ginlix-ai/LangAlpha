@@ -264,7 +264,7 @@ def test_backfill_provider_matches_config(monkeypatch, migration, tmp_path,
                                          yaml_text, override, api_key, expected):
     config = tmp_path / "agent_config.yaml"
     config.write_text(yaml_text)
-    monkeypatch.setenv("PTC_CONFIG_FILE", str(config))
+    monkeypatch.setenv("LANGALPHA_CONFIG_FILE", str(config))
     monkeypatch.setenv("SANDBOX_PROVIDER", override)
     monkeypatch.setenv("DAYTONA_API_KEY", api_key)
     monkeypatch.setenv("TEST_PROVIDER", "docker")
@@ -279,7 +279,7 @@ def test_backfill_rejects_unknown_provider(monkeypatch, migration):
 
 def test_backfill_reads_local_yaml_without_overrides(monkeypatch, migration, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("PTC_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("LANGALPHA_CONFIG_FILE", raising=False)
     monkeypatch.delenv("SANDBOX_PROVIDER", raising=False)
     (tmp_path / "agent_config.yaml").write_text("sandbox: {provider: docker}")
     assert migration[0]._backfill_kind() == "docker"
@@ -288,7 +288,7 @@ def test_backfill_reads_local_yaml_without_overrides(monkeypatch, migration, tmp
 def test_backfill_root_uses_yaml_even_with_provider_override(monkeypatch, migration, tmp_path):
     config = tmp_path / "agent_config.yaml"
     config.write_text("filesystem: {working_directory: '${TEST_SANDBOX_ROOT}'}")
-    monkeypatch.setenv("PTC_CONFIG_FILE", str(config))
+    monkeypatch.setenv("LANGALPHA_CONFIG_FILE", str(config))
     monkeypatch.setenv("SANDBOX_PROVIDER", "docker")
     monkeypatch.setenv("TEST_SANDBOX_ROOT", "/srv/old-root")
     assert migration[0]._backfill_root() == "/srv/old-root"
@@ -302,7 +302,7 @@ def test_backfill_reads_the_app_env_overlay_the_runtime_reads(monkeypatch, migra
     (tmp_path / "agent_config.prod.yaml").write_text(
         "sandbox: {provider: docker}\nfilesystem: {working_directory: /srv/overlay}"
     )
-    monkeypatch.setenv("PTC_CONFIG_FILE", str(config))
+    monkeypatch.setenv("LANGALPHA_CONFIG_FILE", str(config))
     monkeypatch.delenv("SANDBOX_PROVIDER", raising=False)
     monkeypatch.setenv("APP_ENV", "prod")
     assert migration[0]._backfill_kind() == "docker"

@@ -12,7 +12,7 @@ import functools
 import hashlib
 import shlex
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -28,9 +28,12 @@ from harness.core.sandbox.jobs import runner as _jobs
 from harness.core.sandbox import mcp_setup
 from chartkit.protocol import CHART_FILE_ENV, SNAPSHOT_DIR_ENV
 from harness.core.sandbox._shared import (
+    ALLOWED_SERVERS_ENV,
     EXCEPTION_FILE_ENV,
     SANDBOX_TIMEOUT,
     TURN_CWD_ENV,
+    WORKSPACE_CONFIG_ENV,
+    command_env,
 )
 from harness.core.sandbox.livefs_runtime import protocol as livefs_protocol
 from harness.core.sandbox.retry import RetryPolicy
@@ -46,11 +49,6 @@ logger = structlog.get_logger(__name__)
 # Relative names, each joined against the tier that owns it below.
 _THREADS = WorkspaceLayout.THREADS_DIR
 _SYSTEM_CODE = SandboxLayout.SYSTEM_CODE_DIR
-
-#: The servers a subagent the user limited may call, which the connector
-#: client checks on every call (``_require_enabled``; that file ships into the
-#: sandbox and cannot import this). Exported only for such a subagent.
-_ALLOWED_SERVERS_ENV = "PTC_ALLOWED_SERVERS"
 
 # The limit a failure is judged against when no exec set one: a wait chunk's.
 _DEFAULT_LIMIT_S = _jobs.WAIT_CHUNK_S + _jobs.EXEC_MARGIN_S
@@ -173,8 +171,9 @@ def app_command(workspace: WorkspaceLayout, command: str) -> str:
     its tools may not name. No trace file, since nothing harvests one.
     """
     pythonpath = ":".join(workspace.pythonpath(SandboxLayout(workspace.root)))
+    config = command_env({WORKSPACE_CONFIG_ENV: workspace.mcp_client_config})
     return (
-        f"export PTC_WORKSPACE_CONFIG={shlex.quote(workspace.mcp_client_config)} && "
+        f"export {' '.join(f'{k}={shlex.quote(v)}' for k, v in config.items())} && "
         f"export PYTHONPATH={shlex.quote(pythonpath)}${{PYTHONPATH:+:$PYTHONPATH}} && "
         f"cd {shlex.quote(workspace.workspace)} && {command}"
     )
@@ -271,7 +270,10 @@ def _job_upload(sandbox: "Sandbox") -> _jobs.UploadFn:
 
 
 def _job_env(
-    sandbox: "Sandbox", ref: _jobs.JobRef, context: _jobs.JobContext
+    sandbox: "Sandbox",
+    ref: _jobs.JobRef,
+    context: _jobs.JobContext,
+    extra: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The environment every job starts with: its MCP trace file and the
     workspace's client config, so a script that imports the MCP wrappers
@@ -284,7 +286,7 @@ def _job_env(
         **context.env,
         "MCP_TRACE_FILE": ref.trace_path,
         CHART_FILE_ENV: f"{ref.state_dir}/{_job_protocol.OUTBOX_FILE}",
-        "PTC_WORKSPACE_CONFIG": sandbox.workspace().mcp_client_config,
+        WORKSPACE_CONFIG_ENV: sandbox.workspace().mcp_client_config,
         # A script's prints reach the log as they happen.
         "PYTHONUNBUFFERED": "1",
         # Where the `la` CLI finds the token and address it calls the API
@@ -296,10 +298,10 @@ def _job_env(
             f"{_THREADS}/{context.thread_id}/charts"
         )
     if context.allowed_servers is not None:
-        env[_ALLOWED_SERVERS_ENV] = _allowed_servers_value(context.allowed_servers)
+        env[ALLOWED_SERVERS_ENV] = _allowed_servers_value(context.allowed_servers)
     if context.call_id:
         env[livefs_protocol.CALL_ENV] = context.call_id
-    return env
+    return command_env({**env, **(extra or {})})
 
 
 def _job_dirs(
@@ -624,14 +626,20 @@ async def _run_code(
     code_dir, log_dir = _job_dirs(sandbox, context.thread_id, ref)
     code_abs = f"{code_dir}/{ref.command_id}.py"
     workspace = sandbox.workspace().workspace
-    env = _job_env(sandbox, ref, context)
-    # A display-less backend for pyplot, chosen without importing matplotlib,
-    # and the turn's folder for the shipped sitecustomize.
-    env["MPLBACKEND"] = "Agg"
-    env[TURN_CWD_ENV] = workspace
-    # The module the run's own unhandled exception failed to import, apart
-    # from its output: all a missing import is read from.
-    env[EXCEPTION_FILE_ENV] = f"{ref.state_dir}/{_job_protocol.RAISED_FILE}"
+    env = _job_env(
+        sandbox,
+        ref,
+        context,
+        {
+            # A display-less backend for pyplot, chosen without importing
+            # matplotlib, and the turn's folder for the shipped sitecustomize.
+            "MPLBACKEND": "Agg",
+            TURN_CWD_ENV: workspace,
+            # The module the run's own unhandled exception failed to import,
+            # apart from its output: all a missing import is read from.
+            EXCEPTION_FILE_ENV: f"{ref.state_dir}/{_job_protocol.RAISED_FILE}",
+        },
+    )
     warnings = " ".join(f"-W {shlex.quote(w)}" for w in _CODE_RUN_WARNINGS)
     spec = _jobs.JobSpec(
         ref=ref,

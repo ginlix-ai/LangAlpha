@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from harness.core.sandbox._shared import PREVIOUS_ENV_NAMES, WORKSPACE_CONFIG_ENV
 from harness.core.sandbox.supervisor_runtime import daemon as d
 from harness.core.sandbox.supervisor_runtime import protocol as p
 
@@ -967,8 +968,15 @@ def test_a_failure_before_the_ack_still_ends_in_a_terminal_frame(start_superviso
     assert p.ERR_INTERNAL not in p.FATAL_CODES
 
 
+@pytest.mark.parametrize(
+    "name",
+    [WORKSPACE_CONFIG_ENV, PREVIOUS_ENV_NAMES[WORKSPACE_CONFIG_ENV]],
+    ids=["the-name", "the-previous-release-name"],
+)
 @pytest.mark.parametrize("content", [None, "{bad", "{}", '{"servers": []}'])
-def test_client_missing_config_does_not_use_root_and_can_recover(tmp_path, monkeypatch, content):
+def test_client_missing_config_does_not_use_root_and_can_recover(
+    tmp_path, monkeypatch, content, name
+):
     from harness.core.sandbox import mcp_client_runtime as client
 
     root_config = tmp_path / ".agents/tools/mcp_client_config.json"
@@ -980,7 +988,9 @@ def test_client_missing_config_does_not_use_root_and_can_recover(tmp_path, monke
         project_config.write_text(content)
     monkeypatch.setattr(client, "_WORK_DIR", str(tmp_path))
     monkeypatch.setattr(client, "_WORKSPACE_VIEW_CACHE", {})
-    monkeypatch.setenv("PTC_WORKSPACE_CONFIG", str(project_config))
+    for either in (WORKSPACE_CONFIG_ENV, PREVIOUS_ENV_NAMES[WORKSPACE_CONFIG_ENV]):
+        monkeypatch.delenv(either, raising=False)
+    monkeypatch.setenv(name, str(project_config))
     with pytest.raises(RuntimeError, match="Retry the turn"):
         client._require_enabled("sibling")
     project_config.write_text(json.dumps({"workspace_id": "project", "servers": {"own": {}}}))

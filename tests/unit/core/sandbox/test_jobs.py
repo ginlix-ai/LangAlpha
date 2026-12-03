@@ -30,6 +30,7 @@ from harness.core.sandbox import execution
 from harness.core.sandbox.jobs import protocol
 from harness.core.sandbox.jobs import runner as jobs
 from chartkit.protocol import CHART_FILE_ENV
+from harness.core.sandbox._shared import EXCEPTION_FILE_ENV, PREVIOUS_ENV_NAMES
 from harness.core.sandbox.providers._ssh_shell import stop_script
 from harness.core.sandbox.runtime import ExecResult
 
@@ -382,8 +383,8 @@ def test_the_outbox_splits_on_newlines_only_and_a_cut_file_drops_its_partial_lin
 async def test_the_outbox_returns_with_the_jobs_end_even_a_failed_one(shell, computer):
     spec = _charting(
         computer,
-        """echo working; printf '{"id":"a"}\\n' >> "$PTC_CHART_FILE"; """
-        """printf '{"id":"b"}\\n' >> "$PTC_CHART_FILE"; echo boom >&2; exit 1""",
+        """echo working; printf '{"id":"a"}\\n' >> "$LANGALPHA_CHART_FILE"; """
+        """printf '{"id":"b"}\\n' >> "$LANGALPHA_CHART_FILE"; echo boom >&2; exit 1""",
     )
     outcome = await jobs.run_job(shell, spec, 30)
     assert isinstance(outcome, jobs.Ended)
@@ -411,7 +412,7 @@ async def test_an_outbox_past_the_cap_is_cut_and_says_so(shell, computer):
     count = protocol.OUTBOX_READ_MAX // (len(line) + 1) + 50
     spec = _charting(
         computer,
-        f"yes {shlex.quote(line)} | head -n {count} >> \"$PTC_CHART_FILE\"; echo done",
+        f"yes {shlex.quote(line)} | head -n {count} >> \"$LANGALPHA_CHART_FILE\"; echo done",
     )
     outcome = await jobs.run_job(shell, spec, 60)
     assert outcome.output == "done\n"
@@ -510,15 +511,23 @@ _FAKE_TB = (
 )
 
 
+_EXCEPTION_FILE_NAMES = (EXCEPTION_FILE_ENV, PREVIOUS_ENV_NAMES[EXCEPTION_FILE_ENV])
+
+
 @pytest.mark.skipif(shutil.which("python3", path=_PATH) is None, reason="needs python3")
+@pytest.mark.parametrize(
+    "names",
+    [_EXCEPTION_FILE_NAMES, _EXCEPTION_FILE_NAMES[:1], _EXCEPTION_FILE_NAMES[1:]],
+    ids=["both", "the-name", "the-previous-release-name"],
+)
 @pytest.mark.asyncio
 async def test_a_code_runs_missing_import_is_read_from_its_own_exception_only(
-    shell, computer, tmp_path
+    shell, computer, tmp_path, names
 ):
     """What the code prints, and what a subprocess writes to the shared
     stderr, never names a package to install: only the interpreter's own
     unhandled exception does, which the shipped sitecustomize writes to a
-    file no subprocess inherits."""
+    file no subprocess inherits, under either name the file is given by."""
     from harness.core.sandbox import mcp_setup
 
     site_dir = tmp_path / "site"
@@ -530,7 +539,7 @@ async def test_a_code_runs_missing_import_is_read_from_its_own_exception_only(
     child.write_text(
         "import os, sys\n"
         f"sys.stderr.write(open({str(fake)!r}).read())\n"
-        "sys.stderr.write('inherited=' + str(os.environ.get('PTC_EXCEPTION_FILE')))\n"
+        f"sys.stderr.write('inherited=' + str([os.environ.get(n) for n in {_EXCEPTION_FILE_NAMES!r}]))\n"
     )
     def run(source: str) -> jobs.JobSpec:
         script = tmp_path / f"run{len(computer.refs)}.py"
@@ -541,7 +550,7 @@ async def test_a_code_runs_missing_import_is_read_from_its_own_exception_only(
                 **spec.__dict__,
                 "env": {
                     **spec.env,
-                    "PTC_EXCEPTION_FILE": f"{spec.ref.state_dir}/{protocol.RAISED_FILE}",
+                    **{name: f"{spec.ref.state_dir}/{protocol.RAISED_FILE}" for name in names},
                 },
                 "pythonpath": str(site_dir),
             }
@@ -565,7 +574,7 @@ async def test_a_code_runs_missing_import_is_read_from_its_own_exception_only(
     assert isinstance(outcome, jobs.Ended) and outcome.exit_code == 1
     assert outcome.output.count("evilpkg") == 3
     # The subprocess did not inherit the file's name.
-    assert "inherited=None" in outcome.output
+    assert "inherited=[None, None]" in outcome.output
     # Only the name the import machinery set, found on the cause chain.
     assert outcome.raised == "realmissingpkg"
     assert mcp_setup.missing_import(outcome.raised) == "realmissingpkg"

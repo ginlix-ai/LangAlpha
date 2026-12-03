@@ -7,12 +7,13 @@ import os
 import posixpath
 import secrets
 import shlex
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
 import structlog
+from chartkit import protocol as chart_protocol
 
 from harness.core.paths import SandboxLayout
 
@@ -128,10 +129,41 @@ _CLI_BIN = PurePosixPath(SandboxLayout.CLI_BIN_DIR).relative_to(
 #: The names the CLI answers to on a computer's PATH.
 CLI_NAMES = ("langalpha", "la")
 #: Names the directory that ``sitecustomize.py`` chdirs into.
-TURN_CWD_ENV = "PTC_TURN_CWD"
+TURN_CWD_ENV = "LANGALPHA_TURN_CWD"
 #: Names the file ``sitecustomize.py`` writes a code run's own unhandled
 #: exception to, the only text a missing import is read from.
-EXCEPTION_FILE_ENV = "PTC_EXCEPTION_FILE"
+EXCEPTION_FILE_ENV = "LANGALPHA_EXCEPTION_FILE"
+#: The workspace's ``mcp_client_config.json``, which the connector client
+#: reads in place of searching for one.
+WORKSPACE_CONFIG_ENV = "LANGALPHA_WORKSPACE_CONFIG"
+#: The servers a subagent the user limited may call, which the connector
+#: client checks on every call (``_require_enabled``; that file ships into the
+#: sandbox and cannot import this). Set only for such a subagent: absent
+#: means every server the workspace has.
+ALLOWED_SERVERS_ENV = "LANGALPHA_ALLOWED_SERVERS"
+
+#: Each name a reader on a computer looks for first, and the earlier spelling
+#: it falls back to; ``command_env`` sets only the earlier one in this release.
+PREVIOUS_ENV_NAMES: Final[Mapping[str, str]] = {
+    TURN_CWD_ENV: "PTC_TURN_CWD",
+    EXCEPTION_FILE_ENV: "PTC_EXCEPTION_FILE",
+    WORKSPACE_CONFIG_ENV: "PTC_WORKSPACE_CONFIG",
+    ALLOWED_SERVERS_ENV: "PTC_ALLOWED_SERVERS",
+    **chart_protocol.PREVIOUS_NAMES,
+}
+
+
+def command_env(env: Mapping[str, str]) -> dict[str, str]:
+    """*env* as a command's environment carries it: each name in
+    ``PREVIOUS_ENV_NAMES`` under its earlier spelling only.
+
+    A computer's shipped files, and a workspace's generated client, of the
+    previous release read and strip only the earlier spelling; one that set
+    the name itself could reach a daemon that client starts. So a release may
+    set both spellings only once every workspace's generated client is
+    regenerated before a command runs there.
+    """
+    return {PREVIOUS_ENV_NAMES.get(name, name): value for name, value in env.items()}
 
 
 # The ``failure`` of a code or bash call that hit its time limit, which a tool

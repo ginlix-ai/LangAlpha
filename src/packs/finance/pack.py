@@ -8,6 +8,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
+from chartkit.protocol import CHART_VIEWS_ENV
+
 from src.packs import HttpPart, Pack, ServerPart, TurnIds
 from src.packs.finance.agent import AGENT
 
@@ -620,9 +622,9 @@ PACK = Pack(
         command_outbox=_command_outbox,
         comment_anchors=_comment_anchors,
         chat_context=_chat_context,
-        # The query row's ``chart_selections`` and chartkit's
-        # ``CHART_VIEWS_ENV``, spelled out so the pack loads without them.
-        chat_context_keys=("chart_selections", "PTC_CHART_VIEWS"),
+        # The query row's ``chart_selections``, spelled out so the pack loads
+        # without it.
+        chat_context_keys=("chart_selections", CHART_VIEWS_ENV),
         user_data=_user_data,
         # ``profile_files.PORTFOLIO_FILE`` and ``WATCHLIST_FILE``, spelled out
         # so the pack loads without them.

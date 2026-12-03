@@ -5,7 +5,7 @@ Covers:
 - ConfigContext enum
 - find_project_root()
 - get_default_config_dir()
-- get_config_search_paths() with SDK vs CLI contexts
+- get_config_search_paths(), the config folder and the earlier releases' one
 - find_config_file() search order
 - load_yaml_config() with env var substitution and APP_ENV overlays
 - load_agent_config()
@@ -20,6 +20,7 @@ import pytest
 
 from harness.config.file_utils import (
     AGENT_CONFIG_FILE,
+    CONFIG_FILE_ENV,
     clear_config_cache,
     ConfigContext,
     find_config_file,
@@ -74,10 +75,21 @@ class TestFindProjectRoot:
 
 
 class TestGetDefaultConfigDir:
-    def test_returns_path(self):
-        result = get_default_config_dir()
-        assert isinstance(result, Path)
-        assert str(result).endswith(".ptc-agent")
+    """The folder the ``langalpha`` CLI keeps its sign-in in."""
+
+    def test_it_is_langalpha_in_the_home_config_folder(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+        assert get_default_config_dir() == tmp_path / ".config" / "langalpha"
+
+    def test_an_absolute_xdg_config_home_moves_it(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+        assert get_default_config_dir() == tmp_path / "xdg" / "langalpha"
+
+    def test_a_relative_xdg_config_home_is_ignored(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("XDG_CONFIG_HOME", "relative")
+        assert get_default_config_dir() == tmp_path / ".config" / "langalpha"
 
 
 # ---------------------------------------------------------------------------
@@ -91,11 +103,35 @@ class TestGetConfigSearchPaths:
         paths = get_config_search_paths(None, context=ConfigContext.SDK)
         assert any(str(p) == str(Path.cwd()) for p in paths)
 
-    def test_sdk_context_includes_home(self):
-        """SDK context should include ~/.ptc-agent/ in search paths."""
+    def test_sdk_context_ends_with_the_config_folder_then_the_earlier_one(self):
         paths = get_config_search_paths(None, context=ConfigContext.SDK)
-        home_dir = get_default_config_dir()
-        assert any(str(p) == str(home_dir) for p in paths)
+        assert paths[-2:] == [get_default_config_dir(), Path("~/.ptc-agent").expanduser()]
+
+    @pytest.mark.parametrize(
+        ("made", "found"),
+        [
+            (("config",), "config"),
+            (("ptc-agent",), "ptc-agent"),
+            (("config", "ptc-agent"), "config"),
+        ],
+    )
+    def test_a_file_in_either_folder_is_found_and_the_config_folder_wins(
+        self, monkeypatch, tmp_path, made, found
+    ):
+        """``~/.ptc-agent`` is the folder of earlier releases, read after."""
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+        monkeypatch.delenv(CONFIG_FILE_ENV, raising=False)
+        folders = {"config": tmp_path / ".config" / "langalpha", "ptc-agent": tmp_path / ".ptc-agent"}
+        for name in made:
+            folders[name].mkdir(parents=True)
+            (folders[name] / AGENT_CONFIG_FILE).write_text("search_api: serper\n")
+        start = tmp_path / "elsewhere"
+        start.mkdir()
+
+        paths = get_config_search_paths(start)
+
+        assert find_config_file(AGENT_CONFIG_FILE, paths) == folders[found] / AGENT_CONFIG_FILE
 
 
 # ---------------------------------------------------------------------------
@@ -124,17 +160,48 @@ class TestFindConfigFile:
         assert result is None
 
     def test_env_var_override(self, tmp_path):
-        """PTC_CONFIG_FILE env var should override search."""
+        """LANGALPHA_CONFIG_FILE env var should override search."""
         config_file = tmp_path / "custom_config.yaml"
         config_file.write_text("llm:\n  name: test\n")
 
-        with patch.dict(os.environ, {"PTC_CONFIG_FILE": str(config_file)}):
+        with patch.dict(os.environ, {CONFIG_FILE_ENV: str(config_file)}):
             result = find_config_file(
                 "agent_config.yaml",
                 None,
-                env_var="PTC_CONFIG_FILE",
+                env_var=CONFIG_FILE_ENV,
             )
         assert result == config_file
+
+    def test_the_settings_former_name_is_refused_not_read_past(self, monkeypatch, tmp_path):
+        """A process that never imported ``src.config.env`` (a migration run)
+        would otherwise search past a file the deployment named."""
+        from src.config.env import RenamedSettingError
+
+        named = tmp_path / "custom_config.yaml"
+        named.write_text("llm:\n  name: test\n")
+        monkeypatch.delenv(CONFIG_FILE_ENV, raising=False)
+        monkeypatch.setenv("PTC_CONFIG_FILE", str(named))
+        with pytest.raises(RenamedSettingError, match="PTC_CONFIG_FILE was renamed to LANGALPHA_CONFIG_FILE"):
+            find_config_file(AGENT_CONFIG_FILE, [tmp_path], env_var=CONFIG_FILE_ENV)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches any folder")
+def test_a_config_home_that_cannot_be_searched_is_left_out(monkeypatch, tmp_path):
+    """On Python 3.13 a probe under it raises rather than finding nothing."""
+    locked = tmp_path / "xdg"
+    (locked / "langalpha").mkdir(parents=True)
+    (locked / "langalpha" / AGENT_CONFIG_FILE).write_text("search_api: serper\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(locked))
+    monkeypatch.delenv(CONFIG_FILE_ENV, raising=False)
+    start = tmp_path / "elsewhere"
+    start.mkdir()
+    locked.chmod(0o000)
+    try:
+        paths = get_config_search_paths(start)
+        assert locked / "langalpha" not in paths
+        assert find_config_file(AGENT_CONFIG_FILE, paths) is None
+    finally:
+        locked.chmod(0o700)
 
 
 # ---------------------------------------------------------------------------
@@ -283,12 +350,12 @@ class TestRefusedLlmFlash:
 
 
 class TestLoadAgentConfig:
-    def test_ptc_config_file_wins_over_the_search_paths(self, tmp_path):
+    def test_the_config_file_setting_wins_over_the_search_paths(self, tmp_path):
         clear_config_cache()
         pointed = tmp_path / "elsewhere.yaml"
         pointed.write_text("search_api: serper\n")
 
-        with patch.dict(os.environ, {"PTC_CONFIG_FILE": str(pointed)}):
+        with patch.dict(os.environ, {CONFIG_FILE_ENV: str(pointed)}):
             assert load_agent_config()["search_api"] == "serper"
 
 

@@ -11,6 +11,7 @@ database.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 from urllib.parse import quote
@@ -23,8 +24,17 @@ PLACEHOLDER = "driver://user:pass@localhost/dbname"
 
 def load_environment() -> None:
     """Loads the repository's ``.env``, which never overrides a variable
-    already set."""
-    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+    already set, then refuses a setting still under a former name.
+
+    The refusal is ``src/config/env.py``'s, loaded by its path as this file
+    is, so a run refuses every former name in its ``RENAMED_SETTINGS`` before
+    any revision reads one (046 and 055 read the agent's config file)."""
+    repository = Path(__file__).resolve().parent.parent
+    load_dotenv(repository / ".env")
+    spec = importlib.util.spec_from_file_location(
+        "migrations_config_env", repository / "src" / "config" / "env.py"
+    )
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
 
 
 def database_url() -> str:

@@ -2,7 +2,7 @@
 
 One computer holds several workspace folders, so the working directory is a
 property of the turn, not of the machine. A code run gets there through the
-``PTC_TURN_CWD`` entry of the environment its job starts with, which the
+``LANGALPHA_TURN_CWD`` entry of the environment its job starts with, which the
 shipped ``sitecustomize.py`` reads at interpreter startup;
 ``execute_bash_command`` defaults its ``cd`` to the same place. With no
 project bound both fall back to the computer root, which is what an unsplit
@@ -20,8 +20,11 @@ from __future__ import annotations
 
 import ast
 import base64
+import os
 import re
 import shlex
+import subprocess
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -44,8 +47,11 @@ from harness.core.sandbox.jobs.runner import JobContext
 from harness.core.sandbox.livefs_runtime.protocol import CALL_ENV
 from harness.core.sandbox._shared import (
     _TURN_CWD_SOURCE,
+    ALLOWED_SERVERS_ENV,
+    PREVIOUS_ENV_NAMES,
     TURN_CWD_ENV,
     TURN_CWD_SANDBOX_NAME,
+    WORKSPACE_CONFIG_ENV,
     _internal_package_files,
 )
 from harness.core.sandbox.runtime import (
@@ -144,7 +150,7 @@ class TestExecuteCode:
         self, sandbox, runtime, project
     ):
         await sandbox.start_code_job("print(1)", wait_s=0)
-        assert _launch_env(runtime)[TURN_CWD_ENV] == WORKSPACE
+        assert _launch_env(runtime)[PREVIOUS_ENV_NAMES[TURN_CWD_ENV]] == WORKSPACE
         # The directory travels in the env, and the saved source is the
         # caller's own: a prepended chdir would cost a line number.
         assert list(_saved_files(runtime).values()) == [b"print(1)"]
@@ -152,7 +158,7 @@ class TestExecuteCode:
     @pytest.mark.asyncio
     async def test_without_a_project_it_starts_at_the_root(self, sandbox, runtime):
         await sandbox.start_code_job("print(1)", wait_s=0)
-        assert _launch_env(runtime)[TURN_CWD_ENV] == WORK_DIR
+        assert _launch_env(runtime)[PREVIOUS_ENV_NAMES[TURN_CWD_ENV]] == WORK_DIR
 
 
 class TestBash:
@@ -239,7 +245,37 @@ class TestTheShippedModule:
             ):
                 caller_only = tuple(ast.literal_eval(node.value))
         assert caller_only is not None, "_CALLER_ONLY_ENV is gone from the runtime"
-        assert TURN_CWD_ENV in caller_only, caller_only
+        # Under both names a server sets, or a server of either release would
+        # hand the daemon the turn's.
+        for name in (TURN_CWD_ENV, WORKSPACE_CONFIG_ENV, ALLOWED_SERVERS_ENV):
+            assert {name, PREVIOUS_ENV_NAMES[name]} <= set(caller_only), caller_only
+
+    @pytest.mark.parametrize(
+        "name",
+        [TURN_CWD_ENV, PREVIOUS_ENV_NAMES[TURN_CWD_ENV]],
+        ids=["the-name", "the-previous-release-name"],
+    )
+    def test_the_interpreter_moves_under_either_name(self, tmp_path, name):
+        """A server of the previous release sets only the PTC_ name."""
+        site_dir = tmp_path / "site"
+        site_dir.mkdir()
+        (site_dir / TURN_CWD_SANDBOX_NAME).write_text(_TURN_CWD_SOURCE.read_text())
+        target = tmp_path / "workspace"
+        target.mkdir()
+        either = {*PREVIOUS_ENV_NAMES, *PREVIOUS_ENV_NAMES.values()}
+        env = {k: v for k, v in os.environ.items() if k not in either}
+        env.update({"PYTHONPATH": str(site_dir), name: str(target)})
+
+        ran = subprocess.run(
+            [sys.executable, "-c", "import os; print(os.getcwd())"],
+            env=env,
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        assert Path(ran.stdout.strip()).resolve() == target.resolve()
 
 
 class TestProviderSurface:

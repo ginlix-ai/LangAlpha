@@ -14,6 +14,11 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NotRequired, Protoco
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from harness.config.file_utils import (
+    PREVIOUS_CONFIG_DIR,
+    langalpha_config_dir,
+    searchable_folders,
+)
 from harness.config.plugins import bundled_skill_dirs
 from harness.config.core import (
     CoreConfig,
@@ -187,7 +192,11 @@ COMPACTION_PROFILES: dict[str, dict[str, int]] = {
 #: shipped skill. Absolute rather than relative to the working directory, so it
 #: means the same thing whether the server was started from the repo or from
 #: anywhere else.
-DEFAULT_USER_SKILLS_DIR = "~/.ptc-agent/skills"
+DEFAULT_USER_SKILLS_DIR = f"{langalpha_config_dir('~', os.environ.get('XDG_CONFIG_HOME'))}/skills"
+#: The same folder in the earlier releases' config folder, listed before the
+#: default one while the default is in use, so a person's skills there still
+#: load and one of the same name in the default folder wins.
+PREVIOUS_USER_SKILLS_DIR = f"{PREVIOUS_CONFIG_DIR}/skills"
 
 
 def host_skill_dirs(
@@ -195,15 +204,24 @@ def host_skill_dirs(
 ) -> list[Path]:
     """Every host-side skill source, in the order that resolves them.
 
-    Last wins, so the operator's directory comes after the bundles. Two
-    readers that never build a config -- skill-name reservation and the
-    content route -- have to name the same sources in the same order as
-    delivery does, because both answer questions about the file the agent will
-    actually load. Reservation passes ``on_disk`` to read the bundles of the
-    packs this deployment does not run as well, since running one later must
-    not collide with a name taken meanwhile.
+    Last wins, so the operator's directory comes after the bundles, and the
+    default one after ``PREVIOUS_USER_SKILLS_DIR``. Two readers that never
+    build a config -- skill-name reservation and the content route -- have to
+    name the same sources in the same order as delivery does, because both
+    answer questions about the file the agent will actually load. Reservation
+    passes ``on_disk`` to read the bundles of the packs this deployment does
+    not run as well, since running one later must not collide with a name
+    taken meanwhile. A folder that cannot be searched is left out
+    (``searchable_folders``).
     """
-    return [*bundled_skill_dirs(on_disk=on_disk), Path(user_skills_dir).expanduser()]
+    previous = (
+        [Path(PREVIOUS_USER_SKILLS_DIR).expanduser()]
+        if user_skills_dir == DEFAULT_USER_SKILLS_DIR
+        else []
+    )
+    return searchable_folders(
+        [*bundled_skill_dirs(on_disk=on_disk), *previous, Path(user_skills_dir).expanduser()]
+    )
 
 
 class SkillsConfig(BaseModel):
@@ -818,7 +836,7 @@ class AgentConfig(BaseModel):
 
         skills_config = SkillsConfig(
             enabled=kwargs.pop("skills_enabled", True),
-            user_skills_dir=kwargs.pop("user_skills_dir", "~/.ptc-agent/skills"),
+            user_skills_dir=kwargs.pop("user_skills_dir", DEFAULT_USER_SKILLS_DIR),
         )
 
         # Wrap in SandboxConfig with resolved provider

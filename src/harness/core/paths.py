@@ -14,6 +14,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
+from harness.config.file_utils import LANGALPHA_CONFIG_DIR, langalpha_config_dir  # noqa: F401
+
 DEFAULT_SANDBOX_ROOT: str = "/home/workspace"
 
 # Accept legacy roots from reused sandboxes and previously generated links.
@@ -44,20 +46,11 @@ def computer_roots(own: str | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys([own, *stock] if own else stock))
 
 
-#: LangAlpha's own folder in a user's own computer's config home
-#: (``$XDG_CONFIG_HOME`` when absolute, else ``~/.config``), outside the
-#: computer root and refused to the agent's own tools. Each computer's Claude
-#: Code setup token is the file named by its computer id in the second folder.
-LANGALPHA_CONFIG_DIR: str = "langalpha"
+#: The folder of Claude Code setup tokens: ``LANGALPHA_CONFIG_DIR`` in a
+#: user's own computer's config home (``$XDG_CONFIG_HOME`` when absolute, else
+#: ``~/.config``), outside the computer root and refused to the agent's own
+#: tools. Each computer's token is the file named by its computer id.
 CLAUDE_CODE_TOKEN_DIR: str = f"{LANGALPHA_CONFIG_DIR}/claude-code"
-
-
-def langalpha_config_dir(home: str, config_home: str | None = None) -> str:
-    """LangAlpha's folder in the config home of a login whose home is ``home``
-    and whose ``$XDG_CONFIG_HOME`` is ``config_home``; a relative one is
-    ignored, as the XDG spec has it."""
-    base = config_home if config_home and config_home.startswith("/") else home.rstrip("/") + "/.config"
-    return f"{base.rstrip('/')}/{LANGALPHA_CONFIG_DIR}"
 
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"

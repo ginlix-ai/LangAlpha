@@ -6,13 +6,12 @@ import builtins
 import json
 import math
 import numbers
-import os
 
 import numpy as np
 import pandas as pd
 
 from . import schema
-from .protocol import CHART_FILE_ENV
+from .protocol import CHART_FILE_ENV, PREVIOUS_NAMES
 from ._util import (
     SUMMARY,
     TITLE,
@@ -26,6 +25,7 @@ from ._util import (
     element,
     finite,
     fmt_time,
+    job_env,
     local_index,
     num,
     opt_text,
@@ -37,6 +37,10 @@ from ._util import (
     with_alpha,
 )
 from .ta import _as_series
+
+#: The variable the error below names: the model reads that text, and a server of this release
+#: sets this spelling.
+_CHART_FILE_SET = PREVIOUS_NAMES[CHART_FILE_ENV]
 
 PALETTE = ["#2962ff", "#ff6d00", "#26a69a", "#e91e63", "#7e57c2", "#f9a825", "#00acc1", "#8d6e63"]
 _UP, _DOWN, _NEUTRAL, _GRAY = "#26a69a", "#ef5350", "#2962ff", "#787b86"
@@ -682,11 +686,11 @@ class Chart:
             errors.append("nothing to draw: add a series, level, marker, regime, drawing or alert first." + skipped)
         if errors:
             raise ChartError("c.publish(): the layer is not valid:\n  - " + "\n  - ".join(errors))
-        path = os.environ.get(CHART_FILE_ENV)
+        path = job_env(CHART_FILE_ENV)
         if not path:
             raise RuntimeError(
                 "c.publish(): charts publish only from ExecuteCode/Bash runs in the sandbox "
-                f"({CHART_FILE_ENV} is not set). Use c.to_dict() to inspect the layer without publishing."
+                f"({_CHART_FILE_SET} is not set). Use c.to_dict() to inspect the layer without publishing."
             )
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")

@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
+from harness.config.agent import DEFAULT_USER_SKILLS_DIR
 from harness.config.loaders import generate_config_template, load_from_dict
 
 
@@ -172,7 +173,7 @@ class TestLoadFromDictOptionalSections:
     def test_no_skills_section(self):
         config = load_from_dict(_full_config_dict())
         assert config.skills.enabled is True
-        assert config.skills.user_skills_dir == "~/.ptc-agent/skills"
+        assert config.skills.user_skills_dir == DEFAULT_USER_SKILLS_DIR
 
     def test_custom_skills_section(self):
         data = _full_config_dict(skills={

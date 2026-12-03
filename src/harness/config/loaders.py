@@ -11,10 +11,10 @@ Config Search Paths:
     When no explicit path is provided, files are searched in order:
     1. Current working directory
     2. Project root (git repository root)
-    3. ~/.ptc-agent/ (user config directory)
+    3. ~/.config/langalpha/ (user config directory), then ~/.ptc-agent/
 
     Environment variable overrides:
-    - PTC_CONFIG_FILE: explicit path to agent_config.yaml
+    - LANGALPHA_CONFIG_FILE: explicit path to agent_config.yaml
 
 LLM Configuration:
     LLM models are configured by name in agent_config.yaml and resolved
@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from harness.config.agent import (
+    DEFAULT_USER_SKILLS_DIR,
     AgentConfig,
     CompactionConfig,
     LLMConfig,
@@ -51,6 +52,7 @@ from harness.config.utils import (
 )
 from harness.config.file_utils import (
     AGENT_CONFIG_FILE,
+    CONFIG_FILE_ENV,
     ConfigContext,
     find_config_file,
     get_config_search_paths,
@@ -82,7 +84,7 @@ async def _resolve_config_file(
                 find_config_file,
                 AGENT_CONFIG_FILE,
                 None,
-                "PTC_CONFIG_FILE",
+                CONFIG_FILE_ENV,
                 context=context,
             )
         else:
@@ -104,7 +106,7 @@ async def _resolve_config_file(
         raise FileNotFoundError(
             f"agent_config.yaml not found in search paths:\n"
             f"  {chr(10).join(str(p) for p in searched)}\n"
-            f"Create one or set PTC_CONFIG_FILE environment variable."
+            f"Create one or set {CONFIG_FILE_ENV} environment variable."
         )
 
     config_data = await asyncio.to_thread(load_yaml_config, str(config_file))
@@ -124,11 +126,10 @@ async def load_from_files(
     """Load AgentConfig from config files (agent_config.yaml, .env).
 
     Search order depends on context:
-    - SDK: CWD → git root → ~/.ptc-agent/
-    - CLI: ~/.ptc-agent/ → CWD (home first)
+    - SDK: CWD → git root → ~/.config/langalpha/ → ~/.ptc-agent/
 
     Environment variable overrides:
-    - PTC_CONFIG_FILE: explicit path to agent_config.yaml
+    - LANGALPHA_CONFIG_FILE: explicit path to agent_config.yaml
 
     LLM models are specified by name in agent_config.yaml and resolved
     at runtime via src/llms/create_llm() using models.json.
@@ -138,7 +139,7 @@ async def load_from_files(
         env_file: Optional path to .env file
         search_paths: If True, search multiple paths for config files
         context: Loading context (SDK or CLI)
-        auto_generate: If True, generate config at ~/.ptc-agent/ when not found
+        auto_generate: If True, generate config at ~/.config/langalpha/ when not found
         autodetect: Fill what the config leaves open (the sandbox provider,
             a search engine without a key) from the keys present
         in_reach: A self-hosted owner's sandbox choice made in the app
@@ -174,8 +175,7 @@ async def load_core_from_files(
     """Load CoreConfig from config files (agent_config.yaml, .env).
 
     Search order depends on context:
-    - SDK: CWD → git root → ~/.ptc-agent/
-    - CLI: ~/.ptc-agent/ → CWD (home first)
+    - SDK: CWD → git root → ~/.config/langalpha/ → ~/.ptc-agent/
 
     Args:
         config_file: Optional path to agent_config.yaml file
@@ -369,7 +369,7 @@ def load_from_dict(
     skills_data = config_data.get("skills") or {}
     skills_config = SkillsConfig(
         enabled=skills_data.get("enabled", True),
-        user_skills_dir=skills_data.get("user_skills_dir", "~/.ptc-agent/skills"),
+        user_skills_dir=skills_data.get("user_skills_dir", DEFAULT_USER_SKILLS_DIR),
     )
 
     # Load Compaction configuration (optional section)
@@ -405,7 +405,7 @@ def load_from_dict(
 
 
 CONFIG_TEMPLATE = """# Agent configuration
-# Place this file in ~/.ptc-agent/agent_config.yaml or your project root
+# Place this file in ~/.config/langalpha/agent_config.yaml or your project root
 
 # LLM Configuration
 # -----------------

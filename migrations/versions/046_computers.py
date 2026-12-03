@@ -38,15 +38,18 @@ COMPUTER_NAMES_BY_KIND = {"daytona": "Cloud computer", "docker": "Local computer
 
 
 def _backfill_config() -> dict:
-    explicit = os.getenv("PTC_CONFIG_FILE")
+    explicit = os.getenv("LANGALPHA_CONFIG_FILE")
     if explicit:
         config_path = Path(explicit)
     else:
         cwd = Path.cwd()
         root = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), cwd)
+        xdg = os.getenv("XDG_CONFIG_HOME") or ""
+        config_dir = (Path(xdg) if xdg.startswith("/") else Path.home() / ".config") / "langalpha"
         config_path = next((p / "agent_config.yaml" for p in
-                            (cwd, root, Path.home() / ".ptc-agent")
-                            if (p / "agent_config.yaml").is_file()), None)
+                            (cwd, root, config_dir, Path.home() / ".ptc-agent")
+                            # os.path's probe reads an unsearchable folder as absent.
+                            if os.path.isfile(p / "agent_config.yaml")), None)
     if not config_path:
         return {}
     return _with_overlay(config_path, yaml.safe_load(config_path.read_text()) or {})

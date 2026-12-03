@@ -70,7 +70,7 @@ async def scratch():
             # Earlier migrations read the bundled servers; keep them as shipped.
             config = Path(tmp) / "agent_config.yaml"
             config.write_text("{}\n")
-            mp.setenv("PTC_CONFIG_FILE", str(config))
+            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
             yield _uri(SCRATCH_DB)
     finally:
         await _recreate(create=False)

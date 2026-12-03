@@ -674,9 +674,11 @@ harness.config.file_utils.find_config_file
 harness.config.file_utils.find_project_root
 harness.config.file_utils.get_config_search_paths
 harness.config.file_utils.get_default_config_dir
+harness.config.file_utils.langalpha_config_dir
 harness.config.file_utils.load_agent_config
 harness.config.file_utils.load_yaml_config
 harness.config.file_utils.refuse_renamed_llm_keys
+harness.config.file_utils.searchable_folders
 harness.config.file_utils.substitute_env_vars
 harness.config.file_utils.warn_retired_compaction_keys
 harness.config.find_config_file
@@ -743,7 +745,6 @@ harness.core.paths.drive_comment_folder
 harness.core.paths.drive_file_path
 harness.core.paths.grep_working_dir
 harness.core.paths.is_agent_notes_path
-harness.core.paths.langalpha_config_dir
 harness.core.paths.lexical_path
 harness.core.paths.logged_path
 harness.core.paths.name_fold

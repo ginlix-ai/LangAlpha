@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from harness.core.sandbox._shared import EXCEPTION_FILE_ENV, PREVIOUS_ENV_NAMES
 from harness.core.sandbox.jobs import runner as jobs
 from tests.unit.harness.agent.job_fakes import outcome
 from tests.unit.harness.core.sandbox.test_turn_cwd import (  # noqa: F401 - fixtures
@@ -69,4 +70,6 @@ async def test_a_record_that_is_not_one_module_name_installs_nothing(sandbox):
 async def test_a_code_job_names_its_exception_file_in_its_state_directory(sandbox, runtime):
     await sandbox.start_code_job("print(1)", wait_s=0)
     env = _launch_env(runtime)
-    assert re.search(r"/\.system/jobs/bg-[0-9a-f]{12}/raised$", env["PTC_EXCEPTION_FILE"])
+    earlier = PREVIOUS_ENV_NAMES[EXCEPTION_FILE_ENV]
+    assert re.search(r"/\.system/jobs/bg-[0-9a-f]{12}/raised$", env[earlier])
+    assert EXCEPTION_FILE_ENV not in env

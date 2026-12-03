@@ -17,6 +17,7 @@ import pytest
 
 from chartkit import Chart, ChartError, analysis, bars, ta
 from chartkit._util import tz_for_symbol
+from chartkit.protocol import CHART_FILE_ENV, PREVIOUS_NAMES
 from chartkit.schema import parse_layer
 
 
@@ -33,7 +34,7 @@ def _daily(n: int = 60, start: str = "2026-01-02") -> pd.DataFrame:
 def chart_file(tmp_path, monkeypatch):
     path = tmp_path / "job" / "charts.jsonl"
     path.parent.mkdir()
-    monkeypatch.setenv("PTC_CHART_FILE", str(path))
+    monkeypatch.setenv(CHART_FILE_ENV, str(path))
     return path
 
 
@@ -517,8 +518,22 @@ def test_publish_appends_one_json_line_per_call(chart_file, capsys):
     assert "(2 levels, 1 drawing)" in out
 
 
+@pytest.mark.parametrize("name", [CHART_FILE_ENV, PREVIOUS_NAMES[CHART_FILE_ENV]])
+def test_publish_reads_the_file_under_either_name(tmp_path, monkeypatch, name):
+    """A server of the previous release sets only the PTC_ name."""
+    path = tmp_path / "charts.jsonl"
+    for either in (CHART_FILE_ENV, PREVIOUS_NAMES[CHART_FILE_ENV]):
+        monkeypatch.delenv(either, raising=False)
+    monkeypatch.setenv(name, str(path))
+    c = Chart(_daily(), "NVDA", title="x")
+    c.level(1)
+    layer = c.publish()
+    assert [json.loads(x) for x in path.read_text().splitlines()] == [layer]
+
+
 def test_publish_without_the_env_var_explains_where_it_works(monkeypatch):
-    monkeypatch.delenv("PTC_CHART_FILE", raising=False)
+    monkeypatch.delenv(CHART_FILE_ENV, raising=False)
+    monkeypatch.delenv(PREVIOUS_NAMES[CHART_FILE_ENV], raising=False)
     c = Chart(_daily(), "NVDA", title="x")
     c.level(1)
     with pytest.raises(RuntimeError, match="charts publish only from ExecuteCode/Bash runs in the sandbox"):

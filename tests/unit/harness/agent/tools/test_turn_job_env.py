@@ -1,7 +1,9 @@
 """What the turn adds to every Bash and ExecuteCode job's environment (the
-user's chart views, ``PTC_CHART_VIEWS``) rides ``configurable`` as
+user's chart views, ``CHART_VIEWS_ENV``) rides ``configurable`` as
 ``JOB_ENV_KEY`` and reaches each job through its ``JobContext``; a name the
-job sets itself wins over it."""
+job sets itself wins over it. A job's environment carries each of these
+names under its earlier spelling only, which every reader on a computer
+takes."""
 
 from __future__ import annotations
 
@@ -13,7 +15,9 @@ import pytest
 from harness.agent.tools.bash import create_execute_bash_tool
 from harness.agent.tools.code_execution import create_execute_code_tool
 from harness.agent.tools.command_handoff import JOB_ENV_KEY
+from harness.core.paths import WorkspaceLayout
 from harness.core.sandbox import execution
+from harness.core.sandbox._shared import PREVIOUS_ENV_NAMES, WORKSPACE_CONFIG_ENV
 from chartkit.protocol import (
     CHART_FILE_ENV,
     CHART_VIEWS_ENV,
@@ -24,6 +28,7 @@ from harness.core.sandbox.jobs.runner import JobContext, JobRef
 from tests.unit.harness.agent.job_fakes import outcome, tool_call
 
 _VIEWS = '[{"symbol":"NVDA"}]'
+_EARLIER = PREVIOUS_ENV_NAMES
 
 
 class TestJobEnv:
@@ -50,10 +55,12 @@ class TestJobEnv:
 
     def test_the_turn_adds_its_views(self):
         env = self._env(JobContext(thread_id="t1", env={CHART_VIEWS_ENV: _VIEWS}))
-        assert env[CHART_VIEWS_ENV] == _VIEWS
+        assert env[_EARLIER[CHART_VIEWS_ENV]] == _VIEWS
         assert env["MCP_TRACE_FILE"] == "/root/.jobs/c1/trace"
-        assert env[CHART_FILE_ENV] == f"/root/.jobs/c1/{OUTBOX_FILE}"
-        assert env[SNAPSHOT_DIR_ENV] == "/root/ws/.agents/threads/t1/charts"
+        assert env[_EARLIER[CHART_FILE_ENV]] == f"/root/.jobs/c1/{OUTBOX_FILE}"
+        assert env[_EARLIER[SNAPSHOT_DIR_ENV]] == "/root/ws/.agents/threads/t1/charts"
+        assert env[_EARLIER[WORKSPACE_CONFIG_ENV]] == "/root/ws/.mcp.json"
+        assert not set(PREVIOUS_ENV_NAMES) & set(env)
 
     def test_a_name_of_the_job_own_wins(self):
         env = self._env(JobContext(env={"MCP_TRACE_FILE": "/elsewhere"}))
@@ -62,6 +69,12 @@ class TestJobEnv:
     def test_no_views_no_name(self):
         env = self._env(JobContext(thread_id="t1"))
         assert CHART_VIEWS_ENV not in env
+        assert _EARLIER[CHART_VIEWS_ENV] not in env
+
+    def test_an_app_command_exports_the_earlier_name_only(self):
+        command = execution.app_command(WorkspaceLayout("/root", "ws"), "serve")
+        assert f"export {_EARLIER[WORKSPACE_CONFIG_ENV]}=" in command
+        assert not [name for name in PREVIOUS_ENV_NAMES if name in command]
 
 
 class TestTheToolsPassThem:

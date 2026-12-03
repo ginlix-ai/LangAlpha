@@ -1,4 +1,9 @@
-"""PTC_ALLOWED_SERVERS: exported by a limited subagent's code and shell, enforced by the sandbox connector client, kept from the shared daemon."""
+"""LANGALPHA_ALLOWED_SERVERS: exported by a limited subagent's code and shell,
+enforced by the sandbox connector client, kept from the shared daemon.
+
+Read under its earlier name too, the only one the server sets this release,
+since a computer's client and the server that starts the command can be of
+different releases; a reader that missed one name would lift the limit."""
 
 from __future__ import annotations
 
@@ -21,13 +26,15 @@ from harness.config.core import (
     SecurityConfig,
 )
 from harness.core.sandbox import mcp_client_runtime as client
+from harness.core.sandbox._shared import ALLOWED_SERVERS_ENV, PREVIOUS_ENV_NAMES
 from harness.core.sandbox.runtime import (
     ExecResult,
     SandboxProvider,
     SandboxRuntime,
 )
 
-ENV = "PTC_ALLOWED_SERVERS"
+ENV = ALLOWED_SERVERS_ENV
+PREVIOUS = PREVIOUS_ENV_NAMES[ALLOWED_SERVERS_ENV]
 WORK_DIR = "/home/workspace"
 
 
@@ -37,7 +44,14 @@ class TestTheClientGate:
         monkeypatch.setattr(
             client, "_workspace_view", lambda: {"servers": {"srv_a": {}, "srv_b": {}}}
         )
+        monkeypatch.delenv(ENV, raising=False)
+        monkeypatch.delenv(PREVIOUS, raising=False)
 
+    @pytest.mark.parametrize(
+        "names",
+        [(ENV,), (PREVIOUS,), (ENV, PREVIOUS)],
+        ids=["the-name", "the-previous-release-name", "both"],
+    )
     @pytest.mark.parametrize(
         ("limit", "server", "allowed"),
         [
@@ -54,11 +68,12 @@ class TestTheClientGate:
             ("srv_c", "srv_c", False),
         ],
     )
-    def test_a_call_is_refused_outside_the_limit(self, monkeypatch, limit, server, allowed):
-        if limit is None:
-            monkeypatch.delenv(ENV, raising=False)
-        else:
-            monkeypatch.setenv(ENV, limit)
+    def test_a_call_is_refused_outside_the_limit(
+        self, monkeypatch, names, limit, server, allowed
+    ):
+        if limit is not None:
+            for name in names:
+                monkeypatch.setenv(name, limit)
 
         if allowed:
             client._require_enabled(server)
@@ -80,13 +95,15 @@ class TestTheClientGate:
             client.subprocess, "Popen", lambda *args, env, **kwargs: started.append(env)
         )
         monkeypatch.setenv(ENV, "srv_a")
-        monkeypatch.setenv("PTC_PLACEHOLDER_KEPT", "1")
+        monkeypatch.setenv(PREVIOUS, "srv_a")
+        monkeypatch.setenv("LANGALPHA_PLACEHOLDER_KEPT", "1")
 
         assert client._start_supervisor(str(tmp_path / "daemon.sock")) is True
 
         (env,) = started
         assert ENV not in env
-        assert env["PTC_PLACEHOLDER_KEPT"] == "1"
+        assert PREVIOUS not in env
+        assert env["LANGALPHA_PLACEHOLDER_KEPT"] == "1"
 
 
 async def _passthrough_runtime_call(func, *args, **kwargs):
@@ -160,7 +177,9 @@ class TestTheExport:
 
         await tool.ainvoke({"code": "print(1)"})
 
-        assert _launch_env(runtime).get(ENV) == exported
+        env = _launch_env(runtime)
+        # The earlier name alone, which a client of either release reads.
+        assert (env.get(PREVIOUS), ENV in env) == (exported, False)
 
     @pytest.mark.parametrize(("allowed", "exported"), LIMITS, ids=LIMIT_IDS)
     @pytest.mark.asyncio
@@ -169,4 +188,6 @@ class TestTheExport:
 
         await tool.ainvoke({"command": "pwd"})
 
-        assert _launch_env(runtime).get(ENV) == exported
+        env = _launch_env(runtime)
+        # The earlier name alone, which a client of either release reads.
+        assert (env.get(PREVIOUS), ENV in env) == (exported, False)

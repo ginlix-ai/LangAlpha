@@ -25,12 +25,21 @@ logger = logging.getLogger(__name__)
 
 # Config filenames
 AGENT_CONFIG_FILE = "agent_config.yaml"
+#: An explicit path to agent_config.yaml, read before any search.
+CONFIG_FILE_ENV = "LANGALPHA_CONFIG_FILE"
+#: The config folder of earlier releases, where a person may still keep
+#: files: searched after ``get_default_config_dir()``, and never written.
+PREVIOUS_CONFIG_DIR = Path("~/.ptc-agent")
+#: LangAlpha's folder in a config home, the one the ``langalpha`` CLI keeps
+#: its sign-in in. Defined here rather than in ``harness.core.paths``, which
+#: re-exports it, because importing ``harness.core`` loads the whole sandbox.
+LANGALPHA_CONFIG_DIR: str = "langalpha"
 
 
 class ConfigContext(str, Enum):
     """Context for configuration loading behavior."""
 
-    SDK = "sdk"  # CWD → git root → ~/.ptc-agent/
+    SDK = "sdk"  # CWD → git root → ~/.config/langalpha/ → ~/.ptc-agent/
 
 
 # =============================================================================
@@ -51,6 +60,17 @@ def _env_value(name: str, unresolved: str) -> str:
             f"write ${{{RENAMED_SETTINGS[name]}}} instead."
         )
     return os.getenv(name, unresolved)
+
+
+def _refuse_former_names(name: str) -> None:
+    """Fail when a former name of the setting *name* is still set, as the
+    server's boot does; a process that never imports ``src.config.env`` (a
+    migration run, a library user) would otherwise read past it."""
+    try:
+        from src.config.env import refuse_former_names
+    except ImportError:
+        return
+    refuse_former_names(name)
 
 
 def substitute_env_vars(value: str) -> str:
@@ -127,9 +147,39 @@ def find_project_root(start_path: Path | None = None) -> Path | None:
     return None
 
 
+def langalpha_config_dir(home: str, config_home: str | None = None) -> str:
+    """LangAlpha's folder in the config home of a login whose home is ``home``
+    and whose ``$XDG_CONFIG_HOME`` is ``config_home``; a relative one is
+    ignored, as the XDG spec has it."""
+    base = config_home if config_home and config_home.startswith("/") else home.rstrip("/") + "/.config"
+    return f"{base.rstrip('/')}/{LANGALPHA_CONFIG_DIR}"
+
+
 def get_default_config_dir() -> Path:
-    """Get the default config directory (~/.ptc-agent/)."""
-    return Path.home() / ".ptc-agent"
+    """This process's ``langalpha_config_dir``."""
+    return Path(langalpha_config_dir("~", os.environ.get("XDG_CONFIG_HOME"))).expanduser()
+
+
+def searchable_folders(folders: list[Path]) -> list[Path]:
+    """*folders* less any this process cannot search, so a caller's own probes
+    under them cannot raise.
+
+    On Python 3.13 ``Path.exists()`` raises ``PermissionError`` under a parent
+    that cannot be searched (a root-owned ``~/.config``, say) rather than
+    returning False. A folder that is not there is kept: probes under it find
+    nothing."""
+    kept = []
+    for folder in folders:
+        try:
+            os.stat(folder)
+        except (FileNotFoundError, NotADirectoryError):
+            kept.append(folder)
+            continue
+        except OSError:
+            continue
+        if os.access(folder, os.R_OK | os.X_OK):
+            kept.append(folder)
+    return kept
 
 
 def ensure_config_dir() -> Path:
@@ -146,17 +196,17 @@ def get_config_search_paths(
 ) -> list[Path]:
     """Get ordered list of config search paths.
 
-    Search order: CWD → project root → ~/.ptc-agent/
+    Search order: CWD → project root → ~/.config/langalpha/ → ~/.ptc-agent/
     """
     cwd = start_path or Path.cwd()
-    home = get_default_config_dir()
 
     paths = [cwd]
     project_root = find_project_root(cwd)
     if project_root and project_root != cwd:
         paths.append(project_root)
-    paths.append(home)
-    return paths
+    paths.append(get_default_config_dir())
+    paths.append(PREVIOUS_CONFIG_DIR.expanduser())
+    return searchable_folders(paths)
 
 
 def find_config_file(
@@ -168,6 +218,7 @@ def find_config_file(
 ) -> Path | None:
     """Find first existing config file in search paths."""
     if env_var:
+        _refuse_former_names(env_var)
         env_path = os.getenv(env_var)
         if env_path:
             path = Path(env_path)
@@ -292,8 +343,8 @@ def load_yaml_config(file_path: str, use_cache: bool = True) -> dict[str, Any]:
 
 def load_agent_config() -> dict[str, Any]:
     """agent_config.yaml as a raw dict, from the same file the agent's own
-    loader picks: PTC_CONFIG_FILE first, then the search paths."""
-    path = find_config_file(AGENT_CONFIG_FILE, env_var="PTC_CONFIG_FILE")
+    loader picks: LANGALPHA_CONFIG_FILE first, then the search paths."""
+    path = find_config_file(AGENT_CONFIG_FILE, env_var=CONFIG_FILE_ENV)
     return load_yaml_config(str(path)) if path else {}
 
 
