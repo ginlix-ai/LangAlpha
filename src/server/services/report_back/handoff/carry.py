@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from src.server.contracts.handoff_keys import report_back_meta, report_back_thread_of
 from src.server.contracts.status import is_restart_interrupted, restart_resume_expired
 from src.server.contracts.turn_kinds import run_unwatched
 
@@ -50,7 +51,7 @@ def carried_pair(request, prior: PriorAttempt) -> dict:
     way, by the turn that resumes it. A summary names its own pair and takes
     none.
     """
-    if getattr(request, "report_back_ptc_thread_id", None):
+    if getattr(request, "report_back_analyst_thread_id", None):
         return {}
     prev = prior.latest
     if prev is None or not (
@@ -58,10 +59,12 @@ def carried_pair(request, prior: PriorAttempt) -> dict:
     ):
         return {}
     meta = prev.get("metadata") or {}
-    if not meta.get("report_back_ptc_thread_id"):
+    analyst_thread_id = report_back_thread_of(meta)
+    if not analyst_thread_id:
         return {}
+    # Under both spellings, as every run's metadata holds it (``report_back_meta``).
     return {
-        "report_back_ptc_thread_id": meta["report_back_ptc_thread_id"],
+        **report_back_meta(analyst_thread_id),
         "origin_dispatch_gen": meta.get("origin_dispatch_gen"),
     }
 

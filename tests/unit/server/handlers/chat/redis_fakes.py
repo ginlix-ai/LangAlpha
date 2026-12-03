@@ -233,8 +233,8 @@ class FakeClient:
             return 1
         if script is pointer.GATED_POINTER_SET_LUA:
             watch_key, run_key = keys
-            ptc_id, run_id, value, ttl, request_key, gen = argv
-            if ptc_id not in self.sets.get(watch_key, set()):
+            analyst_id, run_id, value, ttl, request_key, gen = argv
+            if analyst_id not in self.sets.get(watch_key, set()):
                 return 0
             current = self._decoded(run_key)
             if self.kv.get(run_key) is not None and not isinstance(current, dict):
@@ -260,7 +260,7 @@ class FakeClient:
             return 1
         if script is pointer.CLAIM_POINTER_LUA:
             watch_key, run_key = keys
-            ptc_id, value, ttl, request_key, gen = argv
+            analyst_id, value, ttl, request_key, gen = argv
             current = self._decoded(run_key)
             if isinstance(current, dict) and isinstance(current.get("run_id"), str):
                 # The real script returns the RAW pointer bytes; the fake's kv
@@ -276,21 +276,21 @@ class FakeClient:
                     and current.get("dispatch_gen") == gen
                 ):
                     return [0, raw]
-            if ptc_id not in self.sets.get(watch_key, set()):
+            if analyst_id not in self.sets.get(watch_key, set()):
                 return [2, ""]
             self.kv[run_key] = json.loads(value)
             self.ttls[run_key] = int(ttl)
             return [1, ""]
         if script is pointer.POINTER_TAKEOVER_LUA:
             watch_key, run_key = keys
-            ptc_id, expected, value, ttl = argv
+            analyst_id, expected, value, ttl = argv
             raw = self.kv.get(run_key)
             if raw is None:
                 return 0
             raw = raw if isinstance(raw, str) else json.dumps(raw)
             if raw != expected:
                 return 0
-            if ptc_id not in self.sets.get(watch_key, set()):
+            if analyst_id not in self.sets.get(watch_key, set()):
                 return 2
             self.kv[run_key] = json.loads(value)
             self.ttls[run_key] = int(ttl)
@@ -314,7 +314,7 @@ class FakeClient:
                 receipt_key,
                 done_key,
             ) = keys
-            ptc_id, fencer_gen, receipt_ttl, done_max, done_ttl, job_gen = argv
+            analyst_id, fencer_gen, receipt_ttl, done_max, done_ttl, job_gen = argv
             if self.kv.get(origin_key) is None:
                 return [0, "origin_gone"]
             origin_blob = self._decoded(origin_key)
@@ -338,14 +338,14 @@ class FakeClient:
             if watch_key and (
                 origin_blob.get("owns_watch") is True or surrogate
             ):
-                if ptc_id in self.sets.get(watch_key, set()):
-                    self.sets[watch_key].discard(ptc_id)
+                if analyst_id in self.sets.get(watch_key, set()):
+                    self.sets[watch_key].discard(analyst_id)
                     watch_removed = 1
             if user_key and (
                 origin_blob.get("owns_user") is True or surrogate
             ):
-                if ptc_id in self.sets.get(user_key, set()):
-                    self.sets[user_key].discard(ptc_id)
+                if analyst_id in self.sets.get(user_key, set()):
+                    self.sets[user_key].discard(analyst_id)
                     user_removed = 1
             ptr = ""
             if run_key and self.kv.get(run_key) is not None:
@@ -375,7 +375,7 @@ class FakeClient:
             return [1, ptr, watch_removed, user_removed]
         if script is pointer.GATED_TEARDOWN_LUA:
             origin_key, run_key, watch_key, user_key, tomb_key = keys
-            expected_gen, ptc_id, tomb_ttl, refuse_if_pointer = argv
+            expected_gen, analyst_id, tomb_ttl, refuse_if_pointer = argv
             # Off-chain caller + live run pointer: refuse everything — only
             # that admission's serialized lifecycle may drain the pair.
             if refuse_if_pointer == "1" and run_key and run_key in self.kv:
@@ -400,9 +400,9 @@ class FakeClient:
             if run_key:
                 self.kv.pop(run_key, None)
             if watch_key:
-                self.sets.get(watch_key, set()).discard(ptc_id)
+                self.sets.get(watch_key, set()).discard(analyst_id)
             if user_key:
-                self.sets.get(user_key, set()).discard(ptc_id)
+                self.sets.get(user_key, set()).discard(analyst_id)
             return 1
         if script is pointer.POINTER_COMPARE_DELETE_LUA:
             (run_key,), (run_id,) = keys, argv
@@ -415,24 +415,24 @@ class FakeClient:
             return 0
         if script is reserve.RESERVE_LUA:
             watch_key, user_key, origin_key = keys
-            ptc_id, dispatcher_id, max_thread, max_user, ttl, origin_json = argv
+            analyst_id, dispatcher_id, max_thread, max_user, ttl, origin_json = argv
             prev = self._decoded(origin_key)
             if isinstance(prev, dict) and prev.get("home_thread_id") not in (
                 None,
                 dispatcher_id,
             ):
                 return ["cross", 0, 0, ""]
-            in_watch = ptc_id in self.sets.get(watch_key, set())
-            in_user = ptc_id in self.sets.get(user_key, set())
+            in_watch = analyst_id in self.sets.get(watch_key, set())
+            in_user = analyst_id in self.sets.get(user_key, set())
             if not in_watch and len(self.sets.get(watch_key, set())) >= int(max_thread):
                 return ["cap_thread", 0, 0, ""]
             if not in_user and len(self.sets.get(user_key, set())) >= int(max_user):
                 return ["cap_user", 0, 0, ""]
             if not in_watch:
-                self.sets.setdefault(watch_key, set()).add(ptc_id)
+                self.sets.setdefault(watch_key, set()).add(analyst_id)
             self.ttls[watch_key] = int(ttl)
             if not in_user:
-                self.sets.setdefault(user_key, set()).add(ptc_id)
+                self.sets.setdefault(user_key, set()).add(analyst_id)
             self.ttls[user_key] = int(ttl)
             og = json.loads(origin_json)
             og["owns_watch"] = not in_watch
@@ -456,7 +456,7 @@ class FakeClient:
             return ["ok", 0 if in_watch else 1, 0 if in_user else 1, prev_raw]
         if script is reserve.ROLLBACK_RESERVE_LUA:
             watch_key, user_key, origin_key, tomb_key, run_key = keys
-            ptc_id, minted_gen, prev_json, added_watch, added_user, ttl = argv
+            analyst_id, minted_gen, prev_json, added_watch, added_user, ttl = argv
             current = self._decoded(origin_key)
             if not (
                 isinstance(current, dict)
@@ -486,17 +486,17 @@ class FakeClient:
                             ptr = json.dumps(pv) if isinstance(pv, dict) else pv
                     self.kv.pop(origin_key, None)
                     self.sets.pop(tomb_key, None)
-                    self.sets.get(watch_key, set()).discard(ptc_id)
-                    self.sets.get(user_key, set()).discard(ptc_id)
+                    self.sets.get(watch_key, set()).discard(analyst_id)
+                    self.sets.get(user_key, set()).discard(analyst_id)
                     return [2, ptr]
                 self.kv[origin_key] = prev
                 self.ttls[origin_key] = int(ttl)
             else:
                 self.kv.pop(origin_key, None)
             if added_watch == "1":
-                self.sets.get(watch_key, set()).discard(ptc_id)
+                self.sets.get(watch_key, set()).discard(analyst_id)
             if added_user == "1":
-                self.sets.get(user_key, set()).discard(ptc_id)
+                self.sets.get(user_key, set()).discard(analyst_id)
             return 1
         raise AssertionError(f"unknown Lua script: {script[:60]!r}")
 
@@ -528,27 +528,39 @@ class FakeCache:
         self.kv.pop(key, None)
 
 
-def origin(ptc: str, dispatcher: str = "cos-1", user: str = "u-1") -> dict:
+def origin(analyst: str, dispatcher: str = "cos-1", user: str = "u-1") -> dict:
     return {
         "origin": "home",
         "report_back": True,
         "home_thread_id": dispatcher,
         "home_workspace_id": "fws-1",
-        "ptc_thread_id": ptc,
-        "ptc_workspace_id": f"ws-{ptc}",
+        keys.ANALYST_THREAD_FIELD: analyst,
+        keys.EARLIER_ANALYST_THREAD_FIELD: analyst,
+        keys.ANALYST_WORKSPACE_FIELD: f"ws-{analyst}",
+        keys.EARLIER_ANALYST_WORKSPACE_FIELD: f"ws-{analyst}",
         "user_id": user,
     }
 
 
-def seed_dispatched(cache: FakeCache, dispatcher: str, ptcs: list[str], user: str = "u-1") -> None:
+def analyst_payload(analyst: str, **extra) -> dict:
+    """A hook outbox payload naming the analyst's thread the way this build
+    writes it, under both spellings."""
+    return {
+        keys.ANALYST_THREAD_FIELD: analyst,
+        keys.EARLIER_ANALYST_THREAD_FIELD: analyst,
+        **extra,
+    }
+
+
+def seed_dispatched(cache: FakeCache, dispatcher: str, analysts: list[str], user: str = "u-1") -> None:
     """Mirror what reservation + origin recording leave behind for each FRESH
     dispatch (the reserve script created both memberships, so the origin
     carries ownership of them)."""
-    for ptc in ptcs:
-        cache.client.sets.setdefault(keys.watch_key(dispatcher), set()).add(ptc)
-        cache.client.sets.setdefault(keys.user_pending_key(user), set()).add(ptc)
-        cache.kv[keys.ptc_origin_key(ptc)] = {
-            **origin(ptc, dispatcher, user),
+    for analyst in analysts:
+        cache.client.sets.setdefault(keys.watch_key(dispatcher), set()).add(analyst)
+        cache.client.sets.setdefault(keys.user_pending_key(user), set()).add(analyst)
+        cache.kv[keys.origin_key(analyst)] = {
+            **origin(analyst, dispatcher, user),
             "owns_watch": True,
             "owns_user": True,
         }

@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.tools.secretary._commands import HANDOFF_INTERRUPT_TYPE
 from src.tools.secretary.chief_of_staff import CHIEF_OF_STAFF_TOOLS, delegate_to_analyst
 
 USER_ID = "user-1"
@@ -116,7 +117,7 @@ async def test_the_hand_off_card_names_the_model_the_call_named(model):
         )
 
     kind, payload = confirm.call_args.args
-    assert kind == "ptc_agent"
+    assert kind == HANDOFF_INTERRUPT_TYPE
     assert payload["model"] == model
 
 

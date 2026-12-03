@@ -24,7 +24,7 @@ from src.server.database.runs.hook_jobs import (
     USER_NOTIFICATION_HOOK,
     is_unchanged_quiet,
 )
-from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_thread_of
 from src.server.ports.thread_lifecycle_feed import (
     build_notification_event,
     publish_user_event_strict,
@@ -80,7 +80,7 @@ def push_owed(status: str, thread_id: str, run_meta: Mapping[str, Any]) -> bool:
     reports_elsewhere = (
         dispatcher
         and dispatcher != thread_id
-        and not run_meta.get("report_back_ptc_thread_id")
+        and not report_back_thread_of(run_meta)
     )
     if reports_elsewhere and status != "interrupted":
         return False

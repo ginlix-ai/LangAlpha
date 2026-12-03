@@ -180,12 +180,17 @@ async def test_close_failure_keeps_the_reports_already_held():
 _OVERTAKING = "src.server.services.report_back.handoff.executor.overtaking_run"
 
 
+def _analyst_payload(thread_id: str, **extra) -> dict:
+    """The analyst's thread as this build's enqueue writes it, under both names."""
+    return {"analyst_thread_id": thread_id, "ptc_thread_id": thread_id, **extra}
+
+
 def _held_analyst(n: int, run_id: str) -> dict:
     return {
         "hook_outbox_id": f"job-{n}",
         "hook_type": "report_back",
         "run_id": run_id,
-        "payload": {"ptc_thread_id": f"ptc-{n}"},
+        "payload": _analyst_payload(f"ptc-{n}"),
     }
 
 
@@ -198,7 +203,7 @@ async def test_a_report_a_newer_run_took_over_after_the_read_is_given_back(
     # the hold; job-2's did not.
     jobs = [_held_analyst(1, "run-old"), _held_analyst(2, "run-2")]
     newer = {"ptc-1": "run-newer", "ptc-2": None}
-    overtaking = AsyncMock(side_effect=lambda _run, ptc: newer[ptc])
+    overtaking = AsyncMock(side_effect=lambda _run, analyst: newer[analyst])
     release = AsyncMock(
         side_effect=RuntimeError("db") if release_fails else None,
         return_value=["job-1"],
@@ -352,7 +357,7 @@ def _analyst_job(**over) -> dict:
     return {
         "hook_outbox_id": "job-1",
         "hook_type": "report_back",
-        "payload": {"ptc_thread_id": "ptc-1", "final_status": "completed"},
+        "payload": _analyst_payload("ptc-1", final_status="completed"),
         **over,
     }
 
@@ -393,10 +398,7 @@ async def test_analyst_offer_labels_the_run_it_reports():
     in as steers."""
     job = _analyst_job(
         run_id="run-1",
-        payload={
-            "ptc_thread_id": "ptc-1",
-            "final_status": "error",
-        },
+        payload=_analyst_payload("ptc-1", final_status="error"),
     )
     with (
         patch(_CACHE, return_value=_analyst_cache(_origin())),
@@ -452,7 +454,7 @@ async def test_analyst_offer_leaves_what_is_not_owed_here(origin, member):
 
 @pytest.mark.asyncio
 async def test_analyst_offer_leaves_an_outcome_it_has_no_words_for():
-    job = _analyst_job(payload={"ptc_thread_id": "ptc-1", "final_status": "weird"})
+    job = _analyst_job(payload=_analyst_payload("ptc-1", final_status="weird"))
     with patch(_CACHE, return_value=_analyst_cache(_origin())):
         assert await steer._analyst_offer(job, "t-1") is None
 

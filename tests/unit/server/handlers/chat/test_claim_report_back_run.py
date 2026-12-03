@@ -2,7 +2,7 @@
 
 ``claim_report_back_run`` is the server-side guard that closes the report-back
 double-deliver: a lost-response retry (or a drain re-POST after a crash) must NOT
-start a second summary run. One Lua claims the per-(dispatcher, ptc) run pointer;
+start a second summary run. One Lua claims the per-(dispatcher, analyst) run pointer;
 identity is the POST's deterministic request_key — a prior admission of the SAME
 POST makes the retry return that run, while ANY other job's pointer (a stale
 incarnation's leftover, or a newer incarnation's terminal pointer a legacy job
@@ -68,7 +68,7 @@ class _Cache:
         keys, argv = args[:numkeys], args[numkeys:]
         if script is pointer.CLAIM_POINTER_LUA:
             watch_key, run_key = keys
-            ptc_id, value, ttl, request_key, gen = argv
+            analyst_id, value, ttl, request_key, gen = argv
             data = self._decoded(run_key)
             if isinstance(data, dict) and isinstance(data.get("run_id"), str):
                 if isinstance(data.get("request_key"), str):
@@ -80,17 +80,17 @@ class _Cache:
                     and data["dispatch_gen"] == gen
                 ):
                     return [0, self.kv[run_key]]
-            if ptc_id not in self.sets.get(watch_key, set()):
+            if analyst_id not in self.sets.get(watch_key, set()):
                 return [2, ""]
             self.kv[run_key] = value
             return [1, ""]
         if script is pointer.POINTER_TAKEOVER_LUA:
             watch_key, run_key = keys
-            ptc_id, expected, value, ttl = argv
+            analyst_id, expected, value, ttl = argv
             current = self.kv.get(run_key)
             if current is None or current != expected:
                 return 0
-            if ptc_id not in self.sets.get(watch_key, set()):
+            if analyst_id not in self.sets.get(watch_key, set()):
                 return 2
             self.kv[run_key] = value
             return 1

@@ -1,6 +1,6 @@
 """Rename the report-back state an earlier build left under the Flash agent's names.
 
-The keys and the ``ptc_origin`` record were named for the Flash agent, which
+The keys and the origin record were named for the Flash agent, which
 handed work off before the Chief of Staff did, and nothing reads those names
 any more. So each worker renames that state at startup, before it serves.
 Several workers run this at once: a ``RENAME`` that finds no key lost the race
@@ -27,7 +27,7 @@ from src.server.contracts.handoff_keys import (
     USER_PENDING_PREFIX,
     WATCH_PREFIX,
     decode,
-    ptc_origin_key,
+    origin_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,7 +46,7 @@ _OLD_FIELDS = {
 
 _ATTEMPTS = 5
 
-# KEYS: 1=ptc_origin  ARGV: 1=the bytes read 2=the renamed record
+# KEYS: 1=origin  ARGV: 1=the bytes read 2=the renamed record
 _REWRITE_LUA = """
 if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
 redis.call('set', KEYS[1], ARGV[2], 'KEEPTTL')
@@ -109,7 +109,7 @@ async def _rename_keys(client) -> int:
 
 async def _rewrite_origins(client) -> int:
     rewritten = 0
-    async for raw in client.scan_iter(match=ptc_origin_key("*"), count=1000):
+    async for raw in client.scan_iter(match=origin_key("*"), count=1000):
         key = decode(raw)
         for _ in range(_ATTEMPTS):
             value = await client.get(key)

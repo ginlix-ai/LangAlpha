@@ -1,4 +1,4 @@
-"""PTC←background-subagent report-backs, mirroring Chief of Staff←PTC hand-offs.
+"""Agent←background-subagent report-backs, mirroring Chief of Staff←analyst hand-offs.
 
 A subagent run that reaches a reportable outcome (``REPORT_BACK_STATUSES``)
 bears a ``task_report_back`` outbox job in the same transaction as its
@@ -99,7 +99,7 @@ async def publish_cleared_wake_if_no_open_job(thread_id: str) -> None:
 
 
 async def read_task_report_back_status(thread_id: str) -> dict:
-    """Report-back status slice for a PTC thread (same contract as hand-offs),
+    """Report-back status slice for an agent's thread (same contract as hand-offs),
     its subagents' and its background commands' reports together.
 
     A non-deferred outbox job is owed until the notification run it

@@ -181,3 +181,13 @@ def test_the_dead_compensation_is_the_shared_clear_with_an_error_wake():
     assert "'error_wake', true" in sql
     assert "'refuse_if_pointer', true" in sql
     assert "hook_outbox_id || ':dead_clear', created_at" in sql
+
+
+def test_a_clear_matches_a_report_named_under_either_key_and_names_both():
+    """A dead report_back the build before this one enqueued names its analyst
+    only under ``ptc_thread_id``; one missed keeps its cap slot for a day, and
+    the clear it owes is read by either build."""
+    sql = re.sub(r"\s+", " ", outbox._DEAD_REPORT_BACK_COMPENSATION_SQL)
+    assert "payload ?| array['analyst_thread_id', 'ptc_thread_id']" in sql
+    analyst = "COALESCE(payload->>'analyst_thread_id', payload->>'ptc_thread_id')"
+    assert f"'analyst_thread_id', {analyst}, 'ptc_thread_id', {analyst}," in sql

@@ -94,11 +94,12 @@ _RELEASES_ITS_PAIR = {
 
 
 class TestBuildFinalizeJobs:
-    def test_completed_ptc_gets_burst_release_and_report_back(self):
+    def test_a_completed_analyst_run_gets_burst_release_and_report_back(self):
         jobs = _jobs("completed")
         assert _types(jobs) == ["burst_release", "report_back", "user_feed"]
         rb = next(j for j in jobs if j.hook_type == "report_back")
         assert rb.payload == {
+            "analyst_thread_id": "ptc-1",
             "ptc_thread_id": "ptc-1",
             "dispatch_gen": None,
             "final_status": "completed",
@@ -109,7 +110,7 @@ class TestBuildFinalizeJobs:
 
     def test_origin_dispatcher_thread_keys_the_whole_lifecycle_chain(self):
         """One ordering rule: every report-back-lifecycle job keys on the
-        WATCHING Chief of Staff thread, so N dispatched PTCs reporting into one
+        WATCHING Chief of Staff thread, so N dispatched analysts reporting into one
         such thread serialize strictly across competing drainers."""
         for status, hook in [
             ("completed", "report_back"),
@@ -121,15 +122,15 @@ class TestBuildFinalizeJobs:
             job = next(j for j in jobs if j.hook_type == hook)
             assert job.ordering_key == "cos-9", (status, hook)
 
-    def test_interrupted_ptc_gets_needs_input_wake(self):
+    def test_an_interrupted_analyst_run_gets_needs_input_wake(self):
         jobs = _jobs("interrupted")
         assert _types(jobs) == ["burst_release", "needs_input_wake", "user_feed"]
         wake = next(j for j in jobs if j.hook_type == "needs_input_wake")
-        assert wake.payload == {"ptc_thread_id": "ptc-1"}
+        assert wake.payload == {"analyst_thread_id": "ptc-1", "ptc_thread_id": "ptc-1"}
         assert wake.ordering_key == "ptc-1"
 
     @pytest.mark.parametrize("status", ["error", "cancelled"])
-    def test_a_stopped_or_failed_ptc_run_reports_back_how_it_ended(self, status):
+    def test_a_stopped_or_failed_analyst_run_reports_back_how_it_ended(self, status):
         """The watching thread promised the user a report; a stop or a
         failure is delivered like a result, and the summary's own completion
         releases the pair, so nothing tears it down here."""
@@ -137,6 +138,7 @@ class TestBuildFinalizeJobs:
         assert _types(jobs) == ["burst_release", "report_back", "user_feed"]
         rb = next(j for j in jobs if j.hook_type == "report_back")
         assert rb.payload == {
+            "analyst_thread_id": "ptc-1",
             "ptc_thread_id": "ptc-1",
             "dispatch_gen": "gen-3",
             "final_status": status,
@@ -155,14 +157,14 @@ class TestBuildFinalizeJobs:
                 },
             ),
             (
-                {"thread_id": "home-1", "report_back_ptc_thread_id": "ptc-9"},
+                {"thread_id": "home-1", "report_back_analyst_thread_id": "ptc-9"},
                 _RELEASES_ITS_PAIR,
             ),
         ],
-        ids=["dispatched_ptc", "summary_on_home"],
+        ids=["dispatched_analyst", "summary_on_home"],
     )
     def test_the_runs_role_decides_what_it_owes(self, role, owed):
-        """A dispatched PTC run reports however it ends and wakes its watcher
+        """A dispatched analyst's run reports however it ends and wakes its watcher
         when it asks the user something. A summary run is the report-back
         itself, so it only releases its pair once over: if it owed another
         report, a failing summary would report on itself."""
@@ -178,11 +180,12 @@ class TestBuildFinalizeJobs:
         jobs = _jobs(
             status,
             thread_id="home-1",
-            report_back_ptc_thread_id="ptc-9",
+            report_back_analyst_thread_id="ptc-9",
             origin_dispatch_gen="gen-3",
         )
         (wc,) = [j for j in jobs if j.hook_type == "watch_clear"]
         assert wc.payload == {
+            "analyst_thread_id": "ptc-9",
             "ptc_thread_id": "ptc-9",
             "user_id": "u-1",
             "error_wake": status != "completed",
@@ -256,10 +259,31 @@ class TestBuildFinalizeJobs:
         jobs = factory("error")
         assert _types(jobs) == ["burst_release", "report_back", "user_feed"]
         rb = next(j for j in jobs if j.hook_type == "report_back")
-        assert rb.payload["ptc_thread_id"] == "ptc-7"
+        assert rb.payload["analyst_thread_id"] == rb.payload["ptc_thread_id"] == "ptc-7"
         assert rb.payload["final_status"] == "error"
         # START-stamped origin routes the chain to the watching Chief of Staff thread.
         assert rb.ordering_key == "cos-7"
+
+    @pytest.mark.parametrize(
+        "stamped",
+        [
+            {"report_back_analyst_thread_id": "ptc-9"},
+            {"report_back_ptc_thread_id": "ptc-9"},
+        ],
+        ids=["this_build", "earlier_build"],
+    )
+    def test_a_summary_run_releases_its_pair_under_either_metadata_name(self, stamped):
+        """A run started by the build before this one names its analyst only
+        under the earlier key, and either build may finalize either's run."""
+        factory = build_finalize_jobs_from_run_row(
+            {
+                "conversation_response_id": "run-8",
+                "conversation_thread_id": "home-1",
+                "metadata": {"msg_type": "agent", "user_id": "u-1", **stamped},
+            }
+        )
+        (wc,) = [j for j in factory("completed") if j.hook_type == "watch_clear"]
+        assert wc.payload["analyst_thread_id"] == wc.payload["ptc_thread_id"] == "ptc-9"
 
     def test_an_automation_turn_settles_its_firing_on_every_terminal(self):
         """The firing ends as its run did, whichever worker finalized it. A
@@ -301,14 +325,14 @@ class TestBuildFinalizeJobs:
 def _cache_with_origin(origin, marker=None):
     """Fake cache keyed like the executor reads it: the ptc-1 origin blob and
     (optionally) the ptc-1 admission marker; everything else reads None."""
-    from src.server.contracts.handoff_keys import ptc_origin_key
+    from src.server.contracts.handoff_keys import origin_key
 
     cache = MagicMock()
     cache.enabled = True
     cache.client = MagicMock()
     cache.client.publish = AsyncMock()
     values = {
-        ptc_origin_key("ptc-1"): origin,
+        origin_key("ptc-1"): origin,
         "workflow:status:ptc-1": marker,
     }
     cache.get_strict = AsyncMock(side_effect=lambda key: values.get(key))
@@ -328,9 +352,16 @@ def _guard(owned: bool = True):
 
 class TestExecWatchClear:
     @pytest.mark.asyncio
-    async def test_clears_via_origin_and_wakes_on_error(self):
+    @pytest.mark.parametrize(
+        "named",
+        [{"analyst_thread_id": "ptc-1"}, {"ptc_thread_id": "ptc-1"}],
+        ids=["this_build", "earlier_build"],
+    )
+    async def test_clears_via_origin_and_wakes_on_error(self, named):
+        """A row the build before this one enqueued names the analyst only
+        under the earlier key."""
         from src.server.contracts.handoff_keys import (
-            ptc_origin_key,
+            origin_key,
             thread_wake_key,
         )
 
@@ -345,12 +376,12 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "ptc-1", "user_id": "u-1", "error_wake": True},
+                    payload={**named, "user_id": "u-1", "error_wake": True},
                     ordering_key="cos-1",
                 )
             )
 
-        cache.get_strict.assert_awaited_once_with(ptc_origin_key("ptc-1"))
+        cache.get_strict.assert_awaited_once_with(origin_key("ptc-1"))
         mock_clear.assert_awaited_once_with(
             cache, "ptc-1", "cos-1", user_id="u-1", expected_gen=None,
             refuse_if_pointer=False,
@@ -380,7 +411,7 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "ptc-1", "user_id": "u-1", "error_wake": True},
+                    payload={**_analyst("ptc-1"), "user_id": "u-1", "error_wake": True},
                     ordering_key="ptc-1",
                 )
             )
@@ -414,7 +445,7 @@ class TestExecWatchClear:
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": True,
                         "dispatch_gen": "g-1",
@@ -446,7 +477,7 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "ptc-1", "user_id": "u-1", "error_wake": True},
+                    payload={**_analyst("ptc-1"), "user_id": "u-1", "error_wake": True},
                     ordering_key="ptc-1",
                 )
             )
@@ -479,7 +510,7 @@ class TestExecWatchClear:
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": True,
                         "dispatch_gen": "g-OLD",
@@ -523,7 +554,7 @@ class TestExecWatchClear:
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": True,
                         "dispatch_gen": "g-OLD",
@@ -566,7 +597,7 @@ class TestExecWatchClear:
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": True,
                         "dispatch_gen": "g-OLD",
@@ -600,7 +631,7 @@ class TestExecWatchClear:
                     _job(
                         hook_type="watch_clear",
                         payload={
-                            "ptc_thread_id": "ptc-1",
+                            **_analyst("ptc-1"),
                             "user_id": "u-1",
                             "error_wake": True,
                             "dispatch_gen": "g-OLD",
@@ -626,7 +657,7 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "ptc-1", "user_id": "u-1", "error_wake": False},
+                    payload={**_analyst("ptc-1"), "user_id": "u-1", "error_wake": False},
                     ordering_key="cos-1",
                 )
             )
@@ -657,7 +688,7 @@ class TestExecWatchClear:
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": False,
                         "dispatch_gen": "g-OLD",
@@ -694,7 +725,7 @@ class TestExecWatchClear:
                 _job(
                     hook_type="watch_clear",
                     payload={
-                        "ptc_thread_id": "ptc-1",
+                        **_analyst("ptc-1"),
                         "user_id": "u-1",
                         "error_wake": False,
                         "dispatch_gen": "g-OLD",
@@ -725,7 +756,7 @@ class TestExecWatchClear:
             await core._exec_watch_clear(
                 _job(
                     hook_type="watch_clear",
-                    payload={"ptc_thread_id": "cos-1", "user_id": "u-1", "error_wake": True},
+                    payload={**_analyst("cos-1"), "user_id": "u-1", "error_wake": True},
                 )
             )
         mock_clear.assert_not_called()
@@ -747,7 +778,7 @@ class TestExecWatchClear:
                 await core._exec_watch_clear(
                     _job(
                         hook_type="watch_clear",
-                        payload={"ptc_thread_id": "ptc-1", "error_wake": True},
+                        payload={**_analyst("ptc-1"), "error_wake": True},
                         ordering_key="cos-1",
                     )
                 )
@@ -766,14 +797,14 @@ class TestExecWatchClear:
                 await core._exec_watch_clear(
                     _job(
                         hook_type="watch_clear",
-                        payload={"ptc_thread_id": "ptc-1", "error_wake": True},
+                        payload={**_analyst("ptc-1"), "error_wake": True},
                     )
                 )
             with pytest.raises(ConnectionError):
                 await core._exec_needs_input_wake(
                     _job(
                         hook_type="needs_input_wake",
-                        payload={"ptc_thread_id": "ptc-1"},
+                        payload={**_analyst("ptc-1")},
                     )
                 )
 
@@ -797,10 +828,10 @@ class TestExecWatchClear:
             outbox_db, "nack_outbox_job", AsyncMock(return_value="pending")
         ) as nack:
             await drainer._execute(
-                _job(hook_type="watch_clear", payload={"ptc_thread_id": "ptc-1"})
+                _job(hook_type="watch_clear", payload={**_analyst("ptc-1")})
             )
             await drainer._execute(
-                _job(hook_type="needs_input_wake", payload={"ptc_thread_id": "ptc-1"})
+                _job(hook_type="needs_input_wake", payload={**_analyst("ptc-1")})
             )
         assert nack.await_count == 2
         ack.assert_not_awaited()
@@ -819,7 +850,7 @@ class TestExecReportBack:
             f"{EXECUTOR_MOD}.execute_report_back",
             AsyncMock(),
         ) as exec_rb:
-            job = _job(hook_type="report_back", payload={"ptc_thread_id": "ptc-1"})
+            job = _job(hook_type="report_back", payload={**_analyst("ptc-1")})
             await core._exec_handoff_report_back(job)
         exec_rb.assert_awaited_once_with(job)
 
@@ -827,6 +858,11 @@ class TestExecReportBack:
 # ---------------------------------------------------------------------------
 # Drainer execute: ack on success, nack on failure, unknown type nacked
 # ---------------------------------------------------------------------------
+
+
+def _analyst(thread_id):
+    """The analyst's thread as this build's enqueue writes it, under both names."""
+    return {"analyst_thread_id": thread_id, "ptc_thread_id": thread_id}
 
 
 def _job(hook_type="burst_release", payload=None, ordering_key=None):

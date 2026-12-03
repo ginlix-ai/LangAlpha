@@ -99,7 +99,11 @@ def classify_origin(run_meta: Mapping[str, Any], query_type: Optional[str]) -> R
     if run_meta.get("automation_id"):
         return "automation"
     if query_type == "system" or (
-        query_type is None and run_meta.get("report_back_ptc_thread_id")
+        query_type is None
+        and (
+            run_meta.get("report_back_analyst_thread_id")
+            or run_meta.get("report_back_ptc_thread_id")
+        )
     ):
         return "report"
     if query_type in ("wakeup", "market_target"):

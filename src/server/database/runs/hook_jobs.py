@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Mapping, NotRequired, Optional, Ty
 
 from src.config import env
 from src.server.contracts.status import is_restart_interrupted, to_public
-from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_thread_of
 
 
 @dataclass
@@ -30,7 +30,10 @@ class HookJob:
 
 # Payload contracts between the decision table below and the executors in
 # services.hook_outbox. Rows round-trip through JSONB, so these are the
-# documented shape, not a runtime guarantee.
+# documented shape, not a runtime guarantee. The analyst's thread is written
+# under both spellings, since the build before this one reads only
+# ``ptc_thread_id`` (``EARLIER_ANALYST_THREAD_FIELD``); rows from before this
+# release hold only that one.
 
 
 class BurstReleasePayload(TypedDict):
@@ -39,6 +42,7 @@ class BurstReleasePayload(TypedDict):
 
 
 class ReportBackPayload(TypedDict):
+    analyst_thread_id: str
     ptc_thread_id: str
     dispatch_gen: Optional[str]
     # completed, error or cancelled. Absent on rows enqueued before the field
@@ -47,10 +51,12 @@ class ReportBackPayload(TypedDict):
 
 
 class NeedsInputWakePayload(TypedDict):
+    analyst_thread_id: str
     ptc_thread_id: str
 
 
 class WatchClearPayload(TypedDict):
+    analyst_thread_id: str
     ptc_thread_id: str
     user_id: Optional[str]
     error_wake: bool
@@ -208,7 +214,7 @@ def build_finalize_jobs(
     thread_id: str,
     user_id: Optional[str] = None,
     burst_slot_id: Optional[str] = None,
-    report_back_ptc_thread_id: Optional[str] = None,
+    report_back_analyst_thread_id: Optional[str] = None,
     dispatcher_thread_id: Optional[str] = None,
     origin_dispatch_gen: Optional[str] = None,
     workspace_id: Optional[str] = None,
@@ -357,7 +363,7 @@ def build_finalize_jobs(
                 )
             )
 
-        if report_back_ptc_thread_id:
+        if report_back_analyst_thread_id:
             # A report-back summary run is the delivery itself, never a run
             # that owes one: once it ends it only releases its pair, and a
             # failed or stopped one wakes the watcher so the card reconciles.
@@ -370,7 +376,8 @@ def build_finalize_jobs(
                         hook_type="watch_clear",
                         idempotency_key=f"{run_id}:watch_clear",
                         payload=WatchClearPayload(
-                            ptc_thread_id=report_back_ptc_thread_id,
+                            analyst_thread_id=report_back_analyst_thread_id,
+                            ptc_thread_id=report_back_analyst_thread_id,
                             user_id=user_id,
                             error_wake=final_status != "completed",
                             dispatch_gen=origin_dispatch_gen,
@@ -383,7 +390,9 @@ def build_finalize_jobs(
                 HookJob(
                     hook_type="needs_input_wake",
                     idempotency_key=f"{run_id}:needs_input_wake",
-                    payload=NeedsInputWakePayload(ptc_thread_id=thread_id),
+                    payload=NeedsInputWakePayload(
+                        analyst_thread_id=thread_id, ptc_thread_id=thread_id
+                    ),
                     ordering_key=okey,
                 )
             )
@@ -396,6 +405,7 @@ def build_finalize_jobs(
                     hook_type="report_back",
                     idempotency_key=f"{run_id}:report_back",
                     payload=ReportBackPayload(
+                        analyst_thread_id=thread_id,
                         ptc_thread_id=thread_id,
                         dispatch_gen=origin_dispatch_gen,
                         final_status=final_status,
@@ -431,7 +441,7 @@ def build_finalize_jobs_from_run_row(
         thread_id=str(run["conversation_thread_id"]),
         user_id=meta.get("user_id"),
         burst_slot_id=meta.get("burst_slot_id"),
-        report_back_ptc_thread_id=meta.get("report_back_ptc_thread_id"),
+        report_back_analyst_thread_id=report_back_thread_of(meta),
         dispatcher_thread_id=meta.get(ORIGIN_THREAD_META),
         origin_dispatch_gen=meta.get("origin_dispatch_gen"),
         workspace_id=meta.get("workspace_id"),

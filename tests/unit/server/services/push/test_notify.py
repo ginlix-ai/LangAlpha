@@ -193,10 +193,28 @@ async def _job(hook_type, payload=None, **job):
             "wakeup",
             "Stopped with an error",
         ),
+        (
+            {},
+            {"run_metadata": {"report_back_analyst_thread_id": "ptc-1"}, "query_type": "system"},
+            "wakeup",
+            "Reported back",
+        ),
+        (
+            {"status": "error"},
+            {"run_metadata": {"report_back_analyst_thread_id": "ptc-1"}, "query_type": "system"},
+            "wakeup",
+            "Stopped with an error",
+        ),
         # The user's message past an interrupted summary carries its pair.
         (
             {},
             {"run_metadata": {"report_back_ptc_thread_id": "ptc-1"}},
+            "turn",
+            "Finished",
+        ),
+        (
+            {},
+            {"run_metadata": {"report_back_analyst_thread_id": "ptc-1"}},
             "turn",
             "Finished",
         ),
@@ -283,8 +301,11 @@ def test_a_dispatched_analysts_ending_leaves_the_push_to_its_report_back():
     assert notices.push_owed("interrupted", "thread-1", analyst)
     # The report-back summary runs on the Chief of Staff thread itself.
     assert notices.push_owed("completed", "cos-1", analyst)
-    summary = {"origin_home_thread_id": "cos-1", "report_back_ptc_thread_id": "ptc-1"}
-    assert notices.push_owed("completed", "thread-1", summary)
+    # A summary's run names its analyst under either key: runs from before
+    # this release hold only the earlier one.
+    for key in ("report_back_analyst_thread_id", "report_back_ptc_thread_id"):
+        summary = {"origin_home_thread_id": "cos-1", key: "ptc-1"}
+        assert notices.push_owed("completed", "thread-1", summary), key
 
 
 @pytest.mark.parametrize(

@@ -43,7 +43,7 @@ POLL_INTERVAL = 5.0
 # never co-claimable (the claim query hides a job while an earlier open job
 # shares its key), so concurrency here never reorders a chain.
 MAX_CONCURRENT_JOBS = 10
-# task_report_back jobs hold their slot through an entire PTC notification
+# task_report_back jobs hold their slot through an entire notification
 # turn (sandbox bringup + a full agent run — tens of minutes); cap their
 # share so a burst of tail completions can't starve hand-off report-backs and
 # cheap wakes. Excluded types stay unclaimed but still head their chains.

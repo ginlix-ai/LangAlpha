@@ -20,6 +20,7 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "HANDOFF_INTERRUPT_TYPE",
     "HANDOFF_TOOL_NAME",
     "InjectedToolCallId",
     "decline_handoff_command",
@@ -31,6 +32,9 @@ __all__ = [
 
 #: The one Chief of Staff tool left, and the one that puts a card to the user.
 HANDOFF_TOOL_NAME = "delegate_to_analyst"
+
+#: The type of the hand-off's approval request. Clients match it by exact value.
+HANDOFF_INTERRUPT_TYPE = "ptc_agent"
 
 
 def hitl_confirm(

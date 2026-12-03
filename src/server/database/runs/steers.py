@@ -872,7 +872,7 @@ async def send_steer_now(
             return await cur.fetchone() is not None
 
 
-async def has_live_hand_off(ptc_thread_id: str, home_thread_id: str) -> bool:
+async def has_live_hand_off(analyst_thread_id: str, home_thread_id: str) -> bool:
     """Whether a hand-off from ``home_thread_id`` into the analyst's thread is
     still owed: the run that reads it reports back, so a report owed for an
     earlier run waits until it settles."""
@@ -888,7 +888,7 @@ async def has_live_hand_off(ptc_thread_id: str, home_thread_id: str) -> bool:
                       AND o.payload->'origin'->>'origin_home_thread_id' = %s
                 )
                 """,
-                (steer_ordering_key(ptc_thread_id), home_thread_id),
+                (steer_ordering_key(analyst_thread_id), home_thread_id),
             )
             row = await cur.fetchone()
             return bool(row and row[0])

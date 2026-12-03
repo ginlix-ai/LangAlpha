@@ -20,6 +20,7 @@ from langgraph.types import Command
 from harness.config.agent import RunModel
 
 from src.tools.secretary._commands import (
+    HANDOFF_INTERRUPT_TYPE,
     decline_handoff_command,
     error_command,
     hitl_confirm,
@@ -239,7 +240,7 @@ async def dispatch(
 
     if background_dispatch_requires_token():
         logger.error(
-            "PTC dispatch aborted: INTERNAL_SERVICE_TOKEN is not set, so the "
+            "Hand-off dispatch aborted: INTERNAL_SERVICE_TOKEN is not set, so the "
             "background dispatch cannot be authenticated. Set it on the "
             "backend service to enable dispatch."
         )
@@ -308,7 +309,7 @@ async def dispatch(
 
     if not preapproved:
         approved, response = hitl_confirm(
-            "ptc_agent",
+            HANDOFF_INTERRUPT_TYPE,
             {
                 "workspace_id": workspace_id,
                 "workspace_name": workspace_name,
@@ -352,7 +353,7 @@ async def dispatch(
     if not is_continuation:
         thread_id = str(uuid.uuid4())
 
-    # reserve() takes a cap slot + records the PTC origin, rolling back on any
+    # reserve() takes a cap slot + records the analyst's origin, rolling back on any
     # non-committed exit; a no-op when dispatcher_thread_id is None (report_back off).
     # ``slot.wired`` (not the request flag) is echoed as report_back so we never
     # promise a report-back the completion gate would drop. The origin also
@@ -365,7 +366,7 @@ async def dispatch(
     dispatcher_workspace_id = configurable.get("workspace_id")
 
     # Dispatch via internal HTTP call.
-    # X-Dispatch: background tells the endpoint to run the PTC workflow in a
+    # X-Dispatch: background tells the endpoint to run the analyst's turn in a
     # background asyncio task and return JSON immediately, avoiding the
     # generator-cancelled-on-client-disconnect race.
     from src.config.env import SERVER_LOOPBACK_URL
@@ -529,7 +530,7 @@ async def dispatch(
                             body = await resp.json()
                         except (aiohttp.ClientError, ValueError, TimeoutError):
                             logger.warning(
-                                "PTC dispatch response body lost after "
+                                "Hand-off dispatch response body lost after "
                                 "success status 200; treating as dispatched"
                             )
                             body = {"status": "dispatched"}
@@ -558,13 +559,13 @@ async def dispatch(
         except (aiohttp.ClientConnectorError, aiohttp.InvalidURL) as e:
             # The request provably never reached the endpoint, so rolling the
             # reservation back is safe.
-            logger.error(f"PTC dispatch connection failed: {e}")
+            logger.error(f"Hand-off dispatch connection failed: {e}")
             return error_command("dispatch_failed", tool_call_id, **handed_to)
         except (aiohttp.ClientError, ValueError) as e:
-            logger.error(f"PTC dispatch HTTP error: {e}")
+            logger.error(f"Hand-off dispatch HTTP error: {e}")
             ambiguous_error = "dispatch_failed"
         except TimeoutError:
-            logger.error("PTC dispatch timed out")
+            logger.error("Hand-off dispatch timed out")
             ambiguous_error = "dispatch_timeout"
 
         if ambiguous_error is not None:

@@ -46,14 +46,14 @@ async def _agent_steer_body(
     home = origin.get("origin_home_thread_id")
     gen = origin.get("origin_dispatch_gen")
     if home and gen:
-        from src.server.contracts.handoff_keys import ptc_rb_resolved_key
+        from src.server.contracts.handoff_keys import rb_resolved_key
         from src.utils.cache.redis_cache import get_cache_client
 
         client = get_cache_client().client
         if client is None:
             # The gate fails closed without Redis too; retry rather than drop.
             raise RuntimeError("Redis is unavailable to read the dispatch gate")
-        if await client.sismember(ptc_rb_resolved_key(thread_id), gen):
+        if await client.sismember(rb_resolved_key(thread_id), gen):
             return None
     return {
         "messages": [{"role": "user", "content": payload.get("content") or ""}],

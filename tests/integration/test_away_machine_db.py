@@ -206,13 +206,18 @@ async def test_a_machine_gone_a_week_has_its_alerts_held_for_the_next_turn(
     assert job not in {str(r["hook_outbox_id"]) for r in await parking_db.close_for_lost_computers()}
 
 
+def _analyst(thread_id: str) -> dict:
+    """The analyst's thread as this build's enqueue writes it, under both names."""
+    return {"analyst_thread_id": thread_id, "ptc_thread_id": thread_id}
+
+
 async def test_a_machine_gone_a_week_releases_an_analysts_watch(machine, test_db_pool):
     """An analyst's report-back closed undelivered clears its watch as a dead
     one does, so the card waiting on it reconciles."""
     await machine.seen(timedelta(days=8))
     job = await _parked(
         test_db_pool, machine, "report_back",
-        payload={"ptc_thread_id": str(uuid.uuid4()), "dispatch_gen": 2},
+        payload={**_analyst(str(uuid.uuid4())), "dispatch_gen": 2},
         ordering_key=machine.thread_id,
     )
 
@@ -359,7 +364,7 @@ async def test_an_analysts_report_back_waits_on_the_thread_it_reports_to(
     try:
         job = await _parked(
             test_db_pool, machine, "report_back",
-            payload={"ptc_thread_id": analyst_thread},
+            payload=_analyst(analyst_thread),
             ordering_key=machine.thread_id, thread_id=analyst_thread,
         )
 

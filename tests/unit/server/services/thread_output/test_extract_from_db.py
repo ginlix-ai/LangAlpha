@@ -196,10 +196,14 @@ def test_a_failed_run_without_text_says_so():
     assert _run_block(run, "", _UTC) == "[Run started 2026-10-05 18:40 UTC, failed, no text]"
 
 
-def test_a_report_back_names_the_analyst_thread_it_reports_on():
-    run = _response(
-        3, created_at=_STARTED, metadata={"report_back_ptc_thread_id": "a-thread"}
-    )
+@pytest.mark.parametrize(
+    "key",
+    ["report_back_analyst_thread_id", "report_back_ptc_thread_id"],
+    ids=["this_build", "earlier_build"],
+)
+def test_a_report_back_names_the_analyst_thread_it_reports_on(key):
+    """Runs from before this release name the analyst only under the earlier key."""
+    run = _response(3, created_at=_STARTED, metadata={key: "a-thread"})
 
     assert _run_block(run, "It failed.", _UTC).startswith(
         "[Run started 2026-10-05 18:40 UTC, completed, a report-back on analyst thread a-thread]"

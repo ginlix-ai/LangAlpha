@@ -65,7 +65,7 @@ async def _dispatch(configurable: dict) -> dict:
 
 def _origin(cache, payload: dict) -> dict:
     assert payload["success"] is True
-    return cache.kv[keys.ptc_origin_key(payload["thread_id"])]
+    return cache.kv[keys.origin_key(payload["thread_id"])]
 
 
 @pytest.mark.asyncio

@@ -328,7 +328,7 @@ async def test_a_handoff_approved_in_advance_names_its_workspace(monkeypatch):
 
 
 _WORKSPACE = "22222222-2222-2222-2222-222222222222"
-_PTC_THREAD = "11111111-1111-1111-1111-111111111111"
+_ANALYST_THREAD = "11111111-1111-1111-1111-111111111111"
 
 
 def _fill_thread_cap(cache: FakeCache) -> None:
@@ -339,7 +339,7 @@ def _fill_thread_cap(cache: FakeCache) -> None:
     cache.client.sets[keys.watch_key("home-1")] = members
     # Live origins, or the over-cap retry reaps them as orphans.
     for member in members:
-        cache.kv[keys.ptc_origin_key(member)] = {
+        cache.kv[keys.origin_key(member)] = {
             "home_thread_id": "home-1",
             "report_back": True,
         }
@@ -447,7 +447,7 @@ async def test_a_continuation_approved_in_advance_that_fails_names_its_thread(
     payload = await _handoff_that_fails(
         monkeypatch,
         session=FakeSession(FakeResp(status=409)),
-        thread_id=_PTC_THREAD,
+        thread_id=_ANALYST_THREAD,
     )
 
     assert payload == {
@@ -456,7 +456,7 @@ async def test_a_continuation_approved_in_advance_that_fails_names_its_thread(
         "preapproved": True,
         "workspace_id": _WORKSPACE,
         "workspace_name": "Research",
-        "thread_id": _PTC_THREAD,
+        "thread_id": _ANALYST_THREAD,
     }
 
 
@@ -471,7 +471,7 @@ async def test_a_handoff_approved_in_advance_names_its_model_when_it_fails(
     payload = await _handoff_that_fails(
         monkeypatch,
         session=FakeSession(FakeResp(status=409)),
-        thread_id=_PTC_THREAD,
+        thread_id=_ANALYST_THREAD,
         model="gpt-6.1-terra",
     )
 
@@ -482,7 +482,7 @@ async def test_a_handoff_approved_in_advance_names_its_model_when_it_fails(
         "workspace_id": _WORKSPACE,
         "workspace_name": "Research",
         "model": "gpt-6.1-terra",
-        "thread_id": _PTC_THREAD,
+        "thread_id": _ANALYST_THREAD,
     }
 
 

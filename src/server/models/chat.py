@@ -10,6 +10,7 @@ from typing import Annotated, Any, Callable, Dict, List, Literal, Mapping, Optio
 
 from pydantic import (
     AfterValidator,
+    AliasChoices,
     BaseModel,
     Field,
     field_validator,
@@ -22,6 +23,7 @@ from harness.agent.wire import (
     GuidancePart,
     _format_rejection_message,
 )
+from src.server.contracts.handoff_keys import EARLIER_REPORT_BACK_META, REPORT_BACK_META
 from src.server.models.additional_context import AdditionalContext
 from src.server.models.chart_view import ChartViews
 from src.server.models.chart_layer import PublishedLayer
@@ -589,9 +591,11 @@ class ChatRequest(BaseModel):
 
     # Internal: the analyst thread whose report-back this run consumes. When
     # a report-back run (dispatched once the analyst's run ends) finishes, its
-    # completion hook clears the durable watch-set entry for that thread.
-    report_back_ptc_thread_id: Optional[str] = Field(
+    # completion hook clears the durable watch-set entry for that thread. A
+    # worker of the build before this one posts it under the earlier name.
+    report_back_analyst_thread_id: Optional[str] = Field(
         default=None,
+        validation_alias=AliasChoices(REPORT_BACK_META, EARLIER_REPORT_BACK_META),
         description="Analyst thread id this report-back run consumes. "
         "Internal use only.",
     )

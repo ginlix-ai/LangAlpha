@@ -31,7 +31,7 @@ from src.server.contracts.run_times import run_completed_at
 from src.server.contracts.status import to_public
 from src.server.contracts.turn_kinds import ANNOUNCED_KEYS
 from src.server.database.pool import DATABASE_UNAVAILABLE
-from src.server.contracts.handoff_keys import ORIGIN_THREAD_META
+from src.server.contracts.handoff_keys import ORIGIN_THREAD_META, report_back_meta
 from src.server.services.shared_workspaces.access import ThreadWatch, thread_access
 from src.server.services.shared_workspaces.turn import TurnIdentity
 from src.server.services.shared_workspaces.viewer import name_steer_senders
@@ -310,7 +310,10 @@ def _is_service_request(raw_request: Request | None) -> bool:
 _SERVER_ONLY_FIELDS = (
     "query_type",
     *ANNOUNCED_KEYS,
-    "report_back_ptc_thread_id",
+    # Either name a client sends fills this one field
+    # (``ChatRequest.report_back_analyst_thread_id``), so clearing it here
+    # clears both.
+    "report_back_analyst_thread_id",
     ORIGIN_THREAD_META,
     "origin_dispatch_gen",
     "automation_delivery",
@@ -703,13 +706,14 @@ async def _handle_send_message(
         from_server=is_internal,
         named_model=named_model,
         # A report-back summary owes its pair's watch clear, so its finalize
-        # must see the pair.
+        # must see the pair, under both spellings: the build before this one
+        # reads the earlier one, and may finalize this run.
         run_metadata=(
             {
-                "report_back_ptc_thread_id": request.report_back_ptc_thread_id,
+                **report_back_meta(request.report_back_analyst_thread_id),
                 "origin_dispatch_gen": request.origin_dispatch_gen,
             }
-            if request.report_back_ptc_thread_id
+            if request.report_back_analyst_thread_id
             else None
         ),
         extra_configurable=_automation_configurable(request),
@@ -778,18 +782,18 @@ async def _prime_dispatch(
 
     # Report-back idempotency: a lost-response retry of the drainer's POST
     # must NOT start a second summary run. The claim CM SET-NXs the
-    # per-(dispatcher, ptc) run pointer (atomic on its own — no outer lock needed);
+    # per-(dispatcher, analyst) run pointer (atomic on its own, no outer lock needed);
     # a prior admission's incumbent run_id is returned instead, and a
     # non-consummated exit (e.g. a priming failure below) releases the claim.
-    # No-op unless report_back_ptc_thread_id is set.
-    rb_ptc = request.report_back_ptc_thread_id
+    # No-op unless report_back_analyst_thread_id is set.
+    rb_analyst = request.report_back_analyst_thread_id
     rb_cache = None
-    if rb_ptc:
+    if rb_analyst:
         from src.utils.cache.redis_cache import get_cache_client
         rb_cache = get_cache_client()
-    # A dispatch generation is gated on the PTC thread it starts;
+    # A dispatch generation is gated on the analyst's thread it starts;
     # a report-back summary carries its pair's generation for the claim above.
-    gated_gen = request.origin_dispatch_gen if not rb_ptc else None
+    gated_gen = request.origin_dispatch_gen if not rb_analyst else None
 
     async def steered(
         target_run_id: str, steer_id: str | None = None
@@ -801,7 +805,7 @@ async def _prime_dispatch(
         if gated_gen:
             await reserve.retract_dispatch_gen(thread_id, gated_gen, run_id)
         logger.info(
-            f"[PTC_DISPATCH] Hand-off steered into running run {target_run_id} "
+            f"[HANDOFF_DISPATCH] Hand-off steered into running run {target_run_id} "
             f"on thread {thread_id}"
         )
         body = {
@@ -817,15 +821,15 @@ async def _prime_dispatch(
         return JSONResponse(body)
 
     async with pointer.claim(
-        rb_cache, thread_id, rb_ptc, run_id,
+        rb_cache, thread_id, rb_analyst, run_id,
         request.origin_dispatch_gen,
         request.request_key,
     ) as rb_claim:
         if rb_claim.incumbent is not None:
             await scope.release_slot()
             logger.info(
-                "[PTC_DISPATCH] Idempotent report-back: returning "
-                f"in-flight run {rb_claim.incumbent} for ptc={rb_ptc} on "
+                "[HANDOFF_DISPATCH] Idempotent report-back: returning "
+                f"in-flight run {rb_claim.incumbent} for analyst={rb_analyst} on "
                 f"thread {thread_id} (no second run)"
             )
             return JSONResponse({
@@ -837,7 +841,7 @@ async def _prime_dispatch(
         if rb_claim.pair_gone:
             await scope.release_slot()
             logger.warning(
-                f"[PTC_DISPATCH] Report-back pair for ptc={rb_ptc} on "
+                f"[HANDOFF_DISPATCH] Report-back pair for analyst={rb_analyst} on "
                 f"thread {thread_id} was already settled; refusing "
                 "to schedule an orphan summary"
             )
@@ -854,7 +858,7 @@ async def _prime_dispatch(
         if rb_claim.in_flight:
             await scope.release_slot()
             logger.info(
-                f"[PTC_DISPATCH] Report-back for ptc={rb_ptc} on "
+                f"[HANDOFF_DISPATCH] Report-back for analyst={rb_analyst} on "
                 f"thread {thread_id} has a rowless incumbent "
                 "inside its priming lease; deferring (503 retriable)"
             )
@@ -906,7 +910,7 @@ async def _prime_dispatch(
                 return await steered(existing)
             await scope.release_slot()
             logger.info(
-                f"[PTC_DISPATCH] Retransmit adopted existing run {existing} "
+                f"[HANDOFF_DISPATCH] Retransmit adopted existing run {existing} "
                 f"for thread {thread_id}"
             )
             return JSONResponse({
@@ -942,16 +946,16 @@ async def _prime_dispatch(
 
     _track_task(asyncio.create_task(
         observe_background_chat_turn(
-            _consume_background_gen(gen, "PTC_DISPATCH", thread_id, run_id),
+            _consume_background_gen(gen, "HANDOFF_DISPATCH", thread_id, run_id),
             model=model,
             user_id=user_id,
             workspace_id=workspace_id,
             thread_id=thread_id,
         ),
-        name=f"ptc-dispatch-{thread_id}-{run_id[:8]}",
+        name=f"handoff-dispatch-{thread_id}-{run_id[:8]}",
     ))
     logger.info(
-        "[PTC_DISPATCH] Started background workflow: "
+        "[HANDOFF_DISPATCH] Started background workflow: "
         f"thread_id={thread_id} run_id={run_id} workspace_id={workspace_id}"
     )
     return JSONResponse({
@@ -1024,10 +1028,10 @@ async def watch_thread(thread_id: str, x_user_id: ReadUserId):
 
     Opens a lightweight SSE connection that emits a ``workflow_started`` event
     each time a new workflow begins on this thread (e.g. a report-back
-    after a PTC completes). The connection stays open across the whole chain so
-    N concurrent PTCs' report-backs are all delivered on one subscription; the
-    client reconnects via ``/messages/stream`` per event and closes the watch
-    when ``/status`` reports no more pending report-backs.
+    after an analyst's run completes). The connection stays open across the
+    whole chain so N concurrent analysts' report-backs are all delivered on one
+    subscription; the client reconnects via ``/messages/stream`` per event and
+    closes the watch when ``/status`` reports no more pending report-backs.
 
     Sends keepalive pings every 45 seconds.  Auto-closes after 30 minutes
     to prevent leaked connections from abandoned browser tabs.

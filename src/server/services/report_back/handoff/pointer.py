@@ -2,7 +2,7 @@
 
 Every pointer write is membership-gated Lua — the scripts, their outcome
 types, and the claim context manager live together here so no caller can
-race the (dispatcher, ptc) pair state with hand-rolled Redis.
+race the (dispatcher, analyst) pair state with hand-rolled Redis.
 """
 
 from __future__ import annotations
@@ -20,10 +20,10 @@ from src.server.contracts.handoff_keys import (
     RB_RUN_TTL,
     TEARDOWN_TOMBSTONE_TTL,
     decode,
-    ptc_origin_key,
-    ptc_teardown_tombstone_key,
+    origin_key,
     rb_done_key,
     rb_run_key,
+    teardown_tombstone_key,
     user_pending_key,
     watch_key,
 )
@@ -43,7 +43,7 @@ logger = logging.getLogger("src.server.handlers.chat_handler")
 # adopt the dead run. Identity is the POST's deterministic request_key;
 # an old-format pointer without one falls back to generation scoping.
 # KEYS: 1=watch set 2=run pointer
-# ARGV: 1=ptc_id 2=run_id 3=json_value 4=ttl 5=request_key ('' = unknown)
+# ARGV: 1=analyst_thread_id 2=run_id 3=json_value 4=ttl 5=request_key ('' = unknown)
 #       6=dispatch_gen ('' = legacy)
 GATED_POINTER_SET_LUA = """
 if redis.call('sismember', KEYS[1], ARGV[1]) == 0 then return 0 end
@@ -90,7 +90,7 @@ return 1
 # caller needs claimed_at to judge whether a rowless incumbent is still
 # mid-priming, and the exact bytes as the CAS token for a stale takeover.
 # KEYS: 1=watch set 2=run pointer
-# ARGV: 1=ptc_id 2=json_value 3=ttl 4=request_key ('' = unknown)
+# ARGV: 1=analyst_thread_id 2=json_value 3=ttl 4=request_key ('' = unknown)
 #       5=dispatch_gen ('' = legacy)
 CLAIM_POINTER_LUA = """
 local v = redis.call('get', KEYS[2])
@@ -121,7 +121,7 @@ return {1, ''}
 # a provisional pointer whose worker died pre-START would otherwise be
 # adopted forever and its summary silently dropped at the terminal-wait cap.
 # KEYS: 1=watch set 2=run pointer
-# ARGV: 1=ptc_id 2=expected_current_value 3=new_json_value 4=ttl
+# ARGV: 1=analyst_thread_id 2=expected_current_value 3=new_json_value 4=ttl
 POINTER_TAKEOVER_LUA = """
 local v = redis.call('get', KEYS[2])
 if not v or v ~= ARGV[2] then return 0 end
@@ -133,7 +133,7 @@ return 1
 # Whole-pair teardown gated on the dispatch generation, as ONE script: a
 # clear enqueued by an OLD incarnation's terminal (or its dead-letter
 # compensation) must not destroy origin/membership/pointer/cap state a newer
-# dispatch of the same (dispatcher, ptc) pair has since re-established. A separate
+# dispatch of the same (dispatcher, analyst) pair has since re-established. A separate
 # compare-then-pipeline would race the newer reserve() between the two.
 # A GENERATED origin is only ever cleared by a caller presenting ITS gen —
 # a gen-less caller (legacy job, unresolvable crash context) clears only
@@ -147,9 +147,9 @@ return 1
 # consults the set and completes the clear instead of resurrecting state
 # whose only teardown already ran and acked. A SET, not a scalar — two
 # stale clears fenced in the same window must not overwrite each other.
-# KEYS: 1=ptc_origin 2=run pointer 3=watch set 4=user pending set
+# KEYS: 1=origin 2=run pointer 3=watch set 4=user pending set
 #       5=tombstone set
-# ARGV: 1=expected_gen ('' = legacy-only) 2=ptc_thread_id 3=tombstone_ttl
+# ARGV: 1=expected_gen ('' = legacy-only) 2=analyst_thread_id 3=tombstone_ttl
 #       4=refuse_if_pointer ('1' = an OFF-CHAIN caller: a live run pointer
 #         means a report-back admission is in flight or already consummated
 #         for this pair — refuse the whole teardown, {0, ''}, no tombstone;
@@ -225,7 +225,7 @@ def pointer_value(
 async def reassert_run_pointer(
     cache,
     dispatcher_thread_id: str,
-    ptc_thread_id: str,
+    analyst_thread_id: str,
     run_id: str,
     *,
     dispatch_gen: str | None,
@@ -243,8 +243,8 @@ async def reassert_run_pointer(
             GATED_POINTER_SET_LUA,
             2,
             watch_key(dispatcher_thread_id),
-            rb_run_key(dispatcher_thread_id, ptc_thread_id),
-            ptc_thread_id,
+            rb_run_key(dispatcher_thread_id, analyst_thread_id),
+            analyst_thread_id,
             run_id,
             pointer_value(run_id, dispatch_gen, request_key),
             RB_RUN_TTL,
@@ -272,12 +272,12 @@ class PointerClaim(NamedTuple):
 async def claim_report_back_run(
     cache,
     dispatcher_thread_id: str,
-    ptc_thread_id: str,
+    analyst_thread_id: str,
     run_id: str,
     dispatch_gen: str | None = None,
     request_key: str | None = None,
 ) -> PointerClaim:
-    """Atomically claim the report-back run pointer for one (dispatcher, ptc) pair.
+    """Atomically claim the report-back run pointer for one (dispatcher, analyst) pair.
 
     ``(run_id, True)`` if we won; ``(incumbent_run_id, False)`` if a prior
     admission of the SAME POST (identified by its deterministic
@@ -303,8 +303,8 @@ async def claim_report_back_run(
             CLAIM_POINTER_LUA,
             2,
             watch_key(dispatcher_thread_id),
-            rb_run_key(dispatcher_thread_id, ptc_thread_id),
-            ptc_thread_id,
+            rb_run_key(dispatcher_thread_id, analyst_thread_id),
+            analyst_thread_id,
             pointer_value(run_id, dispatch_gen, request_key),
             RB_RUN_TTL,
             request_key or "",
@@ -313,7 +313,7 @@ async def claim_report_back_run(
     except Exception:
         logger.warning(
             f"[HANDOFF_REPORT_BACK] Run-claim failed for {dispatcher_thread_id}/"
-            f"{ptc_thread_id}; failing closed (retriable)",
+            f"{analyst_thread_id}; failing closed (retriable)",
             exc_info=True,
         )
         return PointerClaim(None, False)
@@ -343,7 +343,7 @@ async def claim_report_back_run(
 async def takeover_report_back_run(
     cache,
     dispatcher_thread_id: str,
-    ptc_thread_id: str,
+    analyst_thread_id: str,
     expected_raw: str,
     run_id: str,
     dispatch_gen: str | None = None,
@@ -361,8 +361,8 @@ async def takeover_report_back_run(
             POINTER_TAKEOVER_LUA,
             2,
             watch_key(dispatcher_thread_id),
-            rb_run_key(dispatcher_thread_id, ptc_thread_id),
-            ptc_thread_id,
+            rb_run_key(dispatcher_thread_id, analyst_thread_id),
+            analyst_thread_id,
             expected_raw,
             pointer_value(run_id, dispatch_gen, request_key),
             RB_RUN_TTL,
@@ -370,7 +370,7 @@ async def takeover_report_back_run(
     except Exception:
         logger.warning(
             f"[HANDOFF_REPORT_BACK] Pointer takeover failed for "
-            f"{dispatcher_thread_id}/{ptc_thread_id}; surfacing retriable",
+            f"{dispatcher_thread_id}/{analyst_thread_id}; surfacing retriable",
             exc_info=True,
         )
         return "lost"
@@ -383,7 +383,7 @@ async def takeover_report_back_run(
 
 
 async def release_report_back_run(
-    cache, dispatcher_thread_id: str, ptc_thread_id: str, run_id: str
+    cache, dispatcher_thread_id: str, analyst_thread_id: str, run_id: str
 ) -> None:
     """Delete a just-claimed run pointer iff it still points at ``run_id``.
 
@@ -398,7 +398,7 @@ async def release_report_back_run(
         await cache.client.eval(
             POINTER_COMPARE_DELETE_LUA,
             1,
-            rb_run_key(dispatcher_thread_id, ptc_thread_id),
+            rb_run_key(dispatcher_thread_id, analyst_thread_id),
             run_id,
         )
     except Exception:
@@ -433,12 +433,12 @@ class _ReportBackClaim:
 async def claim(
     cache,
     dispatcher_thread_id: str,
-    ptc_thread_id: str | None,
+    analyst_thread_id: str | None,
     run_id: str,
     dispatch_gen: str | None = None,
     request_key: str | None = None,
 ):
-    """Claim the per-(dispatcher, ptc) report-back run pointer at dispatched admission.
+    """Claim the per-(dispatcher, analyst) report-back run pointer at dispatched admission.
 
     Closes the report-back double-deliver: a lost-response retry (or a crash
     re-drain) must NOT start a second summary run. On enter, claim the pointer
@@ -446,14 +446,14 @@ async def claim(
     the SAME POST surfaces as ``handle.incumbent`` (caller returns that run,
     no new one). Releases the just-made claim on any non-consummated exit so
     a later retry isn't short-circuited to a run that never started. No-op
-    when ``ptc_thread_id`` is falsy (an ordinary turn, zero Redis).
+    when ``analyst_thread_id`` is falsy (an ordinary turn, zero Redis).
     """
     handle = _ReportBackClaim()
-    if not ptc_thread_id or cache is None:
+    if not analyst_thread_id or cache is None:
         yield handle
         return
     result = await claim_report_back_run(
-        cache, dispatcher_thread_id, ptc_thread_id, run_id, dispatch_gen, request_key
+        cache, dispatcher_thread_id, analyst_thread_id, run_id, dispatch_gen, request_key
     )
     if result.pair_gone:
         handle.pair_gone = True
@@ -504,7 +504,7 @@ async def claim(
         outcome = await takeover_report_back_run(
             cache,
             dispatcher_thread_id,
-            ptc_thread_id,
+            analyst_thread_id,
             result.incumbent_raw,
             run_id,
             dispatch_gen,
@@ -520,7 +520,7 @@ async def claim(
             return
         logger.info(
             f"[HANDOFF_REPORT_BACK] Took over stale provisional pointer for "
-            f"ptc={ptc_thread_id} on thread {dispatcher_thread_id} "
+            f"analyst={analyst_thread_id} on thread {dispatcher_thread_id} "
             f"(rowless incumbent {result.winning_run_id}, age {age:.0f}s)"
         )
         # Fall through: we own the pointer now, same as a won claim.
@@ -528,12 +528,12 @@ async def claim(
         yield handle
     finally:
         if not handle._consummated:
-            await release_report_back_run(cache, dispatcher_thread_id, ptc_thread_id, run_id)
+            await release_report_back_run(cache, dispatcher_thread_id, analyst_thread_id, run_id)
 
 
 async def clear_handoff_report_back(
     cache,
-    ptc_thread_id: str,
+    analyst_thread_id: str,
     dispatcher_thread_id: str | None,
     user_id: str | None = None,
     *,
@@ -541,7 +541,7 @@ async def clear_handoff_report_back(
     expected_gen: str | None = None,
     refuse_if_pointer: bool = False,
 ) -> ClearOutcome:
-    """Tear down all report-back state for one PTC thread.
+    """Tear down all report-back state for one analyst's thread.
 
     Idempotent; the whole teardown is one atomic script so a partial failure
     can't leak the per-user cap. ``expected_gen`` fences it to one dispatch
@@ -556,7 +556,7 @@ async def clear_handoff_report_back(
     means a report-back admission consummated (or is mid-flight) for this
     pair, and only its serialized lifecycle may drain it — the whole
     teardown is refused atomically (falsy outcome, no fencer gen).
-    ``user_id`` (else read from ``ptc_origin``)
+    ``user_id`` (else read from the origin record)
     releases the cap slot — if unresolvable we WARN rather than silently leak
     it. Does not swallow Redis errors — callers wrap it. The drained run id
     is recorded on the drained-run list (``rb_done_key``) so a client that
@@ -564,7 +564,7 @@ async def clear_handoff_report_back(
     skips that (a deleted Chief of Staff thread, where nothing can render
     those turns).
     """
-    origin = await cache.get(ptc_origin_key(ptc_thread_id))
+    origin = await cache.get(origin_key(analyst_thread_id))
     if user_id is None and isinstance(origin, dict):
         user_id = origin.get("user_id")
 
@@ -572,7 +572,7 @@ async def clear_handoff_report_back(
     drained_run_id = None
     if record_drained and dispatcher_thread_id:
         try:
-            ptr = await cache.get(rb_run_key(dispatcher_thread_id, ptc_thread_id))
+            ptr = await cache.get(rb_run_key(dispatcher_thread_id, analyst_thread_id))
             if isinstance(ptr, dict):
                 drained_run_id = ptr.get("run_id")
         except Exception:
@@ -582,15 +582,15 @@ async def clear_handoff_report_back(
         res = await cache.client.eval(
             GATED_TEARDOWN_LUA,
             5,
-            ptc_origin_key(ptc_thread_id),
-            rb_run_key(dispatcher_thread_id, ptc_thread_id)
+            origin_key(analyst_thread_id),
+            rb_run_key(dispatcher_thread_id, analyst_thread_id)
             if dispatcher_thread_id
             else "",
             watch_key(dispatcher_thread_id) if dispatcher_thread_id else "",
             user_pending_key(user_id) if user_id else "",
-            ptc_teardown_tombstone_key(ptc_thread_id),
+            teardown_tombstone_key(analyst_thread_id),
             expected_gen or "",
-            ptc_thread_id,
+            analyst_thread_id,
             TEARDOWN_TOMBSTONE_TTL,
             "1" if refuse_if_pointer else "0",
         )
@@ -600,13 +600,13 @@ async def clear_handoff_report_back(
             fencer_gen = decode(res[1]) if len(res) > 1 and res[1] else None
             if fencer_gen is None:
                 logger.info(
-                    f"[HANDOFF_REPORT_BACK] Teardown for {ptc_thread_id} refused: "
+                    f"[HANDOFF_REPORT_BACK] Teardown for {analyst_thread_id} refused: "
                     f"a report-back run pointer is live on thread "
                     f"{dispatcher_thread_id}"
                 )
             else:
                 logger.info(
-                    f"[HANDOFF_REPORT_BACK] Teardown for {ptc_thread_id} skipped: a "
+                    f"[HANDOFF_REPORT_BACK] Teardown for {analyst_thread_id} skipped: a "
                     f"newer dispatch generation owns the pair on thread "
                     f"{dispatcher_thread_id}"
                 )
@@ -617,8 +617,8 @@ async def clear_handoff_report_back(
             # the user out at MAX_DISPATCH_PER_USER.
             logger.warning(
                 f"[HANDOFF_REPORT_BACK] Cannot release per-user cap slot for "
-                f"{ptc_thread_id} (thread {dispatcher_thread_id}): user id "
-                f"unresolved (ptc_origin expired/missing); slot may leak"
+                f"{analyst_thread_id} (thread {dispatcher_thread_id}): user id "
+                f"unresolved (origin record expired/missing); slot may leak"
             )
 
         if drained_run_id:

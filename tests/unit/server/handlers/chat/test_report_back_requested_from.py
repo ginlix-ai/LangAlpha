@@ -15,11 +15,11 @@ from src.server.services import automation_delivery
 from src.server.services.automation_delivery import Delivery, Target
 from src.server.services.report_back.handoff import requested_from as RF
 from src.server.services.report_back.handoff import reserve as R
-from src.server.contracts.handoff_keys import rb_run_key, ptc_origin_key
+from src.server.contracts.handoff_keys import rb_run_key, origin_key
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache
 
 DISPATCHER = "cos-1"
-PTC = "ptc-1"
+ANALYST = "ptc-1"
 
 DESK = Target(entry="slack:T/C", address="slack:T/C", name="#desk", ok=True)
 DISCORD_DM = Target(entry="discord", address="discord:@me", name=None, ok=True)
@@ -286,7 +286,7 @@ def cache(monkeypatch):
 
 async def _reserve(entry: dict | None) -> str:
     kwargs = {} if entry is None else {"requested_from": entry}
-    async with R.reserve(DISPATCHER, PTC, "ws-1", "fws-1", "u-1", **kwargs) as slot:
+    async with R.reserve(DISPATCHER, ANALYST, "ws-1", "fws-1", "u-1", **kwargs) as slot:
         assert slot.error is None
         slot.commit()
         return slot.dispatch_gen
@@ -297,12 +297,12 @@ class TestTheReservedRecord:
     async def test_it_records_where_the_dispatch_came_from(self, cache):
         entry = RF.of_turn(_run_turn(DESK), "Value NVDA")
         await _reserve(entry)
-        assert cache.kv[ptc_origin_key(PTC)][RF.KEY] == [entry]
+        assert cache.kv[origin_key(ANALYST)][RF.KEY] == [entry]
 
     @pytest.mark.asyncio
     async def test_a_reservation_naming_nothing_records_nothing(self, cache):
         await _reserve(None)
-        assert RF.KEY not in cache.kv[ptc_origin_key(PTC)]
+        assert RF.KEY not in cache.kv[origin_key(ANALYST)]
 
     @pytest.mark.asyncio
     async def test_a_continuation_before_the_report_keeps_the_earlier_request(
@@ -312,7 +312,7 @@ class TestTheReservedRecord:
         second = RF.of_turn({"platform": "slack"}, "And AMD")
         await _reserve(first)
         await _reserve(second)
-        assert cache.kv[ptc_origin_key(PTC)][RF.KEY] == [first, second]
+        assert cache.kv[origin_key(ANALYST)][RF.KEY] == [first, second]
 
     @pytest.mark.asyncio
     async def test_a_continuation_after_the_report_started_keeps_only_its_own(
@@ -321,12 +321,12 @@ class TestTheReservedRecord:
         first = RF.of_turn(_run_turn(DESK), "Value NVDA")
         second = RF.of_turn({"platform": "slack"}, "And AMD")
         gen = await _reserve(first)
-        cache.kv[rb_run_key(DISPATCHER, PTC)] = {
+        cache.kv[rb_run_key(DISPATCHER, ANALYST)] = {
             "run_id": "run-1",
             "dispatch_gen": gen,
         }
         await _reserve(second)
-        assert cache.kv[ptc_origin_key(PTC)][RF.KEY] == [second]
+        assert cache.kv[origin_key(ANALYST)][RF.KEY] == [second]
 
     @pytest.mark.asyncio
     async def test_a_report_of_an_older_dispatch_does_not_count(self, cache):
@@ -335,25 +335,25 @@ class TestTheReservedRecord:
         first = RF.of_turn(_run_turn(DESK), "Value NVDA")
         second = RF.of_turn({"platform": "slack"}, "And AMD")
         await _reserve(first)
-        cache.kv[rb_run_key(DISPATCHER, PTC)] = {
+        cache.kv[rb_run_key(DISPATCHER, ANALYST)] = {
             "run_id": "run-0",
             "dispatch_gen": "g-old",
         }
         await _reserve(second)
-        assert cache.kv[ptc_origin_key(PTC)][RF.KEY] == [first, second]
+        assert cache.kv[origin_key(ANALYST)][RF.KEY] == [first, second]
 
     @pytest.mark.asyncio
     async def test_a_record_from_before_adds_only_this_request(self, cache):
-        cache.kv[ptc_origin_key(PTC)] = {
+        cache.kv[origin_key(ANALYST)] = {
             "home_thread_id": DISPATCHER,
-            "ptc_thread_id": PTC,
+            "ptc_thread_id": ANALYST,
             "report_back": True,
             "user_id": "u-1",
             "dispatch_gen": "g-0",
         }
         entry = RF.of_turn({"platform": "slack"}, "And AMD")
         await _reserve(entry)
-        assert cache.kv[ptc_origin_key(PTC)][RF.KEY] == [entry]
+        assert cache.kv[origin_key(ANALYST)][RF.KEY] == [entry]
 
     @pytest.mark.asyncio
     async def test_a_failed_read_records_this_request_alone(self, cache, monkeypatch):
@@ -362,11 +362,11 @@ class TestTheReservedRecord:
         real = cache.get_strict
 
         async def flaky(key):
-            if key == rb_run_key(DISPATCHER, PTC):
+            if key == rb_run_key(DISPATCHER, ANALYST):
                 raise ConnectionError("blip")
             return await real(key)
 
         monkeypatch.setattr(cache, "get_strict", flaky)
         second = RF.of_turn({"platform": "slack"}, "And AMD")
         await _reserve(second)
-        assert cache.kv[ptc_origin_key(PTC)][RF.KEY] == [second]
+        assert cache.kv[origin_key(ANALYST)][RF.KEY] == [second]

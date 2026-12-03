@@ -17,6 +17,10 @@ from typing import (
 
 from psycopg.rows import dict_row
 
+from src.server.contracts.handoff_keys import (
+    ANALYST_THREAD_FIELD,
+    EARLIER_ANALYST_THREAD_FIELD,
+)
 from src.server.database import pool
 # Re-exported so the hook_jobs split stays invisible to every call site.
 from src.server.database.runs.hook_jobs import (  # noqa: F401
@@ -376,8 +380,17 @@ def _watch_clear_insert_sql(
     source: str, *, suffix: str, error_wake: bool, refuse_if_pointer: bool
 ) -> str:
     """The ``watch_clear`` an analyst's report_back owes once it leaves the
-    open set, inserted from the ``source`` CTE in the same statement."""
+    open set, inserted from the ``source`` CTE in the same statement.
+
+    A row from before this release names the analyst only under the earlier
+    key, so either key matches, and the clear names it under both, which the
+    build before this one reads.
+    """
     refuse = ",\n               'refuse_if_pointer', true" if refuse_if_pointer else ""
+    analyst = (
+        f"COALESCE(payload->>'{ANALYST_THREAD_FIELD}', "
+        f"payload->>'{EARLIER_ANALYST_THREAD_FIELD}')"
+    )
     return f"""
     INSERT INTO hook_outbox (
         run_id, conversation_thread_id, hook_type,
@@ -385,13 +398,15 @@ def _watch_clear_insert_sql(
     )
     SELECT run_id, conversation_thread_id, 'watch_clear',
            jsonb_build_object(
-               'ptc_thread_id', payload->>'ptc_thread_id',
+               '{ANALYST_THREAD_FIELD}', {analyst},
+               '{EARLIER_ANALYST_THREAD_FIELD}', {analyst},
                'error_wake', {"true" if error_wake else "false"},
                'dispatch_gen', payload->'dispatch_gen'{refuse}
            ),
            ordering_key, hook_outbox_id || ':{suffix}', created_at
     FROM {source}
-    WHERE hook_type = 'report_back' AND payload ? 'ptc_thread_id'
+    WHERE hook_type = 'report_back'
+      AND payload ?| array['{ANALYST_THREAD_FIELD}', '{EARLIER_ANALYST_THREAD_FIELD}']
     ON CONFLICT (idempotency_key) DO NOTHING
 """
 

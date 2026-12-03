@@ -22,8 +22,8 @@ from tests.unit.server.handlers.chat.redis_fakes import (
 )
 
 
-def _seed_pointer(cache: _FakeCache, dispatcher: str, ptc: str, run_id: str) -> None:
-    cache.kv[keys.rb_run_key(dispatcher, ptc)] = {"run_id": run_id}
+def _seed_pointer(cache: _FakeCache, dispatcher: str, analyst: str, run_id: str) -> None:
+    cache.kv[keys.rb_run_key(dispatcher, analyst)] = {"run_id": run_id}
 
 
 # ---------------------------------------------------------------------------
@@ -51,15 +51,15 @@ async def test_clear_records_drained_run_newest_first_with_ttl():
 async def test_clear_without_run_pointer_records_nothing():
     """No pointer -> nothing was ever dispatched for this pair; nothing to find."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
 
-    await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+    await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
 
     assert not cache.client.lists.get(keys.rb_done_key(dispatcher))
     # The teardown itself still ran.
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
-    assert f"ptc_origin:{ptc}" not in cache.kv
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert keys.origin_key(analyst) not in cache.kv
 
 
 @pytest.mark.asyncio
@@ -67,12 +67,12 @@ async def test_done_list_bounded_at_max():
     cache = _FakeCache()
     dispatcher = "cos-1"
     count = keys.RB_DONE_MAX + 2
-    ptcs = [f"ptc-{i}" for i in range(1, count + 1)]
-    _seed_dispatched(cache, dispatcher, ptcs)
+    analysts = [f"ptc-{i}" for i in range(1, count + 1)]
+    _seed_dispatched(cache, dispatcher, analysts)
 
-    for i, ptc in enumerate(ptcs, 1):
-        _seed_pointer(cache, dispatcher, ptc, f"rb-run-{i}")
-        await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+    for i, analyst in enumerate(analysts, 1):
+        _seed_pointer(cache, dispatcher, analyst, f"rb-run-{i}")
+        await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
 
     done = cache.client.lists[keys.rb_done_key(dispatcher)]
     assert len(done) == keys.RB_DONE_MAX
@@ -85,14 +85,14 @@ async def test_retried_clear_does_not_duplicate_run_id():
     """A re-cleared pair (e.g. the consumer's belt-and-suspenders pointer
     re-assert racing the terminal) LREM-dedups: the run id appears once."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    _seed_pointer(cache, dispatcher, ptc, "rb-run-1")
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    _seed_pointer(cache, dispatcher, analyst, "rb-run-1")
 
-    await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+    await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
     # Retry: the pointer was re-asserted after the first clear.
-    _seed_pointer(cache, dispatcher, ptc, "rb-run-1")
-    await pointer.clear_handoff_report_back(cache, ptc, dispatcher)
+    _seed_pointer(cache, dispatcher, analyst, "rb-run-1")
+    await pointer.clear_handoff_report_back(cache, analyst, dispatcher)
 
     assert cache.client.lists[keys.rb_done_key(dispatcher)] == ["rb-run-1"]
 
@@ -101,21 +101,21 @@ async def test_retried_clear_does_not_duplicate_run_id():
 async def test_recording_failure_does_not_break_clear():
     """Recording is best-effort: a Redis failure there must not fail the clear."""
     cache = _FakeCache()
-    dispatcher, ptc = "cos-1", "ptc-1"
-    _seed_dispatched(cache, dispatcher, [ptc])
-    _seed_pointer(cache, dispatcher, ptc, "rb-run-1")
+    dispatcher, analyst = "cos-1", "ptc-1"
+    _seed_dispatched(cache, dispatcher, [analyst])
+    _seed_pointer(cache, dispatcher, analyst, "rb-run-1")
 
     async def _boom(key, value):
         raise RuntimeError("redis down")
 
     cache.client.lpush = _boom
 
-    await pointer.clear_handoff_report_back(cache, ptc, dispatcher)  # must not raise
+    await pointer.clear_handoff_report_back(cache, analyst, dispatcher)  # must not raise
 
     # Teardown fully applied despite the failed record.
-    assert ptc not in cache.client.sets.get(keys.watch_key(dispatcher), set())
-    assert f"ptc_origin:{ptc}" not in cache.kv
-    assert keys.rb_run_key(dispatcher, ptc) not in cache.kv
+    assert analyst not in cache.client.sets.get(keys.watch_key(dispatcher), set())
+    assert keys.origin_key(analyst) not in cache.kv
+    assert keys.rb_run_key(dispatcher, analyst) not in cache.kv
     assert not cache.client.lists.get(keys.rb_done_key(dispatcher))
 
 

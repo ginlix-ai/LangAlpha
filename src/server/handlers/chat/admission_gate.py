@@ -156,7 +156,7 @@ def _is_agent_hand_off(request: ChatRequest) -> bool:
         origin is not None
         and origin.type == "agent"
         and origin.agent == "chief_of_staff"
-        and not request.report_back_ptc_thread_id
+        and not request.report_back_analyst_thread_id
         and request.report_source is None
         and request.steer_job_id is None
         and request.retry_of_run_id is None

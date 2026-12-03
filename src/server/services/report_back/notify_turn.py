@@ -1,8 +1,8 @@
 """Shared machinery for synthetic notification turns.
 
 Two dispatch relationships post system-authored turns into a watching
-thread when background work finishes: Chief of Staff←PTC report-backs and
-PTC←background-subagent task report-backs. Both need the same transport
+thread when background work finishes: Chief of Staff←analyst report-backs and
+agent←background-subagent task report-backs. Both need the same transport
 discipline: a park while the receiving thread is busy, an admission-aware
 POST defer loop bounded by the outbox lease, and a terminal wait that holds
 the job (and thus the per-thread ordering chain) open until the
@@ -677,7 +677,7 @@ async def post_notification_turn(
     user's Claude Code turns at once (``too_many_turns``), for a caller that
     asks again by the clock (``outbox_alerts.wait_for_room``) rather than waiting
     here for turns on other threads to end.
-    ``subject`` is a short label for log lines (e.g. the source PTC thread
+    ``subject`` is a short label for log lines (e.g. the source analyst thread
     or task id). ``route`` is the thread route posted to: ``messages``, or
     ``retry`` with a retry body.
     """

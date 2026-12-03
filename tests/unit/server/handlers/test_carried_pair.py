@@ -23,7 +23,7 @@ _GET_RUN = "src.server.database.runs.lifecycle.get_run"
 
 
 def _request(**fields):
-    base = {"report_back_ptc_thread_id": None, "origin_dispatch_gen": None}
+    base = {"report_back_analyst_thread_id": None, "origin_dispatch_gen": None}
     base.update(fields)
     return SimpleNamespace(**base)
 
@@ -36,7 +36,11 @@ def _after(latest) -> PriorAttempt:
     return PriorAttempt(latest=latest, retried=None)
 
 
-_SUMMARY_PAIR = {"report_back_ptc_thread_id": "ptc-9", "origin_dispatch_gen": "gen-3"}
+_SUMMARY_PAIR = {
+    "report_back_analyst_thread_id": "ptc-9",
+    "report_back_ptc_thread_id": "ptc-9",
+    "origin_dispatch_gen": "gen-3",
+}
 
 
 def test_the_turn_after_an_interrupted_summary_takes_its_pair():
@@ -57,8 +61,21 @@ def test_the_turn_after_a_summary_a_restart_stopped_takes_its_pair():
     assert carried_pair(_request(), _after(user_stop)) == {}
 
 
+@pytest.mark.parametrize(
+    "stamped",
+    ["report_back_analyst_thread_id", "report_back_ptc_thread_id"],
+    ids=["this_build", "earlier_build"],
+)
+def test_a_pair_stamped_under_either_name_is_carried_under_both(stamped):
+    """A summary the build before this one started names its pair only under
+    the earlier key, and that build reads only that key of the turn it hands
+    the pair to."""
+    prior = _after(_attempt("interrupted", **{stamped: "ptc-9"}, origin_dispatch_gen="gen-3"))
+    assert carried_pair(_request(), prior) == _SUMMARY_PAIR
+
+
 def test_a_summary_names_its_own_pair_and_takes_none():
-    req = _request(report_back_ptc_thread_id="ptc-2", origin_dispatch_gen="gen-5")
+    req = _request(report_back_analyst_thread_id="ptc-2", origin_dispatch_gen="gen-5")
     assert carried_pair(req, _after(_attempt("interrupted", **_SUMMARY_PAIR))) == {}
 
 
@@ -113,6 +130,7 @@ def test_the_carrying_turn_releases_the_pair_under_its_generation():
     assert sorted(j.hook_type for j in jobs) == ["user_feed", "user_notification", "watch_clear"]
     (wc,) = [j for j in jobs if j.hook_type == "watch_clear"]
     assert wc.payload == {
+        "analyst_thread_id": "ptc-9",
         "ptc_thread_id": "ptc-9",
         "user_id": "u-1",
         "error_wake": False,

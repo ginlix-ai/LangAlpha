@@ -611,6 +611,42 @@ async def test_report_source_survives_only_a_service_token_request(monkeypatch, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name", ["report_back_analyst_thread_id", "report_back_ptc_thread_id"]
+)
+async def test_a_report_back_run_names_its_analyst_under_both_metadata_names(
+    monkeypatch, name
+):
+    """A worker of the build before this one may finalize the run, and it
+    reads only the earlier key: missing it, it enqueues no watch clear and
+    the pair holds its cap slot for a day."""
+    monkeypatch.setattr("src.config.settings.HOST_MODE", "platform")
+    monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", TOKEN)
+    app = _app()
+    seen = {}
+
+    def _capture(**kwargs):
+        seen.update(kwargs)
+        return _stub_agent_workflow(**kwargs)
+
+    with (
+        _stub_workflow(),
+        patch("src.server.handlers.chat.astream_agent_workflow", new=_capture),
+    ):
+        resp = await _post(
+            app,
+            headers={"X-Service-Token": TOKEN},
+            body={**_BODY, name: "analyst-1", "origin_dispatch_gen": "gen-1"},
+        )
+    assert resp.status_code == 200, resp.text
+    assert seen["run_metadata"] == {
+        "report_back_analyst_thread_id": "analyst-1",
+        "report_back_ptc_thread_id": "analyst-1",
+        "origin_dispatch_gen": "gen-1",
+    }
+
+
+@pytest.mark.asyncio
 async def test_non_ascii_service_token_rejected_not_500(monkeypatch):
     """A non-ASCII X-Service-Token must 403, not 500. Header values arrive
     latin-1-decoded, and the compare now runs through service_token_matches

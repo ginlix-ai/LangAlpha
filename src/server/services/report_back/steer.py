@@ -53,6 +53,7 @@ from datetime import UTC, datetime, timedelta
 
 from harness.agent.middleware.steering import ALL_KINDS, SteeredReport
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from src.server.contracts.handoff_keys import ANALYST_THREAD_FIELD, analyst_thread_of
 from src.server.database.runs.alerts import table as alert_table
 from src.server.services.report_back import command as command_rb
 from src.server.services.report_back.notify_turn import NotOwed, ReportPipeline
@@ -508,8 +509,10 @@ async def _overtaken_since_read(held: list[dict], run_id: str) -> set[str]:
 
     async def overtaken(job: dict) -> bool:
         try:
-            ptc_thread_id = (job.get("payload") or {})["ptc_thread_id"]
-            return await overtaking_run(job.get("run_id"), ptc_thread_id) is not None
+            analyst_thread_id = analyst_thread_of(job.get("payload") or {})
+            if not analyst_thread_id:
+                raise KeyError(ANALYST_THREAD_FIELD)
+            return await overtaking_run(job.get("run_id"), analyst_thread_id) is not None
         except Exception:
             logger.warning(
                 f"[REPORT_STEER] Re-reading report job {job['hook_outbox_id']} "
@@ -673,16 +676,16 @@ async def _analyst_offer(job: dict, thread_id: str) -> SteeredReport | None:
     # Its summary run already started (the executor recovers the job from
     # there), or a newer run took the report over (the executor drops it).
     if await summary_started(
-        cache, owed.dispatcher_thread_id, owed.ptc_thread_id, analyst_request_key(job_id)
+        cache, owed.dispatcher_thread_id, owed.analyst_thread_id, analyst_request_key(job_id)
     ):
         return None
-    if await overtaking_run(job.get("run_id"), owed.ptc_thread_id):
+    if await overtaking_run(job.get("run_id"), owed.analyst_thread_id):
         return None
     # A hand-off from this thread still waits on the analyst's: the run that
     # reads it reports back instead (the executor waits it out).
     from src.server.database.runs import steers as steers_db
 
-    if await steers_db.has_live_hand_off(owed.ptc_thread_id, owed.dispatcher_thread_id):
+    if await steers_db.has_live_hand_off(owed.analyst_thread_id, owed.dispatcher_thread_id):
         return None
     content, report_source = await report_message(owed, steered=True)
     return SteeredReport(

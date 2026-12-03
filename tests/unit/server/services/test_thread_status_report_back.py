@@ -27,13 +27,13 @@ def _seed(cache: _FakeCache, dispatcher: str, members: list[str], run_pointers: 
     cache.client.sets[keys.watch_key(dispatcher)] = set(members)
     # A live member always carries an origin (reserve writes both atomically);
     # the status read treats originless members as orphans and reaps them.
-    for ptc in members:
-        cache.client.kv[keys.ptc_origin_key(ptc)] = json.dumps(
+    for analyst in members:
+        cache.client.kv[keys.origin_key(analyst)] = json.dumps(
             {"home_thread_id": dispatcher, "report_back": True}
         )
     # Pointers are read via client.mget (raw serialized JSON), matching prod.
-    for ptc, run_id in run_pointers.items():
-        cache.client.kv[keys.rb_run_key(dispatcher, ptc)] = json.dumps(
+    for analyst, run_id in run_pointers.items():
+        cache.client.kv[keys.rb_run_key(dispatcher, analyst)] = json.dumps(
             {"run_id": run_id}
         )
 
@@ -220,7 +220,7 @@ async def test_status_excludes_and_reaps_originless_members():
     cache = _FakeCache()
     dispatcher = "cos-1"
     _seed(cache, dispatcher, ["ptc-live", "ptc-orphan"], {"ptc-live": "rb-live"})
-    del cache.client.kv[keys.ptc_origin_key("ptc-orphan")]
+    del cache.client.kv[keys.origin_key("ptc-orphan")]
 
     with (
         patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache),
@@ -239,7 +239,7 @@ async def test_status_with_only_orphans_reads_drained():
     cache = _FakeCache()
     dispatcher = "cos-1"
     _seed(cache, dispatcher, ["ptc-orphan"], {})
-    del cache.client.kv[keys.ptc_origin_key("ptc-orphan")]
+    del cache.client.kv[keys.origin_key("ptc-orphan")]
 
     with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
         resp = await status.read_report_back_status(dispatcher, OWNER)
@@ -256,7 +256,7 @@ async def test_status_orphan_reap_failure_still_filters_the_derivation():
     cache = _FakeCache()
     dispatcher = "cos-1"
     _seed(cache, dispatcher, ["ptc-orphan"], {})
-    del cache.client.kv[keys.ptc_origin_key("ptc-orphan")]
+    del cache.client.kv[keys.origin_key("ptc-orphan")]
 
     async def _boom(*_a, **_k):
         raise RuntimeError("eval failed")
@@ -521,18 +521,18 @@ async def test_a_thread_lists_both_registries_drained_runs_in_thread_order():
 # --- A member is owed until its summary run ends -----------------------------
 
 
-def _seed_summary(cache: _FakeCache, dispatcher: str, ptc: str, *, origin_gen, ptr_gen, run_id="rb-1"):
-    cache.client.sets[keys.watch_key(dispatcher)] = {ptc}
-    cache.client.kv[keys.ptc_origin_key(ptc)] = json.dumps(
+def _seed_summary(cache: _FakeCache, dispatcher: str, analyst: str, *, origin_gen, ptr_gen, run_id="rb-1"):
+    cache.client.sets[keys.watch_key(dispatcher)] = {analyst}
+    cache.client.kv[keys.origin_key(analyst)] = json.dumps(
         {"home_thread_id": dispatcher, "report_back": True, "dispatch_gen": origin_gen}
     )
-    cache.client.kv[keys.rb_run_key(dispatcher, ptc)] = json.dumps(
+    cache.client.kv[keys.rb_run_key(dispatcher, analyst)] = json.dumps(
         {"run_id": run_id, "dispatch_gen": ptr_gen}
     )
 
 
-def _job(ptc: str, run_id: str | None = None) -> dict:
-    payload = {"ptc_thread_id": ptc, "dispatch_gen": "g1"}
+def _job(analyst: str, run_id: str | None = None) -> dict:
+    payload = {"ptc_thread_id": analyst, "dispatch_gen": "g1"}
     if run_id:
         payload["dispatched_run_id"] = run_id
     return {"hook_type": "report_back", "payload": payload}
@@ -637,11 +637,11 @@ def _seed_two(cache: _FakeCache, dispatcher: str) -> None:
     """``ptc-owed``'s summary is still running; ``ptc-settled``'s has ended
     for its current dispatch."""
     cache.client.sets[keys.watch_key(dispatcher)] = {"ptc-owed", "ptc-settled"}
-    for ptc, run_id in (("ptc-owed", "rb-owed"), ("ptc-settled", "rb-settled")):
-        cache.client.kv[keys.ptc_origin_key(ptc)] = json.dumps(
+    for analyst, run_id in (("ptc-owed", "rb-owed"), ("ptc-settled", "rb-settled")):
+        cache.client.kv[keys.origin_key(analyst)] = json.dumps(
             {"home_thread_id": dispatcher, "report_back": True, "dispatch_gen": "g1"}
         )
-        cache.client.kv[keys.rb_run_key(dispatcher, ptc)] = json.dumps(
+        cache.client.kv[keys.rb_run_key(dispatcher, analyst)] = json.dumps(
             {"run_id": run_id, "dispatch_gen": "g1"}
         )
 
