@@ -26,11 +26,11 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
-from harness.config.core import MCPServerConfig, ServerAuth, VaultBlueprint
+from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig, VaultBlueprint
 from harness.config.file_utils import substitute_env_vars
 
 logger = logging.getLogger(__name__)
@@ -64,7 +64,7 @@ class ServerMeta(BaseModel):
     # package's, as a site or the https address of the image itself.
     icon: str | None = None
     # Bundles only, like ``vault_blueprints``: see MCPServerConfig.
-    auth: ServerAuth | None = None
+    auth: str | None = None
     tools: list[str] | None = None
 
     model_config = {"extra": "forbid"}
@@ -353,14 +353,61 @@ def _staged_entrypoint(server: MCPServerConfig) -> str | None:
     return Path(args[2]).name
 
 
+class BundledServers(NamedTuple):
+    """The servers the loaded bundles declare, and the names of those left
+    out because no credential this process can attach stands behind their
+    ``auth`` word."""
+
+    servers: list[MCPServerConfig]
+    unserved: frozenset[str]
+
+
+@functools.cache
+def _say_no_host() -> None:
+    # Once per process: the cause is the process, not one bundle.
+    logger.warning(
+        "no application is installed in this process, so no credential kind "
+        "can be attached; bundled servers that name one are left out"
+    )
+
+
+def _unserved(bundle: str, key: str, word: str | None) -> bool:
+    """Whether ``word`` leaves the server out here, said at the level its
+    cause deserves: a pack that does not run is expected, a process with no
+    application is said once, and a word nothing declares is a fault."""
+    from harness.agent.host import host
+
+    if word is None or word == DATA_TOKEN_AUTH:
+        return False
+    words = host().mcp_words
+    if words is None:
+        _say_no_host()
+        return True
+    refusal = words.refusal("auth", word)
+    if refusal is None:
+        return False
+    if words.declared_by_absent("auth", word):
+        logger.info("bundled plugin %s: server %r is left out: %s", bundle, key, refusal)
+    else:
+        logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
+    return True
+
+
 def bundled_mcp_servers() -> list[MCPServerConfig]:
-    """Every server the bundles declare, in bundle then declaration order.
+    """Every server the bundles declare, in bundle then declaration order."""
+    return read_bundled_servers().servers
+
+
+def read_bundled_servers() -> BundledServers:
+    """The servers the bundles declare, in bundle then declaration order,
+    and the ones left out for their ``auth`` word.
 
     A bundle whose manifests are unreadable is skipped with a log line
     rather than taking the process down at startup; only two bundles of one
     name stop it (``BundleError``).
     """
     servers: list[MCPServerConfig] = []
+    unserved: set[str] = set()
     staged: dict[str, str] = {}
     claimed_names: dict[str, str] = {}
     for bundle in bundles():
@@ -384,6 +431,11 @@ def bundled_mcp_servers() -> list[MCPServerConfig]:
                     "bundled plugin %s: server %r declares unknown transport %r",
                     bundle.name, key, entry.get("type"),
                 )
+                continue
+            # Its credential is the server's whole reach: read without one
+            # the relay can attach, it would be offered and every call fail.
+            if _unserved(bundle.name, key, server.auth):
+                unserved.add(server.name)
                 continue
             # Two bundles whose entry points share a file name stage to the
             # same sandbox path, and the launch args are rewritten to that
@@ -416,7 +468,7 @@ def bundled_mcp_servers() -> list[MCPServerConfig]:
                 staged[filename] = f"{bundle.name}/{key}"
             claimed_names[server.name] = f"{bundle.name}/{key}"
             servers.append(server)
-    return servers
+    return BundledServers(servers, frozenset(unserved))
 
 
 def absent_server_names() -> frozenset[str]:

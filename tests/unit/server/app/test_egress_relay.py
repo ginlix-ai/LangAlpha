@@ -2393,8 +2393,8 @@ class TestPlatformCredential:
     def platform(self, env):
         from harness.config.core import MCPServerConfig
         from src.server.services.egress.platform_accounts import (
-            PLATFORM_ACCOUNTS,
             PlatformAccount,
+            account_kind,
         )
 
         holder = {"disabled": frozenset(), "keys_asked": []}
@@ -2426,14 +2426,14 @@ class TestPlatformCredential:
                 "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
-            patch.dict(
-                PLATFORM_ACCOUNTS,
-                {"firecrawl_account": PlatformAccount(
+            patch(
+                "src.server.services.egress.builtin_parts.credential_kinds",
+                return_value={"firecrawl_account": account_kind(PlatformAccount(
                     key_for=_key_for, provision=AsyncMock(), recheck_key=AsyncMock(),
                     configured=lambda: True,
                     meter=meter, vendor="firecrawl", name="Firecrawl",
                     terms_url="https://www.firecrawl.dev/terms-of-service",
-                )},
+                ))},
             ),
             patch("src.server.services.mcp_config.account_disabled_builtins", _disabled),
         ):
@@ -2494,8 +2494,8 @@ class TestPaidCallDispatch:
         from harness.config.core import MCPServerConfig
         from src.server.services.egress.firecrawl_meter import FirecrawlMeter
         from src.server.services.egress.platform_accounts import (
-            PLATFORM_ACCOUNTS,
             PlatformAccount,
+            account_kind,
         )
 
         async def _key_for(user_id: str) -> str:
@@ -2534,13 +2534,13 @@ class TestPaidCallDispatch:
                 "src.server.runtime.agent_config",
                 SimpleNamespace(mcp=SimpleNamespace(servers=[server])),
             ),
-            patch.dict(
-                PLATFORM_ACCOUNTS,
-                {"firecrawl_account": PlatformAccount(
+            patch(
+                "src.server.services.egress.builtin_parts.credential_kinds",
+                return_value={"firecrawl_account": account_kind(PlatformAccount(
                     key_for=_key_for, provision=AsyncMock(), recheck_key=AsyncMock(),
                     configured=lambda: True, meter=FirecrawlMeter(), vendor="firecrawl",
                     name="Firecrawl", terms_url="https://www.firecrawl.dev/terms-of-service",
-                )},
+                ))},
             ),
             patch("src.server.services.mcp_config.account_disabled_builtins", _disabled),
             patch(f"{metering}.spendable_credits", _spendable),

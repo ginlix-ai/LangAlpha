@@ -309,8 +309,35 @@ class VaultBlueprint(BaseModel):
         return v
 
 
-#: What a built-in http server authenticates with (see ``MCPServerConfig.auth``).
-ServerAuth = Literal["data_token", "firecrawl_account"]
+#: The one ``MCPServerConfig.auth`` word the harness acts on itself: the
+#: computer's own data token, which the client runtime reads and sends.
+DATA_TOKEN_AUTH = "data_token"
+
+#: What an ``auth`` word, and any word a part declares for config, is spelled as.
+CONFIG_WORD = re.compile(r"[a-z][a-z0-9_]*")
+
+
+class ConfigRefused(ValueError):
+    """The config names a key or a word this build does not have. Loading it
+    anyway would run without what the operator asked for, so a boot stops on
+    it, and a reload keeps the config it had."""
+
+
+def auth_refusal(word: str | None) -> str | None:
+    """Why a built-in cannot name ``word`` as its ``auth``, or None. Only the
+    data token is the harness's own; the host says which other words the
+    application defines, and with no host none is defined."""
+    from harness.agent.host import host
+
+    if word is None or word == DATA_TOKEN_AUTH:
+        return None
+    words = host().mcp_words
+    if words is None:
+        return (
+            f"{word!r} names a credential kind, and no application is installed "
+            f"to define one; only {DATA_TOKEN_AUTH!r} needs none"
+        )
+    return words.refusal("auth", word)
 
 
 class MCPServerConfig(BaseModel):
@@ -348,11 +375,11 @@ class MCPServerConfig(BaseModel):
     # the computer's own data token, read from the token file the server keeps
     # current, so the server holds no key of its own; the client resends such a
     # server's requests on a refused token, a rate limit or a gateway error, so
-    # it must be one whose tools only read. Any other value names a key the
-    # host holds for the user (``firecrawl_account``: the Firecrawl account
-    # provisioned for them), which the egress relay attaches, so the sandbox
-    # dials the relay and no key reaches it.
-    auth: ServerAuth | None = None
+    # it must be one whose tools only read. Any other word names a credential
+    # kind the application defines (``create_mcp_config`` asks the host), whose
+    # credential the egress relay attaches, so the sandbox dials the relay and
+    # no key reaches it.
+    auth: str | None = None
     # The tools this server exposes, when it lists more than the agent should
     # see. None exposes every tool the server lists.
     tools: list[str] | None = None
@@ -367,12 +394,19 @@ class MCPServerConfig(BaseModel):
         return (
             self.oauth_connection_id is not None
             or self.source == "org"
-            or self.auth not in (None, "data_token")
+            or self.auth not in (None, DATA_TOKEN_AUTH)
         )
+
+    @field_validator("auth")
+    @classmethod
+    def _auth_is_a_word(cls, v: str | None) -> str | None:
+        if v is not None and not CONFIG_WORD.fullmatch(v):
+            raise ValueError(f"auth {v!r} is not a word: lower-case letters, digits and underscores")
+        return v
 
     @model_validator(mode="after")
     def _auth_is_builtin_http_only(self) -> Self:
-        # Either credential reaches the vendor on the user's behalf, so only a
+        # Any such credential reaches the vendor on the user's behalf, so only a
         # server the operator configured may name one, and only over the one
         # transport whose requests the client stamps and the relay dials.
         if self.auth is None:

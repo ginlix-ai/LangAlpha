@@ -30,6 +30,7 @@ src.packs.ServerPart.chat_context_keys: field tuple[str, ...] = ()
 src.packs.ServerPart.command_outbox: field Callable[[], CommandOutboxTaker] | None = None
 src.packs.ServerPart.comment_anchors: field Callable[[], Mapping[str, AnchorRenderer]] | None = None
 src.packs.ServerPart.connector_families: field Callable[[], tuple[ConnectorFamily, ...]] | None = None
+src.packs.ServerPart.credential_kinds: field Callable[[], Mapping[str, CredentialKind]] | None = None
 src.packs.ServerPart.home_fold: field Callable[[], PackFold] | None = None
 src.packs.ServerPart.http: field Callable[[], HttpPart] | None = None
 src.packs.ServerPart.mcp_row_fields: field Callable[[Any, str], Awaitable[Mapping[str, Any]]] | None = None
@@ -339,6 +340,17 @@ src.server.pack_api.pending_work.PendingWork.connection_changed: implement metho
 src.server.pack_api.pending_work.PendingWork.thread_deleted: implement method async def (self, thread_id: str, *, conn: Any) -> None
 src.server.pack_api.pending_work.PendingWork.turns_cut: implement method async def (self, thread_id: str, from_turn: int, *, conn: Any) -> None
 src.server.pack_api.relay: module
+src.server.pack_api.relay.Caller: dataclass frozen
+src.server.pack_api.relay.Caller.computer_id: required field #2 str | None
+src.server.pack_api.relay.Caller.server_name: required field #3 str
+src.server.pack_api.relay.Caller.tool_name: required field #4 str | None
+src.server.pack_api.relay.Caller.user_id: required field #1 str
+src.server.pack_api.relay.Credential: dataclass frozen
+src.server.pack_api.relay.Credential.headers: required field #1 Mapping[str, str]
+src.server.pack_api.relay.CredentialKind: dataclass frozen
+src.server.pack_api.relay.CredentialKind.configured: field Callable[[], bool] = ...
+src.server.pack_api.relay.CredentialKind.credential_for: required field Callable[[Caller], Awaitable[Credential]]
+src.server.pack_api.relay.CredentialKind.sets: required field frozenset[str]
 src.server.pack_api.relay.RelayError: enum
 src.server.pack_api.relay.RelayError.ACCOUNT_SUSPENDED: member 'account_suspended'
 src.server.pack_api.relay.RelayError.BAD_REQUEST: member 'bad_request'
@@ -566,6 +578,7 @@ harness.agent.host: module
 harness.agent.host.ArtifactRecords
 harness.agent.host.CommandLedger
 harness.agent.host.Host
+harness.agent.host.McpWords
 harness.agent.host.ProvenanceStore
 harness.agent.host.ReportsPending
 harness.agent.host.StoreLock
@@ -606,6 +619,7 @@ harness.config: module
 harness.config.AgentConfig
 harness.config.CompactionConfig
 harness.config.ConfigContext
+harness.config.ConfigRefused
 harness.config.CoreConfig
 harness.config.DaytonaConfig
 harness.config.DockerConfig
@@ -641,6 +655,7 @@ harness.config.agent.host_skill_dirs
 harness.config.configure_logging
 harness.config.configure_structlog
 harness.config.core: module
+harness.config.core.ConfigRefused
 harness.config.core.CoreConfig
 harness.config.core.CredentialedSandboxConfig
 harness.config.core.DaytonaConfig
@@ -659,6 +674,7 @@ harness.config.core.SSHConfig
 harness.config.core.SandboxConfig
 harness.config.core.SecurityConfig
 harness.config.core.VaultBlueprint
+harness.config.core.auth_refusal
 harness.config.core.create_default_security_config
 harness.config.core.detect_provider_kind
 harness.config.core.docker_reachable
@@ -697,6 +713,7 @@ harness.config.loaders.load_from_files
 harness.config.plugins: module
 harness.config.plugins.Bundle
 harness.config.plugins.BundleError
+harness.config.plugins.BundledServers
 harness.config.plugins.ServerMeta
 harness.config.plugins.absent_server_names
 harness.config.plugins.bundle_folders
@@ -704,6 +721,7 @@ harness.config.plugins.bundled_mcp_servers
 harness.config.plugins.bundled_skill_dirs
 harness.config.plugins.bundles
 harness.config.plugins.bundles_on_disk
+harness.config.plugins.read_bundled_servers
 harness.config.plugins.skills_needing_own_data
 harness.config.utils: module
 harness.config.utils.configure_structlog

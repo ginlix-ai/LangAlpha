@@ -1,10 +1,17 @@
-"""MCP: the user's MCP servers, their connections and secrets, and the relay
-a sandbox reaches an OAuth vendor through."""
+"""MCP: the user's MCP servers, their connections and secrets, the relay a
+sandbox reaches a vendor through, and the credential kinds the base's own
+built-ins name."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
 from src.packs import HttpPart, Pack, ServerPart
 from src.server.builtin._singleton import singleton
+
+if TYPE_CHECKING:
+    from src.server.services.egress.builtin_parts import CredentialKind
 
 
 def _http() -> HttpPart:
@@ -31,10 +38,38 @@ def _http() -> HttpPart:
     )
 
 
+def _credential_kinds() -> Mapping[str, CredentialKind]:
+    from src.server.services.egress.firecrawl_meter import FirecrawlMeter
+    from src.server.services.egress.platform_accounts import PlatformAccount, account_kind
+    from src.server.services.firecrawl_accounts import (
+        firecrawl_configured,
+        firecrawl_key_for,
+        provision_firecrawl_account,
+        recheck_firecrawl_key,
+    )
+
+    return {
+        # The Firecrawl account provisioned for the user (``plugins/firecrawl``).
+        "firecrawl_account": account_kind(
+            PlatformAccount(
+                key_for=firecrawl_key_for,
+                provision=provision_firecrawl_account,
+                recheck_key=recheck_firecrawl_key,
+                configured=firecrawl_configured,
+                meter=FirecrawlMeter(),
+                vendor="firecrawl",
+                name="Firecrawl",
+                terms_url="https://www.firecrawl.dev/terms-of-service",
+            )
+        ),
+    }
+
+
 PACK = Pack(
     name="server.mcp",
     server=ServerPart(
         http=_http,
+        credential_kinds=_credential_kinds,
         services=(
             # Refreshes expiring MCP OAuth connections ahead of the hot path; the
             # per-connection advisory try-lock dedups it across workers.

@@ -16,6 +16,10 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
   `example.reading_list_changed`.
 - `routes.py`: the list's routes. An add past the list's limit is refused
   with the pack's own code, `example.list_full`.
+- `credential.py`: a credential kind, `example_reader`, which an operator's
+  built-in MCP server names in its `auth` to have the egress relay send its
+  credential on every call; a server naming it where the pack does not run
+  stops the config load.
 
 A pack imports the server only through `src/server/pack_api/`, the harness
 only through its public modules (`PUBLIC_MODULES` in `src/harness/__init__.py`)

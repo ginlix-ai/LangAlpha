@@ -52,15 +52,15 @@ class Unknown(Exception):
 def terms_for(vendor: str) -> PlatformAccount | None:
     """The platform account whose terms ``vendor`` names."""
     # Imported here: the registry imports the accounts that call this gate.
-    from src.server.services.egress.platform_accounts import PLATFORM_ACCOUNTS
+    from src.server.services.egress.platform_accounts import platform_accounts
 
-    return next((a for a in PLATFORM_ACCOUNTS.values() if a.vendor == vendor), None)
+    return next((a for a in platform_accounts().values() if a.vendor == vendor), None)
 
 
 def _vendors() -> list[str]:
-    from src.server.services.egress.platform_accounts import PLATFORM_ACCOUNTS
+    from src.server.services.egress.platform_accounts import platform_accounts
 
-    return [a.vendor for a in PLATFORM_ACCOUNTS.values()]
+    return [a.vendor for a in platform_accounts().values()]
 
 
 def _pending_key(user_id: str, vendor: str) -> str:

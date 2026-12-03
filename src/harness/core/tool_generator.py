@@ -17,7 +17,7 @@ from typing import Any
 import structlog
 
 from harness.agent.provenance.types import RESULT_BODY_MAX_BYTES
-from harness.config.core import MCPServerConfig
+from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig
 
 from .mcp_registry import MCPToolInfo
 from .mcp_sanitize import (
@@ -700,7 +700,7 @@ except ImportError:
             if untrusted:
                 entry["headers"] = dict(server.headers or {})
                 entry["discovery_uses_secrets"] = discovery_should_use_secrets(server)
-            elif server.auth == "data_token":
+            elif server.auth == DATA_TOKEN_AUTH:
                 # A built-in's headers are host credentials for discovery and
                 # never ship; the client brings the sandbox's own token instead.
                 entry["auth"] = server.auth

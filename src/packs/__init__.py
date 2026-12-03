@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from src.server.services.artifacts.anchors import AnchorRenderer
     from src.server.services.commands.outbox import CommandOutboxTaker
     from src.server.services.connector_families import ConnectorFamily
+    from src.server.services.egress.builtin_parts import CredentialKind
     from src.server.services.mcp_config import ResolvedMCP
     from src.server.services.pending_work import PendingWork
     from src.server.services.user_data_parts import UserData
@@ -176,6 +177,18 @@ class ServerPart:
     and refuse them, so the function imports nothing but what names the
     hosts. No two packs on disk declare one family name.
 
+    ``credential_kinds`` returns the credential kinds the pack defines, by
+    the word an operator's MCP server names in its ``auth``
+    (``src.server.services.egress.builtin_parts``): the credential the egress
+    relay attaches for the caller to every call to such a server. A server
+    in the operator's config whose ``auth`` names a word no running part
+    declares stops the config load, and one an absent pack declares is
+    refused as that pack's. Like ``connector_families`` it is called for a
+    pack on disk that does not run, only to recognise its words, so the
+    function imports nothing but the kinds' definitions. No two parts on
+    disk declare one word, none declares ``data_token``, the computer's own
+    data token, and no kind sets a header the relay keeps for itself.
+
     ``outbox_alerts`` returns the pack's alerts in the hook outbox, by hook
     type (``src.server.database.runs.alerts``): the notices its watchers owe
     a thread, which a live turn takes in and an executor that cannot wake the
@@ -282,6 +295,7 @@ class ServerPart:
     wakeup_handlers: Callable[[], Mapping[str, WakeupKind]] | None = None
     automation_triggers: tuple[str, ...] = ()
     connector_families: Callable[[], tuple[ConnectorFamily, ...]] | None = None
+    credential_kinds: Callable[[], Mapping[str, CredentialKind]] | None = None
     outbox_alerts: Callable[[], Mapping[str, OutboxAlert]] | None = None
     pending_work: Callable[[], PendingWork] | None = None
     turn_profile: Callable[[ResolvedMCP], Mapping[str, Any] | None] | None = None

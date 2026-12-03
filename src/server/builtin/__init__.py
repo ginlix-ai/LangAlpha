@@ -100,7 +100,11 @@ def check_clashes() -> None:
     costs little and finds what the first did.
 
     One of these parts naming ``tables`` is refused too: its tables are the
-    base chain's, and only a pack's are held to a chain of their own."""
+    base chain's, and only a pack's are held to a chain of their own. The
+    credential kinds are read here as well, so a word two parts declare stops
+    the process before its MCP config names one."""
+    from src.server.services.egress import builtin_parts
+
     for part in BUILTIN:
         if part.server is not None and part.server.tables:
             raise packs.PackError(
@@ -109,3 +113,4 @@ def check_clashes() -> None:
                 f"ServerPart.tables is a pack's"
             )
     packs.refuse_clashes(packs.declared)
+    builtin_parts.registry()

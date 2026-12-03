@@ -267,10 +267,28 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
     Returns:
         Configured MCPConfig object
     """
-    from harness.config.core import MCPConfig, MCPServerConfig
-    from harness.config.plugins import absent_server_names, bundled_mcp_servers
+    from harness.config.core import ConfigRefused, MCPConfig, MCPServerConfig, auth_refusal
+    from harness.config.plugins import absent_server_names, read_bundled_servers
 
     validate_section_fields(data, MCP_REQUIRED_FIELDS, "mcp")
+    # A key the models do not know would otherwise be dropped without a word,
+    # so a setting misspelt, or one this build does not have, would look
+    # applied while the server ran without it.
+    for key in data:
+        if key not in MCPConfig.model_fields:
+            raise ConfigRefused(
+                f"agent_config.yaml mcp.{key} is not an MCP setting; the section "
+                f"takes {', '.join(MCPConfig.model_fields)}"
+            )
+    for position, server in enumerate(data.get("servers") or []):
+        label = server.get("name", position) if isinstance(server, dict) else position
+        if not isinstance(server, dict):
+            raise ConfigRefused(f"agent_config.yaml mcp.servers[{label}] is not a mapping")
+        for key in server:
+            if key not in MCPServerConfig.model_fields:
+                raise ConfigRefused(
+                    f"agent_config.yaml mcp.servers[{label}].{key} is not a key of an MCP server"
+                )
     # The bundles under plugins/ are where the shipped servers are declared;
     # what is left in YAML is the operator's own list. A name that appears in
     # both is an override: the YAML keys are laid over the bundled server and
@@ -288,19 +306,27 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
     # ignored so a config file can't mark one as an (untrusted) workspace
     # server. ``headers`` passes through as a model field (built-ins may
     # declare http/sse headers too).
-    mcp_servers = bundled_mcp_servers()
+    mcp_servers, unserved = read_bundled_servers()
     bundled = len(mcp_servers)
     overridden = 0
     index = {s.name: i for i, s in enumerate(mcp_servers)}
     absent = absent_server_names()
     for server in data.get("servers") or []:
         fields = {k: v for k, v in server.items() if k != "source"}
+        # An override of a server a pack that does not run ships, or of one
+        # its bundle left out for a credential this process cannot attach,
+        # has nothing to lay over, and is not a server of the operator's own.
         if fields.get("name") in absent:
-            # An override of a server whose pack does not run here has
-            # nothing to lay over, and is not a server of the operator's own.
             logger.info(
                 "agent_config.yaml overrides MCP server %r, whose pack does "
                 "not run here; left out",
+                fields.get("name"),
+            )
+            continue
+        if fields.get("name") in unserved:
+            logger.info(
+                "agent_config.yaml overrides MCP server %r, which its bundle "
+                "left out; left out",
                 fields.get("name"),
             )
             continue
@@ -319,6 +345,16 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
             "agent_config.yaml overrides bundled MCP server %r: %s",
             base.name, ", ".join(sorted(k for k in fields if k != "name")) or "nothing",
         )
+    # A bundle's word was asked as the bundle was read, which leaves out a
+    # server it cannot serve; one the operator wrote stops the load.
+    for server in data.get("servers") or []:
+        if server.get("name") in absent | unserved or "auth" not in server:
+            continue
+        refusal = auth_refusal(server["auth"])
+        if refusal is not None:
+            raise ConfigRefused(
+                f"agent_config.yaml mcp.servers[{server.get('name')}].auth: {refusal}"
+            )
     logger.info(
         "MCP servers configured: %d (%d bundled, %d added, %d overridden)",
         len(mcp_servers), bundled, len(mcp_servers) - bundled, overridden,

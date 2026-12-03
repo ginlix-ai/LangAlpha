@@ -32,6 +32,7 @@ from harness.config.agent import (
     CompactionConfig,
 )
 from harness.config.core import (
+    ConfigRefused,
     CoreConfig,
     DaytonaConfig,
     DockerConfig,
@@ -72,6 +73,7 @@ __all__ = [
     "AgentConfig",
     # Context enum
     "ConfigContext",
+    "ConfigRefused",
     # Core data classes
     "CoreConfig",
     "DaytonaConfig",

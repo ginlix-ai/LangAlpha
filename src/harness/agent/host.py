@@ -145,6 +145,22 @@ class ArtifactRecords(Protocol):
         artifact the user opens; raises when it cannot write."""
 
 
+@runtime_checkable
+class McpWords(Protocol):
+    """The words an MCP server's config may name that the application
+    defines, such as the credential kind in ``auth``, which the harness holds
+    as opaque names. Without it, no such word is accepted: nothing in the
+    process could act on one."""
+
+    def refusal(self, field: str, word: str) -> str | None:
+        """Why ``word`` cannot stand in a server's ``field``, said so the
+        operator can fix the config; None when it can."""
+
+    def declared_by_absent(self, field: str, word: str) -> bool:
+        """Whether a part this deployment does not run declares ``word``, so
+        a server naming it is expected to go without here."""
+
+
 @dataclass(frozen=True)
 class Host:
     """The services the application lends every agent this process builds;
@@ -156,6 +172,7 @@ class Host:
     reports_pending: ReportsPending | None = None
     usage: UsageRecords | None = None
     artifacts: ArtifactRecords | None = None
+    mcp_words: McpWords | None = None
 
 
 _host = Host()

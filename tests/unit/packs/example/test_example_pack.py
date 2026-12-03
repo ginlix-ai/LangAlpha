@@ -242,3 +242,26 @@ def test_beside_finance_the_samples_tool_follows_finances(deploy):
 
     at = DEFAULT_TOOLS.index("screen_stocks") + 1
     assert tools == [*DEFAULT_TOOLS[:at], "AddReadingItem", *DEFAULT_TOOLS[at:]]
+
+
+def test_a_builtin_names_the_samples_credential_kind(deploy, monkeypatch):
+    deploy("example")
+    from harness.config.utils import create_mcp_config
+    from src.packs.example.credential import READER
+    from src.server.services.egress.builtin_parts import credential_kinds
+
+    (server,) = (
+        s
+        for s in create_mcp_config({
+            "tool_discovery_enabled": True,
+            "servers": [{
+                "name": "reader", "transport": "http",
+                "url": "https://reader.example.com/mcp", "auth": "example_reader",
+            }],
+        }).servers
+        if s.name == "reader"
+    )
+
+    assert credential_kinds()[server.auth] is READER
+    monkeypatch.delenv("EXAMPLE_READER_TOKEN", raising=False)
+    assert not READER.configured()

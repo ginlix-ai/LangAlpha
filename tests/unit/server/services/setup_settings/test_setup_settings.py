@@ -337,6 +337,26 @@ class TestRefresh:
         assert config.sandbox.e2b.api_key == "e2b-key"
         assert config.sandbox.offered_providers == ("e2b",)
 
+    async def test_a_refused_mcp_section_keeps_the_servers_the_worker_has(self, caplog):
+        config = self._config()
+        old_mcp = config.mcp
+        with (
+            patch.object(apply, "read_deployment_settings", AsyncMock(return_value={"TAVILY_API_KEY": "t"})),
+            patch.object(apply, "_current_config", return_value=config),
+            patch(
+                "harness.config.file_utils.load_agent_config",
+                return_value={
+                    "sandbox": {},
+                    "search_api": "tavily",
+                    "mcp": {"tool_discovery_enabled": True, "relay": True},
+                },
+            ),
+            caplog.at_level("ERROR", logger=apply.logger.name),
+        ):
+            await apply.refresh()
+        assert config.mcp is old_mcp
+        assert "mcp.relay is not an MCP setting" in caplog.text
+
     async def test_a_refresh_that_failed_partway_is_finished_by_the_next(self):
         rebuild = AsyncMock(side_effect=[RuntimeError("bad config"), None])
         with (

@@ -483,9 +483,10 @@ async def admit(prepared: PreparedRelay, headers: Mapping[str, str]) -> MeteredC
     returns a call, the route owns its hold and must ``finish`` it.
     """
     grant, canonical = prepared.grant, prepared.canonical
-    if prepared.platform is None or canonical.method != "tools/call":
+    account = prepared.platform.account if prepared.platform is not None else None
+    if account is None or canonical.method != "tools/call":
         return None
-    meter = prepared.platform.account.meter
+    meter = account.meter
     tool, arguments = canonical.tool_name or "", canonical.arguments or {}
     if not meter.is_paid(tool):
         return None

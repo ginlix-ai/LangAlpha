@@ -109,6 +109,7 @@ async def _rebuild_config(config, rows: Mapping[str, str], changed: set[str]) ->
     refresh or none of it, and what was built before keeps its copy: the
     sessions open now, and the cached clients dropped below.
     """
+    from harness.config import ConfigRefused
     from harness.config.file_utils import clear_config_cache, load_agent_config
     from harness.config.utils import create_mcp_config, create_sandbox_config
     from src.server.agent_runtime.part import default_engine
@@ -126,10 +127,18 @@ async def _rebuild_config(config, rows: Mapping[str, str], changed: set[str]) ->
     search_api = default_engine(config_data)
     mcp = config_mcp_before = config.mcp
     if changed and config_data.get("mcp"):
-        # As at boot, a server no call could reach is turned off.
-        staged = config.model_copy(update={"mcp": create_mcp_config(config_data["mcp"])})
-        disable_unreachable_platform_servers(staged)
-        mcp = staged.mcp
+        try:
+            built = create_mcp_config(config_data["mcp"])
+        except ConfigRefused as e:
+            # The file changed under a running worker into something this
+            # build does not have: the worker serves on with the servers it
+            # has, and the rest of the refresh still applies.
+            logger.error("[SETUP] MCP servers left as they were: %s", e)
+        else:
+            # As at boot, a server no call could reach is turned off.
+            staged = config.model_copy(update={"mcp": built})
+            disable_unreachable_platform_servers(staged)
+            mcp = staged.mcp
     config.sandbox, config.mcp, config.search_api = sandbox, mcp, search_api
     if mcp is not config_mcp_before:
         # Sessions borrow the registry frozen at boot, not this config.

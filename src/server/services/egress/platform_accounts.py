@@ -1,25 +1,22 @@
-"""The keys the host holds per user for built-in servers, one row per kind.
+"""The vendor accounts the host keeps per user for built-in servers.
 
-A built-in whose ``auth`` names a row here is reached through the egress relay
-on a ``platform_mcp`` grant. The row pairs how the user's key is had with the
-meter that prices the vendor's calls, so the relay, the meter and the charge
-read one table and no generic module names a vendor.
+A credential kind that carries an account (``AccountKind``) sends the user's
+key on that account, and pairs it with the meter that prices
+the vendor's calls and the terms the user accepts first, so the relay, the
+meter and the charge read one declaration and no generic module names a
+vendor.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from src.server.services.egress.firecrawl_meter import FirecrawlMeter
-from src.server.services.firecrawl_accounts import (
-    firecrawl_configured,
-    firecrawl_key_for,
-    provision_firecrawl_account,
-    recheck_firecrawl_key,
-)
+from src.server.services.egress import builtin_parts
+from src.server.services.egress.builtin_parts import Caller, Credential, CredentialKind
+from src.server.services.egress.errors import AccountUnavailable, RelayError, RelayRejection
 
 logger = logging.getLogger(__name__)
 
@@ -53,58 +50,110 @@ class PlatformAccount:
     terms_url: str
 
 
-#: Keyed by ``MCPServerConfig.auth``.
-PLATFORM_ACCOUNTS: Mapping[str, PlatformAccount] = {
-    "firecrawl_account": PlatformAccount(
-        key_for=firecrawl_key_for,
-        provision=provision_firecrawl_account,
-        recheck_key=recheck_firecrawl_key,
-        configured=firecrawl_configured,
-        meter=FirecrawlMeter(),
-        vendor="firecrawl",
-        name="Firecrawl",
-        terms_url="https://www.firecrawl.dev/terms-of-service",
-    ),
-}
+@dataclass(frozen=True, kw_only=True)
+class AccountKind(CredentialKind):
+    """A credential kind whose credential is the user's key on a vendor
+    account the host keeps for them: its paid calls are priced by the
+    account's meter, and the account is created only once the user accepts
+    the vendor's terms."""
+
+    account: PlatformAccount
+
+
+def account_kind(account: PlatformAccount) -> AccountKind:
+    """The credential kind that sends the user's key on ``account`` as a
+    bearer token."""
+
+    async def credential_for(caller: Caller) -> Credential:
+        from src.server.services.vendor_terms import TERMS_REQUIRED
+
+        try:
+            key = await account.key_for(caller.user_id)
+        except AccountUnavailable as e:
+            logger.warning(
+                "[egress_relay] no %s key for user %s: %s",
+                caller.server_name, caller.user_id, e.code,
+            )
+            if e.code == TERMS_REQUIRED:
+                raise RelayRejection(
+                    403,
+                    RelayError.TERMS_REQUIRED,
+                    f"the user has not accepted {account.name}'s Terms of Service",
+                ) from e
+            raise RelayRejection(
+                503 if e.retryable else 403,
+                RelayError.CREDENTIAL_UNAVAILABLE,
+                "this service's account could not be set up for this user",
+                retry_after=30 if e.retryable else None,
+            ) from e
+        return Credential(headers={"authorization": f"Bearer {key}"})
+
+    return AccountKind(
+        sets=frozenset({"authorization"}),
+        credential_for=credential_for,
+        configured=account.configured,
+        account=account,
+    )
+
+
+def platform_accounts() -> dict[str, PlatformAccount]:
+    """The accounts of the credential kinds a server here may name that carry
+    one, by ``MCPServerConfig.auth`` word."""
+    return {
+        word: kind.account
+        for word, kind in builtin_parts.credential_kinds().items()
+        if isinstance(kind, AccountKind)
+    }
 
 
 @dataclass(frozen=True)
 class PlatformServer:
     """A platform grant's built-in as the operator's config declares it now,
-    with the account its ``auth`` names."""
+    with the credential kind its ``auth`` names."""
 
     config: MCPServerConfig
-    account: PlatformAccount
+    kind: CredentialKind
+
+    @property
+    def account(self) -> PlatformAccount | None:
+        return self.kind.account if isinstance(self.kind, AccountKind) else None
 
 
 def meter_for_vendor(vendor: str) -> Meter | None:
     """The meter whose ledger rows carry ``vendor``."""
     return next(
-        (a.meter for a in PLATFORM_ACCOUNTS.values() if a.meter.vendor == vendor), None
+        (a.meter for a in platform_accounts().values() if a.meter.vendor == vendor), None
     )
 
 
 def disable_unreachable_platform_servers(config: Any) -> None:
-    """Turn off, at startup, each server on a platform account that no call
+    """Turn off, at startup, each server on a credential kind that no call
     could reach: the egress relay is off (no ``EGRESS_RELAY_SECRET``), or the
-    deployment lacks what its vendor's keys need (``PlatformAccount.configured``).
+    deployment lacks what the kind's credentials need
+    (``CredentialKind.configured``).
 
-    The relay is the only path to such a server, and it sends the user's key
-    from the account: the sandbox is given no vendor URL and no key. Left on,
-    its tools are listed and every call fails, so it is turned off and said so
-    instead.
+    The relay is the only path to such a server, and it sends the caller's
+    credential from the kind: the sandbox is given no vendor URL and no key.
+    Left on, its tools are listed and every call fails, so it is turned off
+    and said so instead.
     """
     from src.config.env import EGRESS_RELAY_SECRET
 
+    kinds = builtin_parts.credential_kinds()
     servers = getattr(getattr(config, "mcp", None), "servers", None) or []
     for server in servers:
-        account = PLATFORM_ACCOUNTS.get(server.auth) if server.enabled else None
-        if account is None:
+        kind = kinds.get(server.auth or "") if server.enabled else None
+        if kind is None:
             continue
         if not EGRESS_RELAY_SECRET:
             reason = "it is reached only through the egress relay, and EGRESS_RELAY_SECRET is unset"
-        elif not account.configured():
-            reason = f"the keys or settings {account.name} needs are not configured"
+        elif not kind.configured():
+            needs = (
+                kind.account.name
+                if isinstance(kind, AccountKind)
+                else f"the credential kind {server.auth!r}"
+            )
+            reason = f"the keys or settings {needs} needs are not configured"
         else:
             continue
         server.enabled = False
@@ -116,6 +165,7 @@ def platform_accounts_configured() -> bool:
     from src.server import runtime
 
     config = runtime.agent_config
-    return config is not None and any(
-        s.enabled and s.auth in PLATFORM_ACCOUNTS for s in config.mcp.servers
-    )
+    if config is None:
+        return False
+    accounts = platform_accounts()
+    return any(s.enabled and s.auth in accounts for s in config.mcp.servers)

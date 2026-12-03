@@ -141,6 +141,21 @@ class _ArtifactRecords:
         )
 
 
+class _McpWords:
+    """The credential kinds the server's own parts and the running packs
+    declare (``src.server.services.egress.builtin_parts``)."""
+
+    def refusal(self, field: str, word: str) -> str | None:
+        from src.server.services.egress.builtin_parts import word_refusal
+
+        return word_refusal(field, word)
+
+    def declared_by_absent(self, field: str, word: str) -> bool:
+        from src.server.services.egress.builtin_parts import declared_by_absent
+
+        return declared_by_absent(field, word)
+
+
 HOST = Host(
     commands=_CommandLedger(),
     provenance=_ProvenanceStore(),
@@ -148,4 +163,5 @@ HOST = Host(
     reports_pending=_ReportsPending(),
     usage=_UsageRecords(),
     artifacts=_ArtifactRecords(),
+    mcp_words=_McpWords(),
 )

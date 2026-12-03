@@ -5,7 +5,10 @@ import os
 import signal
 from unittest import mock
 
-from src.server.app.lifespan import _stop_supervisor
+import pytest
+
+from harness.config import ConfigRefused
+from src.server.app.lifespan import _agent_setup, _stop_supervisor
 
 
 def test_a_refusal_before_any_worker_started_stops_the_supervisor(tmp_path, monkeypatch):
@@ -34,3 +37,15 @@ def test_a_single_worker_has_no_supervisor_to_stop(monkeypatch):
     with mock.patch("src.server.app.lifespan.os.kill") as kill:
         _stop_supervisor(RuntimeError("refused"))
     kill.assert_not_called()
+
+
+def test_a_refused_mcp_config_stops_the_boot():
+    # Swallowed, the server came up healthy with no agent config at all.
+    with pytest.raises(ConfigRefused, match=r"mcp\.servers\[x\]\.relay"):
+        with _agent_setup():
+            raise ConfigRefused("agent_config.yaml mcp.servers[x].relay is not a key of an MCP server")
+
+
+def test_any_other_failure_setting_the_agent_up_leaves_the_boot_going():
+    with _agent_setup():
+        raise RuntimeError("a registry that would not connect")

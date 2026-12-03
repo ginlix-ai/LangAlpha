@@ -46,6 +46,7 @@ from src.server.services.egress.jsonrpc import (
     JsonRpcRejected,
     canonicalize_request,
 )
+from src.server.services.egress.builtin_parts import Caller
 from src.server.services.egress.platform_accounts import PlatformServer
 from src.server.services.egress.relay_jwt import (
     CALLER_HOST,
@@ -420,12 +421,22 @@ async def prepare_relay(
     # asked of the auth service on every call), and the address pinned here
     # is the one ``open_upstream`` dials.
     target = await _pin_destination(grant)
+    caller = (
+        Caller(
+            user_id=grant["user_id"],
+            computer_id=claims.computer_id,
+            server_name=platform.config.name,
+            tool_name=canonical.tool_name,
+        )
+        if platform is not None
+        else None
+    )
     return PreparedRelay(
         claims=claims,
         grant=grant,
         canonical=canonical,
         credential=await resolve_vendor_credential(
-            grant, canonical, platform=platform
+            grant, canonical, platform=platform, caller=caller
         ),
         target=target,
         governed=governed,

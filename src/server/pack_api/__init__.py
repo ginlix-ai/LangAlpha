@@ -37,7 +37,7 @@ PUBLIC_MODULES: tuple[str, ...] = (
     "src.server.pack_api.mcp_catalog",  # a user's MCP catalog rows
     "src.server.pack_api.outbox_jobs",  # the pack's own jobs on the hook outbox
     "src.server.pack_api.pending_work",  # work the pack keeps waiting on something removable
-    "src.server.pack_api.relay",  # refusing a governed call at the egress relay
+    "src.server.pack_api.relay",  # refusing a governed call at the egress relay, credential kinds
     "src.server.pack_api.runtime",  # the handles one server process shares: the store, one-shot model calls
     "src.server.pack_api.user_data",  # what the pack keeps of a user, and its profile files
     "src.server.pack_api.wakeup_firing",  # firing a wakeup and the notice it leaves

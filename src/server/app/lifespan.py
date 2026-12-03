@@ -9,12 +9,14 @@ import gc
 import logging
 import os
 import signal
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 
+from harness.config import ConfigRefused
 from harness.core.sandbox.platform_secrets import PlatformSecretError
 from src.packs import ServerPart, load_packs
 from src.server import runtime
@@ -204,6 +206,36 @@ def _stop_supervisor(exc: Exception) -> None:
         os.kill(os.getppid(), signal.SIGTERM)
 
 
+@contextmanager
+def _agent_setup() -> Iterator[None]:
+    """Setting the agent up fails soft, leaving its endpoints off, except
+    where going on would run something other than what was configured."""
+    try:
+        yield
+    except FileNotFoundError as e:
+        logger.warning(f"Agent config not found: {e}")
+        logger.warning("Agent endpoints will not be available")
+    except PlatformSecretError:
+        # Required platform Secrets are a configuration gate. Hosted mode
+        # must never continue into a plaintext fallback or partial startup.
+        raise
+    except PreviewProxyConfigurationError:
+        # The same kind of gate: private computers with nowhere to serve
+        # their previews would hand out only dead links.
+        raise
+    except RenamedSettingError:
+        # A config file still naming a renamed setting would load with that
+        # value missing.
+        raise
+    except ConfigRefused:
+        # A key or word this build does not have: the server would run
+        # without what the operator asked for, with its health green.
+        raise
+    except Exception as e:
+        logger.warning(f"Failed to initialize the agent: {e}")
+        logger.warning("Agent endpoints may not work correctly")
+
+
 @asynccontextmanager
 async def _lifespan(
     app: FastAPI, builtin_services: AsyncExitStack, pack_services: AsyncExitStack
@@ -383,7 +415,7 @@ async def _lifespan(
     config_reading = await setup_settings.boot()
 
     # Initialize the agent's configuration and session service
-    try:
+    with _agent_setup():
         from harness.config import load_from_files, ConfigContext
 
         logger.info("Loading agent configuration...")
@@ -599,25 +631,6 @@ async def _lifespan(
                 )
         except Exception as e:
             logger.warning(f"WriterGuard pool setup failed: {e}; running unfenced")
-
-    except FileNotFoundError as e:
-        logger.warning(f"Agent config not found: {e}")
-        logger.warning("Agent endpoints will not be available")
-    except PlatformSecretError:
-        # Required platform Secrets are a configuration gate. Hosted mode
-        # must never continue into a plaintext fallback or partial startup.
-        raise
-    except PreviewProxyConfigurationError:
-        # The same kind of gate: private computers with nowhere to serve
-        # their previews would hand out only dead links.
-        raise
-    except RenamedSettingError:
-        # A config file still naming a renamed setting would load with that
-        # value missing.
-        raise
-    except Exception as e:
-        logger.warning(f"Failed to initialize the agent: {e}")
-        logger.warning("Agent endpoints may not work correctly")
 
     # A gate of the same kind, outside the catch-all: with the CLI inside
     # cloud computers' sandboxes, a kind with no Medium tier would refuse every
