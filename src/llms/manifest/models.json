@@ -633,36 +633,6 @@
       "write": "parameters.output_config.effort"
     }
   },
-  "minimax-m3": {
-    "model_id": "MiniMax-M3",
-    "provider": "minimax",
-    "display_name": "MiniMax M3",
-    "visible": true,
-    "speed": 3,
-    "intelligence": 1,
-    "context": 1000000,
-    "parameters": {
-      "max_tokens": 128000
-    },
-    "input_modalities": [
-      "text",
-      "image",
-      "video"
-    ],
-    "reasoning": {
-      "efforts": [
-        "none",
-        "high"
-      ],
-      "default": "high",
-      "on": {
-        "parameters.thinking.type": "adaptive"
-      },
-      "off": {
-        "parameters.thinking.type": "disabled"
-      }
-    }
-  },
   "qwen4-max": {
     "prompt_guidance": "lean",
     "model_id": "qwen4-max",

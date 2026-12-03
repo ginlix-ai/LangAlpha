@@ -37,8 +37,8 @@ class TestGetInputModalities:
         result = model_config.get_input_modalities("glm-5.3")
         assert result == ["text"]
 
-    def test_minimax_m3_supports_image(self, model_config):
-        result = model_config.get_input_modalities("minimax-m3")
+    def test_minimax_m4_supports_image(self, model_config):
+        result = model_config.get_input_modalities("minimax-m4")
         assert "text" in result
         assert "image" in result
 

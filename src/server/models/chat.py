@@ -567,7 +567,7 @@ class ChatRequest(BaseModel):
         default=None,
         description=(
             "Model name from models.json or the user's own models (e.g., "
-            "'minimax-m3', 'claude-sonnet-4-5'). Omitted, the turn runs the "
+            "'minimax-m4', 'claude-sonnet-5-5'). Omitted, the turn runs the "
             "thread's llm_model, else the account default, else the deployment "
             "default. A named model is stored on the thread once the turn is "
             "admitted, so later turns keep it."
