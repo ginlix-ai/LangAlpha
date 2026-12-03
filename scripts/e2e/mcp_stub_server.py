@@ -15,6 +15,10 @@ Tools:
 
 Switches:
   --slow SECONDS        sleep that long before answering a tool call
+  --json-response       answer each request with one JSON body, sent only
+                        once the answer is ready, instead of an SSE stream
+                        whose headers go out at once: a slow call then sends
+                        nothing at all until it answers
   --refuse TEXT         answer every tool call with TEXT in a 200
   --refuse-as-error     ... marked as a tool error (isError) rather than a result
   --refuse-rpc-error CODE
@@ -66,6 +70,7 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("log", type=Path)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--slow", type=float, default=0.0)
+    parser.add_argument("--json-response", action="store_true")
     parser.add_argument("--refuse", default=None)
     parser.add_argument("--refuse-as-error", action="store_true")
     parser.add_argument("--refuse-rpc-error", type=int, default=None)
@@ -124,6 +129,7 @@ def _build(args: argparse.Namespace, log: _Log) -> ASGIApp:
     hosts = args.allowed_host or _LOOPBACK_HOSTS
     app = server.streamable_http_app(
         host=args.host,
+        json_response=args.json_response,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=hosts,

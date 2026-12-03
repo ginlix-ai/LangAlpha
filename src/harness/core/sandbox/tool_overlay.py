@@ -283,6 +283,7 @@ def merge_ledger(ledger):
         "transport",
         "untrusted",
         "relay_bound",
+        "relay_timeout",
         "credential_files",
         "auth",
     )

@@ -836,7 +836,7 @@ async def _sweep(owed: list, charged: float) -> _SweepCursor:
     cursor = _SweepCursor(owed, charged=charged)
     conn = MagicMock()
     conn.cursor = lambda **kwargs: cursor
-    await metered_vendor_calls.take_owed(conn, USER)
+    await metered_vendor_calls.take_owed(conn, USER, stale_after_s=420.0)
     return cursor
 
 
@@ -1059,3 +1059,52 @@ async def test_admissions_reads_overlap_and_a_balance_refusal_still_comes_first(
             await asyncio.wait_for(metering.admit(prepared, {}), 1)
 
     assert refused.value.code is RelayError.CREDITS_EXHAUSTED
+
+
+@pytest.mark.asyncio
+async def test_a_hold_of_a_call_still_inside_its_limit_is_not_swept():
+    """The sweep charged any hold older than five minutes at its estimate,
+    while a call under a built-in's own limit runs up to that long before its
+    settle or a free call's release retries even start. The staleness the
+    sweep is given outlasts all of it, and both reads use it."""
+    from src.server.database import metered_vendor_calls
+    from src.server.services.egress import metering
+
+    still_landing = (
+        metering.MAX_RELAY_TIMEOUT_S
+        + metering._FINISH_BUDGET_S
+        + sum(metering._RELEASE_RETRY_S)
+    )
+    assert metering.STALE_HOLD_S > still_landing
+    assert metering.STALE_HOLD_S >= 300.0
+
+    seen: list[float] = []
+
+    async def _has_owed(user_id, *, stale_after_s):
+        seen.append(stale_after_s)
+        return True
+
+    async def _take_owed(conn, user_id, *, stale_after_s):
+        seen.append(stale_after_s)
+        return []
+
+    conn = MagicMock()
+    conn.transaction = lambda: _connection(None)
+    with (
+        patch("src.server.database.pool.get_db_connection", new=lambda: _connection(conn)),
+        patch.object(metered_vendor_calls, "has_owed", _has_owed),
+        patch.object(metered_vendor_calls, "take_owed", _take_owed),
+        patch.object(metered_vendor_calls, "stamp_collected", AsyncMock()),
+    ):
+        await metered_charges.charge_owed(USER, "starting", "ws-start")
+    assert seen == [metering.STALE_HOLD_S, metering.STALE_HOLD_S]
+
+    cursor = _Cursor([(False,)])
+    cursor.fetchone = AsyncMock(return_value=(False,))
+    probe = MagicMock()
+    probe.execute = AsyncMock(return_value=cursor)
+    with patch.object(metered_vendor_calls, "get_db_connection", lambda: _connection(probe)):
+        await metered_vendor_calls.has_owed(USER, stale_after_s=metering.STALE_HOLD_S)
+    sql, params = probe.execute.await_args.args
+    assert "make_interval(secs => %s)" in sql
+    assert params == (USER, metering.STALE_HOLD_S)

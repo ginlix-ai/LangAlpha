@@ -15,7 +15,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Literal, Self
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -316,6 +316,17 @@ DATA_TOKEN_AUTH = "data_token"
 #: What an ``auth`` word, and any word a part declares for config, is spelled as.
 CONFIG_WORD = re.compile(r"[a-z][a-z0-9_]*")
 
+#: The longest ``MCPServerConfig.timeout_seconds``. What outlasts a call (the
+#: relay's concurrency key, a paid call's hold) is sized from it.
+MAX_RELAY_TIMEOUT_S = 300
+
+#: A built-in's own relay time limit, in seconds: a number as written (not a
+#: string or a boolean), finite, at least one second, since below that every
+#: call fails, and at most ``MAX_RELAY_TIMEOUT_S``.
+RelayTimeout = Annotated[
+    float, Field(ge=1, le=MAX_RELAY_TIMEOUT_S, strict=True, allow_inf_nan=False)
+]
+
 
 class ConfigRefused(ValueError):
     """The config names a key or a word this build does not have. Loading it
@@ -409,6 +420,15 @@ class MCPServerConfig(BaseModel):
     # discovery, ``optional`` leaves it 200 and names it as degraded. A
     # server awaiting a credential fails neither.
     readiness: Literal["required", "optional"] = "required"
+    # How long, in seconds, the relay lets one tools/call to this server run,
+    # in place of its fixed wall clock; the computer waits that long plus the
+    # margin it keeps over the fixed one. Only for a built-in http server the
+    # relay dials (``relay`` or a credential kind). Discovery keeps its own
+    # limits. A proxy between a computer and the relay has a read timeout of
+    # its own: a limit longer than it is cut there first, without the relay's
+    # error code, while the relay goes on with the call, so raise that hop
+    # before setting a longer limit.
+    timeout_seconds: RelayTimeout | None = None
 
     @property
     def relay_bound(self) -> bool:
@@ -430,6 +450,24 @@ class MCPServerConfig(BaseModel):
         if v is not None and not CONFIG_WORD.fullmatch(v):
             raise ValueError(f"auth {v!r} is not a word: lower-case letters, digits and underscores")
         return v
+
+    @model_validator(mode="after")
+    def _timeout_is_relayed_builtin_only(self) -> Self:
+        # Only the relay enforces it, and only a server the operator declared
+        # may hold the relay that long.
+        if self.timeout_seconds is None:
+            return self
+        if (
+            self.source != "builtin"
+            or self.transport != "http"
+            or not self.url
+            or not self.relay_bound
+        ):
+            raise ValueError(
+                f"MCP server {self.name!r}: timeout_seconds needs a built-in http server "
+                f"with a url that the relay dials (relay: true, or an auth credential kind)"
+            )
+        return self
 
     @model_validator(mode="after")
     def _auth_is_builtin_http_only(self) -> Self:

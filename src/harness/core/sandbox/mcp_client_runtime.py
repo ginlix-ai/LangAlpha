@@ -76,6 +76,12 @@ _CALL_TIMEOUT = 120.0
 _HTTP_EXCHANGE_BUDGET = 30.0  # a handshake or a tools/list, end to end
 _HTTP_PHASE_FLOOR = 10.0  # no phase starts on an expired clock
 _HTTP_CALL_BUDGET = 65.0  # one tools/call send; above the relay's 55s wall
+# The egress relay's fixed wall clock. A server the relay holds longer ships its
+# own limit (``relay_timeout``), and a call to it waits that limit plus the same
+# margin, so the relay's typed answer at its limit arrives before this side
+# gives up on it.
+_RELAY_WALL_CLOCK_S = 55.0
+_RELAY_BUDGET_MARGIN = _HTTP_CALL_BUDGET - _RELAY_WALL_CLOCK_S
 
 # Ceiling on what one reply may accumulate before the reader gives up, on both
 # transports: a server that floods otherwise OOM-kills the interpreter instead
@@ -104,7 +110,7 @@ _REFUSAL_MAX = 16
 #   {"working_dir": str,
 #    "servers": {name: {transport, untrusted, command?, args?, url?, env?,
 #                        env_keys?, headers?, discovery_uses_secrets?,
-#                        relay_bound?, auth?}},
+#                        relay_bound?, relay_timeout?, auth?}},
 #    "result_body_max_bytes": int, "result_body_trace_budget_bytes": int}
 # Each entry is normalized ONCE into a frozen _ServerCfg, so nothing downstream
 # re-derives trust or re-reads an untyped key. These names are seeded by the
@@ -185,6 +191,8 @@ class _ServerCfg:
     #: Authenticates with the computer's data token, and so also takes the
     #: data-token failure policy (see ``_post``).
     data_token: bool
+    #: How long one tools/call send may take, the reply read included.
+    call_budget: float
 
 
 def _normalize(name: str, entry: dict) -> _ServerCfg:
@@ -218,7 +226,20 @@ def _normalize(name: str, entry: dict) -> _ServerCfg:
             and not untrusted
             and not relay_bound
         ),
+        call_budget=_call_budget(entry.get("relay_timeout"), relay_bound),
     )
+
+
+def _call_budget(relay_timeout: Any, relay_bound: bool) -> float:
+    """A relayed server's own limit plus the margin, or the fixed budget."""
+    if (
+        relay_bound
+        and isinstance(relay_timeout, (int, float))
+        and not isinstance(relay_timeout, bool)
+        and 0 < relay_timeout < math.inf
+    ):
+        return float(relay_timeout) + _RELAY_BUDGET_MARGIN
+    return _HTTP_CALL_BUDGET
 
 
 def _apply_config_dict(cfg: dict) -> None:
@@ -2173,8 +2194,8 @@ def _http_tools_call(
     headers = _mcp_headers("tools/call", tool_name, proto, _headers)
 
     # Each attempt streams the reply under a size cap + a deadline of its
-    # own: the 65s budget sits strictly above the egress relay's 55s hard
-    # wall so relay budget errors stay typed, and the deadline bounds a
+    # own: the budget sits strictly above the egress relay's wall clock for
+    # this server so relay budget errors stay typed, and the deadline bounds a
     # direct server that drips bytes forever (httpx's read timeout can't).
     # It is re-armed per send because the session-expiry path spends a whole
     # re-negotiation first: a retry inheriting the first attempt's clock
@@ -2182,11 +2203,11 @@ def _http_tools_call(
     # into a local timeout. The two recovery paths (relay credential
     # re-mint and legacy session expiry) each fire at most once, so the
     # loop is bounded to three sends.
-    with _client_for(cfg, _HTTP_CALL_BUDGET) as client:
+    with _client_for(cfg, cfg.call_budget) as client:
         relay_auth_retried = False
         session_reinited = False
         while True:
-            deadline = time.monotonic() + _HTTP_CALL_BUDGET
+            deadline = time.monotonic() + cfg.call_budget
             with _post(
                 client, cfg, url, request, headers, deadline=deadline
             ) as response:

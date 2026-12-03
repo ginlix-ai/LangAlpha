@@ -308,3 +308,139 @@ class TestBuiltinRemoteHash:
             name="news", transport="http", url="https://a.example.com/mcp", relay=True
         )
         assert self._hash(on) != self._hash(direct("https://a.example.com/mcp"))
+
+    def test_a_time_limit_moves_it_and_its_absence_hashes_as_before(self):
+        import hashlib
+
+        def relayed(**fields):
+            return MCPServerConfig(
+                name="warehouse", transport="http", url="https://w.example.com/mcp",
+                relay=True, **fields,
+            )
+
+        before = json.dumps(
+            {"name": "warehouse", "transport": "http", "relay": True, "auth": None},
+            sort_keys=True,
+        )
+        assert self._hash(relayed()) == hashlib.sha256(before.encode()).hexdigest()
+        assert len({
+            self._hash(relayed()),
+            self._hash(relayed(timeout_seconds=120)),
+            self._hash(relayed(timeout_seconds=180)),
+        }) == 3
+
+
+class TestRelayTimeLimit:
+    """A relayed built-in's own limit rides its entry, and a call to it waits
+    that limit plus the margin the fixed budget keeps over the relay's fixed
+    wall clock; every other entry and budget is what it was."""
+
+    @staticmethod
+    def _relayed(**overrides) -> MCPServerConfig:
+        return MCPServerConfig(
+            name="warehouse",
+            transport="http",
+            url="https://warehouse.example.com/mcp",
+            relay=True,
+            **overrides,
+        )
+
+    def test_the_entry_carries_the_limit(self):
+        entry = ToolFunctionGenerator().generate_client_config(
+            [self._relayed(timeout_seconds=180)]
+        )["servers"]["warehouse"]
+
+        assert entry == {
+            "transport": "http",
+            "untrusted": False,
+            "relay_bound": True,
+            "relay_timeout": 180.0,
+        }
+
+    def test_a_server_without_one_emits_what_it_did(self):
+        gen = ToolFunctionGenerator()
+        servers = [self._relayed(), _oauth_server()]
+
+        config = gen.generate_client_config(servers)
+
+        assert all("relay_timeout" not in e for e in config["servers"].values())
+        assert config["servers"]["warehouse"] == {
+            "transport": "http",
+            "untrusted": False,
+            "relay_bound": True,
+        }
+
+    def test_the_budget_is_the_limit_plus_the_fixed_margin(self):
+        ns = _exec_client(
+            ToolFunctionGenerator().generate_mcp_client_code(
+                [self._relayed(timeout_seconds=180), _oauth_server()], working_dir="/work"
+            )
+        )
+        configs = ns["_SERVER_CONFIGS"]
+
+        assert configs["warehouse"].call_budget == 190.0
+        # The margin is the fixed one: 65 s over the relay's 55 s.
+        assert configs["rh_srv"].call_budget == ns["_HTTP_CALL_BUDGET"] == 65.0
+        assert ns["_RELAY_BUDGET_MARGIN"] == 10.0
+
+    @pytest.mark.parametrize("written", [None, True, 0, -1, "180", float("nan")])
+    def test_an_entry_with_no_usable_limit_keeps_the_fixed_budget(self, written):
+        ns = _exec_client(ToolFunctionGenerator().generate_mcp_client_code([]))
+        entry = {"transport": "http", "untrusted": False, "relay_bound": True}
+        if written is not None:
+            entry["relay_timeout"] = written
+
+        assert ns["_normalize"]("warehouse", entry).call_budget == 65.0
+
+    def test_a_call_waits_its_servers_budget(self):
+        # The client's timeout and the deadline the send and the reply read
+        # run under: a reply read on the fixed deadline would cut a 180 s
+        # answer at 65 s on the computer.
+        import contextlib
+        import time
+
+        ns = _exec_client(
+            ToolFunctionGenerator().generate_mcp_client_code(
+                [self._relayed(timeout_seconds=180)], working_dir="/work"
+            )
+        )
+        seen: dict[str, float] = {}
+
+        @contextlib.contextmanager
+        def _client_for(cfg, timeout):
+            seen["client"] = timeout
+            yield object()
+
+        class _Response:
+            status_code = 200
+            headers: dict = {}
+
+            def raise_for_status(self):
+                return None
+
+        @contextlib.contextmanager
+        def _post(client, cfg, url, body, headers, *, deadline):
+            seen["send"] = deadline - time.monotonic()
+            yield _Response()
+
+        def _parse_http_reply(response, want_id, server_name, deadline=None):
+            seen["read"] = deadline - time.monotonic()
+            return {"jsonrpc": "2.0", "id": want_id, "result": {}}
+
+        ns["_ensure_http_server"] = lambda name, discovery=False: {
+            "mode": "legacy",
+            "version": "2025-11-25",
+        }
+        ns["_resolve_http"] = lambda cfg, discovery=False: (
+            "https://relay.example.com/v1/egress/grant-1",
+            {},
+        )
+        ns["_client_for"] = _client_for
+        ns["_post"] = _post
+        ns["_parse_http_reply"] = _parse_http_reply
+
+        ns["_http_tools_call"]("warehouse", "query", {})
+
+        assert seen["client"] == 190.0
+        assert 185.0 < seen["send"] <= 190.0
+        assert 185.0 < seen["read"] <= 190.0

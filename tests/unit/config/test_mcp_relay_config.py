@@ -72,7 +72,7 @@ class TestDeclaring:
             MCPServerConfig(**_relayed(), source="user")
 
     def test_a_list_reaching_link_local_stops_the_load(self):
-        with pytest.raises(ConfigRefused, match=r"agent_config\.yaml mcp: .*link-local"):
+        with pytest.raises(ConfigRefused, match=r"agent_config\.yaml mcp\.private_networks: .*link-local"):
             create_mcp_config(_section(private_networks=["169.254.0.0/16"]))
 
     def test_a_bundle_declares_one_in_its_meta(self, monkeypatch, tmp_path):

@@ -668,6 +668,10 @@ except ImportError:
                     "untrusted": untrusted,
                     "relay_bound": True,
                 }
+                # The client waits on the relay's limit for this server, not
+                # the fixed one, so a long call is not cut at the computer.
+                if server.timeout_seconds is not None:
+                    entry["relay_timeout"] = server.timeout_seconds
             else:
                 entry = self._client_entry(server, untrusted, layout)
             servers[server.name] = entry
@@ -857,7 +861,8 @@ _EMISSION_PROBE_TOOL_2 = MCPToolInfo(
 # Third probe axis: the config/epilogue emission. One server per config
 # branch: builtin uv-stdio (path rewrite + env_keys), builtin http on the
 # sandbox's data token (auth kept, headers dropped), untrusted user http
-# (headers + secret-mode hint), OAuth and organization relay-bound.
+# (headers + secret-mode hint), OAuth and organization relay-bound, and an
+# operator's relayed built-in with its own time limit.
 # Hash-relevant only; never uploaded.
 _EMISSION_PROBE_SERVERS = [
     MCPServerConfig(
@@ -895,6 +900,14 @@ _EMISSION_PROBE_SERVERS = [
         source="org",
         org_connector_id="probe-org",
         org_revision="1",
+    ),
+    MCPServerConfig(
+        name="probe_relayed",
+        transport="http",
+        url="https://probe.example/relayed",
+        relay=True,
+        headers={"Authorization": "Bearer ${PROBE_RELAYED_TOKEN}"},
+        timeout_seconds=180,
     ),
 ]
 

@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from harness.config.core import MCPConfig
 from src.config.env import EGRESS_RELAY_SECRET
 from src.server.database.egress_grants import (
     GRANT_KIND_HEADER_MCP,
@@ -72,12 +73,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Timeout ladder (spec §D): the read timeout is per-chunk idle, not total —
-# the router enforces the 55s wall clock around the whole exchange.
+# Timeout ladder (spec §D): the router enforces the 55s wall clock around the
+# whole exchange, and a built-in with its own ``timeout_seconds`` moves it to
+# that limit for a tools/call (``call_limit``). The read timeout, which is per
+# read and also covers the wait for the response headers, is never shorter
+# than the call's wall clock: a vendor that sends nothing until it answers is
+# then answered by the wall clock (504 ``wall_clock``), which started first,
+# and never cut by the read as unreachable.
 CONNECT_TIMEOUT_S = 5.0
 WRITE_TIMEOUT_S = 10.0
-READ_IDLE_TIMEOUT_S = 45.0
 WALL_CLOCK_S = 55.0
+READ_IDLE_TIMEOUT_S = WALL_CLOCK_S
 
 # Ceiling on one relayed response, mirroring the sandbox client's own
 # ``_REPLY_MAX_BYTES``. The wall clock bounds how LONG a vendor may stream, not
@@ -185,6 +191,28 @@ async def close_relay_client() -> None:
     if _client is not None and not _client.is_closed:
         await _client.aclose()
     _client = None
+
+
+def call_limit(prepared: PreparedRelay) -> float | None:
+    """The wall clock this request runs under in place of ``WALL_CLOCK_S``,
+    or None: a tools/call to a built-in the operator gave a time limit, as
+    its config declares it now. A handshake or a tool list keeps the fixed
+    clock, since the computer gives those its own shorter budget."""
+    if prepared.platform is None or prepared.canonical.method != "tools/call":
+        return None
+    return prepared.platform.config.timeout_seconds
+
+
+def longest_wall_clock() -> float:
+    """The longest a relayed request may run on this deployment: the fixed
+    wall clock, or a built-in's own limit past it."""
+    from src.server import runtime
+
+    mcp = getattr(runtime.agent_config, "mcp", None)
+    servers = mcp.servers if isinstance(mcp, MCPConfig) else ()
+    return max(
+        [WALL_CLOCK_S, *(s.timeout_seconds for s in servers if s.timeout_seconds is not None)]
+    )
 
 
 def authenticate_relay(authorization: str | None) -> RelayClaims:
@@ -597,6 +625,20 @@ async def open_upstream(
     url, headers, extensions = prepared.target.pinned_kwargs(
         _vendor_headers(prepared, incoming_headers)
     )
+    # A server allowed longer than the fixed clock may stay silent that long
+    # (a slow query answers only at the end), so the read waits out its limit
+    # and the route's wall clock, which started first, is what ends the call.
+    limit = call_limit(prepared)
+    timeout = (
+        httpx.USE_CLIENT_DEFAULT
+        if limit is None
+        else httpx.Timeout(
+            connect=client.timeout.connect,
+            write=client.timeout.write,
+            read=limit,
+            pool=client.timeout.pool,
+        )
+    )
     if dispatch is not None:
         extensions = {**extensions, "trace": dispatch.trace}
     connection_id = prepared.grant["connection_id"]
@@ -609,6 +651,7 @@ async def open_upstream(
                 headers=hdrs,
                 content=prepared.canonical.body,
                 extensions=extensions,
+                timeout=timeout,
             )
             response = await client.send(request, stream=True)
         except httpx.HTTPError as e:

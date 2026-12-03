@@ -25,16 +25,20 @@ class SlotAdmission:
     current: int
     limit: int
     slot_id: str | None = None
+    #: The member's score: when it was admitted.
+    admitted_at: float = 0.0
 
 
 async def acquire_slot_member(
-    redis, key: str, *, limit: int, stale_after: int
+    redis, key: str, *, limit: int, stale_after: int, ttl: int | None = None
 ) -> SlotAdmission:
     """Take a slot in ``key``, rolling our own member back when over ``limit``.
 
-    ``stale_after`` is both the reap horizon and the key TTL, so it must exceed
-    the longest legitimate hold — a shorter window reaps live holders and hands
-    out slots past the limit.
+    ``stale_after`` is the reap horizon, so it must exceed the longest
+    legitimate hold that is not moved on (``extend_slot_member``): a shorter
+    window reaps live holders and hands out slots past the limit. ``ttl`` is
+    the key's, ``stale_after`` unless given: a caller that moves a member on
+    keeps the key at least as long as that member may live.
     """
     slot_id = str(uuid4())
     now = time.time()
@@ -42,15 +46,22 @@ async def acquire_slot_member(
     pipe.zremrangebyscore(key, "-inf", now - stale_after)
     pipe.zadd(key, {slot_id: now})
     pipe.zcard(key)
-    pipe.expire(key, stale_after)
+    pipe.expire(key, ttl or stale_after)
     current = int((await pipe.execute())[2])
 
     if current > limit:
         await redis.zrem(key, slot_id)
         return SlotAdmission(allowed=False, current=current - 1, limit=limit)
     return SlotAdmission(
-        allowed=True, current=current, limit=limit, slot_id=slot_id
+        allowed=True, current=current, limit=limit, slot_id=slot_id, admitted_at=now
     )
+
+
+async def extend_slot_member(redis, key: str, slot_id: str, *, score: float) -> None:
+    """Move a held member's score to ``score``, so it is reaped that much
+    later. Only a member still there (``XX``): one already released or reaped
+    is not added back."""
+    await redis.zadd(key, {slot_id: score}, xx=True)
 
 
 async def release_slot_member(redis, key: str, slot_id: str) -> None:

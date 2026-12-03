@@ -404,8 +404,12 @@ def _refused_unless_valid(name: str | None, model: type, fields: dict[str, Any])
         return model(**fields)
     except ValidationError as e:
         where = f"mcp.servers[{name}]" if name is not None else "mcp"
-        reasons = "; ".join(error["msg"] for error in e.errors())
-        raise ConfigRefused(f"agent_config.yaml {where}: {reasons}") from e
+        # A field's own bound names the key; a check across fields says it.
+        reasons = "; ".join(
+            "".join([where, *(f".{part}" for part in error["loc"])]) + f": {error['msg']}"
+            for error in e.errors()
+        )
+        raise ConfigRefused(f"agent_config.yaml {reasons}") from e
 
 
 def create_logging_config(data: dict[str, Any]) -> LoggingConfig:

@@ -230,10 +230,11 @@ def _compute_builtin_remote_config_hash(sandbox: "Sandbox") -> str:
     """Hash what a remote built-in's generated entry carries, never its headers.
 
     A built-in reached by URL ships no server file and its tools can be
-    unchanged, so nothing else moves when its URL or ``auth`` is edited, and a
-    warm sandbox would keep dialing the old endpoint. Headers stay out: they are
-    host-side discovery credentials the entry never carries. Returns "" when
-    there are none, so a stdio-only workspace's manifest is unchanged.
+    unchanged, so nothing else moves when its URL, ``auth`` or time limit is
+    edited, and a warm sandbox would keep dialing the old endpoint or waiting
+    on the old limit. Headers stay out: they are host-side discovery
+    credentials the entry never carries. Returns "" when there are none, so a
+    stdio-only workspace's manifest is unchanged.
     """
     parts = [
         json.dumps(
@@ -251,6 +252,12 @@ def _compute_builtin_remote_config_hash(sandbox: "Sandbox") -> str:
                     else {"url": server.url or ""}
                 ),
                 "auth": getattr(server, "auth", None),
+                # Only when set, so a server without one hashes as it did.
+                **(
+                    {"timeout_seconds": server.timeout_seconds}
+                    if getattr(server, "timeout_seconds", None) is not None
+                    else {}
+                ),
             },
             sort_keys=True,
         )

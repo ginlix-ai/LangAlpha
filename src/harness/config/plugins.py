@@ -30,7 +30,7 @@ from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
-from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig, VaultBlueprint
+from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig, RelayTimeout, VaultBlueprint
 from harness.config.file_utils import substitute_env_vars
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ class ServerMeta(BaseModel):
     relay: bool = False
     tools: list[str] | None = None
     readiness: Literal["required", "optional"] = "required"
+    timeout_seconds: RelayTimeout | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -327,6 +328,7 @@ def _server(
         "auth": meta.auth,
         "relay": meta.relay,
         "readiness": meta.readiness,
+        "timeout_seconds": meta.timeout_seconds,
     }
     if transport == "stdio":
         return MCPServerConfig(
@@ -429,7 +431,7 @@ def read_bundled_servers() -> BundledServers:
             except (TypeError, ValueError) as e:
                 # One that asked for the relay is left out like one whose
                 # credential cannot be attached: said as a fault.
-                (logger.error if meta.relay else logger.warning)(
+                (logger.error if meta.relay or meta.timeout_seconds is not None else logger.warning)(
                     "bundled plugin %s: server %r is unusable: %s",
                     bundle.name, key, e,
                 )

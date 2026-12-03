@@ -70,11 +70,11 @@ class _ProvenanceStore:
         self, user_id: str, call_ids: Sequence[str]
     ) -> set[str]:
         from src.server.database.relayed_sources import settling
-        from src.server.services.egress.relay import WALL_CLOCK_S
+        from src.server.services.egress.relay import longest_wall_clock
 
-        # A hold older than the relay's wall clock has no live reply left to
-        # settle it; the sweep charges it.
-        return await settling(user_id, call_ids, WALL_CLOCK_S)
+        # A hold older than the relay's longest wall clock has no live reply
+        # left to settle it; the sweep charges it.
+        return await settling(user_id, call_ids, longest_wall_clock())
 
 
 class _StoreLock:

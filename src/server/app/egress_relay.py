@@ -22,6 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 
 import anyio
+import httpx
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
@@ -35,6 +36,7 @@ from src.server.services.egress.relay import (
     MAX_RESPONSE_BYTES,
     WALL_CLOCK_S,
     authenticate_relay,
+    call_limit,
     log_governed_frame,
     log_org_frame,
     open_upstream,
@@ -107,7 +109,8 @@ async def relay(grant_id: str, request: Request) -> Response:
     # decrypt so those run throttled — never after, where a flood would drive
     # unbounded key derivations and DB connections past the limiter.
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + WALL_CLOCK_S
+    started = loop.time()
+    deadline = started + WALL_CLOCK_S
 
     resources = AsyncExitStack()
     # A paid call's hold, owned from admission: released if the call provably
@@ -124,12 +127,12 @@ async def relay(grant_id: str, request: Request) -> Response:
         except ValueError:
             raise RelayRejection(404, RelayError.NOT_FOUND)
         try:
-            async with asyncio.timeout_at(deadline):
+            async with asyncio.timeout_at(deadline) as clock:
                 # Authenticate first — before the body read and before a slot
                 # is taken — so an unauthenticated caller spends neither worker
                 # memory nor a concurrency slot.
                 claims = authenticate_relay(request.headers.get("authorization"))
-                await resources.enter_async_context(acquire_slot(grant_id))
+                slot = await resources.enter_async_context(acquire_slot(grant_id))
                 raw_body = await _read_capped_body(request)
                 incoming = dict(request.headers)
                 prepared = await prepare_relay(
@@ -141,6 +144,20 @@ async def relay(grant_id: str, request: Request) -> Response:
                 # the hold only if the request never started out, since the
                 # vendor bills a call it received whether or not it answered.
                 metered = await admit(prepared, incoming)
+                # A built-in's own limit, for the exchange with the vendor
+                # alone: everything before it (the grant, the credential, the
+                # meter's reads and hold) stays under the fixed clock. The
+                # same clock from the same start, only longer or shorter; a
+                # limit already spent ends the call here, since the send
+                # need not yield to the loop before its bytes go out. The
+                # stream below reads ``deadline`` too.
+                limit = call_limit(prepared)
+                if limit is not None:
+                    deadline = started + limit
+                    if loop.time() >= deadline:
+                        raise TimeoutError
+                    clock.reschedule(deadline)
+                    await slot.outlast(limit - WALL_CLOCK_S)
                 upstream = await open_upstream(
                     prepared, incoming, metered.dispatch if metered else None
                 )
@@ -199,6 +216,18 @@ async def relay(grant_id: str, request: Request) -> Response:
                     logger.warning(
                         "[egress_relay] wall clock cut stream for grant %s",
                         grant_id,
+                    )
+                    break
+                except httpx.HTTPError as e:
+                    # The idle read expiring or the vendor dropping mid-reply.
+                    # The status went out already, so the body stops as the
+                    # wall clock stops it, rather than the error ending the
+                    # response as a server fault. Named by type: a protocol
+                    # error can quote the request's headers.
+                    logger.warning(
+                        "[egress_relay] upstream stream for grant %s ended: %s",
+                        grant_id,
+                        type(e).__name__,
                     )
                     break
                 relayed += len(chunk)
