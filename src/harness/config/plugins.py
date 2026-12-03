@@ -30,7 +30,13 @@ from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
-from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig, RelayTimeout, VaultBlueprint
+from harness.config.core import (
+    DATA_TOKEN_AUTH,
+    MCPServerConfig,
+    RelayTimeout,
+    VaultBlueprint,
+    host_arguments_refusal,
+)
 from harness.config.file_utils import substitute_env_vars
 
 logger = logging.getLogger(__name__)
@@ -69,6 +75,7 @@ class ServerMeta(BaseModel):
     tools: list[str] | None = None
     readiness: Literal["required", "optional"] = "required"
     timeout_seconds: RelayTimeout | None = None
+    host_arguments: dict[str, str] = Field(default_factory=dict)
 
     model_config = {"extra": "forbid"}
 
@@ -329,6 +336,7 @@ def _server(
         "relay": meta.relay,
         "readiness": meta.readiness,
         "timeout_seconds": meta.timeout_seconds,
+        "host_arguments": dict(meta.host_arguments),
     }
     if transport == "stdio":
         return MCPServerConfig(
@@ -379,26 +387,42 @@ def _say_no_host() -> None:
     )
 
 
-def _unserved(bundle: str, key: str, word: str | None) -> bool:
-    """Whether ``word`` leaves the server out here, said at the level its
-    cause deserves: a pack that does not run is expected, a process with no
-    application is said once, and a word nothing declares is a fault."""
+def _unserved(bundle: str, key: str, server: MCPServerConfig) -> bool:
+    """Whether a word ``server`` names (its ``auth``, its ``host_arguments``)
+    leaves it out here, said at the level its cause deserves: a pack that
+    does not run is expected, a process with no application is said once,
+    and a word nothing declares, or a source filling other parameters than
+    the server names, is a fault."""
     from harness.agent.host import host
 
-    if word is None or word == DATA_TOKEN_AUTH:
+    named = [
+        *(
+            [("auth", server.auth)]
+            if server.auth is not None and server.auth != DATA_TOKEN_AUTH
+            else []
+        ),
+        *(("host_arguments", word) for word in dict.fromkeys(server.host_arguments.values())),
+    ]
+    if not named:
         return False
     words = host().mcp_words
     if words is None:
         _say_no_host()
         return True
-    refusal = words.refusal("auth", word)
-    if refusal is None:
-        return False
-    if words.declared_by_absent("auth", word):
-        logger.info("bundled plugin %s: server %r is left out: %s", bundle, key, refusal)
-    else:
+    for field, word in named:
+        refusal = words.refusal(field, word)
+        if refusal is None:
+            continue
+        if words.declared_by_absent(field, word):
+            logger.info("bundled plugin %s: server %r is left out: %s", bundle, key, refusal)
+        else:
+            logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
+        return True
+    refusal = host_arguments_refusal(server.host_arguments)
+    if refusal is not None:
         logger.error("bundled plugin %s: server %r is not loaded: %s", bundle, key, refusal)
-    return True
+        return True
+    return False
 
 
 def bundled_mcp_servers() -> list[MCPServerConfig]:
@@ -431,7 +455,10 @@ def read_bundled_servers() -> BundledServers:
             except (TypeError, ValueError) as e:
                 # One that asked for the relay is left out like one whose
                 # credential cannot be attached: said as a fault.
-                (logger.error if meta.relay or meta.timeout_seconds is not None else logger.warning)(
+                asked_for_relay = (
+                    meta.relay or meta.timeout_seconds is not None or bool(meta.host_arguments)
+                )
+                (logger.error if asked_for_relay else logger.warning)(
                     "bundled plugin %s: server %r is unusable: %s",
                     bundle.name, key, e,
                 )
@@ -444,7 +471,7 @@ def read_bundled_servers() -> BundledServers:
                 continue
             # Its credential is the server's whole reach: read without one
             # the relay can attach, it would be offered and every call fail.
-            if _unserved(bundle.name, key, server.auth):
+            if _unserved(bundle.name, key, server):
                 unserved.add(server.name)
                 continue
             # Two bundles whose entry points share a file name stage to the

@@ -9,10 +9,16 @@ table. Every worker writes it, so each read-modify-write holds an exclusive
 that lock; a write replaces the whole file, so a reader never sees half of
 one.
 
+Each user's row also keeps the tenant the operator put them in, which the
+argument source (``tenant.py``) fills into the service's calls; storing a
+token keeps it.
+
 It imports nothing but the standard library, so it also runs as a script,
-which is how a user's token is stored without an HTTP route that takes one:
+which is how a user's token and tenant are stored without an HTTP route that
+takes them:
 
     echo -n "$TOKEN" | python examples/packs/example/reader_store.py store USER_ID
+    echo -n "$TENANT" | python examples/packs/example/reader_store.py tenant USER_ID
 """
 
 from __future__ import annotations
@@ -106,9 +112,32 @@ def store(path: Path, user_id: str, token: str) -> str:
     version = uuid.uuid4().hex
     with _locked(path):
         rows = _read(path)
-        rows[user_id] = {"token": token, "version": version, "stored_at": time.time()}
+        row = {"token": token, "version": version, "stored_at": time.time()}
+        tenant = _tenant(rows.get(user_id))
+        if tenant is not None:
+            row["tenant"] = tenant
+        rows[user_id] = row
         _write(path, rows)
     return version
+
+
+def _tenant(row: object) -> str | None:
+    tenant = row.get("tenant") if isinstance(row, dict) else None
+    return tenant if isinstance(tenant, str) and tenant else None
+
+
+def tenant_of(path: Path, user_id: str) -> str | None:
+    """The tenant the operator put ``user_id`` in, None for none."""
+    return _tenant(_read(path).get(user_id))
+
+
+def put_in_tenant(path: Path, user_id: str, tenant: str) -> None:
+    """Put ``user_id`` in ``tenant``, keeping their token."""
+    with _locked(path):
+        rows = _read(path)
+        row = rows.get(user_id)
+        rows[user_id] = {**(row if isinstance(row, dict) else {}), "tenant": tenant}
+        _write(path, rows)
 
 
 def invalidate(path: Path, user_id: str, version: str | None) -> bool:
@@ -138,19 +167,27 @@ def invalidate_version(path: Path, version: str) -> bool:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[0] != "store":
-        print("usage: reader_store.py store USER_ID  (the token on stdin)", file=sys.stderr)
+    if len(argv) != 2 or argv[0] not in ("store", "tenant"):
+        print(
+            "usage: reader_store.py store USER_ID  (the token on stdin)\n"
+            "       reader_store.py tenant USER_ID  (the tenant on stdin)",
+            file=sys.stderr,
+        )
         return 2
     path = store_path()
     if path is None:
         print(f"{STORE_ENV} is not set", file=sys.stderr)
         return 1
-    token = sys.stdin.read().strip()
-    if not token:
-        print("no token on stdin", file=sys.stderr)
+    value = sys.stdin.read().strip()
+    if not value:
+        print(f"no {'token' if argv[0] == 'store' else 'tenant'} on stdin", file=sys.stderr)
         return 1
-    store(path, argv[1], token)
-    print(f"stored a reader token for {argv[1]}", file=sys.stderr)
+    if argv[0] == "store":
+        store(path, argv[1], value)
+        print(f"stored a reader token for {argv[1]}", file=sys.stderr)
+    else:
+        put_in_tenant(path, argv[1], value)
+        print(f"put {argv[1]} in a tenant", file=sys.stderr)
     return 0
 
 

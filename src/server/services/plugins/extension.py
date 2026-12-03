@@ -386,7 +386,15 @@ def materialize_binds(
 
 #: ``ServerMeta`` keys an uploaded plugin may not set (see its comments).
 _BUNDLE_ONLY = frozenset(
-    {"auth", "readiness", "relay", "timeout_seconds", "tools", "vault_blueprints"}
+    {
+        "auth",
+        "host_arguments",
+        "readiness",
+        "relay",
+        "timeout_seconds",
+        "tools",
+        "vault_blueprints",
+    }
 )
 
 
@@ -442,9 +450,9 @@ def apply_server_metadata(
         if meta.tool_exposure_mode is not None:
             plan.config["tool_exposure_mode"] = meta.tool_exposure_mode
         # What only a shipped bundle may say of its server: a credential, the
-        # relay, its time limit, an allowlist, blueprints, readiness. Ignored on
-        # an upload, and said so, so the package's author does not take it for
-        # applied.
+        # relay, its time limit, the arguments the host fills, an allowlist,
+        # blueprints, readiness. Ignored on an upload, and said so, so the
+        # package's author does not take it for applied.
         if diagnostics is not None:
             for field in sorted(_BUNDLE_ONLY & meta.model_fields_set):
                 diagnostics.append(

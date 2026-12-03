@@ -53,11 +53,18 @@ from .mcp_diagnostics import (
     loggable,
     quotes_the_request,
 )
-from .mcp_schema import MCPToolInfo, client_identity
+from .mcp_schema import (
+    HostArgumentSpelling,
+    MCPToolInfo,
+    client_identity,
+    fold_name,
+    hide_host_arguments,
+)
 
 logger = structlog.get_logger(__name__)
 
 __all__ = [
+    "HostArgumentSpelling",
     "MCPRegistry",
     "MCPServerConnector",
     "MCPToolInfo",
@@ -66,9 +73,11 @@ __all__ = [
     "classify_startup_failure",
     "clear_global_registry",
     "discovery_headers",
+    "fold_name",
     "follow_config",
     "get_global_registry",
     "heal_down_servers",
+    "hide_host_arguments",
     "reconnect_builtin_remote",
     "set_global_registry",
     "stop_healing",
@@ -609,15 +618,7 @@ class MCPServerConnector:
         try:
             tools_response = await self.session.list_tools()
 
-            listed = [
-                MCPToolInfo(
-                    name=tool.name,
-                    description=tool.description or "",
-                    input_schema=tool.input_schema or {},
-                    server_name=self.config.name,
-                )
-                for tool in tools_response.tools
-            ]
+            listed = [self._tool_info(tool) for tool in tools_response.tools]
             self.tools = self._allowed(listed)
 
             logger.debug(
@@ -638,6 +639,32 @@ class MCPServerConnector:
             raise
         finally:
             span.end()
+
+    def _tool_info(self, tool: Any) -> MCPToolInfo:
+        """One listed tool as every reader takes it, without the parameters
+        the host fills (``host_arguments``): wrappers, docs, summaries and
+        the schema hash are all made from what this returns. A tool that
+        spells a host-filled parameter otherwise than the config fails the
+        server's discovery (``HostArgumentSpelling``)."""
+        view = hide_host_arguments(
+            tool.input_schema or {}, self.config.host_arguments, tool=tool.name
+        )
+        if view.shown:
+            # The relay still overwrites the value; the model is shown the
+            # name and may try to set it, to no effect.
+            logger.warning(
+                "MCP tool shows a host-filled parameter through a schema reference",
+                server=self.config.name,
+                tool=tool.name,
+                parameters=sorted(view.shown),
+            )
+        return MCPToolInfo(
+            name=tool.name,
+            description=tool.description or "",
+            input_schema=view.schema,
+            server_name=self.config.name,
+            filled_params=view.filled,
+        )
 
     def _allowed(self, listed: list[MCPToolInfo]) -> list[MCPToolInfo]:
         """``listed`` cut to the server's ``tools`` allowlist, when it has one.

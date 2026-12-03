@@ -9,7 +9,7 @@ from src.packs import HttpPart, Pack, ServerPart
 from src.packs.example.agent import AGENT
 
 if TYPE_CHECKING:
-    from src.server.pack_api.relay import CredentialKind
+    from src.server.pack_api.relay import ArgumentSource, CredentialKind
     from src.server.pack_api.user_data import UserData
 
 
@@ -31,6 +31,12 @@ def _credential_kinds() -> Mapping[str, CredentialKind]:
     return {"example_reader": READER}
 
 
+def _argument_sources() -> Mapping[str, ArgumentSource]:
+    from src.packs.example.tenant import TENANT
+
+    return {"example_tenant": TENANT}
+
+
 PACK = Pack(
     name="example",
     agent=AGENT,
@@ -38,6 +44,7 @@ PACK = Pack(
         http=_http,
         user_data=_user_data,
         credential_kinds=_credential_kinds,
+        argument_sources=_argument_sources,
         # ``user_data.READING_LIST_FILE``, spelled out so the pack loads
         # without it.
         profile_files=("reading_list.json",),

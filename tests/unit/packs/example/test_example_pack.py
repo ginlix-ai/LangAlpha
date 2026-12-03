@@ -471,3 +471,58 @@ def test_writers_in_many_threads_lose_no_write(reader_store):
         thread.join()
 
     assert all(store.usable(reader_store, user) is None for user in users)
+
+
+def test_a_builtin_names_the_samples_argument_source(deploy):
+    deploy("example")
+    from harness.config.utils import create_mcp_config
+    from src.packs.example.tenant import TENANT
+    from src.server.services.egress.builtin_parts import argument_sources
+
+    (server,) = (
+        s
+        for s in create_mcp_config({
+            "tool_discovery_enabled": True,
+            "servers": [{
+                "name": "reader", "transport": "http",
+                "url": "https://reader.example.com/mcp", "auth": "example_reader",
+                "host_arguments": {"tenant": "example_tenant"},
+            }],
+        }).servers
+        if s.name == "reader"
+    )
+
+    assert argument_sources()[server.host_arguments["tenant"]] is TENANT
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_each_users_calls_are_filled_with_their_own_tenant(reader_store):
+    from src.packs.example import reader_store as store
+    from src.packs.example.tenant import TENANT
+    from src.server.pack_api.relay import RelayError, RelayRejection
+
+    store.put_in_tenant(reader_store, USER, "acme")
+    # Storing a token keeps the tenant, and putting them in one keeps the token.
+    store.store(reader_store, USER, "token-of-the-user")
+    store.put_in_tenant(reader_store, "another-user", "globex")
+
+    assert await TENANT.fill(_caller()) == {"tenant": "acme"}
+    assert await TENANT.fill(_caller("another-user")) == {"tenant": "globex"}
+    assert store.usable(reader_store, USER).token == "token-of-the-user"
+    with pytest.raises(RelayRejection) as refused:
+        await TENANT.fill(_caller("a-user-in-no-tenant"))
+    assert (refused.value.status, refused.value.code) == (403, RelayError.CALLER_UNRESOLVED)
+    assert refused.value.detail == "they ask the operator to put them in a tenant"
+
+
+@pytest.mark.pack("example")
+def test_a_tenant_is_put_from_the_command_line(reader_store, monkeypatch):
+    import io
+
+    from src.packs.example import reader_store as store
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("acme\n"))
+
+    assert store.main(["tenant", USER]) == 0
+    assert store.tenant_of(reader_store, USER) == "acme"

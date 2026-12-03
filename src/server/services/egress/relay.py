@@ -48,6 +48,7 @@ from src.server.services.egress.jsonrpc import (
     canonicalize_request,
 )
 from src.server.services.egress.builtin_parts import Caller
+from src.server.services.egress.host_arguments import fill_host_arguments
 from src.server.services.egress.platform_accounts import PlatformServer
 from src.server.services.egress.relay_jwt import (
     CALLER_HOST,
@@ -426,14 +427,28 @@ async def prepare_relay(
             )
     if platform is not None:
         _check_platform_frame(canonical)
+    if canonical.method == "tools/call":
+        # Whatever bound the tool or approved the call, a frame that reaches
+        # the vendor passes here.
+        if withheld := await gate.family_rule(member, canonical.tool_name or "", server=server):
+            raise RelayRejection(403, RelayError.POLICY_WITHHELD, withheld)
+
+    caller: Caller | None = None
+    if platform is not None:
+        caller = Caller(
+            user_id=grant["user_id"],
+            computer_id=claims.computer_id,
+            server_name=platform.config.name,
+            tool_name=canonical.tool_name,
+        )
+        # After every check of the frame as the computer wrote it, and
+        # before anything reads its arguments to act on them: the family's
+        # approval, the meter, the vendor.
+        canonical = await fill_host_arguments(canonical, platform.config, caller)
 
     governed: GovernedFrame | None = None
     if canonical.method == "tools/call":
         tool = canonical.tool_name or ""
-        # Whatever bound the tool or approved the call, a frame that reaches
-        # the vendor passes here.
-        if withheld := await gate.family_rule(member, tool, server=server):
-            raise RelayRejection(403, RelayError.POLICY_WITHHELD, withheld)
         # A governed tool's every call is the family's to authorise; it
         # refuses with the relay's own rejection.
         family = connector_families.governing_family(member, tool)
@@ -451,16 +466,6 @@ async def prepare_relay(
     # asked of the auth service on every call), and the address pinned here
     # is the one ``open_upstream`` dials.
     target = await _pin_destination(grant, platform)
-    caller = (
-        Caller(
-            user_id=grant["user_id"],
-            computer_id=claims.computer_id,
-            server_name=platform.config.name,
-            tool_name=canonical.tool_name,
-        )
-        if platform is not None
-        else None
-    )
     return PreparedRelay(
         claims=claims,
         grant=grant,

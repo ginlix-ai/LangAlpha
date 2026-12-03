@@ -318,12 +318,19 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
     retires the grant.
     """
     from src.server import runtime
+    from src.server.database.shared_workspaces import is_holder
     from src.server.services.mcp_config import account_disabled_builtins
+    from src.server.services.shared_workspaces.holder import withheld_from_holder
 
     name = grant.get("server_name") or ""
     server = _builtin_server(name)
     if server is None or not server.relay_bound:
         raise _unconfigured(name, "the built-in is gone or is not reached through the relay")
+    # A grant written before the server became one a holder goes without
+    # outlives the change until the next sync: refused as a grant that is
+    # not there, which is what the sync leaves.
+    if is_holder(grant["user_id"]) and withheld_from_holder(server):
+        raise RelayRejection(404, RelayError.NOT_FOUND)
     kind = None
     if server.auth not in (None, DATA_TOKEN_AUTH):
         kind = builtin_parts.credential_kinds().get(server.auth)

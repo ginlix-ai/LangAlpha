@@ -13,6 +13,7 @@ long to judge, never invalidates.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 from types import SimpleNamespace
@@ -941,3 +942,77 @@ def test_a_kind_whose_function_is_the_wrong_shape_is_refused(deploy, override, r
     # good credential would be invalidated at its first answer.
     with pytest.raises(PackError, match=refusal):
         deploy("acme", on_disk=[_declaring(_Ledger().kind(**override))])
+
+
+def _refused_by_body(body):
+    return False
+
+
+async def _told_of_the_credential(credential):
+    return None
+
+
+@pytest.mark.parametrize(
+    ("override", "refusal"),
+    [
+        (
+            {"refused": _refused_by_body},
+            r"``refused`` unable to take the arguments it is called with: \(status, body\)",
+        ),
+        (
+            {"discovery_refused": _told_of_the_credential},
+            r"``discovery_refused`` unable to take the arguments it is called with: "
+            r"\(credential, status\)",
+        ),
+        (
+            {"credential_for": AsyncMock(), "missing": lambda why: None},
+            r"``missing`` unable to take the arguments it is called with: \(\)",
+        ),
+    ],
+)
+def test_a_kind_whose_function_cannot_take_its_call_is_refused(deploy, override, refusal):
+    # Its own tests call it as they choose; the relay's call would raise in
+    # the watch, be logged by type, and never invalidate.
+    with pytest.raises(
+        PackError, match=rf"the pack 'acme' declares the credential kind '{WORD}' with {refusal}"
+    ):
+        deploy("acme", on_disk=[_declaring(_Ledger().kind(**override))])
+
+
+class _Judge:
+    def refused(self, status, body):
+        return False
+
+    def __call__(self, status, body):
+        return False
+
+
+def _judge_with_a_default(status, body, *, strict=False):
+    return False
+
+
+def _judge_anything(*args):
+    return False
+
+
+def _judge_three(status, body, strict):
+    return False
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        functools.partial(_judge_three, strict=True),
+        _Judge().refused,
+        _Judge(),
+        _judge_anything,
+        _judge_with_a_default,
+    ],
+    ids=["partial", "bound method", "callable object", "*args", "keyword default"],
+)
+def test_a_kind_whose_function_can_take_its_call_is_accepted(deploy, refused):
+    kind = _Ledger().kind(refused=refused)
+
+    deploy("acme", on_disk=[_declaring(kind)])
+
+    assert builtin_parts.credential_kinds()[WORD] is kind

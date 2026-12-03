@@ -316,6 +316,12 @@ DATA_TOKEN_AUTH = "data_token"
 #: What an ``auth`` word, and any word a part declares for config, is spelled as.
 CONFIG_WORD = re.compile(r"[a-z][a-z0-9_]*")
 
+#: What a parameter ``MCPServerConfig.host_arguments`` fills is spelled as:
+#: the vendor's own spelling of a top-level argument (``tenant``,
+#: ``tenant-id``, ``scope.team``), with nothing a YAML key or a log line would
+#: hide, such as edge whitespace.
+PARAMETER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+
 #: The longest ``MCPServerConfig.timeout_seconds``. What outlasts a call (the
 #: relay's concurrency key, a paid call's hold) is sized from it.
 MAX_RELAY_TIMEOUT_S = 300
@@ -360,6 +366,34 @@ def headers_refusal(server: "MCPServerConfig") -> str | None:
     if server.auth in (None, DATA_TOKEN_AUTH) or words is None or not server.headers:
         return None
     return words.headers_refusal(server.auth, list(server.headers))
+
+
+def host_arguments_refusal(arguments: Mapping[str, str]) -> str | None:
+    """Why a built-in cannot have ``arguments`` (its ``host_arguments``)
+    filled, or None, said from the key on: ``host_arguments.<parameter>: ...``
+    for a word, ``host_arguments: ...`` for what one word fills. The host
+    says which words the application defines; with no host none is."""
+    from harness.agent.host import host
+
+    if not arguments:
+        return None
+    words = host().mcp_words
+    by_word: dict[str, list[str]] = {}
+    for param, word in arguments.items():
+        by_word.setdefault(word, []).append(param)
+    for word, params in by_word.items():
+        if words is None:
+            return (
+                f"host_arguments.{params[0]}: {word!r} names an argument source, and no "
+                f"application is installed to define one"
+            )
+        refusal = words.refusal("host_arguments", word)
+        if refusal is not None:
+            return f"host_arguments.{params[0]}: {refusal}"
+        refusal = words.host_arguments_refusal(word, sorted(params))
+        if refusal is not None:
+            return f"host_arguments: {refusal}"
+    return None
 
 
 class MCPServerConfig(BaseModel):
@@ -429,6 +463,24 @@ class MCPServerConfig(BaseModel):
     # error code, while the relay goes on with the call, so raise that hop
     # before setting a longer limit.
     timeout_seconds: RelayTimeout | None = None
+    # Parameters the host fills from the caller on every call, by parameter
+    # name, each with the word of the argument source the application
+    # defines for it. The relay overwrites them in every tools/call frame,
+    # and discovery takes them out of every tool's top-level `properties`.
+    # A key is the vendor's exact spelling: a tool that spells one otherwise
+    # fails discovery, since the relay writes only this spelling and takes
+    # out every other. A spelling the vendor reads that does not fold to
+    # this one (`tenantId` beside `tenant_id`) is not covered. A tool whose
+    # schema is not a plain object (a root `$ref` or combinator,
+    # `additionalProperties` other than false) is always filled; a parameter
+    # it declares only through such a reference stays shown to the model by
+    # name, its value still overwritten, so check a vendor's schemas before
+    # naming one of its parameters here. Only tools/call frames are filled:
+    # a scope a vendor binds at `initialize` is not. Only for a built-in http
+    # server the relay dials with a credential of the deployment's
+    # (configured headers or a credential kind): without one, anyone who
+    # learnt its url could call it with arguments of their own.
+    host_arguments: dict[str, str] = Field(default_factory=dict)
 
     @property
     def relay_bound(self) -> bool:
@@ -450,6 +502,52 @@ class MCPServerConfig(BaseModel):
         if v is not None and not CONFIG_WORD.fullmatch(v):
             raise ValueError(f"auth {v!r} is not a word: lower-case letters, digits and underscores")
         return v
+
+    @field_validator("host_arguments")
+    @classmethod
+    def _host_arguments_are_names_and_words(cls, v: dict[str, str]) -> dict[str, str]:
+        from harness.core.mcp_schema import fold_name
+
+        folded: dict[str, str] = {}
+        for param, word in v.items():
+            if not PARAMETER_NAME.fullmatch(param):
+                raise ValueError(f"host_arguments: {param!r} is not a parameter name")
+            if not CONFIG_WORD.fullmatch(word):
+                raise ValueError(
+                    f"host_arguments.{param}: {word!r} is not a word: lower-case "
+                    f"letters, digits and underscores"
+                )
+            # The relay matches an argument's name without case, so two
+            # spellings of one name would be one parameter filled twice.
+            if (other := folded.setdefault(fold_name(param), param)) != param:
+                raise ValueError(
+                    f"host_arguments: {other!r} and {param!r} differ only in case"
+                )
+        return v
+
+    @model_validator(mode="after")
+    def _host_arguments_need_a_credentialed_relayed_builtin(self) -> Self:
+        # Only the relay fills them, and only a server that refuses a caller
+        # without the deployment's credential cannot be called around it.
+        if not self.host_arguments:
+            return self
+        if (
+            self.source != "builtin"
+            or self.transport != "http"
+            or not self.url
+            or not self.relay_bound
+        ):
+            raise ValueError(
+                f"MCP server {self.name!r}: host_arguments needs a built-in http server "
+                f"with a url that the relay dials (relay: true, or an auth credential kind)"
+            )
+        if not self.headers and self.auth in (None, DATA_TOKEN_AUTH):
+            raise ValueError(
+                f"MCP server {self.name!r}: host_arguments needs a credential the relay "
+                f"sends (configured headers, or an auth credential kind), or anyone who "
+                f"learnt its url could call it with arguments of their own"
+            )
+        return self
 
     @model_validator(mode="after")
     def _timeout_is_relayed_builtin_only(self) -> Self:

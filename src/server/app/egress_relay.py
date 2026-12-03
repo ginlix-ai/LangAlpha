@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
 from contextlib import AsyncExitStack
 
 import anyio
@@ -28,6 +28,11 @@ from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
 
 from src.server.services.egress.errors import RelayError, RelayRejection
+from src.server.services.egress.host_arguments import (
+    ListingRewrite,
+    ListingUnreadable,
+    listing_rewrite,
+)
 from src.server.services.egress.jsonrpc import MAX_BODY_BYTES
 from src.server.services.egress.limits import acquire_slot
 from src.server.services.egress.metering import MeteredCall, admit
@@ -188,8 +193,18 @@ async def relay(grant_id: str, request: Request) -> Response:
     # Apart from the meter's buffer, which keeps only a paid call's 200: this
     # keeps any answer of a kind that judges replies, and at most 64 KiB.
     watch = watch_for(prepared, upstream.status_code)
+    # A tool list of a server whose host fills some arguments reaches the
+    # computer only as read and written out again without them, a JSON body
+    # once whole and an SSE event once it ends; a part cut short is not
+    # passed on.
+    rewrite = listing_rewrite(
+        prepared.platform.config if prepared.platform is not None else None,
+        prepared.canonical.method,
+        upstream.status_code,
+        upstream.headers.get("content-type"),
+    )
 
-    async def stream() -> AsyncIterator[bytes]:
+    async def stream() -> AsyncGenerator[bytes, None]:
         nonlocal complete
         # The vendor stream lives INSIDE the generator: starlette runs this
         # (and the finally) whether the exchange completes, the wall clock
@@ -250,7 +265,16 @@ async def relay(grant_id: str, request: Request) -> Response:
                     metered.observe(chunk)
                 if watch is not None:
                     watch.observe(chunk)
+                if rewrite is not None:
+                    if out := await _rewritten(rewrite, rewrite.feed(chunk), grant_id):
+                        yield out
+                    if rewrite.done:
+                        break
+                    continue
                 yield chunk
+            if rewrite is not None and complete:
+                if out := await _rewritten(rewrite, rewrite.end(), grant_id):
+                    yield out
         finally:
             # Starlette runs this generator inside an anyio cancel scope that
             # re-delivers CancelledError at EVERY await, so an unshielded first
@@ -274,8 +298,61 @@ async def relay(grant_id: str, request: Request) -> Response:
             if watch is not None:
                 watch.finish(upstream.status_code, complete=complete)
 
+    body = stream()
+    if rewrite is not None:
+        # Held until the reply itself is read, so a list that cannot be read
+        # is answered as an error rather than as the vendor's status.
+        try:
+            primed = await _prime(body, rewrite)
+        except ListingUnreadable as e:
+            return _reject(RelayRejection(502, RelayError.REPLY_UNREADABLE, str(e)))
+        body = _after(primed, body)
     return StreamingResponse(
-        stream(),
+        body,
         status_code=upstream.status_code,
         headers=sandbox_response_headers(upstream),
     )
+
+
+async def _rewritten(rewrite: ListingRewrite, step: Awaitable[bytes], grant_id: str) -> bytes:
+    """What ``step`` of a rewritten list passes on. Past the reply, what
+    cannot be read ends the stream, since the status went out with it;
+    before it, the route answers the error."""
+    try:
+        return await step
+    except ListingUnreadable as e:
+        if not rewrite.answered:
+            raise
+        logger.warning(
+            "[egress_relay] stopped a tool list for grant %s after its reply: %s", grant_id, e
+        )
+        rewrite.done = True
+        return b""
+
+
+async def _prime(body: AsyncGenerator[bytes, None], rewrite: ListingRewrite) -> list[bytes]:
+    """What ``body`` passes on up to and with the reply."""
+    primed: list[bytes] = []
+    try:
+        async for piece in body:
+            primed.append(piece)
+            if rewrite.answered:
+                break
+    except BaseException:
+        # A cancellation here would otherwise leave the stream's release to
+        # the collector.
+        with anyio.CancelScope(shield=True):
+            await body.aclose()
+        raise
+    return primed
+
+
+async def _after(primed: list[bytes], body: AsyncGenerator[bytes, None]) -> AsyncIterator[bytes]:
+    try:
+        for piece in primed:
+            yield piece
+        async for piece in body:
+            yield piece
+    finally:
+        with anyio.CancelScope(shield=True):
+            await body.aclose()

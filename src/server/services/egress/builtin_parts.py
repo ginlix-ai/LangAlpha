@@ -1,13 +1,14 @@
 """What a part defines for the built-in MCP servers the operator's config
-declares: the credential kinds an ``auth`` word names, and the headers such a
-server is sent, by the relay on a call and by host discovery alike.
+declares: the credential kinds an ``auth`` word names, the argument sources a
+``host_arguments`` word names, and the headers such a server is sent, by the
+relay on a call and by host discovery alike.
 
 A built-in whose ``auth`` names a kind is reached only through the egress
 relay, on a ``platform_mcp`` grant, and the relay asks the kind for the
 caller's credential on every request, laid over the server's own configured
-headers. The kinds are declared by the server's own parts and the packs
-(``ServerPart.credential_kinds``) and read from the code on disk, the same
-on every worker. A word no running part declares stops the load of the
+headers. The kinds and sources are declared by the server's own parts and
+the packs (``ServerPart.credential_kinds``, ``ServerPart.argument_sources``)
+and read from the code on disk, the same on every worker. A word no running part declares stops the load of the
 operator's config, and leaves a bundle's server out (``McpWords``).
 
 This module is what a pack's declaration imports, so it imports little
@@ -23,12 +24,13 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import src.packs as packs
 from harness.agent.host import CredentialPending, LentHeaders
 from harness.config import HeaderExpansionError, expand_headers
-from harness.config.core import CONFIG_WORD, DATA_TOKEN_AUTH
+from harness.config.core import CONFIG_WORD, DATA_TOKEN_AUTH, PARAMETER_NAME
+from harness.core.mcp_registry import fold_name
 from src.packs import PackError
 from src.server.services.egress.errors import RelayError, RelayRejection
 from src.utils.egress_guard import RESERVED_HEADERS
@@ -165,13 +167,15 @@ class CredentialKind:
     The call's own reply passes through untouched either way; the next call
     is the one refused.
 
-    ``credential_for``, ``discovery_headers``, ``discovery_refused`` and
-    ``invalidate`` are coroutine functions (``async def``), and ``missing``
-    and ``refused`` plain ones; a kind declaring one the other way is
-    refused where the process puts its parts together. ``invalidate`` and
-    ``discovery_refused`` run apart from any request, under a time limit,
-    and may be called more than once for one version, so each is
-    idempotent. A failure in any of these functions is logged by its type
+    ``credential_for(caller)``, ``discovery_headers()``,
+    ``discovery_refused(credential, status)`` and ``invalidate(caller,
+    version)`` are coroutine functions (``async def``), and ``missing()``
+    and ``refused(status, body)`` plain ones, called with those positional
+    arguments; a kind declaring one the other way, or one that cannot take
+    its call, is refused where the process puts its parts together.
+    ``invalidate`` and ``discovery_refused`` run apart from any request,
+    under a time limit, and may be called more than once for one version, so
+    each is idempotent. A failure in any of these functions is logged by its type
     alone and goes no further. A kind that invalidates is ``per_person``:
     one person's computer must never revoke a credential everyone shares.
 
@@ -205,9 +209,71 @@ class CredentialKind:
     invalidate: Callable[[Caller, str | None], Awaitable[None]] | None = None
 
 
-#: The kind's functions that are awaited, and those that are called.
-_AWAITED = ("credential_for", "discovery_headers", "discovery_refused", "invalidate")
-_CALLED = ("missing", "refused")
+@dataclass(frozen=True, kw_only=True)
+class ArgumentSource:
+    """What fills the parameters a built-in's ``host_arguments`` name with
+    this source's word, from the caller, on every ``tools/call``.
+
+    ``params`` names the parameters it fills, in the vendor's spelling, and
+    a server naming the word names exactly these. ``fill`` is a coroutine
+    function given the ``Caller`` (its user is the grant's, never anything
+    the frame says) that returns exactly ``params``, each a JSON value; the
+    relay writes them over whatever the computer sent, after every policy
+    check and before the family's approval, the meter, the credential and
+    any dial, so what it returns is what each of them and the vendor see.
+
+    A value is one the vendor reads as a restriction. An empty list or map
+    is forwarded as it is, so it means whatever the vendor makes of it; a
+    person who may reach nothing is the 403 refusal below, never an empty
+    value. ``None`` or an empty string, another key, a value JSON cannot
+    carry, or a frame grown past the relay's request cap is a source fault,
+    answered as the 503 below and logged by word and parameter.
+
+    When it cannot say, it raises ``RelayRejection`` with
+    ``CALLER_UNRESOLVED``: 403 when the person has no value (with a detail
+    saying how they get one, which the model reads after the code's hint, in
+    parentheses, clipped to 300 characters, as a credential kind's), 503 when
+    looking it up failed. Nothing is dialled and nothing falls back to an
+    unfilled call. Any other code or status, and any other exception, are
+    answered 503 ``CALLER_UNRESOLVED`` with nothing of them sent and only
+    their type logged.
+
+    A server naming a source needs a person, so a shared workspace's
+    computer, whose calls are made for its holder, goes without it. Like a
+    credential kind's, ``fill`` is read from packs on disk that do not run
+    too, so it imports its readers where it runs.
+    """
+
+    #: The code a source's refusal may carry, and the statuses it may have.
+    codes: ClassVar[frozenset[RelayError]] = frozenset({RelayError.CALLER_UNRESOLVED})
+    statuses: ClassVar[frozenset[int]] = frozenset({403, 503})
+
+    params: frozenset[str]
+    fill: Callable[[Caller], Awaitable[Mapping[str, Any]]]
+
+
+@dataclass(frozen=True)
+class _Call:
+    """How the base calls one of a part's functions: awaited or not, and
+    with which positional arguments, by the names a message gives them."""
+
+    awaited: bool
+    args: tuple[str, ...]
+
+
+_KIND_CALLS: Mapping[str, _Call] = MappingProxyType(
+    {
+        "credential_for": _Call(awaited=True, args=("caller",)),
+        "discovery_headers": _Call(awaited=True, args=()),
+        "discovery_refused": _Call(awaited=True, args=("credential", "status")),
+        "invalidate": _Call(awaited=True, args=("caller", "version")),
+        "missing": _Call(awaited=False, args=()),
+        "refused": _Call(awaited=False, args=("status", "body")),
+    }
+)
+_SOURCE_CALLS: Mapping[str, _Call] = MappingProxyType(
+    {"fill": _Call(awaited=True, args=("caller",))}
+)
 
 
 def _is_coroutine_function(fn: object) -> bool:
@@ -217,28 +283,85 @@ def _is_coroutine_function(fn: object) -> bool:
     )
 
 
-def _shape_refusal(kind: CredentialKind) -> str | None:
-    """Which of ``kind``'s functions is the wrong shape, if one is: an awaited
-    one that is not a coroutine function would fail every time it is used,
-    and a called one that is would answer with a coroutine, which ``missing``
-    reads as words and ``refused`` as truthy."""
-    for name in _AWAITED:
-        fn = getattr(kind, name)
-        if fn is not None and not _is_coroutine_function(fn):
+def _takes(fn: object, count: int) -> bool:
+    """Whether ``fn`` can be called with ``count`` positional arguments; one
+    whose signature cannot be read is taken at its word."""
+    try:
+        # Not through ``__wrapped__``: a decorator that supplies an argument
+        # of its own is called as the wrapper it returns.
+        signature = inspect.signature(fn, follow_wrapped=False)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return True
+    try:
+        signature.bind(*(None,) * count)
+    except TypeError:
+        return False
+    return True
+
+
+def function_refusal(declared: object, calls: Mapping[str, _Call]) -> str | None:
+    """Which of ``declared``'s functions the base could not call as it does,
+    if one: the shape first, then the arguments. An awaited one that is not a
+    coroutine function would fail every time it is used, a called one that
+    is would answer with a coroutine (which ``missing`` reads as words and
+    ``refused`` as truthy), and one that cannot take the arguments it is
+    given raises where the relay calls it, apart from any request, where a
+    failure is logged by type and goes no further. Said where a process puts
+    its parts together, so a part's own tests, which call it as they choose,
+    cannot hide it."""
+    present = [(name, call, getattr(declared, name)) for name, call in calls.items()]
+    present = [(name, call, fn) for name, call, fn in present if fn is not None]
+    for name, call, fn in present:
+        if call.awaited and not _is_coroutine_function(fn):
             return f"``{name}`` a plain function; it is awaited, so it is an ``async def``"
-    for name in _CALLED:
-        fn = getattr(kind, name)
-        if fn is not None and _is_coroutine_function(fn):
+    for name, call, fn in present:
+        if not call.awaited and _is_coroutine_function(fn):
             return f"``{name}`` an ``async def``; it is called, so it is a plain function"
+    for name, call, fn in present:
+        if not _takes(fn, len(call.args)):
+            return (
+                f"``{name}`` unable to take the arguments it is called with: "
+                f"({', '.join(call.args)})"
+            )
     return None
 
 
 @dataclass(frozen=True)
 class _Registry:
-    #: Word -> kind, for the server's own parts and the running packs.
-    running: Mapping[str, CredentialKind]
+    #: Word -> what it names, for the server's own parts and the running packs.
+    running: Mapping[str, Any]
     #: Word -> the name of the part that declares it, for every part on disk.
     owners: Mapping[str, str]
+
+
+def _build(
+    declared: packs.Declared, what: str, check: Callable[[str, Any], str | None]
+) -> _Registry:
+    """The words a ``ServerPart`` field declares, refusing one that is not a
+    word, one ``check`` refuses (it says what follows the word in the
+    message), and one two parts declare."""
+    running_parts = {name for name, _ in declared.running}
+    owners: dict[str, str] = {}
+    running: dict[str, Any] = {}
+    for part, factory in declared.all:
+        for word, value in factory().items():
+            refusal = (
+                ", which is not a word in lower case"
+                if not CONFIG_WORD.fullmatch(word)
+                else check(word, value)
+            )
+            if refusal is not None:
+                raise PackError(f"{packs.owner_words(part)} declares the {what} {word!r}{refusal}")
+            # A server naming the word would be served by whichever part was
+            # read first, with the other's never used.
+            if word in owners:
+                raise PackError(
+                    f"{packs.owner_words(owners[word], part)} both declare the {what} {word!r}"
+                )
+            owners[word] = part
+            if part in running_parts:
+                running[word] = value
+    return _Registry(running=MappingProxyType(running), owners=MappingProxyType(owners))
 
 
 def registry() -> _Registry:
@@ -248,74 +371,78 @@ def registry() -> _Registry:
     return _registry(packs.declared("credential_kinds"))
 
 
+def _kind_refusal(word: str, kind: Any) -> str | None:
+    if word == DATA_TOKEN_AUTH:
+        return ", which is the computer's own data token"
+    if not isinstance(kind, CredentialKind):
+        return f" as a {type(kind).__name__}, not a CredentialKind"
+    # The credential goes on the wire last, so a reserved name would
+    # override the pinned host, the framing, or the tool name the policy
+    # judged.
+    reserved = sorted({name.lower() for name in kind.sets} & RESERVED_HEADERS)
+    if reserved:
+        return f" setting the header {reserved[0]!r}, which the relay keeps for itself"
+    shape = function_refusal(kind, _KIND_CALLS)
+    if shape is not None:
+        return f" with {shape}"
+    # Judging a reply serves only to invalidate what it refused, and only the
+    # kind's judgement invalidates.
+    if (kind.refused is None) != (kind.invalidate is None):
+        given, missing = (
+            ("refused", "invalidate") if kind.refused is not None else ("invalidate", "refused")
+        )
+        return f" with ``{given}`` and no ``{missing}``"
+    # A credential shared by everyone, revoked because one person's computer
+    # drew a refusal, would be revoked for everyone.
+    if kind.invalidate is not None and not kind.per_person:
+        return " invalidating a credential that is not per person"
+    return None
+
+
 @lru_cache(maxsize=8)
 def _registry(declared: packs.Declared) -> _Registry:
     # Keyed on the parts' factories, running and not, so a test that runs
     # other packs reads its own kinds and nothing has to be reset.
-    running_parts = {name for name, _ in declared.running}
-    owners: dict[str, str] = {}
-    running: dict[str, CredentialKind] = {}
-    for part, factory in declared.all:
-        for word, kind in factory().items():
-            if word == DATA_TOKEN_AUTH:
-                raise PackError(
-                    f"{packs.owner_words(part)} declares the credential kind {word!r}, "
-                    f"which is the computer's own data token"
-                )
-            if not CONFIG_WORD.fullmatch(word):
-                raise PackError(
-                    f"{packs.owner_words(part)} declares the credential kind {word!r}, "
-                    f"which is not a word in lower case"
-                )
-            if not isinstance(kind, CredentialKind):
-                raise PackError(
-                    f"{packs.owner_words(part)} declares the credential kind {word!r} "
-                    f"as a {type(kind).__name__}, not a CredentialKind"
-                )
-            # The credential goes on the wire last, so a reserved name would
-            # override the pinned host, the framing, or the tool name the
-            # policy judged.
-            reserved = sorted({name.lower() for name in kind.sets} & RESERVED_HEADERS)
-            if reserved:
-                raise PackError(
-                    f"{packs.owner_words(part)} declares the credential kind {word!r} "
-                    f"setting the header {reserved[0]!r}, which the relay keeps for itself"
-                )
-            shape = _shape_refusal(kind)
-            if shape is not None:
-                raise PackError(
-                    f"{packs.owner_words(part)} declares the credential kind {word!r} "
-                    f"with {shape}"
-                )
-            # Judging a reply serves only to invalidate what it refused, and
-            # only the kind's judgement invalidates.
-            if (kind.refused is None) != (kind.invalidate is None):
-                given, missing = (
-                    ("refused", "invalidate") if kind.refused is not None
-                    else ("invalidate", "refused")
-                )
-                raise PackError(
-                    f"{packs.owner_words(part)} declares the credential kind {word!r} "
-                    f"with ``{given}`` and no ``{missing}``"
-                )
-            # A credential shared by everyone, revoked because one person's
-            # computer drew a refusal, would be revoked for everyone.
-            if kind.invalidate is not None and not kind.per_person:
-                raise PackError(
-                    f"{packs.owner_words(part)} declares the credential kind {word!r} "
-                    f"invalidating a credential that is not per person"
-                )
-            # A server naming the word would be served by whichever part was
-            # read first, with the other's credential never sent.
-            if word in owners:
-                raise PackError(
-                    f"{packs.owner_words(owners[word], part)} both declare the "
-                    f"credential kind {word!r}"
-                )
-            owners[word] = part
-            if part in running_parts:
-                running[word] = kind
-    return _Registry(running=MappingProxyType(running), owners=MappingProxyType(owners))
+    return _build(declared, "credential kind", _kind_refusal)
+
+
+def source_registry() -> _Registry:
+    """The argument sources of every part on disk, read where ``registry``
+    is."""
+    return _source_registry(packs.declared("argument_sources"))
+
+
+def _source_refusal(word: str, source: Any) -> str | None:
+    if not isinstance(source, ArgumentSource):
+        return f" as {type(source).__name__!r}, not an ArgumentSource"
+    params = source.params
+    if not isinstance(params, frozenset) or not params:
+        return " filling no parameter; ``params`` is a frozenset naming at least one"
+    bad = sorted(
+        (p for p in params if not isinstance(p, str) or not PARAMETER_NAME.fullmatch(p)), key=repr
+    )
+    if bad:
+        return f" filling {bad[0]!r}, which is not a parameter name"
+    if len({fold_name(p) for p in params}) != len(params):
+        return " filling two parameters whose names differ only in case"
+    shape = function_refusal(source, _SOURCE_CALLS)
+    if shape is not None:
+        return f" with {shape}"
+    return None
+
+
+@lru_cache(maxsize=8)
+def _source_registry(declared: packs.Declared) -> _Registry:
+    return _build(declared, "argument source", _source_refusal)
+
+
+#: What each config field's words name, and where they are declared.
+_FIELDS: Mapping[str, tuple[str, Callable[[], _Registry]]] = MappingProxyType(
+    {
+        "auth": ("credential kind", registry),
+        "host_arguments": ("argument source", source_registry),
+    }
+)
 
 
 def credential_kinds() -> Mapping[str, CredentialKind]:
@@ -324,30 +451,54 @@ def credential_kinds() -> Mapping[str, CredentialKind]:
     return registry().running
 
 
+def argument_sources() -> Mapping[str, ArgumentSource]:
+    """The argument sources a server here may name in its
+    ``host_arguments``, by word: the server's own parts' and the running
+    packs'."""
+    return source_registry().running
+
+
 def declared_by_absent(field: str, word: str) -> bool:
     """Whether a pack on disk this deployment does not run declares ``word``
     for ``field``."""
-    if field != "auth":
+    if field not in _FIELDS:
         return False
-    kinds = registry()
-    return word in kinds.owners and word not in kinds.running
+    words = _FIELDS[field][1]()
+    return word in words.owners and word not in words.running
 
 
 def word_refusal(field: str, word: str) -> str | None:
     """Why ``word`` cannot stand in an MCP server's ``field``, None when it
     can: the server's side of ``harness.agent.host.McpWords``."""
-    if field != "auth":
+    if field not in _FIELDS:
         return f"no part declares a word for {field!r}"
-    kinds = registry()
-    if word in kinds.running:
+    what, read = _FIELDS[field]
+    words = read()
+    if word in words.running:
         return None
-    owner = kinds.owners.get(word)
+    owner = words.owners.get(word)
     if owner is not None:
         return (
-            f"the credential kind {word!r} is declared by {packs.owner_words(owner)}, "
+            f"the {what} {word!r} is declared by {packs.owner_words(owner)}, "
             f"which this deployment does not run"
         )
-    return f"no part declares the credential kind {word!r}"
+    return f"no part declares the {what} {word!r}"
+
+
+def host_arguments_refusal(word: str, params: list[str]) -> str | None:
+    """Why a server cannot name the argument source ``word`` for exactly
+    ``params``, None when it can: a parameter the source does not fill would
+    reach the vendor as the computer wrote it, and one it fills that the
+    server leaves out would be filled where no one declared it."""
+    source = argument_sources().get(word)
+    if source is None:
+        return None
+    if set(params) == set(source.params):
+        return None
+    return (
+        f"the argument source {word!r} fills {', '.join(sorted(source.params))}, "
+        f"and a server naming it names exactly those, not {', '.join(sorted(params))}"
+    )
 
 
 def headers_refusal(word: str, header_names: list[str]) -> str | None:
@@ -415,13 +566,13 @@ def server_unconfigured(name: str, why: str) -> RelayRejection:
     )
 
 
-#: What of a kind's refusal the sandbox's client shows the model.
+#: What of a kind's or a source's refusal the sandbox's client shows the model.
 DETAIL_MAX = 300
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-def _detail(text: str) -> str:
+def clip_detail(text: str) -> str:
     detail = " ".join(_CONTROL.sub(" ", text).split())
     if len(detail) > DETAIL_MAX:
         detail = detail[: DETAIL_MAX - 3] + "..."
@@ -449,7 +600,7 @@ def _answered(kind: CredentialKind, word: str, rejection: RelayRejection) -> Rel
         )
         return _unavailable()
     return RelayRejection(
-        rejection.status, rejection.code, _detail(rejection.detail),
+        rejection.status, rejection.code, clip_detail(rejection.detail),
         retry_after=rejection.retry_after,
     )
 

@@ -1,7 +1,8 @@
 """Header lookup and tool-name folding, shared by the relay and the tool registry."""
 
-import unicodedata
 from collections.abc import Iterable, Mapping
+
+from harness.core.mcp_registry import fold_name
 
 
 def header(headers: Mapping[str, str] | None, name: str) -> str | None:
@@ -19,11 +20,12 @@ def fold_tool_name(name: str | None) -> str:
     have it blocked per call while the prompt, the generated wrappers and the
     per-tool docs went on advertising it.
 
-    Only ever used to compare names, never to build the denial or to rewrite
-    what is forwarded -- the vendor still receives the exact bytes the sandbox
-    sent.
+    Only ever used to compare names, never to build the denial or to respell
+    what is forwarded: a call reaches the vendor as the sandbox spelled it,
+    less any spelling of a host-filled argument. The fold is the harness's,
+    so those spellings are one name here and at discovery.
     """
-    return unicodedata.normalize("NFKC", name or "").strip().casefold()
+    return fold_name(name)
 
 
 def folded(names: Iterable[str | None] | None) -> frozenset[str]:

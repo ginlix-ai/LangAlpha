@@ -508,6 +508,7 @@ _RELAY_ERROR_HINTS = {
     "credential_unavailable": "this service's account for the user could not be set up; retry later, and tell the user if it keeps failing",
     "credential_missing": "the user's own sign-in for this service is missing or has expired, so no call was made; tell the user rather than retrying",
     "server_unconfigured": "this deployment has not set up what this server needs, so no call was made; retrying will not help, tell the user",
+    "caller_unresolved": "what this user may access here could not be established, so no call was made; tell the user",
     "terms_required": "the user has not accepted this service's terms yet; the app is asking them now, so tell the user to accept there, and call again only after they say they have",
     "credits_exhausted": "the user is out of credits, so paid calls are refused; tell the user rather than retrying",
     "credit_check_unavailable": "the user's credit balance could not be checked; retry shortly",
@@ -521,6 +522,7 @@ _RELAY_ERROR_HINTS = {
     "limited_concurrency": "too many concurrent calls for this connection; retry shortly",
     "relay_disabled": "the egress relay is disabled on this deployment",
     "wall_clock": "the call exceeded the relay's time budget",
+    "reply_unreadable": "the relay could not read the vendor's reply, so it passed none of it on",
 }
 
 

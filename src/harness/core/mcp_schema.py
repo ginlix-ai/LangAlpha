@@ -6,6 +6,8 @@ disagreeing about what a tool's parameters or return type are.
 """
 
 import re
+import unicodedata
+from collections.abc import Iterable
 from typing import Any, NamedTuple
 
 
@@ -110,6 +112,126 @@ def extract_return_type(description: str) -> str:
     return _RETURN_TYPE_NAMES.get(match.group(1).lower(), "Any")
 
 
+def fold_name(name: str | None) -> str:
+    """A name reduced to what two spellings of it share: width, case and
+    edge whitespace go. The one fold every name match uses, the relay's
+    included, so two places cannot disagree about which names are one."""
+    return unicodedata.normalize("NFKC", name or "").strip().casefold()
+
+
+class HostArgumentSpelling(ValueError):
+    """A tool spells a host-filled parameter otherwise than the config does.
+
+    The relay writes the configured spelling and takes every other spelling
+    of it out of a call, so the vendor would read its own spelling as absent
+    and answer unscoped. Refused rather than guessed, so the operator writes
+    the vendor's spelling.
+    """
+
+
+class HostArgumentView(NamedTuple):
+    #: The schema without the host-filled parameters it lists plainly.
+    schema: Any
+    #: The host-filled parameters the relay fills on this tool's calls.
+    filled: frozenset[str]
+    #: Of those, the ones the schema still shows by name, reachable only
+    #: through a root reference or combinator this does not rewrite.
+    shown: frozenset[str]
+
+
+#: Root keywords that can admit a top-level argument ``properties`` does not
+#: list, so a schema carrying one says nothing certain about what it takes.
+_OPEN_KEYWORDS = ("$ref", "allOf", "anyOf", "oneOf", "patternProperties", "if")
+
+
+def _branches(schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """The object schemas a root reference or combinator points at, one
+    level deep and local references only: enough to find a parameter that
+    is shown there, never a full resolver."""
+    def _local(ref: Any) -> Any:
+        if not (isinstance(ref, str) and ref.startswith("#/")):
+            return None
+        node: Any = schema
+        for part in ref[2:].split("/"):
+            node = node.get(part) if isinstance(node, dict) else None
+        return node
+
+    found: list[Any] = [_local(schema.get("$ref"))]
+    for key in ("allOf", "anyOf", "oneOf"):
+        for node in schema.get(key) if isinstance(schema.get(key), list) else ():
+            found.append(node)
+            if isinstance(node, dict):
+                found.append(_local(node.get("$ref")))
+    return [node for node in found if isinstance(node, dict)]
+
+
+def hide_host_arguments(
+    input_schema: Any, names: Iterable[str], *, tool: str | None = None
+) -> HostArgumentView:
+    """``input_schema`` without the top-level parameters ``names`` fills,
+    and which of ``names`` the relay fills on the tool's calls.
+
+    A parameter the model can see is one it will try to set, so they leave
+    the schema before any wrapper, doc or summary is made from it. A copy,
+    so the schema the server sent stays as it was. Matched by the vendor's
+    exact spelling: one that only folds to a configured name raises
+    :class:`HostArgumentSpelling`, naming ``tool``.
+
+    A tool is taken not to take a parameter only when its schema is a plain
+    object whose ``properties`` lack it, with nothing at the root that could
+    admit it otherwise (``_OPEN_KEYWORDS``, ``additionalProperties`` other
+    than false). Any other schema is filled, since a wrong "takes none"
+    would send the call unscoped.
+    """
+    configured = list(dict.fromkeys(names))
+    if not configured:
+        return HostArgumentView(input_schema, frozenset(), frozenset())
+    if not isinstance(input_schema, dict):
+        return HostArgumentView(input_schema, frozenset(configured), frozenset())
+    exact = set(configured)
+    wanted = {fold_name(name): name for name in configured}
+
+    def _spelled(properties: Any) -> set[str]:
+        if not isinstance(properties, dict):
+            return set()
+        for key in properties:
+            name = wanted.get(fold_name(key)) if isinstance(key, str) else None
+            if name is not None and key != name:
+                raise HostArgumentSpelling(
+                    f"tool {tool!r} names the parameter {key!r}, which host_arguments "
+                    f"spells {name!r}: write {key!r} in host_arguments"
+                )
+        return {key for key in properties if key in exact}
+
+    properties = input_schema.get("properties")
+    dropped = _spelled(properties)
+    open_root = any(k in input_schema for k in _OPEN_KEYWORDS) or input_schema.get(
+        "additionalProperties", False
+    ) is not False
+    plain = (
+        input_schema.get("type") == "object" and isinstance(properties, dict) and not open_root
+    )
+    shown: set[str] = set()
+    if open_root:
+        for branch in _branches(input_schema):
+            shown |= _spelled(branch.get("properties"))
+    filled = frozenset(dropped if plain else configured)
+    if not dropped:
+        return HostArgumentView(input_schema, filled, frozenset(shown))
+    schema = {
+        **input_schema,
+        "properties": {k: v for k, v in properties.items() if k not in dropped},
+    }
+    required = input_schema.get("required")
+    if isinstance(required, list):
+        kept = [r for r in required if r not in dropped]
+        if kept:
+            schema["required"] = kept
+        else:
+            schema.pop("required", None)
+    return HostArgumentView(schema, filled, frozenset(shown))
+
+
 class MCPToolInfo:
     """Snapshot of a single tool's schema as reported by its MCP server."""
 
@@ -119,11 +241,16 @@ class MCPToolInfo:
         description: str,
         input_schema: dict[str, Any],
         server_name: str,
+        filled_params: frozenset[str] = frozenset(),
     ) -> None:
         self.name = name
         self.description = description
         self.input_schema = input_schema
         self.server_name = server_name
+        #: The parameters of the server's ``host_arguments`` the relay fills
+        #: on this tool's calls (``hide_host_arguments``); any other it takes
+        #: out of a call.
+        self.filled_params = filled_params
 
     def get_parameters(self) -> dict[str, Any]:
         """Return ``{param_name: {type, description, required, default, ...}}``.

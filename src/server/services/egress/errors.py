@@ -33,6 +33,7 @@ class RelayError(StrEnum):
     CREDENTIAL_UNAVAILABLE = "credential_unavailable"
     CREDENTIAL_MISSING = "credential_missing"
     SERVER_UNCONFIGURED = "server_unconfigured"
+    CALLER_UNRESOLVED = "caller_unresolved"
     TERMS_REQUIRED = "terms_required"
     # metering.admit
     CREDITS_EXHAUSTED = "credits_exhausted"
@@ -48,6 +49,8 @@ class RelayError(StrEnum):
     LIMITED_RATE = "limited_rate"
     LIMITED_CONCURRENCY = "limited_concurrency"
     WALL_CLOCK = "wall_clock"
+    # A tool list the relay rewrites and could not read.
+    REPLY_UNREADABLE = "reply_unreadable"
 
 
 class AccountUnavailable(Exception):

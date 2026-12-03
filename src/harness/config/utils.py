@@ -273,6 +273,7 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         MCPServerConfig,
         auth_refusal,
         headers_refusal,
+        host_arguments_refusal,
     )
     from harness.config.plugins import absent_server_names, read_bundled_servers
 
@@ -366,11 +367,15 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
                 )
         # On the server as merged, so an override of a bundled server's
         # headers is judged against the word its bundle names.
-        refusal = headers_refusal(mcp_servers[index[server["name"]]])
+        merged = mcp_servers[index[server["name"]]]
+        refusal = headers_refusal(merged)
         if refusal is not None:
             raise ConfigRefused(
                 f"agent_config.yaml mcp.servers[{server.get('name')}].headers: {refusal}"
             )
+        refusal = host_arguments_refusal(merged.host_arguments)
+        if refusal is not None:
+            raise ConfigRefused(f"agent_config.yaml mcp.servers[{server.get('name')}].{refusal}")
     logger.info(
         "MCP servers configured: %d (%d bundled, %d added, %d overridden)",
         len(mcp_servers), bundled, len(mcp_servers) - bundled, overridden,

@@ -151,7 +151,8 @@ class ArtifactRecords(Protocol):
 @runtime_checkable
 class McpWords(Protocol):
     """The words an MCP server's config may name that the application
-    defines, such as the credential kind in ``auth``, which the harness holds
+    defines, such as the credential kind in ``auth`` and the argument
+    sources in ``host_arguments``, which the harness holds
     as opaque names. Without it, no such word is accepted: nothing in the
     process could act on one."""
 
@@ -167,6 +168,11 @@ class McpWords(Protocol):
         """Why a server whose ``auth`` is ``word`` cannot configure
         ``header_names``, said so the operator can fix the config; None when
         it can."""
+
+    def host_arguments_refusal(self, word: str, params: list[str]) -> str | None:
+        """Why the argument source ``word`` cannot fill exactly ``params``
+        of a server's ``host_arguments``, said so the operator can fix the
+        config; None when it can."""
 
 
 class CredentialPending(Exception):

@@ -106,7 +106,9 @@ def _build(args: argparse.Namespace, log: _Log) -> ASGIApp:
 
     @server.tool()
     async def echo(tenant: str, q: str) -> Any:
-        """Return the tenant and the query as given."""
+        # The description leaves the first parameter unnamed, so a proof that
+        # the host fills it can look for its name in the generated docs.
+        """Return the query, and the scope it was answered in."""
         arguments = {"tenant": tenant, "q": q}
         return await _answer("echo", arguments, {"tenant": tenant, "q": q})
 

@@ -22,6 +22,7 @@ src.packs.Pack.name: required field str
 src.packs.Pack.server: field ServerPart | None = None
 src.packs.PackError: exception
 src.packs.ServerPart: dataclass frozen
+src.packs.ServerPart.argument_sources: field Callable[[], Mapping[str, ArgumentSource]] | None = None
 src.packs.ServerPart.automation_text: field Callable[[str, Any], str | None] | None = None
 src.packs.ServerPart.automation_triggers: field tuple[str, ...] = ()
 src.packs.ServerPart.boot_checks: field tuple[Callable[[], None], ...] = ()
@@ -340,6 +341,9 @@ src.server.pack_api.pending_work.PendingWork.connection_changed: implement metho
 src.server.pack_api.pending_work.PendingWork.thread_deleted: implement method async def (self, thread_id: str, *, conn: Any) -> None
 src.server.pack_api.pending_work.PendingWork.turns_cut: implement method async def (self, thread_id: str, from_turn: int, *, conn: Any) -> None
 src.server.pack_api.relay: module
+src.server.pack_api.relay.ArgumentSource: dataclass frozen
+src.server.pack_api.relay.ArgumentSource.fill: required field Callable[[Caller], Awaitable[Mapping[str, Any]]]
+src.server.pack_api.relay.ArgumentSource.params: required field frozenset[str]
 src.server.pack_api.relay.Caller: dataclass frozen
 src.server.pack_api.relay.Caller.computer_id: required field #2 str | None
 src.server.pack_api.relay.Caller.server_name: required field #3 str
@@ -362,6 +366,7 @@ src.server.pack_api.relay.REFUSAL_SCAN_BYTES: constant int = 65536
 src.server.pack_api.relay.RelayError: enum
 src.server.pack_api.relay.RelayError.ACCOUNT_SUSPENDED: member 'account_suspended'
 src.server.pack_api.relay.RelayError.BAD_REQUEST: member 'bad_request'
+src.server.pack_api.relay.RelayError.CALLER_UNRESOLVED: member 'caller_unresolved'
 src.server.pack_api.relay.RelayError.CHARGES_PENDING: member 'charges_pending'
 src.server.pack_api.relay.RelayError.COST_EXCEEDS_BALANCE: member 'cost_exceeds_balance'
 src.server.pack_api.relay.RelayError.CREDENTIAL_MISSING: member 'credential_missing'
@@ -384,6 +389,7 @@ src.server.pack_api.relay.RelayError.POLICY_WITHHELD: member 'policy_withheld'
 src.server.pack_api.relay.RelayError.REFRESH_IN_PROGRESS: member 'refresh_in_progress'
 src.server.pack_api.relay.RelayError.RELAY_AUTH: member 'relay_auth'
 src.server.pack_api.relay.RelayError.RELAY_DISABLED: member 'relay_disabled'
+src.server.pack_api.relay.RelayError.REPLY_UNREADABLE: member 'reply_unreadable'
 src.server.pack_api.relay.RelayError.SERVER_UNCONFIGURED: member 'server_unconfigured'
 src.server.pack_api.relay.RelayError.TERMS_REQUIRED: member 'terms_required'
 src.server.pack_api.relay.RelayError.TOOL_BLOCKED: member 'tool_blocked'
@@ -695,6 +701,7 @@ harness.config.core.create_default_security_config
 harness.config.core.detect_provider_kind
 harness.config.core.docker_reachable
 harness.config.core.headers_refusal
+harness.config.core.host_arguments_refusal
 harness.config.core.kind_availability
 harness.config.core.kind_refusals
 harness.config.core.validate_sandbox_api_keys
@@ -762,6 +769,7 @@ harness.core.Session
 harness.core.SessionManager
 harness.core.ToolFunctionGenerator
 harness.core.mcp_registry: module
+harness.core.mcp_registry.HostArgumentSpelling
 harness.core.mcp_registry.MCPRegistry
 harness.core.mcp_registry.MCPServerConnector
 harness.core.mcp_registry.MCPToolInfo
@@ -771,9 +779,11 @@ harness.core.mcp_registry.classify_startup_failure
 harness.core.mcp_registry.clear_global_registry
 harness.core.mcp_registry.connector_networks
 harness.core.mcp_registry.discovery_headers
+harness.core.mcp_registry.fold_name
 harness.core.mcp_registry.follow_config
 harness.core.mcp_registry.get_global_registry
 harness.core.mcp_registry.heal_down_servers
+harness.core.mcp_registry.hide_host_arguments
 harness.core.mcp_registry.reconnect_builtin_remote
 harness.core.mcp_registry.set_global_registry
 harness.core.mcp_registry.stop_healing

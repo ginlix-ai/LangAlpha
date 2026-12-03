@@ -36,16 +36,19 @@ def withheld_from_holder(server: Any) -> bool:
     that is ``per_person``, such as a vendor account the host keeps per user
     and whose terms the user accepts) needs a person, and the holder is none,
     so every call there would be refused while its tools were offered. One
-    reached with the operator's headers alone is the deployment's, and stays.
-    A word nothing running declares is withheld. Its grant, tools and wording
-    go with it.
+    reached with the operator's headers alone is the deployment's, and stays,
+    unless the host fills some of its arguments from the caller
+    (``host_arguments``): the holder's grant makes the holder the caller, not
+    the member who spoke, and the holder has no value of its own. A word
+    nothing running declares is withheld. Its grant, tools and wording go
+    with it, and the relay refuses a holder's grant to it that is left.
     """
     from harness.config.core import DATA_TOKEN_AUTH
     from src.server.services.egress.builtin_parts import credential_kinds
 
     if not server.relay_bound:
         return False
-    if server.source != "builtin":
+    if server.source != "builtin" or server.host_arguments:
         return True
     if server.auth in (None, DATA_TOKEN_AUTH):
         return False

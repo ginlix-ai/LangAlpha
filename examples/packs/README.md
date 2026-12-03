@@ -26,6 +26,12 @@ agent adds pages to and the user reads. It shows each place a pack reaches:
   tokens in a file at `EXAMPLE_READER_STORE` (a real kind reads its table on
   every call), and stores one from the command line. A server naming the kind where the pack
   does not run stops the config load.
+- `tenant.py`: an argument source, `example_tenant`, which the same server
+  names in its `host_arguments` (`{tenant: example_tenant}`) to have the relay
+  write each user's own tenant into every call's `tenant` argument. The model
+  never sees the parameter, and a user in no tenant is refused before
+  anything is dialled. The tenant is kept on the user's row in the same file,
+  put there from the command line.
 
 A pack imports the server only through `src/server/pack_api/`, the harness
 only through its public modules (`PUBLIC_MODULES` in `src/harness/__init__.py`)
