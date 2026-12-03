@@ -38,7 +38,7 @@ async def _thread(pool, workspace_id, index, created_at) -> str:
             "INSERT INTO conversation_threads "
             "(conversation_thread_id, workspace_id, msg_type, current_status, "
             " thread_index, created_at, updated_at) "
-            "VALUES (%s, %s, 'ptc', 'completed', %s, %s, %s)",
+            "VALUES (%s, %s, 'agent', 'completed', %s, %s, %s)",
             (thread_id, workspace_id, index, created_at, created_at),
         )
     return thread_id

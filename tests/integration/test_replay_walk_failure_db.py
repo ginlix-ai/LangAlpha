@@ -74,7 +74,7 @@ async def broken_walk(
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     response_id = str(uuid.uuid4())
     await seed_response(response_id, thread_id, 0)

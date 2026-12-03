@@ -31,7 +31,7 @@ function historyReplay() {
   const ts = new Date(Date.now() - 600_000).toISOString();
   const out = [];
   for (let i = 0; i < 2; i++) {
-    out.push({ event: 'user_message', data: { thread_id: TH, turn_index: i, content: `Question ${i + 1} about the quarter?`, timestamp: ts, metadata: { msg_type: 'ptc', workspace_id: WS } } });
+    out.push({ event: 'user_message', data: { thread_id: TH, turn_index: i, content: `Question ${i + 1} about the quarter?`, timestamp: ts, metadata: { msg_type: 'agent', workspace_id: WS } } });
     const md = `Answer ${i + 1}. ` + 'Revenue rose on data-center demand while gross margin eased on early yields. '.repeat(14);
     out.push({ event: 'message_chunk', data: { thread_id: TH, agent: 'model:hist', id: `lc_run--hist${i}`, role: 'assistant', content: md, content_type: 'text', turn_index: i } });
     out.push({ event: 'message_chunk', data: { thread_id: TH, agent: 'model:hist', id: `lc_run--hist${i}`, role: 'assistant', content: '', content_type: 'text', finish_reason: 'stop', turn_index: i } });

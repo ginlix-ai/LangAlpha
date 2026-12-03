@@ -48,7 +48,7 @@ async def health_check():
         "status": "healthy",
         "timestamp": datetime.utcnow().isoformat(),
         "version": "0.1.0",
-        "service": "ptc-agent",
+        "service": "langalpha",
         "capabilities": [restart_drain.CAPABILITY],
         "draining": restart_drain.draining(),
     }

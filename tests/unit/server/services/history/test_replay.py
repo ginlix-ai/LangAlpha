@@ -1241,7 +1241,7 @@ async def test_the_newest_page_raises_its_turns_error_before_its_interrupts(
 
 
 async def test_system_query_tagged_and_synthetic_human_dropped(monkeypatch):
-    # Report-back (the Chief of Staff dispatches PTC, the PTC completion is
+    # Report-back (the Chief of Staff hands work to an analyst, the analyst's completion is
     # injected as a new Chief of Staff turn): the turn's boundary input is a <system>-wrapped HumanMessage
     # and its query row is type="system". Checkpoint replay reads that raw
     # HumanMessage from checkpoint state, so it must (a) tag the user_message
@@ -1467,7 +1467,7 @@ async def test_credit_usage_ignores_later_subagent_usage_rows(monkeypatch):
     )
     main = {
         "conversation_response_id": "resp-0",
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "token_usage": {
             "by_model": {
                 "main": {

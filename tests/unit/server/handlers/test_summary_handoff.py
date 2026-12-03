@@ -394,7 +394,7 @@ class TestHandOffOnSwitch:
             "thread-1",
             "ws-1",
         )
-        assert (row["msg_type"], row["status"]) == ("ptc", "completed")
+        assert (row["msg_type"], row["status"]) == ("agent", "completed")
         assert row["token_usage"]["between_turns"] == "handoff"
         assert row["token_usage"]["by_model"]["claude-test"]["output_tokens"] == 300
 

@@ -61,7 +61,7 @@ async def _thread(saver, workspace_id: str, *, dead: int | None) -> str:
         conversation_thread_id=thread_id,
         workspace_id=workspace_id,
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     for text in ("q0", "q1", "q2"):
         run_id = str(uuid.uuid4())
@@ -70,7 +70,7 @@ async def _thread(saver, workspace_id: str, *, dead: int | None) -> str:
             thread_id=thread_id,
             request_key=str(uuid.uuid4()),
             query=QuerySpec(query_id=str(uuid.uuid4()), content=text, query_type="initial"),
-            metadata={"msg_type": "ptc"},
+            metadata={"msg_type": "agent"},
         )
         turn_index = row["turn_index"]
         if turn_index == dead:

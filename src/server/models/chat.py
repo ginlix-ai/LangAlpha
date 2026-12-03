@@ -1,8 +1,8 @@
 """
 Request and response models for Chat API endpoint.
 
-This module defines Pydantic models for the /api/v1/threads/messages endpoints
-that use the ptc-agent library for code execution in Daytona sandboxes.
+This module defines Pydantic models for the /api/v1/threads/messages endpoints,
+whose turns the agent runs on the user's computers.
 """
 
 import copy
@@ -587,23 +587,23 @@ class ChatRequest(BaseModel):
         description="Override query_type for this request. Internal use only.",
     )
 
-    # Internal: PTC thread id whose report-back this run consumes. When a
-    # report-back run (dispatched after PTC completion) finishes, its
-    # completion hook clears the durable watch-set entry for this PTC thread.
+    # Internal: the analyst thread whose report-back this run consumes. When
+    # a report-back run (dispatched once the analyst's run ends) finishes, its
+    # completion hook clears the durable watch-set entry for that thread.
     report_back_ptc_thread_id: Optional[str] = Field(
         default=None,
-        description="PTC thread id this report-back run consumes. "
+        description="Analyst thread id this report-back run consumes. "
         "Internal use only.",
     )
 
-    # Internal: the thread watching this dispatched PTC run, in Home. Stamped
+    # Internal: the thread watching this dispatched analyst run, in Home. Stamped
     # into the run's START metadata so finalize can build report-back hook
     # ordering keys (all completions reporting into one Chief of Staff thread
     # serialize) without I/O. An ordering hint only — executors re-resolve
     # the authoritative origin from Redis at execution time.
     origin_home_thread_id: Optional[str] = Field(
         default=None,
-        description="Thread watching this dispatched PTC run. "
+        description="Thread watching this dispatched analyst run. "
         "Internal use only.",
     )
 

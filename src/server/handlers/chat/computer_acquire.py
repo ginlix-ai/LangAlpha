@@ -211,7 +211,7 @@ async def close_stopped_while_acquiring(
     """Close a run stopped while it acquired its computer; the status it
     settled as, None when it settled as nothing."""
     logger.info(
-        f"[PTC_CHAT] Cancelled while acquiring its computer: "
+        f"[AGENT_CHAT] Cancelled while acquiring its computer: "
         f"thread_id={thread_id} run_id={run_id}"
     )
     # Ended by this process's drain, unless a stop is on the row: the

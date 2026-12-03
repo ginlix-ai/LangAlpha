@@ -32,7 +32,7 @@ def _row(status: str) -> dict:
         "conversation_response_id": "run-1",
         "conversation_thread_id": "thread-1",
         "status": status,
-        "metadata": {"msg_type": "ptc", "workspace_id": "ws-1"},
+        "metadata": {"msg_type": "agent", "workspace_id": "ws-1"},
     }
 
 
@@ -133,7 +133,7 @@ async def test_a_run_end_stamps_its_workspaces_activity(status):
 
 @pytest.mark.asyncio
 async def test_a_turns_usage_row_names_the_full_agent():
-    """The turn's usage row lands as 'ptc' with no producer on the outcome."""
+    """The turn's usage row lands as 'agent' with no producer on the outcome."""
     handle = RunHandle(
         run_id="run-1", thread_id="thread-1", turn_index=0, attempt_no=1,
         workspace_id="ws-1", user_id="user-1",
@@ -146,7 +146,7 @@ async def test_a_turns_usage_row_names_the_full_agent():
     ) as insert:
         await write(MagicMock(), "completed")
 
-    assert insert.await_args.args[0]["msg_type"] == "ptc"
+    assert insert.await_args.args[0]["msg_type"] == "agent"
 
 
 @pytest.mark.asyncio

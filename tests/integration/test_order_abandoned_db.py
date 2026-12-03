@@ -30,7 +30,7 @@ async def _turn(thread_id, query_type, status, metadata=None):
         thread_id=thread_id,
         request_key=str(uuid.uuid4()),
         query=QuerySpec(query_id=str(uuid.uuid4()), content="", query_type=query_type),
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
     await finalize_run(
         run_id=run_id,
@@ -58,7 +58,7 @@ async def _retry(thread_id, run_id):
         turn_index=retried["turn_index"],
         attempt_no=2,
         retry_of_run_id=run_id,
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
     await finalize_run(
         run_id=retry_id, thread_id=thread_id, outcome=RunOutcome(status="interrupted")
@@ -76,7 +76,7 @@ async def card(seed_workspace, test_db_pool, patched_get_db_connection):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="interrupted",
-        msg_type="ptc",
+        msg_type="agent",
     )
     run_id = await _turn(thread_id, "initial", "interrupted")
     user_id = f"abandoned-test-{uuid.uuid4().hex[:12]}"

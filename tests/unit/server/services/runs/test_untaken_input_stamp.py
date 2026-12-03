@@ -128,7 +128,7 @@ async def test_a_dead_workers_run_is_stamped_only_when_no_step_is_its_own(
         if isinstance(newest, Exception)
         else AsyncMock(return_value=newest)
     )
-    run = {"metadata": {"msg_type": "ptc", **untaken_input_metadata(STAMP)}}
+    run = {"metadata": {"msg_type": "agent", **untaken_input_metadata(STAMP)}}
     with (
         patch(
             "src.server.runtime.checkpointer",
@@ -149,7 +149,7 @@ async def test_a_dead_workers_run_is_stamped_only_when_no_step_is_its_own(
 async def test_a_dead_workers_stopped_run_is_stamped_from_its_row():
     run = {
         "cancel_requested_at": "2026-10-10T00:00:00Z",
-        "metadata": {"msg_type": "ptc", **untaken_input_metadata(STAMP)},
+        "metadata": {"msg_type": "agent", **untaken_input_metadata(STAMP)},
     }
     with (
         patch(
@@ -191,7 +191,7 @@ async def test_an_orphaned_dispatch_is_stamped_only_when_no_step_is_its_own(
         if isinstance(newest, Exception)
         else AsyncMock(return_value=newest)
     )
-    run = {"metadata": {"msg_type": "ptc", **untaken_input_metadata(STAMP)}}
+    run = {"metadata": {"msg_type": "agent", **untaken_input_metadata(STAMP)}}
     seen = {}
 
     async def finalize(**kwargs):

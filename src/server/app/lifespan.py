@@ -126,11 +126,11 @@ async def _close_db_pools() -> None:
         try:
             from src.server.utils.checkpointer import close_checkpointer_pool
 
-            logger.info("Closing PTC Agent checkpointer pool...")
+            logger.info("Closing the agent checkpointer pool...")
             await close_checkpointer_pool(runtime.checkpointer)
-            logger.info("PTC Agent checkpointer pool closed")
+            logger.info("Agent checkpointer pool closed")
         except Exception as e:
-            logger.warning(f"Error closing PTC Agent checkpointer pool: {e}")
+            logger.warning(f"Error closing the agent checkpointer pool: {e}")
 
     # 7. Close database pools, and the session folder holds share
     try:
@@ -386,7 +386,7 @@ async def _lifespan(
     try:
         from harness.config import load_from_files, ConfigContext
 
-        logger.info("Loading PTC Agent configuration...")
+        logger.info("Loading agent configuration...")
         runtime.agent_config = await load_from_files(
             context=ConfigContext.SDK,
             autodetect=config_reading.autodetect,
@@ -421,7 +421,7 @@ async def _lifespan(
         )
 
         disable_unreachable_platform_servers(runtime.agent_config)
-        logger.info("PTC Agent configuration loaded successfully")
+        logger.info("Agent configuration loaded successfully")
 
         # Connect once, freeze, install as the process-global registry so every
         # Session borrows the same tool snapshot instead of spawning its own
@@ -555,7 +555,7 @@ async def _lifespan(
             pool = runtime.checkpointer.conn
             async with pool.connection() as conn:
                 await conn.execute("SELECT 1")
-        logger.info("PTC Agent checkpointer initialized")
+        logger.info("Agent checkpointer initialized")
 
         # Initialize LangGraph Store (shares pool with checkpointer)
         try:
@@ -601,8 +601,8 @@ async def _lifespan(
             logger.warning(f"WriterGuard pool setup failed: {e}; running unfenced")
 
     except FileNotFoundError as e:
-        logger.warning(f"PTC Agent config not found: {e}")
-        logger.warning("PTC Agent endpoints will not be available")
+        logger.warning(f"Agent config not found: {e}")
+        logger.warning("Agent endpoints will not be available")
     except PlatformSecretError:
         # Required platform Secrets are a configuration gate. Hosted mode
         # must never continue into a plaintext fallback or partial startup.
@@ -616,8 +616,8 @@ async def _lifespan(
         # value missing.
         raise
     except Exception as e:
-        logger.warning(f"Failed to initialize PTC Agent: {e}")
-        logger.warning("PTC Agent endpoints may not work correctly")
+        logger.warning(f"Failed to initialize the agent: {e}")
+        logger.warning("Agent endpoints may not work correctly")
 
     # A gate of the same kind, outside the catch-all: with the CLI inside
     # cloud computers' sandboxes, a kind with no Medium tier would refuse every
@@ -1030,11 +1030,11 @@ async def _lifespan(
     try:
         from harness.core.session import SessionManager
 
-        logger.info("Detaching PTC sessions...")
+        logger.info("Detaching agent sessions...")
         SessionManager.detach_all()
-        logger.info("PTC sessions detached")
+        logger.info("Agent sessions detached")
     except Exception as e:
-        logger.warning(f"Error stopping PTC sessions: {e}")
+        logger.warning(f"Error stopping agent sessions: {e}")
 
     # 4.5. Drop the global MCP registry reference (frozen snapshot — no
     # subprocesses to terminate). Hygiene only.

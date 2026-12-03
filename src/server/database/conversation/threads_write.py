@@ -8,6 +8,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+from src.server.contracts.msg_types import AGENT_MSG_TYPE
 from src.server.contracts.status import (
     RAW_TERMINAL_SNAPSHOT_STATUSES,
     TERMINAL_STATUSES,
@@ -75,7 +76,7 @@ async def create_thread(
     conversation_thread_id: str,
     workspace_id: str,
     current_status: str,
-    msg_type: str = "ptc",
+    msg_type: str = AGENT_MSG_TYPE,
     title: Optional[str] = None,
     external_id: Optional[str] = None,
     platform: Optional[str] = None,
@@ -91,8 +92,8 @@ async def create_thread(
     Create a thread entry, numbered next in its workspace
     (``lock_thread_index``).
 
-    `msg_type` names the agent the thread runs on: 'ptc', the full agent, for
-    every new thread.
+    `msg_type` names the agent the thread runs on: 'agent' for every new
+    thread.
     `platform` records the user surface the chat originated from. Conventions:
       - "web"                   — main ChatAgent page
       - "market_view:<SYMBOL>"  — MarketView side panel, symbol uppercased

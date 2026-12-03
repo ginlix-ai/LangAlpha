@@ -249,7 +249,7 @@ async def _run_named_by_key(request: ChatRequest, thread_id: str):
         return await run_named_by_key(thread_id, request_key)
     except Exception:
         logger.warning(
-            "[PTC_CHAT] request_key recheck failed; keeping the refusal",
+            "[AGENT_CHAT] request_key recheck failed; keeping the refusal",
             exc_info=True,
         )
         return None
@@ -305,7 +305,7 @@ async def handle_workflow_error(
     # still running; ending the stream bare sends the client to reconnect.
     if scope.handed_off:
         logger.warning(
-            f"[PTC_CHAT] Stream reader failed after handoff, leaving the "
+            f"[AGENT_CHAT] Stream reader failed after handoff, leaving the "
             f"run to its executor: thread_id={thread_id} "
             f"{type(e).__name__}: {str(e)[:100]}"
         )
@@ -375,7 +375,7 @@ async def handle_workflow_error(
             )
         except Exception:
             logger.critical(
-                f"[PTC_CHAT] FINALIZE FAILED for run={run_handle.run_id}: "
+                f"[AGENT_CHAT] FINALIZE FAILED for run={run_handle.run_id}: "
                 f"row remains in_progress for recovery",
                 exc_info=True,
             )
@@ -674,7 +674,7 @@ async def handle_workflow_error(
 
         if retry_count > MAX_RETRIES:
             logger.error(
-                f"[PTC_CHAT] Max retries exceeded ({retry_count}/{MAX_RETRIES}) for "
+                f"[AGENT_CHAT] Max retries exceeded ({retry_count}/{MAX_RETRIES}) for "
                 f"thread_id={thread_id}: {type(e).__name__}: {str(e)[:100]}"
             )
 
@@ -705,7 +705,7 @@ async def handle_workflow_error(
             yield f"event: error\ndata: {json.dumps(error_data)}\n\n"
         else:
             logger.warning(
-                f"[PTC_CHAT] Recoverable error ({error_type}) for thread_id={thread_id} "
+                f"[AGENT_CHAT] Recoverable error ({error_type}) for thread_id={thread_id} "
                 f"(retry {retry_count}/{MAX_RETRIES}): "
                 f"{type(e).__name__}: {str(e)[:100]}"
             )
@@ -742,7 +742,7 @@ async def handle_workflow_error(
 
     else:
         # Non-recoverable error
-        logger.exception(f"[PTC_ERROR] thread_id={thread_id}: {e}")
+        logger.exception(f"[AGENT_ERROR] thread_id={thread_id}: {e}")
 
         error_type_label = _classify_non_recoverable_error_type(_classified(e))
         # The user's own machine not answering is worded by the client in the

@@ -485,7 +485,7 @@ class WorkflowOrchestrationConfig(BaseModel):
 
     enabled: bool = Field(
         default=True,
-        description="Expose the RunWorkflow tool to the PTC main agent",
+        description="Expose the RunWorkflow tool to the main agent",
     )
     memory_limit_mb: int = Field(
         default=128,

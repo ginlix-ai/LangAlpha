@@ -53,8 +53,9 @@ T = TypeVar("T")
 # attribute directly (``tracing._HASH_IDS = False``).
 _HASH_IDS: bool = os.environ.get("OBSERVABILITY_HASH_IDS", "true").lower() != "false"
 
-# Every chat turn runs the full agent now. The label stays, so a dashboard or
-# alert that filters or groups on it keeps its series.
+# Every chat turn runs the one agent, so the label has one value. It is kept
+# as written: a dashboard or alert outside this process filters or groups on it
+# by exact value, and one that stops matching goes quiet without failing.
 _TURN_MODE = "ptc"
 
 

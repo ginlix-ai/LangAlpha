@@ -30,7 +30,7 @@ async def launched_run(seed_workspace, patched_get_db_connection):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="in_progress",
-        msg_type="ptc",
+        msg_type="agent",
     )
     response_id = str(uuid.uuid4())
     await start_run(
@@ -38,7 +38,7 @@ async def launched_run(seed_workspace, patched_get_db_connection):
         thread_id=thread_id,
         request_key=str(uuid.uuid4()),
         turn_index=1,
-        metadata={"msg_type": "ptc", "user_id": seed_workspace["user_id"]},
+        metadata={"msg_type": "agent", "user_id": seed_workspace["user_id"]},
     )
     task_run_id = str(uuid.uuid4())
     await subagent_runs.start_task_run(
@@ -127,7 +127,7 @@ async def test_lane_images_reach_the_turns_runs_of_that_task_only(launched_run):
         thread_id=thread_id,
         request_key=str(uuid.uuid4()),
         turn_index=2,
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
     await _run(thread_id, "k1", later_turn, predecessor=resumed)
 
@@ -177,7 +177,7 @@ async def test_a_runs_model_is_recorded_at_admission_and_outlives_its_settle(
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="in_progress",
-        msg_type="ptc",
+        msg_type="agent",
     )
     response_id = str(uuid.uuid4())
     await start_run(
@@ -185,7 +185,7 @@ async def test_a_runs_model_is_recorded_at_admission_and_outlives_its_settle(
         thread_id=thread_id,
         request_key=str(uuid.uuid4()),
         turn_index=1,
-        metadata={"msg_type": "ptc", "user_id": seed_workspace["user_id"]},
+        metadata={"msg_type": "agent", "user_id": seed_workspace["user_id"]},
     )
     model = {"id": "glm-5.3-cn", "provider": "z-ai-cn"}
     task_run_id = str(uuid.uuid4())

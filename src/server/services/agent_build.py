@@ -232,7 +232,7 @@ async def build_agent_graph_with_session(
     # computer and several workspaces share it, so its own label names
     # whichever workspace happened to acquire it first.
     workspace_id = project.workspace_id if project else ""
-    logger.debug(f"Building PTC graph with session for workspace: {workspace_id}")
+    logger.debug(f"Building agent graph with session for workspace: {workspace_id}")
 
     if not session.sandbox or not mcp_registry:
         raise RuntimeError(
@@ -309,7 +309,7 @@ async def build_agent_graph_with_session(
     )
 
     logger.debug(
-        f"Created PTC agent for workspace {workspace_id} "
+        f"Created agent for workspace {workspace_id} "
         f"(checkpointer={'enabled' if checkpointer else 'disabled'})"
     )
 

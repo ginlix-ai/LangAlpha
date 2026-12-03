@@ -584,7 +584,7 @@ async def _handle_send_message(
         if not hasattr(runtime, "agent_config") or runtime.agent_config is None:
             raise HTTPException(
                 status_code=503,
-                detail="PTC Agent not initialized. Check server startup logs.",
+                detail="Agent not initialized. Check server startup logs.",
             )
 
         # A turn naming Home's id, or any turn on a thread in Home, runs in
@@ -602,7 +602,7 @@ async def _handle_send_message(
         user_input = request.message_text()
 
         logger.info(
-            f"[PTC_CHAT] New request: "
+            f"[AGENT_CHAT] New request: "
             f"workspace_id={workspace_id} thread_id={thread_id} user_id={user_id} "
             f"role={route.role}"
         )
@@ -1006,7 +1006,7 @@ async def reconnect_to_stream(
                     return
                 yield event
         except Exception as e:
-            logger.error(f"[PTC_RECONNECT] Error: {e}", exc_info=True)
+            logger.error(f"[AGENT_RECONNECT] Error: {e}", exc_info=True)
             yield f'event: error\ndata: {{"error": "Reconnection failed: {str(e)}"}}\n\n'
 
     return StreamingResponse(

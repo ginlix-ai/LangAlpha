@@ -39,6 +39,7 @@ from src.server.services.infrastructure_costs import (
     format_infrastructure_usage
 )
 from src.config.env import USD_TO_CREDITS_RATE
+from src.server.contracts.msg_types import AGENT_MSG_TYPE
 
 logger = logging.getLogger(__name__)
 
@@ -246,7 +247,7 @@ class UsagePersistenceService:
         self,
         response_id: str,
         timestamp: Optional[datetime] = None,
-        msg_type: str = "ptc",
+        msg_type: str = AGENT_MSG_TYPE,
         deepthinking: bool = False,
         status: str = "completed",
         conn: Optional[Any] = None,
@@ -270,7 +271,7 @@ class UsagePersistenceService:
         Args:
             response_id: Response identifier
             timestamp: Optional timestamp (defaults to now)
-            msg_type: The producer, never a status: 'ptc' for a turn's row,
+            msg_type: The producer, never a status: 'agent' for a turn's row,
                 'task' for a subagent's
             deepthinking: Whether deepthinking was enabled
             status: Workflow completion status (completed, error, cancelled, interrupted)

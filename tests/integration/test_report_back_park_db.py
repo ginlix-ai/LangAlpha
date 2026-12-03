@@ -56,7 +56,7 @@ async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     _app_rows(monkeypatch)
     return SimpleNamespace(
@@ -74,7 +74,7 @@ async def _run(thread) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
     )
     return run_id
 

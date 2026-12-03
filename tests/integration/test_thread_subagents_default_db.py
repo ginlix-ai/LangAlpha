@@ -24,7 +24,7 @@ async def _create(workspace_id: str, **kwargs) -> str:
         conversation_thread_id=str(uuid.uuid4()),
         workspace_id=workspace_id,
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
         **kwargs,
     )
     return str(row["conversation_thread_id"])
@@ -61,7 +61,7 @@ async def test_an_unnamed_switch_is_stored_as_null(
         conversation_thread_id=str(uuid.uuid4()),
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
 
     assert row["subagents_allowed"] is None
@@ -138,7 +138,7 @@ async def test_the_side_the_default_is_on_is_stored_as_following_it(
         conversation_thread_id=str(uuid.uuid4()),
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
         subagents_allowed=default,
     )
     thread_id = str(created["conversation_thread_id"])

@@ -410,7 +410,7 @@ async def test_a_call_between_turns_is_recorded_as_the_turns_account(spend):  # 
         stack.enter_context(patch("src.server.database.runs.lifecycle.get_latest_attempt", new=AsyncMock(return_value=None)))
         await tm.trigger_compaction("thread-1", user_id=SENDER)
 
-    assert seen.of("usage") == [{"user_id": ACCOUNT, "msg_type": "ptc"}]
+    assert seen.of("usage") == [{"user_id": ACCOUNT, "msg_type": "agent"}]
     assert resolve.await_args.args[0] == SENDER
 
 

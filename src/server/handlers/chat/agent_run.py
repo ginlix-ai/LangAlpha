@@ -1,7 +1,7 @@
 """The agent's turn workflow: an async SSE generator.
 
-This module contains the ``astream_agent_workflow`` async generator, refactored
-from the monolithic ``chat_handler.py``.  Request preparation, persistence,
+This module contains the ``astream_agent_workflow`` async generator.
+Request preparation, persistence,
 error handling, and streaming logic is delegated to ``request_prep`` and
 ``services.runs.admission``; the agent's own concerns (workspace session,
 sandbox, background subagent orchestration, completion callback)
@@ -299,7 +299,7 @@ async def astream_agent_workflow(
         if not runtime.agent_config:
             raise HTTPException(
                 status_code=503,
-                detail="PTC Agent not initialized. Check server startup logs.",
+                detail="Agent not initialized. Check server startup logs.",
             )
         identity.refuse_other_roles(request)
 
@@ -660,7 +660,7 @@ async def astream_agent_workflow(
             await comments.admitted()
         if not is_checkpoint_replay:
             logger.debug(
-                f"[PTC_CHAT] Run started: workspace_id={workspace_id} "
+                f"[AGENT_CHAT] Run started: workspace_id={workspace_id} "
                 f"thread_id={thread_id} query_type={query_type} "
                 f"turn_index={run_handle.turn_index}"
             )
@@ -958,7 +958,7 @@ async def astream_agent_workflow(
                 update=await build_credit_resume_update(thread_id, run_id),
             )
             logger.info(
-                f"[PTC_RESUME] thread_id={thread_id} "
+                f"[AGENT_RESUME] thread_id={thread_id} "
                 f"hitl_response keys={list(request.hitl_response.keys())}"
             )
         elif is_checkpoint_replay:
@@ -966,13 +966,13 @@ async def astream_agent_workflow(
             # LangGraph will re-execute from the specified checkpoint state.
             input_state = None
             logger.info(
-                f"[PTC_REPLAY] thread_id={thread_id} "
+                f"[AGENT_REPLAY] thread_id={thread_id} "
                 f"checkpoint_id={request.checkpoint_id} (regenerate/retry)"
             )
         else:
             input_state = {
                 "messages": messages,
-                "current_agent": "ptc",  # For FileOperationMiddleware SSE events
+                "current_agent": "main",  # For FileOperationMiddleware SSE events
             }
             # Skill tools auto-load via SkillsMiddleware (sets loaded_skills in state).
         # A step another model's graph left is one Claude Code's cannot carry
@@ -1122,7 +1122,7 @@ async def astream_agent_workflow(
                 )
             except Exception as e:
                 logger.warning(
-                    f"[PTC_COMPLETE] file backup failed for {thread_id}: {e}"
+                    f"[AGENT_COMPLETE] file backup failed for {thread_id}: {e}"
                 )
             # What the Chief of Staff wrote on another computer has no turn of
             # that computer's own to sweep it, so the mirror is owed until one
@@ -1205,7 +1205,7 @@ async def astream_agent_workflow(
             else "unknown"
         )
         logger.info(
-            f"[PTC_TIMING] thread_id={thread_id} model={model_tag} total={total_ms:.0f}ms ({phases})"
+            f"[AGENT_TIMING] thread_id={thread_id} model={model_tag} total={total_ms:.0f}ms ({phases})"
         )
 
         # Attach phase timings as attributes on the active chat.turn span so
@@ -1218,6 +1218,8 @@ async def astream_agent_workflow(
             for _k, _v in _phase_times.items():
                 _span.set_attribute(f"chat.turn.phase.{_k}_ms", _v)
             _span.set_attribute("chat.turn.total_ms", total_ms)
+        # ``mode`` keeps tracing's turn label: a reader outside this process
+        # matches it by exact value.
         for _k, _v in _phase_times.items():
             safe_record(chat_turn_phase_duration_ms, _v, {"phase": _k, "mode": "ptc"})
 
@@ -1242,7 +1244,7 @@ async def astream_agent_workflow(
     except (asyncio.CancelledError, GeneratorExit):
         if scope.slot_owned:
             logger.warning(
-                f"[PTC_CHAT] Generator cancelled before workflow started: "
+                f"[AGENT_CHAT] Generator cancelled before workflow started: "
                 f"thread_id={thread_id} workspace_id={workspace_id}"
             )
             await scope.fail_open("client disconnected during setup")
@@ -1250,7 +1252,7 @@ async def astream_agent_workflow(
                 await comments.run_never_began()
         else:
             logger.warning(
-                f"[PTC_CHAT] Generator cancelled (client disconnect?): "
+                f"[AGENT_CHAT] Generator cancelled (client disconnect?): "
                 f"thread_id={thread_id} workspace_id={workspace_id}"
             )
         raise

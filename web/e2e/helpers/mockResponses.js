@@ -197,7 +197,7 @@ export const sseEvents = {
       turn_index: turnIndex,
       content,
       timestamp: new Date().toISOString(),
-      metadata: { msg_type: 'ptc', workspace_id: 'a0000001-0000-4000-8000-000000000001' },
+      metadata: { msg_type: 'agent', workspace_id: 'a0000001-0000-4000-8000-000000000001' },
     },
   }),
 
@@ -280,7 +280,7 @@ export const sseEvents = {
     data: {
       artifact_type: type,
       artifact_id: `art-${Date.now()}`,
-      agent: 'ptc',
+      agent: 'main',
       timestamp: new Date().toISOString(),
       status: 'completed',
       payload,

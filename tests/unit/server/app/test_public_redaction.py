@@ -60,7 +60,7 @@ def _make_thread(**overrides):
         "share_permissions": {"allow_files": True, "allow_download": True},
         "owner_id": "owner-1",
         "title": "Test Thread",
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "created_at": "2026-01-01T00:00:00Z",
         "updated_at": "2026-01-01T00:00:00Z",
         "workspace_name": "Test Workspace",

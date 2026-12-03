@@ -222,7 +222,7 @@ def _emit(tool_call_id: str, payload: Dict[str, Any]) -> None:
             {
                 "artifact_type": PLAN_ARTIFACT_TYPE,
                 "artifact_id": tool_call_id,
-                "agent": "ptc",
+                "agent": "main",
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "status": "completed",
                 "payload": payload,

@@ -68,7 +68,7 @@ def _send_stubs(
         {
             "user_id": owner_id,
             "is_shared": False,
-            "msg_type": "ptc",
+            "msg_type": "agent",
             "workspace_id": "ws-placeholder",
             "llm_model": stored_model,
             "reasoning_effort": stored_effort,

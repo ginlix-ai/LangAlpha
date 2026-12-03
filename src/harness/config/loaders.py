@@ -404,7 +404,7 @@ def load_from_dict(
 # =============================================================================
 
 
-CONFIG_TEMPLATE = """# PTC Agent Configuration
+CONFIG_TEMPLATE = """# Agent configuration
 # Place this file in ~/.ptc-agent/agent_config.yaml or your project root
 
 # LLM Configuration
@@ -453,7 +453,7 @@ mcp:
 # -------
 logging:
   level: "INFO"
-  file: "logs/ptc.log"
+  file: "logs/agent.log"
 
 # Filesystem
 # ----------

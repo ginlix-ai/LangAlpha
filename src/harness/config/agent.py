@@ -805,7 +805,7 @@ class AgentConfig(BaseModel):
         # Create Logging config
         logging_config = LoggingConfig(
             level=kwargs.pop("log_level", "INFO"),
-            file=kwargs.pop("log_file", "logs/ptc.log"),
+            file=kwargs.pop("log_file", "logs/agent.log"),
         )
 
         # Create Filesystem config — allowed/denied dirs derive from working_directory

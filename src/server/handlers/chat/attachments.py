@@ -101,7 +101,7 @@ async def attach_request_files(
             att.release()
         native = sum(1 for a in files if a.route == "native")
         if native:
-            logger.info(f"[PTC_CHAT] Multimodal context injected: {native} supported attachment(s)")
+            logger.info(f"[AGENT_CHAT] Multimodal context injected: {native} supported attachment(s)")
         unsupported = [file_note(a) for a in files if a.route == "unsupported"]
         if unsupported:
             _append_to_last_user_message(messages, build_unsupported_reminder(unsupported))
@@ -109,7 +109,7 @@ async def attach_request_files(
         if file_only:
             _append_to_last_user_message(messages, build_file_reminder(file_only))
             logger.info(
-                f"[PTC_CHAT] {len(file_only)} file-only attachment(s) for {effective_model}"
+                f"[AGENT_CHAT] {len(file_only)} file-only attachment(s) for {effective_model}"
             )
     if attachments.missing:
         _append_to_last_user_message(
@@ -160,4 +160,4 @@ async def _route_and_save(
         await checking
         return
     await asyncio.gather(write_unsaved(files, sandbox, project=project), checking)
-    logger.info(f"[PTC_CHAT] Saved {sum(1 for a in files if a.path)} of {len(files)} attachment(s) to sandbox")
+    logger.info(f"[AGENT_CHAT] Saved {sum(1 for a in files if a.path)} of {len(files)} attachment(s) to sandbox")

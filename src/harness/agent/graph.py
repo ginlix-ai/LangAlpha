@@ -78,7 +78,7 @@ async def build_agent_graph(
     ``workspace`` is the folder's name and computer for the `<workspace>`
     block, which the caller reads; None gives the block neither.
     """
-    logger.debug(f"Building PTC graph for conversation: {conversation_id}")
+    logger.debug(f"Building agent graph for conversation: {conversation_id}")
 
     # Get session from provider
     session = await session_provider.get_or_create_session(
@@ -115,7 +115,7 @@ async def build_agent_graph(
     )
 
     logger.debug(
-        f"Created PTC agent for {conversation_id} "
+        f"Created agent for {conversation_id} "
         f"(checkpointer={'enabled' if checkpointer else 'disabled'})"
     )
 

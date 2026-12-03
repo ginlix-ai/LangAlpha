@@ -89,7 +89,7 @@ class ProjectContext:
 
 
 _current: contextvars.ContextVar[ProjectContext | None] = contextvars.ContextVar(
-    "ptc_project", default=None
+    "project", default=None
 )
 
 

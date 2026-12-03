@@ -246,7 +246,7 @@ class TestBuildFinalizeJobs:
                 "conversation_response_id": "run-7",
                 "conversation_thread_id": "ptc-7",
                 "metadata": {
-                    "msg_type": "ptc",
+                    "msg_type": "agent",
                     "user_id": "u-7",
                     "burst_slot_id": "slot-7",
                     "origin_home_thread_id": "cos-7",
@@ -269,7 +269,7 @@ class TestBuildFinalizeJobs:
             "conversation_response_id": "run-7",
             "conversation_thread_id": "home-7",
             "metadata": {
-                "msg_type": "ptc",
+                "msg_type": "agent",
                 "user_id": "u-7",
                 "workspace_id": "ws-7",
                 "automation_execution_id": "exec-7",

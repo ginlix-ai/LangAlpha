@@ -743,7 +743,7 @@ async def test_forward_custom_sends_file_operation_as_path_only_artifact() -> No
         {
             "artifact_type": "file_operation",
             "artifact_id": "call-1",
-            "agent": "ptc",
+            "agent": "main",
             "timestamp": "2026-01-01T00:00:00+00:00",
             "status": "completed",
             "payload": {

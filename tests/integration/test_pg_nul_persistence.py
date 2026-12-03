@@ -107,7 +107,7 @@ class TestConversationQueryUserInput:
             conversation_thread_id=thread_id,
             workspace_id=ws_id,
             current_status="in_progress",
-            msg_type="ptc",
+            msg_type="agent",
         )
 
         await create_query(

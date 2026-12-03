@@ -170,7 +170,7 @@ class TestLoggingConfig:
     def test_defaults(self):
         cfg = LoggingConfig()
         assert cfg.level == "INFO"
-        assert cfg.file == "logs/ptc.log"
+        assert cfg.file == "logs/agent.log"
 
 
 # ---------------------------------------------------------------------------

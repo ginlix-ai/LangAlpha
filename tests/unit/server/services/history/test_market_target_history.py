@@ -67,7 +67,7 @@ def test_wake_query_replays_with_its_notice():
             "type": "market_target",
             "turn_index": 3,
             "content": "<market-alert>...</market-alert>",
-            "metadata": {"msg_type": "ptc", "market_target": _NOTICE},
+            "metadata": {"msg_type": "agent", "market_target": _NOTICE},
         },
     )
 

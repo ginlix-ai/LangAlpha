@@ -50,7 +50,7 @@ async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     _app_rows(monkeypatch)
     return SimpleNamespace(id=thread_id, user_id=seed_workspace["user_id"])
@@ -64,7 +64,7 @@ async def _run(thread, *, metadata=None, before_commit=None) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id, **(metadata or {})},
+        metadata={"msg_type": "agent", "user_id": thread.user_id, **(metadata or {})},
         before_commit=before_commit,
     )
     return run_id
@@ -468,7 +468,7 @@ async def test_a_turn_for_one_missed_steer_reads_older_ones_first_and_newer_afte
         run_id=turn_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
         before_commit=_before_commit,
     )
 
@@ -936,7 +936,7 @@ async def test_stop_hand_off_names_the_turn_a_hand_off_became(thread):
         run_id=turn_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
         before_commit=_before_commit,
     )
 
@@ -1058,7 +1058,7 @@ async def test_a_hand_off_its_run_missed_is_taken_by_the_turn_it_becomes(thread)
         run_id=turn_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
         before_commit=_before_commit,
     )
 
@@ -1983,7 +1983,7 @@ async def _fork(thread, from_turn: int, *, edit: bool) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
         fork=ForkSpec(
             from_turn=from_turn,
             checkpoint_id=str(uuid.uuid4()),
@@ -2160,7 +2160,7 @@ async def _member_run(thread, member: str) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": member},
+        metadata={"msg_type": "agent", "user_id": member},
         user_id=member,
     )
     return run_id

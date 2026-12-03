@@ -909,7 +909,7 @@ def prepare_skill_contexts(
 
     if skill_contexts:
         logger.info(
-            f"[PTC_CHAT] Skills requested: {[s.name for s in skill_contexts]}"
+            f"[AGENT_CHAT] Skills requested: {[s.name for s in skill_contexts]}"
         )
 
     return [
@@ -996,6 +996,7 @@ def build_graph_config(
         user_id=user_id,
         workspace_id=workspace_id,
         thread_id=thread_id,
+        # A trace filter outside this process matches this value exactly.
         workflow_type="ptc_agent",
         locale=request.locale,
         timezone=timezone_str,

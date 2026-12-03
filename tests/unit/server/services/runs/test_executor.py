@@ -867,7 +867,7 @@ class TestFailedFinalizeCleanup:
     async def test_a_row_its_own_finalize_settled_gets_its_terminal_effects(self):
         btm = _make_btm()
         info = self._entry(btm)
-        row = {"status": "completed", "metadata": {"msg_type": "ptc"}}
+        row = {"status": "completed", "metadata": {"msg_type": "agent"}}
 
         await self._sweep(btm, row)
 

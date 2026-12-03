@@ -106,7 +106,7 @@ def test_the_carrying_turn_releases_the_pair_under_its_generation():
     row = {
         "conversation_response_id": "run-8",
         "conversation_thread_id": "home-1",
-        "metadata": {"msg_type": "ptc", "user_id": "u-1", **carried},
+        "metadata": {"msg_type": "agent", "user_id": "u-1", **carried},
     }
 
     jobs = build_finalize_jobs_from_run_row(row)("completed")

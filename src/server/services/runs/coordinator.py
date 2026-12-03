@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Coroutine, Dict, Optional
 from uuid import uuid4
 
+from src.server.contracts.msg_types import AGENT_MSG_TYPE
 from src.server.contracts.status import run_end_stopper, unreachable_facts
 from src.server.contracts.turn_kinds import RUN_ORIGIN_META, classify_origin
 from src.server.database.runs import lifecycle as tl_db
@@ -229,15 +230,15 @@ class RunCoordinator:
         from src.server.services import writer_guard as wg
 
         # START stamps the producer on the run and on its query row, so no
-        # caller names it: the full agent is the only one left.
+        # caller names it: every run is the agent's.
         metadata = {
-            "msg_type": "ptc",
+            "msg_type": AGENT_MSG_TYPE,
             **(run_metadata or {}),
             **untaken_input_metadata(pending_input or {}),
         }
         if query is not None:
             query = replace(
-                query, metadata={"msg_type": "ptc", **(query.metadata or {})}
+                query, metadata={"msg_type": AGENT_MSG_TYPE, **(query.metadata or {})}
             )
         # START-stamp identity onto the durable row: finalize/recovery paths
         # build the user-feed event from row metadata alone, with no in-process

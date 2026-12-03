@@ -21,7 +21,7 @@ def _updated_row(**over):
         "conversation_thread_id": "t-1",
         "workspace_id": "ws-1",
         "current_status": "completed",
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "thread_index": 0,
         "title": "hi",
         "platform": "web",

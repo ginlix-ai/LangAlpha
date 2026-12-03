@@ -35,7 +35,7 @@ async def thread_id(seed_workspace, test_db_pool, patched_get_db_connection):
         conversation_thread_id=tid,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="in_progress",
-        msg_type="ptc",
+        msg_type="agent",
     )
     saver = AsyncPostgresSaver(test_db_pool)
     with patch.object(runtime, "checkpointer", saver):
@@ -66,7 +66,7 @@ async def _waiting_turn(thread_id: str, *, retry_of: str | None = None) -> str:
         run_id=run_id,
         thread_id=thread_id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
         **turn,
     )
     return run_id

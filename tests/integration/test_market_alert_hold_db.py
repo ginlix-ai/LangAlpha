@@ -60,7 +60,7 @@ async def _new_thread(workspace) -> SimpleNamespace:
         conversation_thread_id=thread_id,
         workspace_id=str(workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     return SimpleNamespace(id=thread_id, user_id=workspace["user_id"])
 
@@ -174,7 +174,7 @@ async def _run(thread) -> str:
         run_id=run_id,
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
     )
     return run_id
 
@@ -422,7 +422,7 @@ async def test_a_held_alert_whose_wake_was_admitted_is_stamped_to_it_and_closed(
         run_id=wake,
         thread_id=thread.id,
         request_key=request_key(hit.job),
-        metadata={"msg_type": "ptc", "user_id": thread.user_id},
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
     )
     assert await report_holds.steerable_alert_senders(thread.id, _MARKET_ALERT) == {"market_alert"}
 

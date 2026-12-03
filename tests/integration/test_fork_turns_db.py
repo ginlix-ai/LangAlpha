@@ -72,7 +72,7 @@ async def _start(
             else None
         ),
         fork=fork,
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
         conn=conn,
     )
     return run_id, row["turn_index"]
@@ -119,7 +119,7 @@ async def thread(seed_workspace, test_db_pool, patched_get_db_connection):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     runs = {}
     for text in ("q0", "q1", "q2", "q3"):
@@ -556,7 +556,7 @@ async def test_a_recovered_run_commits_the_checkpoint_its_step_wrote(thread, db_
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
         query=QuerySpec(query_id=str(uuid.uuid4()), content="q4", query_type="initial"),
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
     await thread.graph.ainvoke(
         {"messages": [HumanMessage(content="q4")]},
@@ -586,7 +586,7 @@ async def test_a_recovered_edit_that_wrote_nothing_keeps_its_fork(thread, db_con
             query_id=str(uuid.uuid4()), content="q3 edited", query_type="initial"
         ),
         fork=fork,
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
 
     await _recover(thread, run_id)
@@ -1119,7 +1119,7 @@ async def test_an_answer_whose_pause_an_edit_replaced_after_the_check_is_refused
             thread_id=thread.id,
             request_key=str(uuid.uuid4()),
             run_horizon=answer.resume_run_horizon,
-            metadata={"msg_type": "ptc"},
+            metadata={"msg_type": "agent"},
         )
     assert await _rows(db_conn, "conversation_responses", thread.id) == responses
 
@@ -1137,7 +1137,7 @@ async def test_an_answer_no_run_followed_starts(thread, db_conn, named):
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
         run_horizon=answer.resume_run_horizon,
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
     assert row["status"] == "in_progress"
 
@@ -1178,7 +1178,7 @@ async def test_an_answer_naming_its_pause_after_a_turn_that_wrote_nothing_starts
         thread_id=thread.id,
         request_key=str(uuid.uuid4()),
         run_horizon=answer.resume_run_horizon,
-        metadata={"msg_type": "ptc"},
+        metadata={"msg_type": "agent"},
     )
     assert row["status"] == "in_progress"
 
@@ -1250,7 +1250,7 @@ async def test_an_answer_retransmit_that_waited_on_its_first_copy_reconnects(
             thread_id=thread.id,
             request_key=key,
             run_horizon=answer.resume_run_horizon,
-            metadata={"msg_type": "ptc"},
+            metadata={"msg_type": "agent"},
             conn=conn,
         )
 
@@ -2103,7 +2103,7 @@ async def unstarted(request, seed_workspace, test_db_pool, patched_get_db_connec
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     with (
         patch(
@@ -2203,7 +2203,7 @@ async def new_thread(seed_workspace, test_db_pool, patched_get_db_connection):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="completed",
-        msg_type="ptc",
+        msg_type="agent",
     )
     with (
         patch(

@@ -132,14 +132,14 @@ class TestRecentThreadsForUser:
             conversation_thread_id=str(uuid4()),
             workspace_id=ws_id,
             current_status="completed",
-            msg_type="ptc",
+            msg_type="agent",
             title="Kept thread",
         )
         await create_thread(
             conversation_thread_id=str(uuid4()),
             workspace_id=ws_id,
             current_status="completed",
-            msg_type="ptc",
+            msg_type="agent",
             title="Automation thread",
             metadata={"origin": {"type": "automation", "id": "auto-1"}},
         )
@@ -156,7 +156,7 @@ class TestRecentThreadsForUser:
             conversation_thread_id=str(uuid4()),
             workspace_id=str(other_ws["workspace_id"]),
             current_status="completed",
-            msg_type="ptc",
+            msg_type="agent",
             title="Other user's thread",
         )
 
@@ -167,7 +167,7 @@ class TestRecentThreadsForUser:
             conversation_thread_id=str(uuid4()),
             workspace_id=str(deleted_ws["workspace_id"]),
             current_status="completed",
-            msg_type="ptc",
+            msg_type="agent",
             title="Thread in a deleted workspace",
         )
         await delete_workspace(str(deleted_ws["workspace_id"]))
@@ -195,7 +195,7 @@ class TestRecentThreadsForUser:
             conversation_thread_id=str(uuid4()),
             workspace_id=ws_id,
             current_status="completed",
-            msg_type="ptc",
+            msg_type="agent",
         )
         null_title_id = str(null_title_thread["conversation_thread_id"])
         await create_query(
@@ -217,7 +217,7 @@ class TestRecentThreadsForUser:
             conversation_thread_id=str(uuid4()),
             workspace_id=ws_id,
             current_status="completed",
-            msg_type="ptc",
+            msg_type="agent",
             title="",
         )
         empty_title_id = str(empty_title_thread["conversation_thread_id"])

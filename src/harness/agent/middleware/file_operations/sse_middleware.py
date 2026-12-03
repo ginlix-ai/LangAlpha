@@ -137,8 +137,9 @@ class FileOperationMiddleware(AgentMiddleware):
 
         logger.debug(f"[FILE_OP_MIDDLEWARE] Intercepting {tool_name} (id: {tool_call_id})")
 
-        # Hardcode agent name for now (the main agent's)
-        agent_name = "ptc"
+        # The main lane's name, as replay spells it; a subagent's events are
+        # renamed to its ``task:`` lane by the token forwarder.
+        agent_name = "main"
 
         normalized = workspace_relative_path(file_path, self._work_dir)
 

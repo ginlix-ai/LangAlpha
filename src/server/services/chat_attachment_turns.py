@@ -134,7 +134,7 @@ async def resolve_turn_attachments(
         # One note for the lot: the request sets how many there are.
         missing.append(MissingAttachment(f"{over_cap} more", "file", _OVER_CAP))
     if missing:
-        logger.info(f"[PTC_CHAT] {len(missing)} attachment(s) not received")
+        logger.info(f"[AGENT_CHAT] {len(missing)} attachment(s) not received")
     return TurnAttachments(files, missing)
 
 

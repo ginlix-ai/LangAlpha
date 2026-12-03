@@ -76,7 +76,7 @@ workspace_fs_bytes = meter.create_histogram(
 
 sandbox_execute_duration_ms = meter.create_histogram(
     "langalpha.sandbox.execute.duration_ms",
-    description="PTC sandbox code-execution wall time.",
+    description="Sandbox code-execution wall time.",
     unit="ms",
 )
 
@@ -113,7 +113,7 @@ hot_path_first_chunk_duration_ms = meter.create_histogram(
     unit="ms",
 )
 
-# Per-phase breakdown of the chat-turn setup path (PTC_TIMING in
+# Per-phase breakdown of the chat-turn setup path (AGENT_TIMING in
 # agent_run.py). Phases: db_setup | pre_session | session | graph_build |
 # workflow_start. Reuses the existing _phase_times dict at the emit site.
 chat_turn_phase_duration_ms = meter.create_histogram(

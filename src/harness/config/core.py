@@ -402,7 +402,7 @@ class LoggingConfig(BaseModel):
     """Logging configuration with sensible defaults."""
 
     level: str = "INFO"
-    file: str = "logs/ptc.log"
+    file: str = "logs/agent.log"
 
 
 class FilesystemConfig(BaseModel):

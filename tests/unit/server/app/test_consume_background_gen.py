@@ -120,7 +120,7 @@ def _row(status):
         "conversation_response_id": "run-1",
         "conversation_thread_id": "ptc-1",
         "status": status,
-        "metadata": {"msg_type": "ptc", "user_id": "u-1"},
+        "metadata": {"msg_type": "agent", "user_id": "u-1"},
     }
 
 

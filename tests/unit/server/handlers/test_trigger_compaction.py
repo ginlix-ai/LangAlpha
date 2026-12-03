@@ -168,7 +168,7 @@ def thread_row():
         "llm_model": None,
         "reasoning_effort": None,
         "fast_mode": None,
-        "msg_type": "ptc",
+        "msg_type": "agent",
     }
     workspace = {"workspace_id": "ws-1", "user_id": "user-1", "status": "running"}
     with (
@@ -365,7 +365,7 @@ async def _compact_on_thread_model(base_config, resolve_stub):
         patch(
             THREAD_META,
             new_callable=AsyncMock,
-            return_value={"llm_model": "m-thread", "msg_type": "ptc", "workspace_id": "ws-1"},
+            return_value={"llm_model": "m-thread", "msg_type": "agent", "workspace_id": "ws-1"},
         ),
         patch(f"{THREAD_MODEL}.turn_model", new_callable=AsyncMock, side_effect=lambda *a, held, **k: held),
         patch(f"{LLM_HANDLER}.resolve_llm_config", new=_resolve),
@@ -1437,7 +1437,7 @@ async def _compact_claude_code_thread(base_config, held_model, *, compaction=Non
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(ASK, new=ask),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": held_model, "msg_type": "ptc", "workspace_id": "ws-1"}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": held_model, "msg_type": "agent", "workspace_id": "ws-1"}),
         patch(f"{HANDLER}._resolver", new_callable=AsyncMock),
         patch(f"{THREAD_MODEL}.resolve_turn_config", new=resolve),
     ):
@@ -1589,7 +1589,7 @@ async def test_a_thread_claude_code_last_replied_on_is_not_summarized_by_another
         patch("src.server.runtime.agent_config", base_config),
         patch(f"{HANDLER}._thread_agent", new=stub),
         patch(ASK, new=ask),
-        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": None, "msg_type": "ptc", "workspace_id": "ws-1"}),
+        patch(THREAD_META, new_callable=AsyncMock, return_value={"llm_model": None, "msg_type": "agent", "workspace_id": "ws-1"}),
         patch(f"{HANDLER}._resolver", new_callable=AsyncMock),
         patch(f"{THREAD_MODEL}.resolve_turn_config", new=AsyncMock(side_effect=RuntimeError("db blip"))),
         pytest.raises(HTTPException) as refused,
@@ -1717,7 +1717,7 @@ async def test_the_summary_calls_land_in_the_usage_records_as_a_turns_do(
         "ws-1",
     )
     assert UUID(row["conversation_response_id"])
-    assert (row["msg_type"], row["status"], row["is_byok"]) == ("ptc", "completed", is_byok)
+    assert (row["msg_type"], row["status"], row["is_byok"]) == ("agent", "completed", is_byok)
     usage = row["token_usage"]
     assert usage["between_turns"] == "compact"
     tokens = usage["by_model"]["claude-test"]

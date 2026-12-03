@@ -29,7 +29,7 @@ ROW_KEYS = {
     "usage_settled_at",
 }
 
-CHUNK = {"event": "message_chunk", "data": {"agent": "ptc", "content": "m"}}
+CHUNK = {"event": "message_chunk", "data": {"agent": "main", "content": "m"}}
 
 
 def _provenance(url: str) -> dict:
@@ -37,7 +37,7 @@ def _provenance(url: str) -> dict:
         "event": "provenance",
         "source_type": "web",
         "identifier": url,
-        "agent": "ptc",
+        "agent": "main",
     }
 
 
@@ -69,14 +69,14 @@ async def open_run(seed_workspace, patched_get_db_connection):
         conversation_thread_id=thread_id,
         workspace_id=str(seed_workspace["workspace_id"]),
         current_status="in_progress",
-        msg_type="ptc",
+        msg_type="agent",
     )
     run_id = str(uuid.uuid4())
     await start_run(
         run_id=run_id,
         thread_id=thread_id,
         request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "ptc", "user_id": seed_workspace["user_id"]},
+        metadata={"msg_type": "agent", "user_id": seed_workspace["user_id"]},
     )
     return thread_id, run_id
 

@@ -1,7 +1,7 @@
 """START names a turn's producer, so no caller has to.
 
 Every turn runs the full agent, so the run row and the query row it writes are
-stamped 'ptc' at START, and nothing a later step writes over the run's
+stamped 'agent' at START, and nothing a later step writes over the run's
 metadata may carry the key: finalize merges its outcome onto the row, and a
 missing value there would land as null over the stamp.
 """
@@ -57,9 +57,9 @@ async def test_start_stamps_the_run_and_its_query_row():
 
     written, _ = await _start(query=query, run_metadata={"locale": "en"})
 
-    assert written["metadata"]["msg_type"] == "ptc"
+    assert written["metadata"]["msg_type"] == "agent"
     assert written["query"].metadata == {
-        "msg_type": "ptc",
+        "msg_type": "agent",
         "workspace_id": "ws-1",
         "llm_model": "m-1",
     }
@@ -72,7 +72,7 @@ async def test_a_retry_writes_no_query_row():
     written, _ = await _start(query=None)
 
     assert written["query"] is None
-    assert written["metadata"]["msg_type"] == "ptc"
+    assert written["metadata"]["msg_type"] == "agent"
 
 
 @pytest.mark.asyncio
