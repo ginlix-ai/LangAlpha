@@ -345,6 +345,7 @@ src.server.pack_api.pending_work.PendingWork.thread_deleted: implement method as
 src.server.pack_api.pending_work.PendingWork.turns_cut: implement method async def (self, thread_id: str, from_turn: int, *, conn: Any) -> None
 src.server.pack_api.relay: module
 src.server.pack_api.relay.ArgumentSource: dataclass frozen
+src.server.pack_api.relay.ArgumentSource.answers: class constant frozenset[tuple[RelayError, int]] = frozenset({(RelayError.CALLER_UNRESOLVED, 403), (RelayError.CALLER_UNRESOLVED, 503), (RelayError.CREDENTIAL_MISSING, 403)})
 src.server.pack_api.relay.ArgumentSource.fill: required field Callable[[Caller], Awaitable[Mapping[str, Any]]]
 src.server.pack_api.relay.ArgumentSource.params: required field frozenset[str]
 src.server.pack_api.relay.AudienceSource: dataclass frozen
@@ -361,6 +362,7 @@ src.server.pack_api.relay.Credential: dataclass frozen
 src.server.pack_api.relay.Credential.headers: required field #1 Mapping[str, str]
 src.server.pack_api.relay.Credential.version: field #2 str | None = None
 src.server.pack_api.relay.CredentialKind: dataclass frozen
+src.server.pack_api.relay.CredentialKind.codes: class constant frozenset[RelayError] = frozenset({RelayError.CREDENTIAL_MISSING, RelayError.CREDENTIAL_UNAVAILABLE, RelayError.SERVER_UNCONFIGURED})
 src.server.pack_api.relay.CredentialKind.credential_for: required field Callable[[Caller], Awaitable[Credential]]
 src.server.pack_api.relay.CredentialKind.discovery_headers: field Callable[[], Awaitable[Credential]] | None = None
 src.server.pack_api.relay.CredentialKind.discovery_refused: field Callable[[Credential, int], Awaitable[None]] | None = None
@@ -428,6 +430,7 @@ src.server.pack_api.user_data.DbJsonFile.plan: method def (self, call: CallConte
 src.server.pack_api.user_data.DbJsonFile.plan_delete: method def (self, rows: R) -> Plan[C]
 src.server.pack_api.user_data.DbJsonFile.rename: method async def (self, user_id: str, to: str, conn: Any, call: CallContext) -> str | None
 src.server.pack_api.user_data.DbJsonFile.render: method def (self, rows: R) -> tuple[str, str] | None
+src.server.pack_api.user_data.DbJsonFile.unchanged: class constant str | None = None
 src.server.pack_api.user_data.EMPTY_VERSION: constant str = 'sha256:0'
 src.server.pack_api.user_data.Plan: dataclass
 src.server.pack_api.user_data.Plan.changes: required field #1 C
@@ -441,8 +444,10 @@ src.server.pack_api.user_data.ProfileFile.lock: method async def (self, user_id:
 src.server.pack_api.user_data.ProfileFile.parse: method async def (self, user_id: str, call: CallContext, content: str, served: str | None) -> P
 src.server.pack_api.user_data.ProfileFile.plan: method def (self, call: CallContext, parsed: P, rows: R) -> Plan[C]
 src.server.pack_api.user_data.ProfileFile.plan_delete: method def (self, rows: R) -> Plan[C]
+src.server.pack_api.user_data.ProfileFile.readme: class constant str = ''
 src.server.pack_api.user_data.ProfileFile.rename: method async def (self, user_id: str, to: str, conn: Any, call: CallContext) -> str | None
 src.server.pack_api.user_data.ProfileFile.render: method def (self, rows: R) -> tuple[str, str] | None
+src.server.pack_api.user_data.ProfileFile.unchanged: class constant str | None = None
 src.server.pack_api.user_data.ReadUnavailable: exception
 src.server.pack_api.user_data.Rows: alias list[dict[str, Any]]
 src.server.pack_api.user_data.UserData: protocol

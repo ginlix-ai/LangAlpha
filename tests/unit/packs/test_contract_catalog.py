@@ -8,12 +8,13 @@ import dataclasses
 import datetime
 import enum
 import importlib.util
+import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import NamedTuple, Protocol
+from typing import ClassVar, NamedTuple, Protocol
 
 import pydantic
 import pytest
@@ -226,6 +227,57 @@ def test_members_a_pack_must_define_are_marked_implement():
     ]
 
 
+class _Constants:
+    codes: ClassVar[frozenset[str]] = frozenset({"b", "a"})
+    limit = 3
+    when: ClassVar[datetime.timedelta] = datetime.timedelta(days=1)
+    _hidden: ClassVar[int] = 1
+
+    class Nested: ...
+
+    def go(self) -> None: ...
+
+    @property
+    def size(self) -> int:
+        return 0
+
+
+class _Configured(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(frozen=True)
+    a: int = 0
+
+
+class _Encoder(json.JSONEncoder):
+    item_separator = ","
+
+
+def test_a_class_constant_is_listed_with_its_type_and_literal_value():
+    assert _lines(_Constants) == [
+        "m.X: class",
+        "m.X.codes: class constant frozenset[str] = frozenset({'a', 'b'})",
+        "m.X.limit: class constant int = 3",
+        "m.X.when: class constant datetime.timedelta",
+        "m.X.go: method def (self) -> None",
+        "m.X.size: property int",
+    ]
+
+
+def test_a_library_base_s_and_a_private_class_attribute_are_not_listed():
+    """Setting a name a library base defines answers that library, and what a
+    library base holds is the library's."""
+    assert _lines(_Configured) == ["m.X: model", "m.X.a: field int = 0"]
+    assert _lines(_Encoder) == ["m.X: class"]
+
+
+def test_a_removed_class_constant_is_breaking_and_an_added_one_additive():
+    old = _catalog(1, "m.C: dataclass frozen", "m.C.codes: class constant frozenset[str] = frozenset({'a'})")
+    renamed = _catalog(1, "m.C: dataclass frozen", "m.C.answers: class constant frozenset[str] = frozenset({'a'})")
+    report, code = contract.since(old, renamed, "")
+    assert code == 1
+    assert "breaking removed [a] m.C.codes: class constant frozenset[str] = frozenset({'a'})" in report
+    assert "additive added [a] m.C.answers: class constant frozenset[str] = frozenset({'a'})" in report
+
+
 @pytest.mark.parametrize(
     ("value", "line"),
     [
@@ -250,12 +302,15 @@ def test_a_constant_shows_its_value_where_it_is_a_literal(value, line):
 
 
 def test_a_literal_is_spelled_the_same_under_any_hash_seed():
-    """Set order follows the hash seed; the catalog's does not."""
+    """Set order follows the hash seed; the catalog's does not, a class
+    constant's included."""
     code = (
         "import importlib.util, sys\n"
         f"spec = importlib.util.spec_from_file_location('c', {str(ROOT / 'scripts/variant/contract.py')!r})\n"
         "c = importlib.util.module_from_spec(spec); sys.modules['c'] = c; spec.loader.exec_module(c)\n"
         "print(c._literal({'x' + str(i): frozenset({'p', 'q', 'r', str(i)}) for i in range(30)}))\n"
+        "K = type('K', (), {'tags': frozenset(str(i) for i in range(30)), 'names': {'b', 'a', 'c'}})\n"
+        "print(list(c._class_lines('m.K', K)))\n"
     )
     spelled = {
         subprocess.run(

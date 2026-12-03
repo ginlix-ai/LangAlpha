@@ -10,9 +10,12 @@ catalog.
 One item per line, each line led by the name it describes and then by what a
 pack owes it (``required``, ``implement``), so ``git diff`` of the file is the
 list of contract changes and an added line can be told breaking from
-additive. The catalog is read off imported modules and off the web's slot type
-files, and holds nothing that differs between machines, runs or the packs a
-deployment configures.
+additive. A class is listed with its fields, enum members, methods, properties
+and ``class constant`` lines, the values the class itself holds (a ``ClassVar``
+or a plain attribute) shown as a module constant is, leaving out a name a
+library base also defines. The catalog is read off imported modules and off
+the web's slot type files, and holds nothing that differs between machines,
+runs or the packs a deployment configures.
 """
 
 from __future__ import annotations
@@ -285,12 +288,16 @@ def _class_lines(key: str, cls: type) -> Iterator[str]:
         for item in cls:
             seen.add(item.name)
             yield f"{key}.{item.name}: member {_default(item.value)}"
-    for base in _own_bases(cls):
+    own = _own_bases(cls)
+    for base in own:
+        hints = _own_annotations(base)
         for name, value in vars(base).items():
             if name.startswith("_") or name in seen:
                 continue
             seen.add(name)
-            if isinstance(value, staticmethod):
+            if _is_class_constant(cls, own, name, value):
+                yield member(name, _class_constant(hints.get(name), value))
+            elif isinstance(value, staticmethod):
                 yield member(name, f"staticmethod {_def(value.__func__)}")
             elif isinstance(value, classmethod):
                 yield member(name, f"classmethod {_def(value.__func__)}")
@@ -300,11 +307,42 @@ def _class_lines(key: str, cls: type) -> Iterator[str]:
                 yield member(name, f"property{shown}")
             elif inspect.isfunction(value) or inspect.isfunction(inspect.unwrap(value)):
                 yield member(name, f"method {_def(value)}")
-        for name, hint in _own_annotations(base).items():
+        for name, hint in hints.items():
             if name.startswith("_") or name in seen:
                 continue
             seen.add(name)
             yield member(name, f"attribute {_annotation(hint)}")
+
+
+def _is_class_constant(cls: type, own: list[type], name: str, value: object) -> bool:
+    """A value the class itself holds rather than something it calls or
+    binds: no method, property or other descriptor, no nested class or
+    callable, no module. A name a library base also defines is left out,
+    since setting it (a model's ``model_config``) answers that library's
+    protocol and is not something a pack reads."""
+    if callable(value) or inspect.ismodule(value) or hasattr(type(value), "__get__"):
+        return False
+    return not any(hasattr(base, name) for base in cls.__mro__ if base not in own)
+
+
+_CLASS_VAR = re.compile(r"(?:typing\.)?ClassVar\[(.*)\]")
+
+
+def _class_constant(hint: object, value: object) -> str:
+    """A class constant as a module constant is shown: its type, the
+    annotation without ``ClassVar`` where it has one, and its value where
+    that is a literal."""
+    if hint is None:
+        shown_type = type(value).__name__
+    elif isinstance(hint, str) and (match := _CLASS_VAR.fullmatch(hint.strip())):
+        shown_type = match.group(1)
+    elif typing.get_origin(hint) is typing.ClassVar:
+        args = typing.get_args(hint)
+        shown_type = _annotation(args[0]) if args else type(value).__name__
+    else:
+        shown_type = _annotation(hint)
+    shown = _literal(value)
+    return f"class constant {shown_type}" + ("" if shown is None else f" = {shown}")
 
 
 def _own_annotations(cls: type) -> dict[str, object]:
