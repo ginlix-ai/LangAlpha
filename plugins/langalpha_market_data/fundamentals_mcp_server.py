@@ -6,8 +6,7 @@ first from ginlix-data (vendor Tushare), whose rows come in FMP's camelCase
 shape; every other listing, and any CN miss, comes from FMP. A CN read that
 failed, rather than came back empty, still falls back to FMP, but the answer
 then says so (`fallback_from`), and an FMP miss after it is an error.
-Historical valuation, insider trades and technical indicators come from FMP
-alone. The ownership tools read LangAlpha Data's SEC store when it is configured;
+Insider trades and technical indicators come from FMP alone. The ownership tools read LangAlpha Data's SEC store when it is configured;
 without it, 13F holders come from FMP, a manager's portfolio and Form 144
 notices from EDGAR through edgar_engine (set EDGAR_IDENTITY to a name and an
 email), and the mutual fund holders, insider roster and ownership breakdown
@@ -18,7 +17,6 @@ Tools:
 - get_financial_statements: Raw income/balance/cash flow (multi-year)
 - get_financial_ratios: Raw ratios and key metrics (multi-year)
 - get_growth_metrics: Raw growth rates (multi-year)
-- get_historical_valuation: Raw DCF and enterprise value (multi-year)
 - get_analyst_ratings: Consensus target, rating counts, rating changes, price targets
 - get_analyst_estimates: Consensus estimates by fiscal period
 - get_earnings_surprises: Reported EPS and revenue against consensus
@@ -68,7 +66,6 @@ from data_client.normalize import (
     listing_currency,
     minor_unit_places,
     populated,
-    scale_price,
     series_labels,
 )
 from data_client.ginlix_data import close_ginlix_mcp_client, get_ginlix_mcp_client
@@ -364,14 +361,13 @@ async def get_financial_ratios(
     Returns:
         dict: {symbol, count, data, source, data_type, period, fallback_from?}.
         data is {key_metrics, ratios}: period records, newest first.
-        key_metrics fields: marketCap, enterpriseValue, evToEBITDA,
+        key_metrics fields: marketCap, enterpriseValue, evToEBITDA, evToSales,
         freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,
         currentRatio, debtToEquityRatio, priceToEarningsRatio. source "tushare"
-        rows lack both lists' price-based fields; market cap and EV are in
-        get_historical_valuation. date is "YYYY-MM-DD". A quarter row's
-        flow-based fields cover that quarter alone; its P/E fields annualize
-        the quarter's EPS (x4). fallback_from: source that failed before FMP
-        answered. On error: {error: <code>, detail, symbol}.
+        rows lack both lists' price-based fields. date is "YYYY-MM-DD". A
+        quarter row's flow-based fields cover that quarter alone; its P/E
+        fields annualize the quarter's EPS (x4). fallback_from: source that
+        failed before FMP answered. On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
     api = _fmp_symbol(symbol)
@@ -446,94 +442,6 @@ async def get_growth_metrics(
         lambda ts: ts.get_growth_periods(disp, period=period, limit=limit),
         _fmp_growth,
         data_type="growth_metrics",
-        period=period,
-    )
-
-
-_OUT_GET_HISTORICAL_VALUATION = output_model(
-    "GetHistoricalValuationOut",
-    envelope_schema(
-        RECORDS_BY_KEY,
-        frame=("symbol",),
-        echo={
-            "currency": described(
-                STR,
-                "ISO 4217 currency of current_dcf's dcf and stockPrice;"
-                " omitted when the listing's venue is unknown.",
-            ),
-            "data_type": STR,
-            "period": STR,
-        },
-    ),
-)
-
-
-@mcp.tool()
-async def get_historical_valuation(
-    symbol: str,
-    period: Literal["annual", "quarter"] = "annual",
-    limit: int = 10,
-) -> _OUT_GET_HISTORICAL_VALUATION:
-    """Fetch DCF fair value and enterprise value history.
-
-    Args:
-        symbol: Ticker, e.g. "AAPL", "0700.HK", "600519.SH".
-        period: "annual" | "quarter".
-        limit: Number of periods (default 10).
-
-    Returns:
-        dict: {symbol, currency, count, data, source, data_type, period}. data
-        is {current_dcf, historical_dcf, enterprise_value}, each a list; count
-        is the total. current_dcf fields: symbol, date, dcf, stockPrice, per
-        share in `currency` (absent when the venue is unknown). historical_dcf
-        is always []. enterprise_value fields, newest first: date,
-        reportedCurrency, stockPrice, marketCapitalization, enterpriseValue,
-        priced in reportedCurrency (the filings' currency, which can differ
-        from `currency`; null when unknown). Field names are FMP-native
-        camelCase; date is "YYYY-MM-DD".
-        On error: {error: <code>, detail, symbol}.
-    """
-    disp = _canonical(symbol)
-    api = _fmp_symbol(symbol)
-    try:
-        client = await get_fmp_client()
-    except Exception:  # noqa: BLE001
-        return make_error("client_unavailable", _CLIENT_UNAVAILABLE, symbol=disp)
-
-    try:
-        current_dcf = await client.get_dcf(api)
-        historical_dcf = await client.get_historical_dcf(api, period=period, limit=limit)
-        enterprise_value = await client.get_enterprise_value(api, period=period, limit=limit)
-    except Exception as e:  # noqa: BLE001
-        return error_from_exception(e, _UPSTREAM_FAILED, symbol=disp)
-
-    key_metrics = await _labels(client.get_key_metrics(api, period=period, limit=limit), "key metrics", disp)
-
-    # FMP prices the DCF row in the listing's trading currency (in pence on a
-    # pence venue) and the enterprise-value rows in the filings' currency, which
-    # only the key-metrics row for the same period names.
-    currency, places = listing_currency(_equity_ref(symbol)), minor_unit_places(symbol)
-    reported = {row.get("date"): row.get("reportedCurrency") for row in key_metrics or []}
-    return make_response(
-        {
-            "current_dcf": [
-                {
-                    **{k: v for k, v in row.items() if k != "Stock Price"},
-                    "dcf": scale_price(row.get("dcf"), places),
-                    "stockPrice": scale_price(row.get("Stock Price", row.get("stockPrice")), places),
-                }
-                for row in current_dcf or []
-            ],
-            "historical_dcf": historical_dcf or [],
-            "enterprise_value": [
-                {**row, "reportedCurrency": reported.get(row.get("date"))}
-                for row in enterprise_value or []
-            ],
-        },
-        source=_SOURCE,
-        symbol=disp,
-        currency=currency,
-        data_type="historical_valuation",
         period=period,
     )
 

@@ -66,17 +66,6 @@ class TestGrowthMetricsLive:
 
 
 @skip_no_fmp
-class TestHistoricalValuationLive:
-    async def test_success(self):
-        from plugins.langalpha_market_data.fundamentals_mcp_server import get_historical_valuation
-
-        result = await get_historical_valuation("AAPL", limit=2)
-        assert "error" not in result, result.get("error")
-        assert "current_dcf" in result["data"]
-        assert "enterprise_value" in result["data"]
-
-
-@skip_no_fmp
 class TestInsiderTradesLive:
     async def test_success(self):
         from plugins.langalpha_market_data.fundamentals_mcp_server import get_insider_trades
