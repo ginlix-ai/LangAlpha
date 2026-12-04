@@ -13,7 +13,7 @@ import asyncio
 import logging
 from typing import Any
 
-from data_client.edgar_access import edgar_identity, filing_url, unknown_company
+from data_client.edgar_access import apply_edgar_identity, filing_url, unknown_company
 from data_client.ttl_cache import TtlCache
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ def _read(cik: int, period: str, prior: str) -> dict[str, Any] | None:
     from edgar_engine.cache import SubmissionCache
     from edgar_engine.thirteenf import portfolio
 
-    edgar_identity()
+    apply_edgar_identity()
     cache = SubmissionCache()
     try:
         now = get_13f_reports(cik, period, submissions=cache)

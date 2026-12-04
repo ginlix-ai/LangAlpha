@@ -15,11 +15,11 @@ from typing import Any, Dict, List, Optional, TypedDict
 
 import httpx
 
+from src.data_client.edgar_access import EdgarIdentityMissing, edgar_headers
+
 logger = logging.getLogger(__name__)
 
 _SEARCH_URL = "https://efts.sec.gov/LATEST/search-index"
-# SEC refuses requests without a contact User-Agent.
-_USER_AGENT = "OpenSource user@example.com"
 _FORMS = ("10-Q", "10-K")
 # Long enough to always hold a 10-K and three 10-Qs, whatever the fiscal year.
 _WINDOW_DAYS = 450
@@ -84,7 +84,7 @@ def _rows(payload: Dict[str, Any]) -> List[PeriodicFiling]:
     return out
 
 
-async def _search(cik: str) -> List[PeriodicFiling]:
+async def _search(cik: str, headers: dict[str, str]) -> List[PeriodicFiling]:
     today = datetime.now(timezone.utc).date()
     params = {
         "forms": ",".join(_FORMS),
@@ -95,7 +95,7 @@ async def _search(cik: str) -> List[PeriodicFiling]:
     }
     verify = os.getenv("EDGAR_VERIFY_SSL", "true").lower() != "false"
     async with httpx.AsyncClient(
-        timeout=_DEADLINE_S, headers={"User-Agent": _USER_AGENT}, verify=verify
+        timeout=_DEADLINE_S, headers=headers, verify=verify
     ) as client:
         resp = await client.get(_SEARCH_URL, params=params)
         resp.raise_for_status()
@@ -105,11 +105,11 @@ async def _search(cik: str) -> List[PeriodicFiling]:
 async def fetch_periodic_filings(cik: Optional[str]) -> List[PeriodicFiling]:
     """The issuer's 10-Qs and 10-Ks of the last ~15 months, newest first.
 
-    Empty for an issuer without a CIK or on any EDGAR failure: the overview
-    drops its filings section rather than print rows it cannot vouch for. The
-    overview waits on its slowest fetch, so the lookup, cache included, has one
-    deadline, and an empty answer (a 20-F filer) or a failure is cached too,
-    the failure briefly.
+    Empty for an issuer without a CIK, without EDGAR_IDENTITY set, or on any
+    EDGAR failure: the overview drops its filings section rather than print
+    rows it cannot vouch for. The overview waits on its slowest fetch, so the
+    lookup, cache included, has one deadline, and an empty answer (a 20-F
+    filer) or a failure is cached too, the failure briefly.
     """
     if not cik or not str(cik).strip().isdigit():
         return []
@@ -120,9 +120,13 @@ async def fetch_periodic_filings(cik: Optional[str]) -> List[PeriodicFiling]:
     if isinstance(cached, list):
         return cached
     try:
+        headers = edgar_headers()
+    except EdgarIdentityMissing:
+        return []
+    try:
         # EDGAR gets what is left, less the write's slice.
         budget = deadline - loop.time() - _CACHE_DEADLINE_S
-        rows, ttl = await asyncio.wait_for(_search(cik), budget), _CACHE_TTL_S
+        rows, ttl = await asyncio.wait_for(_search(cik, headers), budget), _CACHE_TTL_S
     except Exception as e:
         logger.warning(f"EDGAR periodic filings lookup failed for CIK {cik}: {e!r}")
         rows, ttl = [], _FAILURE_TTL_S

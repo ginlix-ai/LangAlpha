@@ -13,15 +13,14 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
+from src.data_client.edgar_access import EdgarIdentityMissing, edgar_headers
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/sec-proxy", tags=["SEC Proxy"])
 
 # Allowed SEC domains for security
 ALLOWED_HOSTS = {"www.sec.gov", "sec.gov", "efts.sec.gov"}
-
-# SEC requires a User-Agent with contact info
-SEC_USER_AGENT = "PTC-Agent contact@example.com"
 
 # The viewer frames a filing in a rounded panel, and a filing rarely styles a
 # scrollbar of its own, so the browser's would run flush against that panel's
@@ -79,10 +78,18 @@ async def proxy_sec_document(
         )
 
     try:
+        headers = edgar_headers()
+    except EdgarIdentityMissing:
+        raise HTTPException(
+            status_code=503,
+            detail="SEC EDGAR access is not configured on this server (EDGAR_IDENTITY)",
+        )
+
+    try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.get(
                 url,
-                headers={"User-Agent": SEC_USER_AGENT},
+                headers=headers,
                 follow_redirects=True,
             )
             resp.raise_for_status()
