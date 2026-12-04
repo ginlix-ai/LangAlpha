@@ -295,24 +295,15 @@ def carried_text(message: AnyMessage) -> str | None:
 def deferred_text(message: AnyMessage | None) -> str | None:
     """The text a summary leaves for a message after the turns it kept, or None.
 
-    Only a summary carrying Claude's block sent alone has one: the kept turns
-    must follow the block with nothing between, so its text (the transcript,
-    skills and notes pointers) goes after them. Every other summary, one
-    written before the block went alone included, sends that text itself.
+    A summary carrying Claude's compaction block sends the block alone so the
+    kept turns follow it with nothing between; its text (the transcript, skills
+    and notes pointers) goes after them.
     """
-    if not _sent_alone(_carried(message)):
+    carried = _carried(message)
+    if carried is None or not isinstance(carried.get("block"), dict):
         return None
     text = carried_text(message)
     return text if text and text.strip() else None
-
-
-def _sent_alone(carried: Mapping[str, Any] | None) -> bool:
-    # TODO(2026-11-25): delete 30 days after this ships, once the threads written before it have aged out.
-    return (
-        carried is not None
-        and isinstance(carried.get("block"), dict)
-        and bool(carried.get("alone"))
-    )
 
 
 def is_opaque(message: AnyMessage) -> bool:
@@ -399,9 +390,6 @@ def _native(
     text = carried_text(message)
     if kind == "anthropic" and isinstance(carried.get("block"), dict):
         block: list[Any] = [dict(carried["block"])]
-        if not _sent_alone(carried):
-            tail = [{"type": "text", "text": text}] if text else []
-            return [message.model_copy(update={"content": [*block, *tail]})]
         if before_user:
             return [AIMessage(content=block, id=message.id, additional_kwargs=dict(message.additional_kwargs))]
         return [message.model_copy(update={"content": block})]
