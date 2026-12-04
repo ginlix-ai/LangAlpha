@@ -461,24 +461,31 @@ when that is below what it is sized for.
 When a backend pod stops (an update, a node drain, `kubectl delete pod`), its
 running turns move to another pod:
 
-1. `preStop` creates `/tmp/langalpha-drain`. Within a second the process
-   drains: `/health` answers 503 with `"draining": true`, the loops that start
-   turns stop, background subagents unwind (up to 15 s), and each running turn
-   is cancelled and recorded to resume.
+1. `preStop` waits 5 seconds, which is for the cluster to stop sending the
+   pod new connections, then creates `/tmp/langalpha-drain`. Within a second
+   the process drains: `/health` answers 503 with `"draining": true`, the
+   loops that start turns stop, background subagents unwind (up to 15 s), and
+   each running turn is cancelled and recorded to resume.
 2. Ten seconds later Kubernetes sends SIGTERM. Uvicorn gives open streams up
    to `LANGALPHA_GRACEFUL_SHUTDOWN_SECONDS` (60) to close, then the shutdown
    lets turns settle for up to 50 s (`background_execution.shutdown_timeout`).
 3. Another backend pod resumes each recorded turn; the open chat reconnects.
 
-A stopping pod leaves the Service as soon as it is told to stop, so a new
-connection never reaches it, and the web pod opens one for every request. A
-proxy of your own that keeps connections open to backend pods can still send
-a message down one during those ten seconds: the turn starts on the stopping
-pod, is cancelled at once and resumes on another, and a client reading that
-first response sees it end `cancelled`. Give such a proxy no keep-alive to the
-backend, or have it follow the pod's readiness.
+A turn running on the stopping pod ends its stream `cancelled` and goes on
+under a new run on another pod, so a client follows the thread, as the app
+does, and does not take the first run's end for the turn's. The web pod
+opens a connection to the backend for every request, so once the cluster has
+dropped the stopping pod, nothing new reaches it. A proxy of your own that
+keeps connections open to backend pods goes on sending messages down them
+until the pod closes them, ten seconds into its drain, and each starts a turn
+that is moved at once. Give such a proxy no keep-alive to the backend, or
+have it follow the pod's readiness.
 
-`terminationGracePeriodSeconds: 150` in `base/backend.yaml` is that sum (10 +
+A backend container that stops this way ends with code 143, the signal's
+own, and its pod shows `Error` until it is removed: that is a clean stop. A
+pod of several workers ends 0.
+
+`terminationGracePeriodSeconds: 150` in `base/backend.yaml` is that sum (15 +
 60 + 50 + 5, plus margin); raise it with either timeout. The startup and
 liveness probes accept 503, and liveness allows three minutes of failures, so
 neither kills a pod that is booting or handing over. A rolling update starts
@@ -560,6 +567,11 @@ gateway holds this database" and exits 1.
 - **Generated ConfigMaps accumulate.** Each change to the settings or config
   files makes a new ConfigMap with a hashed name, and `kubectl apply` leaves
   the old ones. They are small; delete those no pod references now and then.
+- **`kubectl apply` reports two resources as `configured` every time**, the
+  backend's PodDisruptionBudget and, with `try-it-data`, the Postgres
+  StatefulSet. Nothing changes on the server (`kubectl diff -k` is empty):
+  kubectl resends a selector and a volume claim template it cannot compare
+  field by field.
 - **Secrets** never go in the overlay's files; see step 3.
 
 ## Limits

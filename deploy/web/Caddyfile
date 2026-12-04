@@ -47,7 +47,7 @@
 			# A new connection for every request. A kept one stays on the
 			# backend pod it was opened to after that pod leaves the Service
 			# to hand its turns over, and a message sent down it starts a
-			# turn there that is cancelled and moved at once.
+			# turn there that is moved at once.
 			transport http {
 				keepalive off
 			}

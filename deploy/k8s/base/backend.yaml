@@ -37,14 +37,14 @@ spec:
       # POSTGRES_PORT and the like into the environment beside the app's own.
       enableServiceLinks: false
       # The longest a stop takes, each part bounded in the code:
-      #   preStop sleep                                  10 s
+      #   preStop: leaving the Service, then the drain   15 s
       #   uvicorn waiting on open streams
       #     (LANGALPHA_GRACEFUL_SHUTDOWN_SECONDS)        60 s
       #   lifespan shutdown: running turns settling
       #     (background_execution.shutdown_timeout)      50 s
       #   then the activity flush and pool closes      ~ 5 s
       # The drain itself (subagents unwind for up to 15 s, then turns are
-      # cancelled for resume) runs inside the preStop window. 125 s, plus
+      # cancelled for resume) runs inside the preStop window. 130 s, plus
       # margin. Raise it with either timeout.
       terminationGracePeriodSeconds: 150
       initContainers:
@@ -155,9 +155,13 @@ spec:
           lifecycle:
             preStop:
               exec:
-                # The drain file must be this container's own /tmp: a file
-                # shared with another pod would make that pod drain too.
-                command: ["sh", "-c", "touch /tmp/langalpha-drain && sleep 10"]
+                # The wait first is for the cluster to stop routing new
+                # connections here, which lags the stop by up to a second or
+                # so: a message arriving after the drain began would start a
+                # turn only to have it moved. The drain file must be this
+                # container's own /tmp: a file shared with another pod would
+                # make that pod drain too.
+                command: ["sh", "-c", "sleep 5 && touch /tmp/langalpha-drain && sleep 10"]
           resources:
             # A starting point for one worker. Each worker is a Python process
             # of its own, so raise memory with BACKEND_WORKERS, and measure:
