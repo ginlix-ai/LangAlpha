@@ -31,6 +31,15 @@ def _placeholder(identity: str) -> bool:
     return False
 
 
+def usable_edgar_identity(value: str | None) -> str | None:
+    """*value* stripped when it can name a client to EDGAR: set, ASCII and printable (an HTTP header carries it),
+    with no email at a reserved domain; None otherwise."""
+    identity = (value or "").strip()
+    if identity and identity.isascii() and identity.isprintable() and not _placeholder(identity):
+        return identity
+    return None
+
+
 class EdgarIdentityMissing(RuntimeError):
     """EDGAR_IDENTITY is not set, so a direct sec.gov request is not sent."""
 
@@ -41,8 +50,8 @@ def edgar_identity() -> str | None:
     a reserved domain. Then the variable is removed, so edgartools refuses with its own IdentityNotSetError instead
     of sending it: no request goes out under a placeholder. The first miss logs a warning."""
     global _warned
-    identity = (os.environ.get("EDGAR_IDENTITY") or "").strip()
-    if identity and identity.isascii() and identity.isprintable() and not _placeholder(identity):
+    identity = usable_edgar_identity(os.environ.get("EDGAR_IDENTITY"))
+    if identity:
         os.environ["EDGAR_IDENTITY"] = identity
         return identity
     os.environ.pop("EDGAR_IDENTITY", None)

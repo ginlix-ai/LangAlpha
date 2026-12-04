@@ -502,6 +502,8 @@ class PTCSandbox:
                 for key, value in server.env.items():
                     if key == "INTERNAL_SERVICE_TOKEN":
                         continue  # Never inject platform token into sandbox
+                    if key == "EDGAR_IDENTITY":
+                        continue  # Set below, only when it is usable
                     if key in platform_secret_bindings:
                         # The provider puts an opaque placeholder there for a
                         # managed platform Secret. Never put the real host
@@ -534,7 +536,40 @@ class PTCSandbox:
                 servers=sorted(withheld_from),
             )
 
+        identity = self._sandbox_edgar_identity()
+        if identity:
+            env_vars["EDGAR_IDENTITY"] = identity
+
         return env_vars
+
+    @staticmethod
+    def _sandbox_edgar_identity() -> str | None:
+        """The name and email every EDGAR client in the sandbox (the
+        fundamentals server, edgartools in agent code, a fetch from the shell)
+        sends as its User-Agent, under any fundamentals transport.
+
+        EDGAR_SANDBOX_IDENTITY when set, so what the agent fetches is never
+        sent under the contact the deployment's own requests use; otherwise
+        EDGAR_IDENTITY. None when the chosen one is a placeholder or otherwise
+        unusable: a set EDGAR_SANDBOX_IDENTITY is never replaced by
+        EDGAR_IDENTITY.
+        """
+        import os
+
+        from src.data_client.edgar_access import usable_edgar_identity
+
+        name = (
+            "EDGAR_SANDBOX_IDENTITY"
+            if (os.environ.get("EDGAR_SANDBOX_IDENTITY") or "").strip()
+            else "EDGAR_IDENTITY"
+        )
+        identity = usable_edgar_identity(os.environ.get(name))
+        if identity is None and name == "EDGAR_SANDBOX_IDENTITY":
+            logger.warning(
+                "EDGAR_SANDBOX_IDENTITY is not a usable name and email, so "
+                "sandboxes get no EDGAR identity"
+            )
+        return identity
 
     async def setup_sandbox_workspace(
         self,
