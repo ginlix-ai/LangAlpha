@@ -64,6 +64,16 @@ PACK_ENV = Path(__file__).resolve().parent / "migrations_env"
 
 _INI = REPOSITORY / "alembic.ini"
 
+#: What a revision whose downgrade can refuse defines beside ``downgrade``:
+#: a function that takes a SQLAlchemy connection, only reads, and returns
+#: why the database cannot go below the revision, or None. The runner asks every revision a
+#: downgrade would take down before any of them runs, since a revision that
+#: commits as it goes (an autocommit block) cannot be rolled back by a later
+#: one's refusal; the revision's own ``downgrade`` asks again. It is asked
+#: before the revisions above it go down, so it reads only what stands both
+#: at its own revision and at every later one.
+DOWNGRADE_REFUSAL = "downgrade_refusal"
+
 #: A version table a pack's chain may record itself in: Postgres keeps 63
 #: bytes of a name and cuts the rest, so two longer names could share a table.
 _VERSION_TABLE = re.compile(r"alembic_version_[a-z][a-z0-9_]*")
@@ -321,6 +331,10 @@ class Database(Protocol):
 
     def downgrade(self, chain: Chain, target: str) -> None: ...
 
+    def refusals(self, chain: Chain, revisions: Sequence[str]) -> list[tuple[str, str]]:
+        """Each of ``revisions`` whose ``downgrade_refusal`` says it cannot
+        go down, with its words, asked in a read-only transaction."""
+
     def lock(self) -> AbstractContextManager[None]:
         """Holds the run's advisory lock until exit, however it exits."""
 
@@ -353,6 +367,34 @@ class Postgres:
         from alembic import command
 
         command.downgrade(chain.config(self.url), target)
+
+    def refusals(self, chain: Chain, revisions: Sequence[str]) -> list[tuple[str, str]]:
+        from sqlalchemy import text
+        from sqlalchemy.exc import DBAPIError
+
+        found = []
+        with self._engine.connect() as conn:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            try:
+                for revision in revisions:
+                    ask = getattr(chain.module(revision), DOWNGRADE_REFUSAL, None)
+                    if not callable(ask):
+                        continue
+                    try:
+                        words = ask(conn)
+                    except DBAPIError as e:
+                        # A failed statement leaves the transaction aborted,
+                        # so no later revision could be asked either.
+                        raise MigrateError(
+                            f"the {chain.name!r} chain's revision {revision} could not be "
+                            f"asked whether it can go down, and nothing was changed: "
+                            f"{e.orig or e}"
+                        ) from e
+                    if words:
+                        found.append((revision, words))
+            finally:
+                conn.rollback()
+        return found
 
     @contextmanager
     def lock(self) -> Iterator[None]:
@@ -560,10 +602,33 @@ def _refuse_base_below_requirements(db: Database, target: str, packs: Sequence[C
                 )
 
 
+def _going_down(db: Database, chain: Chain, target: str) -> list[str]:
+    """The revisions a downgrade of ``chain`` to ``target`` takes down, in
+    the order they run; none where the chain is at or below ``target``, or
+    at a revision this build does not have, which Alembic refuses itself."""
+    order = chain.order()
+    current = _one(db.applied(chain), chain)
+    if current is None or current not in order:
+        return []
+    floor = order.index(target) if target != BASE else -1
+    return list(reversed(order[floor + 1 : order.index(current) + 1]))
+
+
+def _refuse_where_a_revision_refuses(db: Database, chain: Chain, target: str) -> None:
+    refused = db.refusals(chain, _going_down(db, chain, target))
+    if refused:
+        raise MigrateError(
+            f"the {chain.name!r} chain cannot go down to {target}, and nothing was "
+            f"changed:"
+            + "".join(f"\n  {revision} refuses: {words}" for revision, words in refused)
+        )
+
+
 def downgrade(db: Database, chain: Chain, target: str, packs: Sequence[Chain]) -> None:
     """``chain`` to ``target``, a revision of it or ``base``, under the run's
-    lock. The base chain is refused below what an applied pack revision
-    requires."""
+    lock. Refused before any revision runs where one it would take down
+    refuses (``DOWNGRADE_REFUSAL``), or where the base chain would go below
+    what an applied pack revision requires."""
     if target != BASE and target not in chain.order():
         raise MigrateError(
             f"{target!r} is not a revision of the {chain.name!r} chain; name one of its "
@@ -572,6 +637,7 @@ def downgrade(db: Database, chain: Chain, target: str, packs: Sequence[Chain]) -
     with db.lock():
         if chain.is_base:
             _refuse_base_below_requirements(db, target, packs)
+        _refuse_where_a_revision_refuses(db, chain, target)
         db.downgrade(chain, target)
 
 

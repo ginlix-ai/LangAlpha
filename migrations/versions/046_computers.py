@@ -14,6 +14,7 @@ from pathlib import Path
 import yaml
 
 from alembic import op
+from sqlalchemy import text
 
 revision = "046"
 down_revision = "045"
@@ -434,21 +435,36 @@ def _backfill(kind: str, root: str = DEFAULT_ROOT_DIR) -> None:
     """)
 
 
+#: Whether the application has moved or shared a computer's disk, which the
+#: workspace-per-sandbox layout below 046 cannot describe.
+_MOVED_OR_SHARED_SQL = """
+    SELECT EXISTS (
+        SELECT 1 FROM computers WHERE layout_version >= 4
+    ) OR EXISTS (
+        SELECT 1 FROM workspaces
+        WHERE computer_id IS NOT NULL AND status <> 'deleted'
+        GROUP BY computer_id HAVING count(*) > 1
+    )
+"""
+
+
+def downgrade_refusal(bind) -> str | None:
+    """Why the database cannot go below 046, or None. ``python -m
+    src.packs.migrate`` asks it before any revision of a downgrade runs, and
+    the downgrade again."""
+    if bind.execute(text(_MOVED_OR_SHARED_SQL)).scalar():
+        return (
+            "Cannot downgrade computer folders to workspace sandboxes; restore a "
+            "compatible database and sandbox backup instead"
+        )
+    return None
+
+
 def downgrade() -> None:
     """Old readers are safe only before the application moves or shares disks."""
-    op.execute("""
-        DO $$ BEGIN
-            IF EXISTS (
-                SELECT 1 FROM computers WHERE layout_version >= 4
-            ) OR EXISTS (
-                SELECT 1 FROM workspaces
-                WHERE computer_id IS NOT NULL AND status <> 'deleted'
-                GROUP BY computer_id HAVING count(*) > 1
-            ) THEN
-                RAISE EXCEPTION 'Cannot downgrade computer folders to workspace sandboxes; restore a compatible database and sandbox backup instead';
-            END IF;
-        END $$;
-    """)
+    refusal = downgrade_refusal(op.get_bind())
+    if refusal:
+        raise RuntimeError(refusal)
     op.execute("DROP INDEX IF EXISTS idx_sandbox_egress_grants_computer")
     op.execute("ALTER TABLE sandbox_egress_grants DROP COLUMN IF EXISTS computer_id")
     op.execute("DROP INDEX IF EXISTS idx_workspaces_computer_dir")

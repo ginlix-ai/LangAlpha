@@ -311,6 +311,8 @@ def test_backfill_reads_the_app_env_overlay_the_runtime_reads(monkeypatch, migra
 
 def test_the_downgrade_removes_every_column_it_added(migration):
     module, op = migration
+    # No computer has moved or shared its disk, so the refusal finds nothing.
+    op.get_bind.return_value.execute.return_value.scalar.return_value = False
     module.downgrade()
     sql = _flat(op)
     for statement in (

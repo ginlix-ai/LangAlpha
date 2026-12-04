@@ -7,7 +7,7 @@ from contextlib import contextmanager
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import InternalError, OperationalError, ProgrammingError
 
 import src.packs as packs
 from src.config import pack_roots
@@ -29,10 +29,13 @@ def _below_the_cut() -> str:
 class FakeDb:
     """Version tables in memory; an upgrade records the chain's head."""
 
-    def __init__(self, tables=None, fail_on=None):
+    def __init__(self, tables=None, fail_on=None, refusing=None):
         self.tables = dict(tables or {})
         self.calls = []
         self.fail_on = fail_on
+        #: (chain name, revision) -> the words its downgrade_refusal returns.
+        self.refusing = dict(refusing or {})
+        self.asked = []
         self.held = False
         self.released = 0
 
@@ -50,6 +53,15 @@ class FakeDb:
         assert self.held
         self.calls.append(("downgrade", chain.name, target))
         self.tables[chain.version_table] = () if target == "base" else (target,)
+
+    def refusals(self, chain, revisions):
+        assert self.held, "a downgrade was asked about outside the lock"
+        self.asked.append((chain.name, tuple(revisions)))
+        return [
+            (rev, self.refusing[(chain.name, rev)])
+            for rev in revisions
+            if (chain.name, rev) in self.refusing
+        ]
 
     @contextmanager
     def lock(self):
@@ -199,6 +211,125 @@ def test_a_downgrade_names_a_revision_of_its_chain(notebook, capsys):
     assert migrate.main(["downgrade", "notebook", "-1"], connect=lambda: db, packs=(notebook,)) == 1
     assert migrate.main(["downgrade", "nopack", "base"], connect=lambda: db, packs=(notebook,)) == 1
     assert db.calls == []
+
+
+def _base_below(revision: str, steps: int) -> str:
+    order = BASE_CHAIN.order()
+    return order[order.index(revision) - steps]
+
+
+def test_a_downgrade_a_revision_in_range_refuses_is_refused_before_any_step(capsys):
+    """A revision above the refusing one may commit its downgrade as it goes
+    (an autocommit block), and the refusal would then leave the database
+    recorded where it was with that revision's schema undone."""
+    target = _base_below(BASE_HEAD, 3)
+    refusing = _base_below(BASE_HEAD, 2)
+    db = FakeDb(
+        {"alembic_version": (BASE_HEAD,)},
+        refusing={("base", refusing): "rows a pack wrote"},
+    )
+    assert migrate.main(["downgrade", "base", target], connect=lambda: db, packs=()) == 1
+    assert db.calls == [] and db.released == 1
+    assert db.tables["alembic_version"] == (BASE_HEAD,)
+    # Every revision the downgrade takes down is asked, in the order it would run.
+    assert db.asked == [
+        ("base", (BASE_HEAD, _base_below(BASE_HEAD, 1), refusing)),
+    ]
+    err = capsys.readouterr().err
+    assert f"the 'base' chain cannot go down to {target}, and nothing was changed:" in err
+    assert f"\n  {refusing} refuses: rows a pack wrote" in err
+
+
+def test_every_refusing_revision_in_range_is_named_at_once(capsys):
+    top, lower = BASE_HEAD, _base_below(BASE_HEAD, 2)
+    db = FakeDb(
+        {"alembic_version": (BASE_HEAD,)},
+        refusing={("base", top): "first", ("base", lower): "second"},
+    )
+    target = _base_below(BASE_HEAD, 4)
+    assert migrate.main(["downgrade", "base", target], connect=lambda: db, packs=()) == 1
+    err = capsys.readouterr().err
+    assert err.index(f"{top} refuses: first") < err.index(f"{lower} refuses: second")
+
+
+def test_a_refusal_below_the_target_does_not_stop_the_downgrade():
+    target = _base_below(BASE_HEAD, 2)
+    db = FakeDb({"alembic_version": (BASE_HEAD,)}, refusing={("base", target): "not reached"})
+    migrate.downgrade(db, BASE_CHAIN, target, ())
+    assert db.calls == [("downgrade", "base", target)]
+    assert db.asked == [("base", (BASE_HEAD, _base_below(BASE_HEAD, 1)))]
+
+
+def test_a_pack_chain_downgrade_asks_its_own_revisions(notebook, capsys):
+    db = FakeDb(
+        {"alembic_version": (BASE_HEAD,), "alembic_version_notebook": ("0002",)},
+        refusing={("notebook", "0001"): "entries are kept"},
+    )
+    assert migrate.main(["downgrade", "notebook", "base"], connect=lambda: db, packs=(notebook,)) == 1
+    assert db.asked == [("notebook", ("0002", "0001"))]
+    assert db.calls == []
+    assert "0001 refuses: entries are kept" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("applied", "target", "asked"),
+    [
+        (None, "base", ()),
+        ((), "base", ()),
+        (("0001",), "0001", ()),
+        (("0001",), "0002", ()),
+        (("0009",), "base", ()),
+        (("0002",), "base", ("0002", "0001")),
+    ],
+)
+def test_what_a_downgrade_takes_down(notebook, applied, target, asked):
+    tables = {} if applied is None else {"alembic_version_notebook": applied}
+    assert tuple(migrate._going_down(FakeDb(tables), notebook, target)) == asked
+
+
+class _ReadConn:
+    """A connection that answers 158's count and records what is sent."""
+
+    def __init__(self, outside, fails=None):
+        self.outside = outside
+        self.fails = fails
+        self.sent = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.sent.append("close")
+
+    def execute(self, statement, params=None):
+        text = " ".join(str(statement).split())
+        self.sent.append(text)
+        if self.fails is not None and text.startswith("SELECT"):
+            raise self.fails(text, {}, Exception("relation \"wakeups\" does not exist"))
+        return self
+
+    def one(self):
+        return self.outside
+
+    def rollback(self):
+        self.sent.append("rollback")
+
+
+def test_the_database_asks_each_revision_read_only_and_changes_nothing(monkeypatch):
+    conn = _ReadConn((0, 2, 0))
+    db = migrate.Postgres("postgresql+psycopg://u:p@localhost/d")
+    monkeypatch.setattr(db, "_engine", type("E", (), {"connect": lambda _self: conn})())
+
+    refused = db.refusals(BASE_CHAIN, ["160", "159", "158"])
+
+    [(revision, words)] = refused
+    assert revision == "158"
+    assert "2 automations row(s) whose trigger_type is not one of" in words
+    assert conn.sent[0] == "SET TRANSACTION READ ONLY"
+    assert conn.sent[1].startswith("SELECT (SELECT count(*) FROM wakeups")
+    assert conn.sent[2:] == ["rollback", "close"]
+    # Nothing but the counts was sent: no lock, no write.
+    assert len(conn.sent) == 4
 
 
 def test_revision_writes_the_next_file_with_its_rollback_note(tmp_path, monkeypatch, capsys):
@@ -549,3 +680,26 @@ def test_the_packs_environment_refuses_before_it_connects(monkeypatch, table, ru
         with pytest.raises(RuntimeError, match="runs through python -m src.packs.migrate"):
             runpy.run_path(str(PACK_ENV / "env.py"))
         assert configured == []
+
+
+@pytest.mark.parametrize("error", [ProgrammingError, InternalError])
+def test_a_refusal_that_fails_is_the_runs_refusal_naming_its_revision(monkeypatch, capsys, error):
+    """A hook naming what is gone fails as it is planned, and one that writes
+    fails on the read-only transaction; either is told, not a traceback."""
+    conn = _ReadConn((0, 0, 0), fails=error)
+    db = migrate.Postgres("postgresql+psycopg://u:p@localhost/d")
+    monkeypatch.setattr(db, "_engine", type("E", (), {"connect": lambda _self: conn})())
+    monkeypatch.setattr(migrate, "Postgres", lambda url: db)
+    monkeypatch.setattr(migrate, "database_url", lambda: "postgresql+psycopg://u:p@localhost/d")
+    monkeypatch.setattr(db, "applied", lambda chain: (BASE_HEAD,))
+    monkeypatch.setattr(db, "lock", contextmanager(lambda: (yield)))
+    downgraded = []
+    monkeypatch.setattr(db, "downgrade", lambda chain, target: downgraded.append(target))
+
+    assert migrate.main(["downgrade", "base", "157"], packs=()) == 1
+
+    err = capsys.readouterr().err
+    assert "the 'base' chain's revision 158 could not be asked whether it can go down" in err
+    assert "nothing was changed" in err and 'relation "wakeups" does not exist' in err
+    assert downgraded == []
+    assert conn.sent[-2:] == ["rollback", "close"]

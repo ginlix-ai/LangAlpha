@@ -94,17 +94,27 @@ OUTSIDE_SQL = "SELECT " + ", ".join(
 )
 
 
-def downgrade() -> None:
-    counts = op.get_bind().execute(text(OUTSIDE_SQL)).one()
+def downgrade_refusal(bind) -> str | None:
+    """Why the database cannot go below 158, or None. ``python -m
+    src.packs.migrate`` asks it before any revision of a downgrade runs, so a
+    refusal here never follows a later revision's committed downgrade."""
+    counts = bind.execute(text(OUTSIDE_SQL)).one()
     outside = [
         f"{n} {table} row(s) whose {column} is not one of {_listed(values)}"
         for n, (table, column, _name, values) in zip(counts, _CHECKS)
         if n
     ]
-    if outside:
-        raise RuntimeError(
-            "Downgrading below 158 puts back the lists of kinds 157 allowed, "
-            f"and {'; '.join(outside)}. A pack the previous build does not know "
-            "wrote them. Delete or retype them, then downgrade again."
-        )
+    if not outside:
+        return None
+    return (
+        "Downgrading below 158 puts back the lists of kinds 157 allowed, "
+        f"and {'; '.join(outside)}. A pack the previous build does not know "
+        "wrote them. Delete or retype them, then downgrade again."
+    )
+
+
+def downgrade() -> None:
+    refusal = downgrade_refusal(op.get_bind())
+    if refusal:
+        raise RuntimeError(refusal)
     _replace(lambda column, values: f"{column} IN ({_listed(values)})")
