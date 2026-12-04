@@ -20,7 +20,7 @@ from harness.core.sandbox.providers import _ssh_transport
 from harness.core.sandbox.providers import ssh as ssh_provider
 from src.server.services.claude_code import checks
 from src.server.services.claude_code import machine as machines
-from src.server.services.llm.claude_code import CLAUDE_CODE_OFF, require_runnable
+from src.server.services.llm.claude_code import claude_code_off_message, require_runnable
 from src.server.services.ssh_computers import probe_response
 from tests.integration.claude_code import test_ssh_launcher as launcher_tests
 from tests.integration.claude_code.test_ssh_launcher import CID, ROOT, Machine, launcher_finds, write_machine_token
@@ -111,7 +111,9 @@ async def test_a_machine_with_any_organizations_policy_installed_reads_so_and_a_
         with pytest.raises(HTTPException) as refused:
             await _admit(cache)
         assert refused.value.detail["reason"] == "policy_blocked"
-        assert refused.value.detail["message"] == CLAUDE_CODE_OFF["policy_blocked"]
+        assert refused.value.detail["message"] == claude_code_off_message("policy_blocked")
+        # The words reach the user filled in: the template names the product by a field.
+        assert "{" not in refused.value.detail["message"]
         probe = await _probe(machine)
         assert probe.claude_code_blocked and probe.supported
         assert probe_response(probe, suggested_root_dir=ROOT).claude_code_blocked
