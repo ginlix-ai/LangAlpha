@@ -121,6 +121,12 @@ async def test_the_hand_off_card_names_the_model_the_call_named(model):
     assert payload["model"] == model
 
 
+def test_the_hand_off_cards_type_keeps_its_spelling():
+    """Clients match this value exactly to draw the approval card, so a build
+    that spelled it another way would send them a card they do not know."""
+    assert HANDOFF_INTERRUPT_TYPE == "ptc_agent"
+
+
 def test_the_hand_off_is_the_chief_of_staffs_only_tool():
     """Workspaces and threads are listed, read, stopped and deleted with ``la``
     from Bash, whose deletes and new workspaces the app asks the user about."""

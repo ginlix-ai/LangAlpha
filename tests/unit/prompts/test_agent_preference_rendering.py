@@ -22,7 +22,11 @@ from src.server.models.profile_vocabulary import (
     STRUCTURED_PREFERENCES,
     structured_preferences,
 )
+from src.packs import get_packs
 
+# The example a running pack gives of work a user asks for outright, and the
+# base's own where none does.
+ASKED_WORK = "a valuation or a report" if "finance" in get_packs() else "a report"
 LEAD = "You MUST follow these user preferences when responding:"
 RANKED = "Fit how you hand back an answer to the work behind it."
 
@@ -100,7 +104,10 @@ class TestEachValueSelectsGuidance:
             "give the quick answer and offer the full research rather than starting it unasked"
             in section
         )
-        assert re.search(r"When they ask outright for that work, such as [^.]+, do it\.", section)
+        assert (
+            f"When they ask outright for that work, such as {ASKED_WORK}, do it."
+            in section
+        )
 
     @pytest.mark.pack("finance")
     def test_thorough_research_is_for_market_questions(self):
@@ -197,7 +204,10 @@ class TestChiefOfStaff:
             "offer the hand-off to an analyst, or the full research, rather than starting it unasked"
             in section
         )
-        assert re.search(r"such as [^.]+, do it or hand it off as `<role>` says\.", section)
+        assert (
+            f"such as {ASKED_WORK}, do it or hand it off as `<role>` says."
+            in section
+        )
 
     def test_adaptive_sends_an_analyst_s_work_to_the_analyst(self):
         section = _section(
