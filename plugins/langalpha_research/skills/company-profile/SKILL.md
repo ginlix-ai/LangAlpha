@@ -39,9 +39,9 @@ Asking after the research is doing the research twice.
 | Profile, sector, market cap, consensus estimates, price targets, earnings history | `get_company_overview` |
 | Revenue, EBITDA, margins, EPS, FCF across three years | `get_financial_statements` and `get_growth_metrics` from the fundamentals MCP server |
 | Forward-year revenue and EPS | `yf_analysis` MCP `get_revenue_estimates` and `get_earnings_estimates`, the `+1y` record's `avg`, labelled `E` with `numberofanalysts`; forward EBITDA, margins and FCF have no consensus feed, so those cells carry an evidence gap rather than a derived figure |
-| EV | `get_historical_valuation` (`enterpriseValue`, alongside the DCF fair value) |
-| EV/EBITDA, P/E | `get_financial_ratios` (`evToEBITDA` from `key_metrics`, `priceToEarningsRatio` from `ratios`) |
-| EV/Revenue | computed from `enterpriseValue` and the revenue line, since no tool returns the ratio |
+| EV, EV/EBITDA, P/E | `get_financial_ratios` (`enterpriseValue` and `evToEBITDA` from `key_metrics`, `priceToEarningsRatio` from `ratios`) |
+| EV/Revenue | `get_financial_ratios` (`evToSales` from `key_metrics`) |
+| EV and the multiples for a CN A share | `get_financial_ratios` rows with `source` `"tushare"` carry no price-based field, so EV is `model-derived`: the `get_company_overview` market cap, plus debt (`debtToEquityRatio` in `ratios` times the same period's `totalStockholdersEquity` from `get_financial_statements`), minus that balance sheet's `cashAndCashEquivalents`; EV/EBITDA and EV/Revenue divide it by the statements' `ebitda` and `revenue`, and P/E comes from `get_company_overview`. For a bank, insurer or broker, record EV and the EV multiples as not applicable: its deposits and other funding are operating liabilities, not debt |
 | Share count and float | `get_shares_float` (`outstandingShares`, `floatShares`, `freeFloat`) |
 | Insider buying and selling | `get_insider_trades` (transactions plus the buy/sell statistics) |
 | Institutional holdings | `yf_analysis` MCP `get_institutional_holders` (`holder`, `shares`, `value`, `pctheld`), labelled with the record's `date_reported`, which is the filing quarter and not today; empty data is a company with none reported rather than an evidence gap |
