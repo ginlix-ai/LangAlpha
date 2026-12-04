@@ -934,11 +934,15 @@ def test_lineages_are_found_on_disk_without_importing_a_pack(tmp_path, monkeypat
     (tmp_path / "plain" / "migrations").mkdir()  # the folder, and no lineage file
     monkeypatch.setattr(pack_roots, "pack_roots", lambda: (DEFAULT_ROOT, tmp_path))
 
-    found = migrate.pack_lineages()
-    assert [lineage.name for lineage in found] == ["vline"]
+    # A pack this repository ships may bring a lineage file of its own, so
+    # only the packs written here are counted.
+    here = {"vline", "notebook", "plain"}
+    found = [lineage.name for lineage in migrate.pack_lineages() if lineage.name in here]
+    assert found == ["vline"]
     db = FakeDb({"alembic_version": (BASE_HEAD,)})
     assert migrate.main(["upgrade", "notebook"], connect=lambda: db) == 0
-    assert db.lineages_asked == [("vline",)]
+    [asked] = db.lineages_asked
+    assert [name for name in asked if name in here] == ["vline"]
     assert db.calls == [("upgrade", "notebook", "head")]
 
 
