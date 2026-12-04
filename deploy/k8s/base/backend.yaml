@@ -1,0 +1,222 @@
+# The backend: the API, the agent's turns and their streams, the file mount and
+# the egress relay that sandboxes call back to, all on port 8000.
+#
+# Stopping a pod hands its running turns to another process rather than
+# cutting them (src/server/services/runs/restart_drain.py): preStop creates the
+# drain file, the process cancels its turns marked for resume and stops the
+# loops that start turns, /health answers 503, and a non-draining pod's outbox
+# drainer resumes each turn. A rolling update therefore starts the new pod
+# first (maxUnavailable: 0) so there is somewhere to resume.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  labels:
+    app.kubernetes.io/component: backend
+spec:
+  # One replica works on any cluster. For more, see README.md, "Two or more
+  # backend replicas".
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: langalpha
+      app.kubernetes.io/component: backend
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: langalpha
+        app.kubernetes.io/component: backend
+    spec:
+      # A Service named redis or postgres would otherwise put REDIS_PORT,
+      # POSTGRES_PORT and the like into the environment beside the app's own.
+      enableServiceLinks: false
+      # The longest a stop takes, each part bounded in the code:
+      #   preStop sleep                                  10 s
+      #   uvicorn waiting on open streams
+      #     (LANGALPHA_GRACEFUL_SHUTDOWN_SECONDS)        60 s
+      #   lifespan shutdown: running turns settling
+      #     (background_execution.shutdown_timeout)      50 s
+      #   then the activity flush and pool closes      ~ 5 s
+      # The drain itself (subagents unwind for up to 15 s, then turns are
+      # cancelled for resume) runs inside the preStop window. 125 s, plus
+      # margin. Raise it with either timeout.
+      terminationGracePeriodSeconds: 150
+      initContainers:
+        # Migrations before the server starts: the base chain, then every
+        # pack's. One Postgres advisory lock covers the whole pass, so pods
+        # starting together take turns and the later ones find nothing to do.
+        # A failed migration leaves the new pod in Init while the old pods keep
+        # serving. To migrate as a step of your own instead, see README.md,
+        # "Migrating as a step of your own".
+        - name: migrate
+          image: langalpha-backend
+          imagePullPolicy: IfNotPresent
+          # The image's tini, then its entrypoint script, which waits for
+          # Postgres, migrates unless SKIP_MIGRATIONS is true, and runs the
+          # command it is given.
+          command: ["/usr/bin/tini", "-s", "--", "/app/scripts/docker_entrypoint.sh"]
+          args: ["true"]
+          envFrom:
+            - configMapRef:
+                name: langalpha-settings
+            - secretRef:
+                name: langalpha-env
+          env:
+            - name: SKIP_MIGRATIONS
+              value: "false"
+          volumeMounts:
+            - name: config-files
+              mountPath: /app/agent_config.production.yaml
+              subPath: agent_config.production.yaml
+            - name: config-files
+              mountPath: /app/config.production.yaml
+              subPath: config.production.yaml
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+      containers:
+        - name: backend
+          image: langalpha-backend
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/bin/tini", "-s", "--", "/app/scripts/docker_entrypoint.sh"]
+          args:
+            - uv
+            - run
+            - python
+            - server.py
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8000"
+            - --workers
+            - $(BACKEND_WORKERS)
+          envFrom:
+            - configMapRef:
+                name: langalpha-settings
+            - secretRef:
+                name: langalpha-env
+          env:
+            # The init container migrated; this one only waits for Postgres.
+            - name: SKIP_MIGRATIONS
+              value: "true"
+          ports:
+            - name: http
+              containerPort: 8000
+          # Started is "a worker answers HTTP", 200 or 503 alike, as for
+          # liveness. Not a TCP check: with more than one worker uvicorn's
+          # supervisor binds the port before any worker has booted. A cold
+          # boot runs MCP discovery and the start checks, which can take
+          # several minutes: up to ten here (60 x 10 s).
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' http://127.0.0.1:8000/health);
+                  [ "$code" = 200 ] || [ "$code" = 503 ]
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 60
+          # Out of the Service while draining (503 with "draining": true), and
+          # while a required built-in MCP server is down (see README.md,
+          # "Health").
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 6
+            failureThreshold: 2
+          # Alive is "a worker answers HTTP", whatever it answers: a draining
+          # pod says 503 and must be left to finish handing over. The window
+          # (9 x 20 s) outlasts the grace period, so a pod that stopped
+          # listening on its way out is never killed mid-shutdown.
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' http://127.0.0.1:8000/health);
+                  [ "$code" = 200 ] || [ "$code" = 503 ]
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 9
+          lifecycle:
+            preStop:
+              exec:
+                # The drain file must be this container's own /tmp: a file
+                # shared with another pod would make that pod drain too.
+                command: ["sh", "-c", "touch /tmp/langalpha-drain && sleep 10"]
+          resources:
+            # A starting point for one worker. Each worker is a Python process
+            # of its own, so raise memory with BACKEND_WORKERS, and measure:
+            # the headless browser that renders widgets and PDFs adds to it.
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              memory: 4Gi
+          volumeMounts:
+            - name: config-files
+              mountPath: /app/agent_config.production.yaml
+              subPath: agent_config.production.yaml
+            - name: config-files
+              mountPath: /app/config.production.yaml
+              subPath: config.production.yaml
+            - name: tmp
+              mountPath: /tmp
+            # Chromium (widget and PDF renders) needs more shared memory than
+            # the container runtime's 64 MiB default.
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: config-files
+          configMap:
+            name: langalpha-config-files
+        - name: tmp
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  labels:
+    app.kubernetes.io/component: backend
+spec:
+  selector:
+    app.kubernetes.io/name: langalpha
+    app.kubernetes.io/component: backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# Lets a node drain take one backend pod at a time. With one replica that is
+# the only pod: its turns wait in the outbox and resume when it is back.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: backend
+  labels:
+    app.kubernetes.io/component: backend
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: langalpha
+      app.kubernetes.io/component: backend

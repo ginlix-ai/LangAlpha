@@ -1,0 +1,93 @@
+# The web app's server (deploy/Dockerfile.web, target serve).
+#
+# It serves the app's files and passes the backend's paths to the backend, so
+# the web Service alone is the whole app on one origin: a router in front, a
+# private load balancer or `kubectl port-forward` reaches everything through
+# it. The backend's address is LANGALPHA_BACKEND, the Service named backend
+# on port 8000 in the same namespace unless set.
+#
+# The backend's paths are listed once, below. A backend path missing from the
+# list would fall to the app's index page and answer 200 with HTML, which a
+# sandbox calling it cannot tell from a real answer.
+#
+# Cache rules the app relies on (web/AGENTS.md, stale-build recovery):
+#   /assets/*        content-hashed, cached for a year; a missing one is a
+#                    404 that is never cached, so a stale tab learns it is stale
+#   /version.json    a 404 on a miss, never cached
+#   /frame-host.html served as itself, with no policy but frame-ancestors
+#   index.html       revalidated on every load, so a deploy reaches open tabs
+#
+# Every handle below but the last has a named matcher, so they are tried in
+# the order written; the last has none and takes what is left.
+
+{
+	admin off
+	auto_https off
+	persist_config off
+	# How long open connections get to finish after SIGTERM. A stream cut here
+	# reconnects from its cursor; the turn behind it keeps running.
+	grace_period 10s
+	servers {
+		# The router in front sets X-Forwarded-For; trust it from cluster
+		# addresses only.
+		trusted_proxies static private_ranges
+	}
+}
+
+:8080 {
+	root * /srv
+
+	# The API with its streams and the file mount, the egress relay,
+	# websockets and health.
+	@backend path /api /api/* /v1/egress/* /ws/* /health
+	handle @backend {
+		reverse_proxy {$LANGALPHA_BACKEND:backend:8000} {
+			# Pass each event of a stream on as it comes.
+			flush_interval -1
+		}
+	}
+
+	# The app's files. Compression is set on these handles alone: the backend
+	# compresses its own responses, and a stream must not wait on an
+	# encoder's buffer.
+	@asset_missing {
+		path /assets/*
+		not file
+	}
+	handle @asset_missing {
+		header Cache-Control "no-store"
+		respond 404
+	}
+
+	@asset path /assets/*
+	handle @asset {
+		header Cache-Control "public, max-age=31536000, immutable"
+		encode zstd gzip
+		file_server
+	}
+
+	@version path /version.json
+	handle @version {
+		header Cache-Control "no-store"
+		file_server
+	}
+
+	@frame_host path /frame-host.html
+	handle @frame_host {
+		header Content-Security-Policy "frame-ancestors 'self'"
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	handle {
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		encode zstd gzip
+		file_server
+	}
+
+	# One JSON line per request on stdout, read with kubectl logs.
+	log {
+		output stdout
+	}
+}

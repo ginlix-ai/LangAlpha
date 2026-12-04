@@ -27,8 +27,39 @@ ENV VITE_CDN_BASE=${VITE_CDN_BASE}
 # reads the value from web/.env, which an empty variable here would override.
 ARG VITE_PRIVACY_URL
 ARG VITE_SUPPORT_CONTACT_ENABLED
+# The product the build carries, the same way: unset keeps the app's default
+# (finance, LangAlpha's name and pages), while a value passed empty means
+# none, so VITE_PACKS= builds the app with no pack. A deployment takes these
+# from the server's own config so the two agree:
+#   node web/scripts/product-env.mjs config.yaml [overlay.yaml]
+# prints one KEY=value line for each.
+ARG VITE_PACKS
+ARG VITE_PACK_ROOTS
+ARG VITE_BRAND_NAME
+ARG VITE_DOCS_URL
+ARG VITE_DOWNLOAD_URL
+ARG VITE_OPENING
 RUN pnpm run build
 
+# The build served over HTTP by Caddy, for a cluster or any host that runs
+# containers: docker build --target serve. It also passes the backend's paths
+# to the backend (LANGALPHA_BACKEND, default backend:8000), so it is the whole
+# app on one origin; routes and cache rules are in deploy/web/Caddyfile. It
+# listens on 8080 as an unprivileged user and writes only under /tmp, so it
+# runs with a read-only root filesystem.
+FROM caddy:2.10-alpine AS serve
+# The image grants caddy the right to bind ports below 1024 as a file
+# capability. A port of 8080 needs none, and a binary carrying one cannot be
+# started where privilege escalation is off (allowPrivilegeEscalation: false).
+RUN setcap -r /usr/bin/caddy
+COPY deploy/web/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /app/dist /srv
+ENV XDG_CONFIG_HOME=/tmp/caddy/config XDG_DATA_HOME=/tmp/caddy/data
+USER 65532:65532
+EXPOSE 8080
+CMD ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+
+# The default target, kept last: the build alone, for copying out of the image.
 FROM alpine:3.20
 COPY --from=build /app/dist /dist
 RUN chmod -R 755 /dist

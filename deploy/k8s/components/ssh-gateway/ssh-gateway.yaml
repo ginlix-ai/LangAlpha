@@ -1,0 +1,120 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ssh-gateway
+  labels:
+    app.kubernetes.io/component: ssh-gateway
+spec:
+  # Never more than one: a second gateway is refused the lock and exits.
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: langalpha
+      app.kubernetes.io/component: ssh-gateway
+  # The old pod stops before the new one starts, so an update is never a
+  # second gateway crash-looping on the lock.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: langalpha
+        app.kubernetes.io/component: ssh-gateway
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: ssh-gateway
+          image: langalpha-backend
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/bin/tini", "-s", "--", "/app/scripts/docker_entrypoint.sh"]
+          args: ["uv", "run", "python", "-m", "src.server.ssh_gateway"]
+          # The database settings and BYOK_ENCRYPTION_KEY from the Secret
+          # (its keys are kept encrypted in Postgres; nothing on disk), and
+          # its own settings below. Not langalpha-settings, so a change to
+          # the backend's settings never restarts it.
+          envFrom:
+            - secretRef:
+                name: langalpha-env
+          env:
+            # The backend's migrations create the gateway's tables.
+            - name: SKIP_MIGRATIONS
+              value: "true"
+            - name: SSH_GATEWAY_LISTEN
+              value: 0.0.0.0:2022
+            - name: SSH_GATEWAY_DIAL_LISTEN
+              value: 0.0.0.0:2023
+            # A mass reconnect asks for a connection per tunnel at once; past
+            # this they wait their turn instead of taking the database's. One
+            # connection is held throughout for the lock.
+            - name: POSTGRES_CONVERSATION_POOL_MAX
+              value: "15"
+          ports:
+            - name: machines
+              containerPort: 2022
+            - name: dial
+              containerPort: 2023
+          # There is no HTTP endpoint. A listening port means it holds the
+          # lock and has bound both listeners; losing the lock exits 1.
+          readinessProbe:
+            tcpSocket:
+              port: machines
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: machines
+            periodSeconds: 20
+            failureThreshold: 3
+          # Anyone may connect on the public port, so what a flood of them can
+          # take is bounded here. Each connected machine holds a file; the
+          # gateway raises its soft open-file limit to the container's hard
+          # limit when it starts.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ssh-gateway
+  labels:
+    app.kubernetes.io/component: ssh-gateway
+spec:
+  # Raw TCP from users' machines. A cluster without load balancers can use
+  # NodePort instead, with SSH_GATEWAY_PUBLIC_ADDRESS naming a node and port.
+  type: LoadBalancer
+  # Keeps each machine's own address: the gateway caps connections waiting
+  # on their login per source address, and with the default (Cluster) every
+  # machine would arrive from a node's address and share one source's share.
+  # Needs a load balancer that sends traffic only to the node running the
+  # pod, as cloud load balancers do through the Service's health check port.
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: langalpha
+    app.kubernetes.io/component: ssh-gateway
+  ports:
+    - name: machines
+      port: 2022
+      targetPort: machines
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ssh-gateway-dial
+  labels:
+    app.kubernetes.io/component: ssh-gateway
+spec:
+  # The backend's side. Never exposed outside the cluster.
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: langalpha
+    app.kubernetes.io/component: ssh-gateway
+  ports:
+    - name: dial
+      port: 2023
+      targetPort: dial

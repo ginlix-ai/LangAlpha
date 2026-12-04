@@ -1,0 +1,4 @@
+# Layered over the image's config.yaml when APP_ENV=production: maps merge
+# key by key, lists replace. Empty in the base; an overlay replaces this file
+# (configMapGenerator langalpha-config-files, behavior: replace).
+{}
