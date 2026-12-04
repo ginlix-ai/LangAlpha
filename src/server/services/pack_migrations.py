@@ -1,25 +1,42 @@
-"""The boot check that every pack on disk has its migration chain applied.
+"""The boot checks that the base chain and every pack on disk are migrated.
 
-``alembic upgrade head`` moves the base chain alone, so a deployment that
-runs it in place of ``python -m src.packs.migrate upgrade`` leaves the packs'
-chains behind. Refusing the start names the command, where serving would fail
-later on a request that meets a missing table or column. It only reads, on
-every worker, and reads each chain from its files' text, so a start loads
-neither Alembic nor SQLAlchemy.
+A server started on a database no one migrated for its build serves until a
+write meets a check or a column its code relies on. ``alembic upgrade head``
+moves the base chain alone, so a deployment that runs it in place of
+``python -m src.packs.migrate upgrade`` leaves the packs' chains behind too.
+Refusing the start names the command instead. A database ahead of the build
+is served: an older build keeps serving on a newer schema while a deploy cuts
+over. The checks only read, on every worker, and read each pack's chain from
+its files' text, so a start loads neither Alembic nor SQLAlchemy.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from src.packs.migrate import Chain
+from src.packs.migrate import BASE_CHAIN, Chain
 
 logger = logging.getLogger(__name__)
 
 COMMAND = "python -m src.packs.migrate upgrade"
+
+#: The base chain's head, which the start holds the database to. An image
+#: that serves need not carry ``migrations/`` (a deployment may migrate from
+#: another), so the head is written here, and a unit test holds it to the
+#: chain's. Base revisions are numbers rising along the chain, which is how a
+#: revision this build does not have reads as behind it or ahead of it.
+BASE_HEAD = "160"
+
+#: A base revision id: ASCII digits, which is what ``int`` reads.
+_NUMBER = re.compile(r"[0-9]+")
+
+
+class BaseMigrationsBehind(RuntimeError):
+    """The database's base chain is behind this build's head."""
 
 
 class PackMigrationsBehind(RuntimeError):
@@ -83,6 +100,32 @@ def judge(
     )
 
 
+def judge_base(applied: tuple[str, ...] | None, head: str = BASE_HEAD) -> Verdict:
+    """The verdict on the base chain whose ``alembic_version`` holds
+    ``applied`` (None when the table is absent)."""
+    if applied is not None and len(applied) > 1:
+        return Verdict(
+            "refuse",
+            f"alembic_version records more than one revision ({', '.join(applied)}), "
+            f"and the base chain is linear and records one; the table is put right "
+            f"by hand, since {COMMAND} refuses it too",
+        )
+    at = applied[0] if applied else None
+    if at == head:
+        return Verdict("ok")
+    if at is not None and not (_NUMBER.fullmatch(at) and int(at) < int(head)):
+        return Verdict(
+            "warn",
+            f"the database's base migration chain is at revision {at}, which this "
+            f"build does not have: a later build migrated it",
+        )
+    return Verdict(
+        "refuse",
+        f"the database's base migration chain is behind, at {at or 'no revision'} "
+        f"with its head at {head}; run {COMMAND}",
+    )
+
+
 async def _applied(cur: Any, chain: Chain) -> tuple[str, ...] | None:
     from psycopg import sql
 
@@ -101,6 +144,21 @@ async def _present(cur: Any, tables: Sequence[str]) -> set[str]:
         (list(tables),),
     )
     return {row["name"] for row in await cur.fetchall()}
+
+
+async def check_base_migration(pool: Any) -> None:
+    """Refuses the start when the database's base chain is behind this
+    build's head, and logs a warning where it is ahead."""
+    from psycopg.rows import dict_row
+
+    async with pool.connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            applied = await _applied(cur, BASE_CHAIN)
+    verdict = judge_base(applied)
+    if verdict.outcome == "warn":
+        logger.warning(verdict.message)
+    elif verdict.outcome == "refuse":
+        raise BaseMigrationsBehind(verdict.message)
 
 
 async def check_pack_migrations(pool: Any, chains: Sequence[Chain] | None = None) -> None:
@@ -131,3 +189,10 @@ async def check_pack_migrations(pool: Any, chains: Sequence[Chain] | None = None
                     refusals.append(verdict.message)
     if refusals:
         raise PackMigrationsBehind("; ".join(refusals))
+
+
+async def check_migrations(pool: Any) -> None:
+    """The start's checks, the base chain's first: its refusal names the
+    command that brings the packs' chains up as well."""
+    await check_base_migration(pool)
+    await check_pack_migrations(pool)

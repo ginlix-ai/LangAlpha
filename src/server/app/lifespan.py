@@ -333,11 +333,11 @@ async def _lifespan(
             logger.error(f"Conversation DB: Failed to connect - {e}")
         raise
 
-    # A pack on disk behind its migration chain refuses the start, before
-    # anything reads its tables.
-    from src.server.services.pack_migrations import check_pack_migrations
+    # A database behind this build's base chain, or a pack on disk behind
+    # its own, refuses the start, before anything reads or writes the tables.
+    from src.server.services.pack_migrations import check_migrations
 
-    await check_pack_migrations(conv_pool)
+    await check_migrations(conv_pool)
 
     # Auto-provision local dev user when Supabase auth is disabled
     from src.config.settings import HOST_MODE, LOCAL_DEV_USER_ID

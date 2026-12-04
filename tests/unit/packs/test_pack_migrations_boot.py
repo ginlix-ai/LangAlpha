@@ -193,6 +193,117 @@ async def test_the_check_refuses_a_chain_that_is_not_one_line(tmp_path, declared
         await check_pack_migrations(_Pool(_Cursor({}, set())), (pack_chain("notebook", folder),))
 
 
+# --- the base chain ------------------------------------------------------------------
+
+
+def test_the_base_head_the_start_holds_to_is_the_chains_head():
+    """The image that serves may carry no ``migrations/``, so the start reads
+    the head from the code; a new base revision moves it here too."""
+    from src.packs.migrate import BASE_CHAIN
+
+    assert pack_migrations.BASE_HEAD == BASE_CHAIN.head(), (
+        f"set BASE_HEAD in src/server/services/pack_migrations.py to {BASE_CHAIN.head()!r}"
+    )
+
+
+def test_base_revisions_are_numbers_rising_along_the_chain():
+    """What lets the start tell a revision it lacks as behind or ahead."""
+    from src.packs.migrate import BASE_CHAIN
+
+    order = BASE_CHAIN.order()
+    assert all(revision.isdigit() for revision in order), order
+    assert [int(r) for r in order] == sorted({int(r) for r in order})
+
+
+@pytest.mark.parametrize(
+    ("applied", "outcome", "words"),
+    [
+        (("160",), "ok", ""),
+        (("157",), "refuse", "behind, at 157 with its head at 160; run python -m src.packs.migrate upgrade"),
+        (None, "refuse", "behind, at no revision with its head at 160; run python -m src.packs.migrate upgrade"),
+        ((), "refuse", "at no revision"),
+        (("161",), "warn", "at revision 161, which this build does not have: a later build"),
+        (("1000",), "warn", "at revision 1000"),
+        (("a1b2c3",), "warn", "at revision a1b2c3"),
+        # A digit str.isdigit takes and int() does not read.
+        (("\u00b2",), "warn", "at revision \u00b2"),
+        (("159", "160"), "refuse", "alembic_version records more than one revision (159, 160)"),
+    ],
+)
+def test_the_base_chain_is_refused_only_behind_its_head(applied, outcome, words):
+    """A database ahead of the build is served: an older build keeps serving
+    on a newer schema while a deploy cuts over."""
+    verdict = pack_migrations.judge_base(applied, head="160")
+    assert verdict.outcome == outcome
+    assert words in verdict.message
+
+
+@pytest.mark.asyncio
+async def test_the_base_check_refuses_a_database_behind_and_writes_nothing():
+    head = pack_migrations.BASE_HEAD
+    behind = str(int(head) - 1).zfill(len(head))
+    cursor = _Cursor({"alembic_version": (behind,)}, set())
+    with pytest.raises(
+        pack_migrations.BaseMigrationsBehind,
+        match=f"at {behind} with its head at {head}; run python -m src.packs.migrate upgrade",
+    ):
+        await pack_migrations.check_base_migration(_Pool(cursor))
+    assert all(s.lstrip().upper().startswith("SELECT") for s in cursor.statements)
+
+
+@pytest.mark.asyncio
+async def test_the_base_check_refuses_a_database_never_migrated():
+    with pytest.raises(pack_migrations.BaseMigrationsBehind, match="at no revision"):
+        await pack_migrations.check_base_migration(_Pool(_Cursor({}, set())))
+
+
+@pytest.mark.asyncio
+async def test_the_base_check_starts_at_the_head_and_warns_ahead_of_it(caplog):
+    head = pack_migrations.BASE_HEAD
+    await pack_migrations.check_base_migration(_Pool(_Cursor({"alembic_version": (head,)}, set())))
+    ahead = str(int(head) + 1)
+    with caplog.at_level(logging.WARNING, logger=pack_migrations.__name__):
+        await pack_migrations.check_base_migration(
+            _Pool(_Cursor({"alembic_version": (ahead,)}, set()))
+        )
+    assert f"at revision {ahead}, which this build does not have" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_start_checks_the_base_chain_before_the_packs(monkeypatch):
+    """The base check comes first, and its refusal stops the start before
+    the packs are read: its command brings their chains up too."""
+    ran = []
+
+    async def base(pool):
+        ran.append("base")
+        if pool == "behind":
+            raise pack_migrations.BaseMigrationsBehind("behind")
+
+    async def packs(pool):
+        ran.append("packs")
+
+    monkeypatch.setattr(pack_migrations, "check_base_migration", base)
+    monkeypatch.setattr(pack_migrations, "check_pack_migrations", packs)
+    await pack_migrations.check_migrations("current")
+    assert ran == ["base", "packs"]
+
+    ran.clear()
+    with pytest.raises(pack_migrations.BaseMigrationsBehind):
+        await pack_migrations.check_migrations("behind")
+    assert ran == ["base"]
+
+
+def test_the_start_runs_the_checks():
+    """The lifespan is not run here: what precedes the checks in it (the
+    agent's setup, the pools) would each need a stand-in."""
+    import inspect
+
+    from src.server.app import lifespan
+
+    assert "await check_migrations(conv_pool)" in inspect.getsource(lifespan)
+
+
 def test_the_check_loads_neither_alembic_nor_sqlalchemy():
     """The check runs on every worker at every start, and the server imports
     neither otherwise: each costs a worker memory and start time."""
@@ -205,11 +316,12 @@ import asyncio, sys
 from tests.unit.packs.test_pack_migrations_boot import _Cursor, _Pool
 from src.packs import pack_tables
 from src.packs.migrate import pack_chains
-from src.server.services.pack_migrations import check_pack_migrations
+from src.server.services.pack_migrations import BASE_HEAD, check_base_migration, check_pack_migrations
 
 chains = pack_chains()
 assert chains, "no pack on disk keeps a chain"
 tables = {table for names in pack_tables().values() for table in names}
+asyncio.run(check_base_migration(_Pool(_Cursor({"alembic_version": (BASE_HEAD,)}, set()))))
 asyncio.run(check_pack_migrations(_Pool(_Cursor({}, tables)), chains))
 print(sorted(name for name in ("alembic", "sqlalchemy") if name in sys.modules))
 """
