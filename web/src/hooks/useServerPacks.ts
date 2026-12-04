@@ -1,6 +1,7 @@
 import { useCallback, useContext, useSyncExternalStore } from 'react';
 import { QueryClientContext, hashKey, type QueryClient } from '@tanstack/react-query';
 import type { FeaturesResponse } from '@/api/features';
+import { featuresQuery } from '@/hooks/useFeatures';
 import { queryKeys } from '@/lib/queryKeys';
 import { BUILD_PACKS, offeredPacks, type OfferedPacks } from '@/packs/offered';
 
@@ -58,4 +59,32 @@ function settledNow(client: QueryClient | undefined): OfferedPacks | undefined {
  */
 export function useSettledServerPacks(): OfferedPacks | undefined {
   return useFeaturesRead(settledNow);
+}
+
+/**
+ * `useSettledServerPacks` for a handler that can wait: the features read the
+ * shell made, or one made now, and the build's packs where it fails.
+ */
+export async function settledServerPacks(client: QueryClient): Promise<OfferedPacks> {
+  try {
+    return offeredPacks((await client.ensureQueryData(featuresQuery)).packs);
+  } catch {
+    return BUILD_PACKS;
+  }
+}
+
+function servedNow(client: QueryClient | undefined): OfferedPacks | undefined {
+  if (client?.getQueryState(FEATURES_KEY) === undefined) return BUILD_PACKS;
+  return settledNow(client);
+}
+
+/**
+ * For what draws stored data and asks the server for more of it (a filing's
+ * document, earlier bars, an order's ledger row). Inside the app it is the
+ * settled answer, so a server without the pack is never asked. A page that
+ * makes no features read, such as a shared thread, has none to wait for and
+ * gets the build's packs, as everything offered there does.
+ */
+export function useServedPacks(): OfferedPacks | undefined {
+  return useFeaturesRead(servedNow);
 }

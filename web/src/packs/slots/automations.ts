@@ -36,7 +36,8 @@ export interface TriggerView {
  * `src/packs/<name>/slots/automations.ts(x)`, read in that page's chunk alone:
  * each of its trigger types' view, by the type its `automationTriggers` part
  * names, and the live readings of the automations on screen, called on every
- * render of the page, as hooks are.
+ * render of the page, as hooks are, and whether or not the server runs the
+ * pack: a query they make takes `enabled` from `useSettledServerPacks()`.
  */
 export interface AutomationsPart {
   views: Readonly<Record<string, TriggerView>>;

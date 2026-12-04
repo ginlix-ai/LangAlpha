@@ -47,7 +47,9 @@ export function Brokerages() {
   const { t } = useTranslation();
   const BrokeragesAside = pluginPartsFor(useServerPacks()).blocks.brokeragesAside;
   const { openDetail } = useSectionNav();
-  const { data: brokerages, isLoading: loadingOffers, error, refetch } = useBrokerages();
+  // Pending, not loading: the list waits for the server to say which packs it
+  // runs, and until then this tab has nothing to say about brokers.
+  const { data: brokerages, isPending: loadingOffers, error, refetch } = useBrokerages();
   const {
     data: catalog,
     isLoading: loadingCatalog,

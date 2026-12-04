@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
 import { api } from '@/api/client';
+import { useServedPacks } from '@/hooks/useServerPacks';
 import { readSecFiling, type SecFiling } from './marketReaders';
 import type { PanelProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { itemNumber } from './marketWords';
@@ -13,10 +14,20 @@ const API_BASE = api.defaults.baseURL;
 const proxied = (url: string): string =>
   `${API_BASE}/api/v1/sec-proxy/document?url=${encodeURIComponent(url)}`;
 
+/**
+ * Whether the server proxies filings, and `undefined` while it has not said, so
+ * neither the frame nor a link is drawn on a guess. A stored filing renders on
+ * every server, from what the agent read and the link to EDGAR at least.
+ */
+function useFilingProxy(): boolean | undefined {
+  return useServedPacks()?.has('finance');
+}
+
 /** A 10-K or 10-Q: what the agent read of it, over the document itself. */
 function AnnualQuarterlyView({ filing }: { filing: Extract<SecFiling, { kind: 'periodic' }> }): React.ReactElement {
   const { t } = useTranslation();
   const [iframeLoading, setIframeLoading] = useState(true);
+  const proxy = useFilingProxy() === true;
   const { symbol, form, filingDate, periodEnd, cik, sections, recent8Ks, sourceUrl, earningsCall } = filing;
 
   return (
@@ -42,27 +53,29 @@ function AnnualQuarterlyView({ filing }: { filing: Extract<SecFiling, { kind: 'p
         <TermCard
           title={t('toolArtifact:secFilingDocument')}
           meta={<TermLink href={sourceUrl}>{t('toolArtifact:openOnEdgar')}</TermLink>}
-          className="term-panel-fill"
+          className={proxy ? 'term-panel-fill' : undefined}
         >
-          <div className="relative flex-1 min-h-0">
-            {iframeLoading && (
-              <div className="absolute inset-0 flex items-center justify-center gap-2">
-                <Loader size={16} className="text-(--color-term-text-tertiary)" />
-                <span className="term-t3">{t('toolArtifact:loadingSecDocument')}</span>
-              </div>
-            )}
-            <iframe
-              src={proxied(sourceUrl)}
-              title={`${symbol} ${form} Filing`}
-              className="w-full h-full"
-              style={{ border: 'none', background: 'var(--color-bg-chart-placeholder)' }}
-              onLoad={() => setIframeLoading(false)}
-              // No scripts: the proxy serves the filing from the API origin,
-              // which is the app's own in a same-origin deployment, and a
-              // filing is static HTML that needs none.
-              sandbox="allow-same-origin"
-            />
-          </div>
+          {proxy && (
+            <div className="relative flex-1 min-h-0">
+              {iframeLoading && (
+                <div className="absolute inset-0 flex items-center justify-center gap-2">
+                  <Loader size={16} className="text-(--color-term-text-tertiary)" />
+                  <span className="term-t3">{t('toolArtifact:loadingSecDocument')}</span>
+                </div>
+              )}
+              <iframe
+                src={proxied(sourceUrl)}
+                title={`${symbol} ${form} Filing`}
+                className="w-full h-full"
+                style={{ border: 'none', background: 'var(--color-bg-chart-placeholder)' }}
+                onLoad={() => setIframeLoading(false)}
+                // No scripts: the proxy serves the filing from the API origin,
+                // which is the app's own in a same-origin deployment, and a
+                // filing is static HTML that needs none.
+                sandbox="allow-same-origin"
+              />
+            </div>
+          )}
         </TermCard>
       )}
     </>
@@ -72,6 +85,8 @@ function AnnualQuarterlyView({ filing }: { filing: Extract<SecFiling, { kind: 'p
 /** Recent 8-Ks: each filing a frame dated on its edge, every item in full. */
 function EightKListView({ filing }: { filing: Extract<SecFiling, { kind: '8-K' }> }): React.ReactElement {
   const { t } = useTranslation();
+  // EDGAR's own page where the server has no proxy to read it through.
+  const proxy = useFilingProxy();
 
   return (
     <>
@@ -87,7 +102,9 @@ function EightKListView({ filing }: { filing: Extract<SecFiling, { kind: '8-K' }
           meta={
             <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '1.25ch' }}>
               {report.pressRelease && <TermTag>{t('toolArtifact:pressRelease')}</TermTag>}
-              {report.sourceUrl && <TermLink href={proxied(report.sourceUrl)}>{t('toolArtifact:view')}</TermLink>}
+              {report.sourceUrl && proxy !== undefined && (
+                <TermLink href={proxy ? proxied(report.sourceUrl) : report.sourceUrl}>{t('toolArtifact:view')}</TermLink>
+              )}
             </span>
           }
         >

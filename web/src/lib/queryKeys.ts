@@ -354,6 +354,10 @@ export const queryKeys = {
   brokerages: {
     all:  ['brokerages'],
     list: () => [...queryKeys.brokerages.all, 'list'],
+    // A server without the pack that keeps the list: no vendors, under a key
+    // of its own, so neither answer stands in for the other when the server's
+    // packs are read again.
+    none: () => [...queryKeys.brokerages.all, 'none'],
   },
   // Skills are per-user and mutable; the mode variant is what the slash menu
   // reads, the manage variant is the full list including disabled rows. A

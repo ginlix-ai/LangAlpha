@@ -19,6 +19,7 @@ export type SlotParts = [
   Holds<Fills<typeof import('../finance/slots/automations'), typeof import('virtual:packs/automations')>>,
   Holds<Fills<typeof import('../finance/slots/bridge'), typeof import('virtual:packs/bridge')>>,
   Holds<Fills<typeof import('../finance/slots/bridgeProtocol'), typeof import('virtual:packs/bridgeProtocol')>>,
+  Holds<Fills<typeof import('../finance/slots/brokerages'), typeof import('virtual:packs/brokerages')>>,
   Holds<Fills<typeof import('../finance/slots/chat'), typeof import('virtual:packs/chat')>>,
   Holds<Fills<typeof import('../finance/slots/chatPanels'), typeof import('virtual:packs/chatPanels')>>,
   Holds<Fills<typeof import('../finance/slots/chatStatus'), typeof import('virtual:packs/chatStatus')>>,

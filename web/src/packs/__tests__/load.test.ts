@@ -7,6 +7,7 @@ import { PackClash } from '../types';
 import type { ShellPart } from '../slots/shell';
 import type { PackSection, PackSetting, SettingsMetaPart, SettingsPart } from '../slots/settings';
 import type { PluginsPart } from '../slots/plugins';
+import type { BrokeragesPart } from '../slots/brokerages';
 import type { OnboardingPart, PackWelcome } from '../slots/onboarding';
 import type { IntroScenesPart } from '../slots/introScenes';
 import type { WelcomeOfferPart } from '../slots/welcomeOffer';
@@ -36,7 +37,7 @@ import type { RefusalsPart } from '../slots/refusals';
  */
 
 const SLOTS = [
-  'shell', 'settingsMeta', 'settings', 'plugins', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
+  'shell', 'settingsMeta', 'settings', 'plugins', 'brokerages', 'onboarding', 'introScenes', 'welcomeOffer', 'chat', 'chatPanels', 'chatTools',
   'filePanel', 'chatView', 'chatStream', 'commentAnchors', 'commandReports', 'chatStatus', 'wakeups', 'paletteKinds', 'palette',
   'menubar', 'desktopSettings', 'automationTriggers', 'automationForms', 'automations', 'automationCards', 'introMarks',
   'bridgeProtocol', 'bridge', 'refusals',
@@ -58,6 +59,7 @@ describe('the selected packs', () => {
         import('@/pages/Settings/sections'),
         import('@/pages/Settings/Settings'),
         import('@/pages/Plugins/packParts'),
+        import('@/lib/brokerageRegistry'),
         import('@/pages/Onboarding/registry'),
         import('@/pages/Onboarding/registry/welcome'),
         import('@/pages/Onboarding/engine/introScenes'),
@@ -102,7 +104,7 @@ describe('the selected packs', () => {
         import('@/lib/threadLifecycle/feedClient'),
         import('@/api/refusals/words'),
       ]),
-    ).resolves.toHaveLength(50);
+    ).resolves.toHaveLength(51);
   });
 
   it('register a scene for every intro step', async () => {
@@ -361,6 +363,13 @@ describe('a pack that clashes on the Plugins page', () => {
   it('fails the blocks on a place the page does not have', async () => {
     packs(['p', { blocks: { nowhere: Block } as PluginsPart['blocks'] }]);
     await expect(import('@/pages/Plugins/packParts')).rejects.toThrow('p draws a block at "nowhere", which the page does not have');
+  });
+
+  it('fails the brokerage registry where two packs keep one', async () => {
+    vi.resetModules();
+    const registry: BrokeragesPart = { list: async () => [], setEnabled: async () => ({}) as never, iconPath: (name) => name };
+    vi.doMock('virtual:packs/brokerages', () => ({ default: [{ pack: 'p', part: registry }, { pack: 'q', part: registry }] }));
+    await expect(import('@/lib/brokerageRegistry')).rejects.toThrow('brokerage registry: "registry" is claimed by p and by q');
   });
 
   it('fails the badges and switches on a key two packs use', async () => {

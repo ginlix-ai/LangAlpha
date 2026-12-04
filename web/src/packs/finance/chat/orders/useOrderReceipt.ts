@@ -8,6 +8,7 @@ import {
 import { readValuesHidden } from '@/components/orders/valuesHidden';
 import { useLocale } from '@/hooks/useLocale';
 import { useOrder } from '@/hooks/useOrders';
+import { useServedPacks } from '@/hooks/useServerPacks';
 import { maskAccountId } from '@/pages/ChatAgent/utils/directTools';
 import { fillFigure, isOrderOpen, type OrderAttempt } from '@/pages/ChatAgent/utils/api';
 import type {
@@ -234,8 +235,10 @@ export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceipt
   // fragment, `orderReceiptOf` then returns null, and the query stays disabled.
   // A receipt the artifact already froze at a terminal verdict still reads the
   // row once, because reconciliation may have named the instrument or retracted
-  // a failure since, but it has no reason to ask a second time.
-  const { data: row } = useOrder(frozen?.attempt_id ?? null, {
+  // a failure since, but it has no reason to ask a second time. A server that
+  // does not run finance keeps no ledger, so the frozen receipt is all there is.
+  const served = useServedPacks()?.has('finance') === true;
+  const { data: row } = useOrder(served ? (frozen?.attempt_id ?? null) : null, {
     poll: true,
     settled: !!frozen && !isOrderOpen(frozen.outcome.status),
   });

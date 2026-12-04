@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
+import { useSettledServerPacks } from '@/hooks/useServerPacks';
 import { queryKeys } from '@/lib/queryKeys';
 import { needsOauthConnect } from '@/pages/ChatAgent/components/mcp/oauthState';
 import { brokerageForUrl } from '@/pages/Plugins/brokerages';
@@ -10,7 +11,7 @@ import { brokerageForUrl } from '@/pages/Plugins/brokerages';
 // first load. The keys and stale times are theirs, so both halves still read
 // and fill the cache the Plugins page uses.
 const mcpApi = () => import('@/pages/ChatAgent/utils/api/mcp');
-const brokerageApi = () => import('@/pages/ChatAgent/utils/api/brokerages');
+const brokerageApi = () => import('@/packs/finance/plugins/brokerageApi');
 
 /**
  * Whether the user has a live connection to one of the shipped brokerages.
@@ -22,14 +23,17 @@ const brokerageApi = () => import('@/pages/ChatAgent/utils/api/brokerages');
  * is the same host match every brokerage surface uses -- a row pointed at
  * another address has stopped being the broker, here as everywhere else.
  * With `enabled` false it asks nothing and stays `undefined` unless the cache
- * already holds both halves.
+ * already holds both halves. The list is finance's, under the key base keeps
+ * it at while finance is offered, so it is asked only once the server has said
+ * it runs finance, whatever the caller passes.
  */
 export function useHasConnectedBrokerage(enabled = true): boolean | undefined {
+  const served = useSettledServerPacks()?.has('finance') === true;
   const { data: brokerages } = useQuery({
     queryKey: queryKeys.brokerages.list(),
     queryFn: () => brokerageApi().then((api) => api.getBrokerages()),
     staleTime: Infinity,
-    enabled,
+    enabled: enabled && served,
   });
   const { data: catalog } = useQuery({
     queryKey: queryKeys.mcp.catalog(),

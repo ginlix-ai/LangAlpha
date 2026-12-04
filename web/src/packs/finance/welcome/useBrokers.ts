@@ -29,7 +29,8 @@ export function useBrokers() {
     shellOutdated: connectBlock(null) === 'shell-outdated',
     resolved,
     connected: rows.filter((r) => r.connected),
-    loading: offers.isLoading || catalog.isLoading,
+    // Pending, not loading: the list waits for the server to say which packs it runs.
+    loading: offers.isPending || catalog.isLoading,
     /** Both lists are in, so what is connected is known rather than assumed. */
     ready: offers.data !== undefined && catalog.data !== undefined,
     offersError: offers.error,

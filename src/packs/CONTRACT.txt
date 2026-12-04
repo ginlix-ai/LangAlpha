@@ -1029,6 +1029,10 @@ web.slot.bridge.methods: optional field
 web.slot.bridgeProtocol: BridgeProtocolPart from slots/bridgeProtocol.ts
 web.slot.bridgeProtocol.opens: optional field
 web.slot.bridgeProtocol.scopes: optional field
+web.slot.brokerages: BrokeragesPart from slots/brokerages.ts
+web.slot.brokerages.iconPath: required field
+web.slot.brokerages.list: required field
+web.slot.brokerages.setEnabled: required field
 web.slot.chat: ChatPart from slots/chat.ts
 web.slot.chat.appActions: optional field
 web.slot.chat.approvals: optional field

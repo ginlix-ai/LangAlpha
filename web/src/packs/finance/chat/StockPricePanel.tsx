@@ -16,6 +16,7 @@ import {
 import { compactNumberFixed2, formatCalendarDayRange } from '@/lib/format';
 import { chartSecToDateStr } from '@/lib/utils';
 import { useLocale } from '@/hooks/useLocale';
+import { useServedPacks } from '@/hooks/useServerPacks';
 import { calculateMA } from '@/pages/MarketView/utils/chartHelpers';
 import { canvasChartOptions, candleData, candleOptions, mountCanvasChart, useCanvasTheme, type CanvasTheme } from './canvasChart';
 import { readStockPrices, type StockPrices } from './marketReaders';
@@ -61,7 +62,8 @@ function priceSeries(chart: IChartApi, ct: CanvasTheme, daily: boolean): (bars: 
  * Reaching the first bar loads the window before it, merged in time order. A
  * window that holds nothing older ends it, and a request still out dies with
  * the chart. Only once the reader moves the chart: it opens fitted, its first
- * bar already in view, and that alone asks for nothing. Returns the
+ * bar already in view, and that alone asks for nothing. Nor where `served`
+ * says no: a server that does not run finance has no bars to give. Returns the
  * unsubscribe.
  */
 function loadEarlierAtEdge(
@@ -69,6 +71,7 @@ function loadEarlierAtEdge(
   prices: Pick<StockPrices, 'symbol' | 'interval'>,
   initial: ChartBar[],
   draw: (bars: ChartBar[]) => void,
+  served: () => boolean,
 ): () => void {
   const { symbol, interval } = prices;
   const chunk = SCROLL_CHUNK_DAYS[interval];
@@ -81,7 +84,7 @@ function loadEarlierAtEdge(
 
   const loadEarlier = async () => {
     const oldest = bars[0]?.time;
-    if (fetching || exhausted || oldest == null) return;
+    if (fetching || exhausted || oldest == null || !served()) return;
     fetching = true;
     try {
       const { fromStr, toStr } = rangeBeforeOldest(oldest, chunk);
@@ -131,6 +134,13 @@ export function StockPriceChart({ data }: PanelProps): React.ReactElement {
   const locale = useLocale();
   const ct = useCanvasTheme();
   const containerRef = useRef<HTMLDivElement>(null);
+  // Read when the reader reaches the edge, not when the chart mounts, so the
+  // server's answer arriving later does not draw the chart again.
+  const served = useServedPacks()?.has('finance') === true;
+  const servedRef = useRef(served);
+  useEffect(() => {
+    servedRef.current = served;
+  }, [served]);
   // Held across renders: the chart is drawn from these, and a new array would redraw it.
   const prices = useMemo(() => readStockPrices(data), [data]);
   const { symbol, interval, chartBars, currency, places } = prices;
@@ -146,7 +156,7 @@ export function StockPriceChart({ data }: PanelProps): React.ReactElement {
     const draw = priceSeries(chart, ct, daily);
     draw(chartBars);
     chart.timeScale().fitContent();
-    const stopLoading = loadEarlierAtEdge(chart, prices, chartBars, draw);
+    const stopLoading = loadEarlierAtEdge(chart, prices, chartBars, draw, () => servedRef.current);
     return () => {
       stopLoading();
       dispose();

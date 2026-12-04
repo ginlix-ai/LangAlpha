@@ -1779,7 +1779,16 @@ async function pluginsTables() {
     settingsProbe.tradingLevel = undefined;
     settingsProbe.tradingAllowed = true;
   }
-  return { switches, badges, aside };
+  // The brokerage registry: whether the server's packs offer it, and the mark a listed vendor draws.
+  const { brokerageArt } = await import('@/lib/brandArt');
+  const { offeredBrokerageRegistry } = await import('@/lib/brokerageRegistry');
+  const { offeredPacks } = await import('@/packs/offered');
+  const served = offeredPacks((featuresProbe.answer as { packs?: string[] } | undefined)?.packs);
+  const brokerageRegistry = {
+    offered: offeredBrokerageRegistry(served) !== undefined,
+    mark: brokerageArt({ name: 'moomoo' })?.src ?? null,
+  };
+  return { switches, badges, aside, brokerageRegistry };
 }
 
 // --- Message blocks: what the transcript builds from published chart layers, and the comment anchors. ---

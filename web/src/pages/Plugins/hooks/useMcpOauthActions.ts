@@ -5,7 +5,7 @@ import { ToastAction } from '@/components/ui/toast';
 import { toast } from '@/components/ui/use-toast';
 import { useBfcacheRestore } from '@/hooks/useBfcacheRestore';
 import {
-  brokeragesQuery,
+  fetchBrokerages,
   useDisconnectMcpOauth,
   useRefreshMcpOauthSchemas,
 } from '@/hooks/useMcpServers';
@@ -340,7 +340,7 @@ export function useMcpOauthActions({
   async function connectOnceResolved(request: ConnectRequest) {
     let vendor: Brokerage | null;
     try {
-      vendor = brokerageForUrl(request.url, await queryClient.fetchQuery(brokeragesQuery));
+      vendor = brokerageForUrl(request.url, await fetchBrokerages(queryClient));
     } catch (err) {
       reportNotStarted(request, err, formatApiErrorDetail(err, t));
       return;

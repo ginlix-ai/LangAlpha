@@ -23,7 +23,7 @@ import {
   getWorkspaceMcpServers,
   setMcpCatalogServerBinding,
 } from '../api/mcp';
-import { setBrokerageEnabled } from '../api/brokerages';
+import { setBrokerageEnabled } from '@/packs/finance/plugins/brokerageApi';
 
 const get = api.get as Mock;
 const post = api.post as Mock;

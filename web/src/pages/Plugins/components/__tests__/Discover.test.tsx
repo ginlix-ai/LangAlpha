@@ -33,8 +33,8 @@ vi.mock('@/pages/ChatAgent/utils/api/plugins', async (importOriginal) => ({
 }));
 
 // What the sign-in offer reads: which vendor a server is, and its catalog row.
-vi.mock('@/pages/ChatAgent/utils/api/brokerages', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/pages/ChatAgent/utils/api/brokerages')>()),
+vi.mock('@/packs/finance/plugins/brokerageApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/packs/finance/plugins/brokerageApi')>()),
   getBrokerages: vi.fn().mockResolvedValue([]),
 }));
 

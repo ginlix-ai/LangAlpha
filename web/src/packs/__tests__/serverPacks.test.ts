@@ -18,7 +18,7 @@ import { pageActionsFor, APP_ACTIONS } from '@/pages/ChatAgent/components/filePa
 import { liveViewsFor } from '@/pages/ChatAgent/components/filePanel/tabKinds';
 import { offeredScopes, SCOPES } from '@/lib/appBridge/protocol';
 import { methodEntry } from '@/lib/appBridge/methods';
-import { afterSetupPathFor } from '@/pages/Setup/answers/afterSetup';
+import { AFTER_SETUP_PATH, afterSetupPathFor } from '@/pages/Setup/answers/afterSetup';
 import { INLINE_ARTIFACT_MAP } from '@/pages/ChatAgent/components/charts/InlineArtifactCards';
 import { packWakeupKind } from '@/pages/ChatAgent/components/messageList/wakeupKinds';
 import { triggerKind } from '@/pages/Automations/utils/triggerKinds';
@@ -49,7 +49,10 @@ describe('a finance bundle on a server that runs finance, and on one that runs n
     );
     expect(openingPathFor(FINANCE)).toBe('/dashboard');
     expect(openingPathFor(NONE)).toBe('/chat');
-    expect(afterSetupPathFor(FINANCE)).not.toBe(afterSetupPathFor(NONE));
+    // Setup hands over to finance's welcome flow, and without it to the opening page.
+    expect(AFTER_SETUP_PATH).toBe('/welcome');
+    expect(afterSetupPathFor(FINANCE)).toBe('/welcome');
+    expect(afterSetupPathFor(NONE)).toBe('/chat');
   });
 
   it('the welcome flow, intros, checklist and announcements', () => {

@@ -14,6 +14,7 @@
  * names are different keyspaces, and one map over both would silently hand a
  * connector named `openai` the model provider's logo.
  */
+import { BROKERAGE_REGISTRY } from '@/lib/brokerageRegistry';
 import { baseURL } from '@/pages/ChatAgent/utils/api/transport';
 
 export type BrandArt = {
@@ -34,7 +35,8 @@ export type BrandArt = {
 };
 
 /**
- * The endpoint that proxies a shipped brokerage's own logo.
+ * The server's proxy for a shipped brokerage's own logo, at the path its
+ * registry names.
  *
  * Never a lookup: the backend holds the list of brokers it ships and whether
  * each one turned out to have usable art, and re-deciding that here would put
@@ -49,10 +51,8 @@ export type BrandArt = {
 export function brokerageArt(
   vendor: { name: string } | null | undefined,
 ): BrandArt | undefined {
-  if (!vendor) return undefined;
-  return {
-    src: `${baseURL}/api/v1/mcp/brokerages/${encodeURIComponent(vendor.name)}/icon`,
-  };
+  if (!vendor || !BROKERAGE_REGISTRY) return undefined;
+  return { src: `${baseURL}${BROKERAGE_REGISTRY.iconPath(vendor.name)}` };
 }
 
 /**
