@@ -467,12 +467,16 @@ async def _previous_run(thread_id: str) -> TurnContext:
     return TurnContext(previous_run_settled_at=run_settled_at(attempt))
 
 
-async def _resolver(user_id: str, thread_id: str, meta: dict, route):
+async def _resolver(
+    user_id: str, thread_id: str, meta: dict, route, identity: TurnIdentity | None = None
+):
     """``thread_resolver`` for a call between turns, which no composer
     started, so the thread's row sets its effort and fast mode, and its
     latest run the subagents its tools name, as that run's build was given
     them: tools that differ from the turn's miss its whole cached prefix. A
-    failed read builds the default subagents."""
+    failed read builds the default subagents. A call made inside a turn
+    hands that turn's ``identity``, which may carry the account an earlier
+    run was started for; one between turns reads the sender's own."""
     from src.server.database.runs import lifecycle as tl_db
     from src.server.services.account import own_access
     from src.server.services.thread_agent import thread_resolver
@@ -486,7 +490,7 @@ async def _resolver(user_id: str, thread_id: str, meta: dict, route):
         user_id,
         thread_id,
         route,
-        identity=await TurnIdentity.of(user_id, route.owner_id),
+        identity=identity or await TurnIdentity.of(user_id, route.owner_id),
         thread=meta,
         is_byok=(await own_access(user_id, sign_ins=False)).api_keys,
         enabled_subagents=((latest or {}).get("metadata") or {}).get("subagents_enabled"),
