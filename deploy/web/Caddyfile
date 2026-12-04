@@ -44,6 +44,13 @@
 		reverse_proxy {$LANGALPHA_BACKEND:backend:8000} {
 			# Pass each event of a stream on as it comes.
 			flush_interval -1
+			# A new connection for every request. A kept one stays on the
+			# backend pod it was opened to after that pod leaves the Service
+			# to hand its turns over, and a message sent down it starts a
+			# turn there that is cancelled and moved at once.
+			transport http {
+				keepalive off
+			}
 		}
 	}
 

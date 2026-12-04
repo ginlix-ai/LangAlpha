@@ -67,10 +67,15 @@ spec:
             - name: data
               mountPath: /var/lib/postgresql
   volumeClaimTemplates:
-    - metadata:
+    # Written out as the API server stores it, defaults included, so applying
+    # the overlay again finds nothing to change here.
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
         name: data
       spec:
         accessModes: ["ReadWriteOnce"]
+        volumeMode: Filesystem
         resources:
           requests:
             storage: 10Gi

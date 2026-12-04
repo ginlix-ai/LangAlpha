@@ -470,6 +470,14 @@ running turns move to another pod:
    lets turns settle for up to 50 s (`background_execution.shutdown_timeout`).
 3. Another backend pod resumes each recorded turn; the open chat reconnects.
 
+A stopping pod leaves the Service as soon as it is told to stop, so a new
+connection never reaches it, and the web pod opens one for every request. A
+proxy of your own that keeps connections open to backend pods can still send
+a message down one during those ten seconds: the turn starts on the stopping
+pod, is cancelled at once and resumes on another, and a client reading that
+first response sees it end `cancelled`. Give such a proxy no keep-alive to the
+backend, or have it follow the pod's readiness.
+
 `terminationGracePeriodSeconds: 150` in `base/backend.yaml` is that sum (10 +
 60 + 50 + 5, plus margin); raise it with either timeout. The startup and
 liveness probes accept 503, and liveness allows three minutes of failures, so
