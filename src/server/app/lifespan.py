@@ -134,6 +134,16 @@ async def _close_db_pools() -> None:
         except Exception as e:
             logger.warning(f"Error closing the agent checkpointer pool: {e}")
 
+    # 6e. Let the fence presence lock go once this process's runs are
+    # finalized and its checkpoints flushed, above: a successor that starts
+    # unfenced then reaps only what this process truly left.
+    try:
+        from src.server.services.runs import fence_presence
+
+        await fence_presence.release()
+    except Exception as e:
+        logger.warning(f"Error releasing the run fence presence lock: {e}")
+
     # 7. Close database pools, and the session folder holds share
     try:
         from src.server.database.session_lock import close_shared_lock_session
@@ -204,6 +214,67 @@ def _stop_supervisor(exc: Exception) -> None:
             f.write(f"{type(exc).__name__}: {exc}\n")
     finally:
         os.kill(os.getppid(), signal.SIGTERM)
+
+
+class FenceSetupFailed(RuntimeError):
+    """The configuration asks for the WriterGuard fence and it would not open."""
+
+
+#: Tries, and how long each waits for its first connection, before a start
+#: the configuration fences refuses to go on unfenced.
+_FENCE_ATTEMPTS = 3
+_FENCE_WAIT_S = 10.0
+
+
+async def _open_fence() -> bool:
+    """Open the WriterGuard's pinned-session pool where the configuration
+    puts the checkpointer in the app tables' database, whether or not the
+    agent's own setup got as far as the checkpointer; True when open.
+
+    Unfenced is only what the configuration asks for. A fence that failed to
+    open would leave the process unfenced, holding the presence lock
+    exclusively and keeping every fenced process out for its life
+    (``fence_presence``), so after a few tries the start is refused instead.
+    Advisory locks are database-local, so a checkpointer elsewhere has no
+    fence to open.
+    """
+    from src.server.database.pool import get_db_connection_string
+    from src.server.services import writer_guard
+
+    if os.getenv("MEMORY_DB_TYPE", "postgres") != "postgres":
+        logger.warning(
+            "WriterGuard off: the checkpointer is not Postgres; runs are unfenced, "
+            "so this must be the only server process on its database"
+        )
+        return False
+    app_dsn = get_db_connection_string()
+    cp_pool = getattr(runtime.checkpointer, "conn", None)
+    if cp_pool is not None:
+        cp_dsn = getattr(cp_pool, "conninfo", None) or getattr(cp_pool, "_conninfo", "")
+        if not writer_guard.same_database(app_dsn, cp_dsn):
+            logger.warning(
+                "WriterGuard off: the checkpointer's database differs from the app "
+                "database; runs are unfenced, so this must be the only server process "
+                "on its database"
+            )
+            return False
+    failure: Exception | None = None
+    for attempt in range(1, _FENCE_ATTEMPTS + 1):
+        try:
+            pool = await writer_guard.open_writer_pool(app_dsn)
+            # Opening does not connect; a fence that cannot connect is none.
+            await pool.wait(timeout=_FENCE_WAIT_S)
+            return True
+        except Exception as e:
+            failure = e
+            logger.warning(f"WriterGuard setup failed (try {attempt} of {_FENCE_ATTEMPTS}): {e}")
+            await writer_guard.close_writer_pool()
+            if attempt < _FENCE_ATTEMPTS:
+                await asyncio.sleep(2.0)
+    raise FenceSetupFailed(
+        f"the checkpointer is Postgres in the app database, so runs are fenced, and "
+        f"the WriterGuard pool would not open: {failure}"
+    )
 
 
 @contextmanager
@@ -600,38 +671,6 @@ async def _lifespan(
             logger.warning("Offloaded ID dedup will use in-memory fallback")
             runtime.store = None
 
-        # Phase 2 (I2): the pinned-session writer pool. Only meaningful with
-        # a Postgres checkpointer in the SAME database as the app tables —
-        # advisory locks are database-local, so a split deployment gets no
-        # fence (and must stay single-worker).
-        try:
-            from src.server.database.pool import get_db_connection_string
-            from src.server.services import writer_guard
-
-            if runtime.checkpointer is not None and hasattr(
-                runtime.checkpointer, "conn"
-            ):
-                app_dsn = get_db_connection_string()
-                cp_pool = runtime.checkpointer.conn
-                cp_dsn = getattr(cp_pool, "conninfo", None) or getattr(
-                    cp_pool, "_conninfo", ""
-                )
-                if writer_guard.same_database(app_dsn, cp_dsn):
-                    await writer_guard.open_writer_pool(app_dsn)
-                else:
-                    logger.warning(
-                        "WriterGuard disabled: checkpointer database differs "
-                        "from the app database; runs are unfenced and "
-                        "--workers>1 is unsupported"
-                    )
-            else:
-                logger.warning(
-                    "WriterGuard disabled: non-Postgres checkpointer; runs "
-                    "are unfenced and --workers>1 is unsupported"
-                )
-        except Exception as e:
-            logger.warning(f"WriterGuard pool setup failed: {e}; running unfenced")
-
     # A gate of the same kind, outside the catch-all: with the CLI inside
     # cloud computers' sandboxes, a kind with no Medium tier would refuse every
     # one of its computers as too small.
@@ -645,19 +684,29 @@ async def _lifespan(
 
     setup_settings.start()
 
-    # Multi-worker hard gate (top level, so not swallowed by the agent
-    # init catch-all): without the fence, two workers could both write one
-    # thread's checkpoints. Refuse to boot rather than corrupt.
+    # The writer guard, outside the agent init catch-all: fenced wherever the
+    # configuration asks, or no start at all.
+    await _open_fence()
+
+    # Multi-worker hard gate: without the fence, two workers could both
+    # write one thread's checkpoints. Refuse to boot rather than corrupt.
+    from src.server.services import writer_guard as _wg
+
     _workers = int(os.getenv("LANGALPHA_WORKERS", "1") or 1)
     if _workers > 1:
-        from src.server.services import writer_guard as _wg
-
         if not _wg.guard_enabled():
             raise RuntimeError(
                 f"--workers={_workers} requires the WriterGuard fence: "
                 f"use a Postgres checkpointer in the same database as "
                 f"the app tables, or run a single worker."
             )
+    # The same rule across processes this one cannot count, other pods and
+    # hosts included, read from Postgres: an unfenced process starts only as
+    # the one on this database, and nothing fenced starts beside it. Ahead of
+    # the startup recovery below, which reaps unprobed when unfenced.
+    from src.server.services.runs import fence_presence
+
+    await fence_presence.claim(fenced=_wg.guard_enabled())
 
     # Start the hook-outbox drainer BEFORE the stale-run sweep so the jobs
     # the sweep enqueues (and any left over from the previous process — the
@@ -687,8 +736,9 @@ async def _lifespan(
         logger.warning(f"Failed to start HookOutboxDrainer: {e}")
 
     # Recovery scanner (turn lifecycle v4, Phase 2.2): one startup pass
-    # (assume_dead covers the unfenced single-worker case — this process
-    # restarting proves any open run's executor is dead), one-time thread
+    # (assume_dead covers the unfenced case: the presence lock above makes this
+    # the only process, so its restart proves any open run's executor is
+    # dead), one-time thread
     # projection heal, then the periodic guarded loop when the fence is up.
     try:
         from src.server.services.runs.recovery import RecoveryScanner
