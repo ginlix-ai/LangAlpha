@@ -22,10 +22,14 @@ _TOKEN = "gxsa_pinned_test_token_value"  # noqa: S105 — not a real credential
 
 
 @pytest.fixture(autouse=True)
-def _restore_structlog_defaults():
-    """``configure_structlog`` mutates global structlog state; undo it."""
+def _restore_structlog():
+    """``configure_structlog`` replaces global structlog state; put back what
+    was there, the very processors list. A logger bound before this test
+    holds that list, and ``capture_logs`` in a later test reaches such a
+    logger only by changing the list the configuration holds."""
+    before = structlog.get_config()
     yield
-    structlog.reset_defaults()
+    structlog.configure(**before)
 
 
 def _emit_handled_exception() -> str:
