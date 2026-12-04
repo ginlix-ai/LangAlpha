@@ -23,8 +23,9 @@ python -m src.packs.migrate unknown                      # applied revisions thi
 python -m src.packs.migrate revision <pack> -m "words"   # writes the pack's next revision file
 ```
 
-`make migrate`, the container entrypoint and the integration fixture run `upgrade`.
+`make migrate`, the entrypoint script (`scripts/docker_entrypoint.sh`) and the integration fixture run `upgrade`. The dev image starts through that script; the backend image carries it and the base chain, and its default command starts the server alone, so a deployment of it runs the script ahead of its command or `upgrade` as a step of its own. `SKIP_MIGRATIONS=1` leaves the script's run out.
 Every pack on disk is migrated, whether or not `config.yaml` runs it, and a run holds a Postgres advisory lock for its whole pass, so two containers starting at once take turns.
+
 `alembic upgrade head` moves the base chain alone.
 Take the base chain down with `downgrade base <rev>` rather than `alembic downgrade`: it refuses to go below a base revision that an applied pack revision requires, and names the pack downgrade to run first.
 A `downgrade` of either chain also asks every revision it would take down whether it can go down, before any runs, and refuses with each one's reason, changing nothing.
@@ -32,10 +33,19 @@ That holds on a database nothing else writes to: the advisory lock keeps only mi
 `alembic downgrade` across several revisions asks each only when it reaches it. A refusal then undoes only what ran since the last autocommit block, so the version table is left at the last revision whose downgrade has one, recorded as applied though its downgrade and every one above it have committed.
 A revision whose downgrade can refuse defines `downgrade_refusal(bind)` beside `downgrade`: it returns why the database cannot go below the revision, or None, and only reads, since the runner asks it in a read-only transaction before the revisions above it go down; its `downgrade` asks it again and raises what it says.
 
-The server reads the base chain's version table and every pack's where it starts. It refuses to start while the base chain is behind this build's head, or a pack on disk behind its chain's head, naming `python -m src.packs.migrate upgrade`. A base chain ahead of the build only logs a warning: an older build keeps serving on a newer schema while a deploy cuts over. The image that serves may carry no `migrations/`, so the base head the start holds to is `BASE_HEAD` in `src/server/services/pack_migrations.py`, which a unit test keeps equal to the chain's; a new base revision moves it. For a pack, it logs a warning and starts in two cases:
+The server reads the base chain's version table and every pack's where it starts. It refuses to start while the base chain is behind this build's head, or a pack on disk behind its chain's head, naming `python -m src.packs.migrate upgrade`. A base chain ahead of the build only logs a warning: an older build keeps serving on a newer schema while a deploy cuts over (what reads as ahead is below). The start reads no revision file, and a deployment may migrate from an image other than the one that serves, so the base head the start holds to is `BASE_HEAD` in `src/server/services/pack_migrations.py`, which a unit test keeps equal to the chain's; a new base revision moves it. For a pack, it logs a warning and starts in two cases:
 
 - the pack's chain is unrecorded (no version table), every revision of it sets `adopts_existing`, and every table the pack declares exists: a database the base chain's history built, before its first `upgrade`;
-- the pack's version table holds a revision this build does not have: a later build applied it.
+- the pack's version table holds a revision numbered after its chain's head: a later build applied it.
+
+## An older build on a newer database
+
+Rolling back starts an older build on a database a later one migrated. The runner and the server's start read where each chain stands with one function, `standing` in `src/packs/migrate.py`, so they cannot disagree:
+
+- A chain whose version table holds one revision this build does not have, numbered after this build's head, is ahead. Every form of `upgrade` leaves it as it is, writes nothing, says `NOTHING MIGRATED for the 'base' chain: the database is at 161 and this build's head is 160`, and exits 0; the start warns and serves. A chain is numbered when its revisions are digits rising along it, zero-padded to three for the base and four for a pack (`revision` writes them so, and `test_pack_chains.py` holds every pack on disk to it); a pack chain that is not numbered never reads as ahead.
+- Any other revision this build does not have (letters, `0161` where the chain writes `161`, a number at or below the head that the chain lacks) and a version table of several rows are refused by both, changing nothing.
+
+The lineage files are asked first, as in every `upgrade`. Telling another line's database apart is their job alone: a database of another line that numbers its revisions on past this build's head, which no pack on disk ships a lineage file for, reads as ahead, and the start serves it.
 
 ## Adding a table
 
@@ -134,7 +144,7 @@ def upgrade_refusal(bind) -> str | None:
 - Every form of `upgrade` (every chain, `--base-only`, one pack) asks every pack on disk that ships the file, whether or not `config.yaml` runs it, under the advisory lock and before any chain moves. A refusal stops the run, listing every pack that refused with its words, and changes nothing. So does a hook that fails or answers with anything but None or words, a file that cannot be loaded, or packs on disk that cannot be found. `alembic upgrade head` asks nothing: only the runner does.
 - The hook only reads. The runner asks it on a connection whose every transaction is read-only, one the hook opens after a commit or a rollback included, and rolls back, so a write fails and is reported as the pack's. A statement waiting more than 10 seconds for a lock fails the same way, since every container's start waits on the run.
 - `tests/unit/migrations/test_lineage_hooks.py` holds every pack's file to the hook, the constants and helpers it uses, SQL that is SELECT alone, no imports but `text` from SQLAlchemy, and no reach past `execute` (no `commit`, a raw connection or the engine). The runner loads the file by its path and never imports the pack's package itself, though only that test keeps the file from importing it.
-- `downgrade`, `current`, `unknown` and `revision` do not ask it. Neither does the server's start, which reads version tables without Alembic or SQLAlchemy and would serve a base marker ahead of its build; the `upgrade` the container entrypoint runs first is what stops such a database, and a refusal there ends the container's start.
+- `downgrade`, `current`, `unknown` and `revision` do not ask it. Neither does the server's start, which reads version tables without Alembic or SQLAlchemy and serves a marker it reads as ahead. So only an `upgrade` stops such a database: the entrypoint's, or the step a deployment that sets `SKIP_MIGRATIONS` runs before its servers start. A server started with no `upgrade` run before it is never asked.
 - Moving the database onto this build's chains is the pack's own command, run by an operator. An upgrade never runs it, and the hook only names it.
 
 The move holds the runner's advisory lock for its whole pass, the upgrade included, so a container starting mid-move waits rather than upgrading a database half moved and serving it before the pack has carried its data. `src.server.pack_api.migrations` gives the command what it needs: `migration_lock` holds the lock and yields the database's URL, and `upgrade` runs every chain as `python -m src.packs.migrate upgrade` does, lineage files first, raising `MigrateError` where it refuses. Called inside `migration_lock` on the same database, in the same thread or task, `upgrade` runs under the lock already held, and so does `main(["upgrade"])`; another thread, task or process waits for it.

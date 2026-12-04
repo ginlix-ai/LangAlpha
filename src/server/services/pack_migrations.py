@@ -6,19 +6,28 @@ moves the base chain alone, so a deployment that runs it in place of
 ``python -m src.packs.migrate upgrade`` leaves the packs' chains behind too.
 Refusing the start names the command instead. A database ahead of the build
 is served: an older build keeps serving on a newer schema while a deploy cuts
-over. The checks only read, on every worker, and read each pack's chain from
+over. What reads as ahead is ``src.packs.migrate.standing``'s, the same
+judgement ``upgrade`` leaves such a chain alone by. The checks only read, on every worker, and read each pack's chain from
 its files' text, so a start loads neither Alembic nor SQLAlchemy.
 """
 
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from src.packs.migrate import BASE_CHAIN, Chain
+from src.packs.migrate import (
+    AHEAD,
+    AT_HEAD,
+    BASE_CHAIN,
+    SEVERAL,
+    UNKNOWN,
+    UNRECORDED,
+    Chain,
+    standing,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +39,6 @@ COMMAND = "python -m src.packs.migrate upgrade"
 #: chain's. Base revisions are numbers rising along the chain, which is how a
 #: revision this build does not have reads as behind it or ahead of it.
 BASE_HEAD = "160"
-
-#: A base revision id: ASCII digits, which is what ``int`` reads.
-_NUMBER = re.compile(r"[0-9]+")
 
 
 class BaseMigrationsBehind(RuntimeError):
@@ -64,26 +70,32 @@ def judge(
     ``adopts`` each revision's ``adopts_existing``, ``tables`` what the pack
     declares and ``present`` which of them exist."""
     head = order[-1] if order else None
-    if applied is not None and len(applied) > 1:
+    found = standing(applied, head or "", width=chain.width, order=order)
+    if found.state == SEVERAL:
         return Verdict(
             "refuse",
             f"the pack {chain.name!r}'s {chain.version_table} records more than one "
             f"revision ({', '.join(applied)}), and a linear chain records one; the "
             f"table is put right by hand, since {COMMAND} refuses it too",
         )
-    at = applied[0] if applied else None
-    if at == head:
+    if found.state == AT_HEAD:
         return Verdict("ok")
-    if at is not None and at not in order:
+    if found.state == AHEAD:
         return Verdict(
             "warn",
-            f"the pack {chain.name!r} is at revision {at} of its migration chain, which "
-            f"this build does not have: a later build migrated it",
+            f"the pack {chain.name!r} is at revision {found.at} of its migration chain, "
+            f"which this build does not have: a later build migrated it",
+        )
+    if found.state == UNKNOWN:
+        return Verdict(
+            "refuse",
+            f"the pack {chain.name!r} is at revision {found.at} of its migration chain, "
+            f"which this build neither has nor numbers after its head {head}",
         )
     # An empty version table is an unrecorded chain too: stepping a chain
     # down to base empties it and leaves the tables of an adopting one.
     if (
-        not applied
+        found.state == UNRECORDED
         and all(adopts.get(revision, False) for revision in order)
         and set(tables) <= set(present)
     ):
@@ -95,33 +107,40 @@ def judge(
         )
     return Verdict(
         "refuse",
-        f"the pack {chain.name!r} is behind its migration chain, at {at or 'no revision'} "
+        f"the pack {chain.name!r} is behind its migration chain, at {found.at or 'no revision'} "
         f"with its head at {head}; run {COMMAND}",
     )
 
 
 def judge_base(applied: tuple[str, ...] | None, head: str = BASE_HEAD) -> Verdict:
     """The verdict on the base chain whose ``alembic_version`` holds
-    ``applied`` (None when the table is absent)."""
-    if applied is not None and len(applied) > 1:
+    ``applied`` (None when the table is absent), read from its numbers
+    alone."""
+    found = standing(applied, head, width=BASE_CHAIN.width)
+    if found.state == SEVERAL:
         return Verdict(
             "refuse",
             f"alembic_version records more than one revision ({', '.join(applied)}), "
             f"and the base chain is linear and records one; the table is put right "
             f"by hand, since {COMMAND} refuses it too",
         )
-    at = applied[0] if applied else None
-    if at == head:
+    if found.state == AT_HEAD:
         return Verdict("ok")
-    if at is not None and not (_NUMBER.fullmatch(at) and int(at) < int(head)):
+    if found.state == AHEAD:
         return Verdict(
             "warn",
-            f"the database's base migration chain is at revision {at}, which this "
+            f"the database's base migration chain is at revision {found.at}, which this "
             f"build does not have: a later build migrated it",
+        )
+    if found.state == UNKNOWN:
+        return Verdict(
+            "refuse",
+            f"the database's base migration chain is at revision {found.at}, which this "
+            f"build neither has nor numbers after its head {head}",
         )
     return Verdict(
         "refuse",
-        f"the database's base migration chain is behind, at {at or 'no revision'} "
+        f"the database's base migration chain is behind, at {found.at or 'no revision'} "
         f"with its head at {head}; run {COMMAND}",
     )
 

@@ -224,15 +224,19 @@ def test_base_revisions_are_numbers_rising_along_the_chain():
         ((), "refuse", "at no revision"),
         (("161",), "warn", "at revision 161, which this build does not have: a later build"),
         (("1000",), "warn", "at revision 1000"),
-        (("a1b2c3",), "warn", "at revision a1b2c3"),
+        # Neither the base's nor numbered after its head: another line's, or
+        # a hand edit, which the upgrade refuses too.
+        (("a1b2c3",), "refuse", "at revision a1b2c3, which this build neither has nor numbers after its head 160"),
+        (("0161",), "refuse", "neither has nor numbers after its head"),
         # A digit str.isdigit takes and int() does not read.
-        (("\u00b2",), "warn", "at revision \u00b2"),
+        (("\u00b2",), "refuse", "at revision \u00b2"),
         (("159", "160"), "refuse", "alembic_version records more than one revision (159, 160)"),
     ],
 )
 def test_the_base_chain_is_refused_only_behind_its_head(applied, outcome, words):
     """A database ahead of the build is served: an older build keeps serving
-    on a newer schema while a deploy cuts over."""
+    on a newer schema while a deploy cuts over. Ahead is a revision numbered
+    after the head; any other the build does not have is refused."""
     verdict = pack_migrations.judge_base(applied, head="160")
     assert verdict.outcome == outcome
     assert words in verdict.message

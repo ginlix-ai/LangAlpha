@@ -680,6 +680,7 @@ def test_an_unlock_failing_after_the_run_leaves_its_result_standing(monkeypatch,
 def test_a_run_whose_unlock_fails_exits_0(monkeypatch, capsys):
     conn = _LockConn([True], unlock_fails=True)
     db = _postgres(monkeypatch, conn)
+    monkeypatch.setattr(db, "applied", lambda chain: None)
     monkeypatch.setattr(db, "upgrade", lambda chain, target: None)
     assert migrate.main(["upgrade", "--base-only"], connect=lambda: db, lineages=()) == 0
 
@@ -1039,3 +1040,75 @@ def test_a_lineage_that_fails_is_the_runs_refusal_naming_its_pack(tmp_path, monk
     assert "nothing was changed" in err
     assert upgraded == []
     assert conn.sent[-2:] == ["rollback", "close"]
+
+
+# --- a chain ahead of this build -------------------------------------------------
+
+
+def test_a_pack_chain_this_build_cannot_place_refuses_before_the_base_chain_moves(notebook, capsys):
+    db = FakeDb({"alembic_version": ("001",), "alembic_version_notebook": ("garbled",)})
+
+    assert migrate.main(["upgrade"], connect=lambda: db, packs=(notebook,), lineages=()) == 1
+
+    assert db.calls == []
+    assert db.tables["alembic_version"] == ("001",)
+    assert "alembic_version_notebook is at garbled" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("form", [["upgrade"], ["upgrade", "--base-only"], ["upgrade", "notebook"]])
+def test_a_chain_numbered_past_this_builds_head_is_left_as_it_is(notebook, capsys, form):
+    later = str(int(BASE_HEAD) + 1).zfill(len(BASE_HEAD))
+    db = FakeDb({"alembic_version": (later,), "alembic_version_notebook": ("0009",)})
+
+    assert migrate.main(form, connect=lambda: db, packs=(notebook,), lineages=()) == 0
+
+    assert db.calls == []
+    err = capsys.readouterr().err
+    if form[-1] != "notebook":
+        assert f"NOTHING MIGRATED for the 'base' chain: the database is at {later} and this build's head is {BASE_HEAD}" in err
+    if form[-1] != "--base-only":
+        assert "NOTHING MIGRATED for the 'notebook' chain: the database is at 0009 and this build's head is 0002" in err
+
+
+@pytest.mark.parametrize("marker", ["a1b2c3", "0" + BASE_HEAD, "106", "\u00b2"])
+def test_a_base_revision_neither_known_nor_numbered_later_is_refused(capsys, marker):
+    db = FakeDb({"alembic_version": (marker,)})
+
+    assert migrate.main(["upgrade", "--base-only"], connect=lambda: db, lineages=()) == 1
+
+    assert db.calls == []
+    assert f"alembic_version is at {marker}, a revision this build's 'base' chain neither has" in (
+        capsys.readouterr().err
+    )
+
+
+def test_a_pack_behind_on_a_base_ahead_of_this_build_is_upgraded(notebook):
+    later = str(int(BASE_HEAD) + 1).zfill(len(BASE_HEAD))
+    db = FakeDb({"alembic_version": (later,)})
+    migrate.upgrade(db, (notebook,), base=False, lineages=())
+    assert db.calls == [("upgrade", "notebook", "head")]
+
+
+def test_a_lineage_refusal_comes_before_a_chain_ahead_is_read(tmp_path):
+    db = FakeDb({"alembic_version": ("999",)}, lineage_refusing={"vline": "another line built this"})
+    with pytest.raises(MigrateError, match="the pack 'vline' refuses: another line built this"):
+        migrate.upgrade(db, (), lineages=(_lineage(tmp_path, "vline"),))
+    assert db.calls == []
+
+
+@pytest.mark.parametrize(
+    ("applied", "order", "state"),
+    [
+        (None, ("0001", "0002"), migrate.UNRECORDED),
+        ((), ("0001", "0002"), migrate.UNRECORDED),
+        (("0002",), ("0001", "0002"), migrate.AT_HEAD),
+        (("0001",), ("0001", "0002"), migrate.BEHIND),
+        (("0003",), ("0001", "0002"), migrate.AHEAD),
+        (("0001", "0002"), ("0001", "0002"), migrate.SEVERAL),
+        (("003",), ("0001", "0002"), migrate.UNKNOWN),
+        (("0004",), ("0001", "0003", "0002"), migrate.UNKNOWN),  # not numbered: nothing reads as later
+        (("0003",), ("0001", "x2"), migrate.UNKNOWN),
+    ],
+)
+def test_where_a_chain_stands(applied, order, state):
+    assert migrate.standing(applied, order[-1], width=4, order=order).state == state

@@ -23,7 +23,8 @@ Subcommands::
 writes holds one Postgres advisory lock for its whole pass, so two containers
 starting at once run one after the other. Every form of ``upgrade`` first
 asks each pack on disk that ships ``migrations/lineage.py`` whether the
-database may be upgraded at all (``UPGRADE_REFUSAL``).
+database may be upgraded at all (``UPGRADE_REFUSAL``), then leaves a chain
+the server's start reads as ahead of this build as it is (``standing``).
 """
 
 from __future__ import annotations
@@ -128,6 +129,13 @@ class Chain:
     def is_base(self) -> bool:
         return self.versions is None
 
+    @property
+    def width(self) -> int:
+        """The digits the chain's revision ids are written with, at least:
+        the base's ``001`` up, a pack's ``0001`` up as ``revision`` writes
+        them."""
+        return BASE_WIDTH if self.is_base else PACK_WIDTH
+
     def config(self, url: str | None = None):
         """The Alembic config that runs the chain, against ``url`` where
         given. A pack's runs in ``PACK_ENV`` with its own version table, and
@@ -179,6 +187,86 @@ def _script(chain: Chain):
 
 
 BASE_CHAIN = Chain(name=BASE, version_table="alembic_version")
+
+
+# --- where a chain stands --------------------------------------------------------
+
+#: The fewest digits a revision id of the base chain, and of a pack's, is
+#: written with; a later number may take more (``1000`` after ``999``).
+BASE_WIDTH = 3
+PACK_WIDTH = 4
+
+UNRECORDED = "unrecorded"
+AT_HEAD = "head"
+BEHIND = "behind"
+AHEAD = "ahead"
+UNKNOWN = "unknown"
+SEVERAL = "several"
+
+
+@dataclass(frozen=True)
+class Standing:
+    """Where a version table says its chain stands against this build:
+    ``UNRECORDED`` (no table, or an empty one), ``AT_HEAD``, ``BEHIND``,
+    ``AHEAD``, ``UNKNOWN`` (a revision neither this build's nor numbered
+    after its head) or ``SEVERAL`` (more than one row)."""
+
+    state: str
+    at: str | None = None
+
+
+def _number(revision: str, width: int) -> int | None:
+    """``revision`` as its chain numbers it, or None where it is not written
+    as a number of that chain: digits alone, zero-padded to ``width``."""
+    if not (revision.isascii() and revision.isdigit()):
+        return None
+    number = int(revision)
+    return number if f"{number:0{width}d}" == revision else None
+
+
+def _numbered(order: Sequence[str], width: int) -> bool:
+    """Whether the chain is numbered, each revision a higher number than the
+    one before, which is what lets a number this build does not have read as
+    later than its head."""
+    numbers = [_number(revision, width) for revision in order]
+    return all(n is not None for n in numbers) and all(a < b for a, b in zip(numbers, numbers[1:]))
+
+
+def standing(
+    applied: Sequence[str] | None,
+    head: str,
+    *,
+    width: int,
+    order: Sequence[str] | None = None,
+) -> Standing:
+    """Where the chain stands whose version table holds ``applied`` (None
+    when absent), against this build's ``head``. The runner and the server's
+    start both read it here, so an upgrade leaves as it is exactly what the
+    start serves as ahead, and refuses what the start refuses.
+
+    ``order`` is the chain's revisions first to head where they are at hand.
+    The start has none for the base chain, whose files an image that serves
+    need not carry, and reads its numbers alone. A revision ahead is one
+    numbered after the head in a chain that is numbered: the build cannot
+    read a later revision's file, so its number is all there is to go on,
+    and another line of the product that numbers on past this head reads as
+    ahead too; telling those apart is a pack lineage file's job."""
+    if not applied:
+        return Standing(UNRECORDED)
+    if len(applied) > 1:
+        return Standing(SEVERAL)
+    at = applied[0]
+    if at == head:
+        return Standing(AT_HEAD, at)
+    if order is not None and at in order:
+        return Standing(BEHIND, at)
+    number, head_number = _number(at, width), _number(head, width)
+    if (order is None or _numbered(order, width)) and number is not None and head_number is not None:
+        if number > head_number:
+            return Standing(AHEAD, at)
+        if order is None and number < head_number:
+            return Standing(BEHIND, at)
+    return Standing(UNKNOWN, at)
 
 
 def version_table(name: str) -> str:
@@ -723,12 +811,7 @@ def _refuse_unmet_requirements(db: Database, chain: Chain) -> None:
     """Refuses the chain's pending revisions where one needs a base revision
     the database is not at or past, before any of them runs."""
     order = chain.order()
-    current = _one(db.applied(chain), chain)
-    if current is not None and current not in order:
-        raise MigrateError(
-            f"{chain.version_table} is at {current}, a revision of the pack {chain.name!r} "
-            f"this build does not have: a later build migrated it"
-        )
+    current = _one(db.applied(chain), chain)  # one this build has: _ahead read it first
     pending = order[order.index(current) + 1 :] if current is not None else order
     needs = []
     for revision in pending:
@@ -757,12 +840,39 @@ def _refuse_unmet_requirements(db: Database, chain: Chain) -> None:
                 f"{required} or later, and the database's is at {base_at or 'no revision'}; "
                 f"python -m src.packs.migrate upgrade brings the base chain up first"
             )
-        if base_at not in base_order:
+        # A base chain ahead of this build is past every revision it has.
+        if base_at not in base_order and _standing(db, BASE_CHAIN).state != AHEAD:
             raise MigrateError(
                 f"the pack {chain.name!r} revision {revision} requires base revision "
                 f"{required}, and the database's base chain is at {base_at}, which this "
                 f"build does not have"
             )
+
+
+def _standing(db: Database, chain: Chain) -> Standing:
+    return standing(db.applied(chain), chain.head(), width=chain.width, order=chain.order())
+
+
+def _ahead(db: Database, chain: Chain) -> bool:
+    """Whether the chain is ahead of this build, said in one line, which the
+    run then leaves as it is. Refuses a revision this build neither has nor
+    numbers after its head, and a version table of several rows."""
+    found = _standing(db, chain)
+    if found.state == AHEAD:
+        _say(
+            f"NOTHING MIGRATED for the {chain.name!r} chain: the database is at {found.at} "
+            f"and this build's head is {chain.head()}; a later build migrated it"
+        )
+        return True
+    if found.state == SEVERAL:
+        _one(db.applied(chain), chain)  # refuses, naming the rows
+    if found.state == UNKNOWN:
+        raise MigrateError(
+            f"{chain.version_table} is at {found.at}, a revision this build's {chain.name!r} "
+            f"chain neither has nor numbers after its head {chain.head()}, so nothing "
+            f"was changed"
+        )
+    return False
 
 
 def _refuse_where_a_lineage_refuses(db: Database, lineages: Sequence[Lineage]) -> None:
@@ -788,17 +898,21 @@ def upgrade(
     chain moves where a pack's lineage file refuses the database
     (``UPGRADE_REFUSAL``), whichever chains the run would move: ``lineages``
     where given, else every pack's on disk, so a caller that names none still
-    asks them."""
+    asks them. A chain ahead of this build (``standing``) is left as it is,
+    with a line saying so. Where each chain stands is read before any moves,
+    so a chain at a revision this build cannot place refuses the run with
+    every chain as it was."""
     if lineages is None:
         lineages = pack_lineages()
     for lineage in lineages:
         lineage.hook()
     with db.lock():
         _refuse_where_a_lineage_refuses(db, lineages)
-        if base:
-            db.upgrade(BASE_CHAIN, "head")
-        for chain in sorted(packs, key=lambda chain: chain.name):
-            _refuse_unmet_requirements(db, chain)
+        chains = ([BASE_CHAIN] if base else []) + sorted(packs, key=lambda chain: chain.name)
+        moving = [chain for chain in chains if not _ahead(db, chain)]
+        for chain in moving:
+            if chain is not BASE_CHAIN:
+                _refuse_unmet_requirements(db, chain)
             db.upgrade(chain, "head")
 
 
