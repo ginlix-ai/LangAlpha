@@ -44,10 +44,10 @@ def _server(**overrides) -> MCPServerConfig:
     return MCPServerConfig(**fields)
 
 
-def _serving(server: MCPServerConfig, *, networks: list[str] | None = None, kinds=None):
-    """The relay's config reads, as a deployment declaring ``server`` gives them."""
+def _serving(*servers: MCPServerConfig, networks: list[str] | None = None, kinds=None):
+    """The relay's config reads, as a deployment declaring ``servers`` gives them."""
     config = SimpleNamespace(
-        mcp=MCPConfig(servers=[server], private_networks=networks or [])
+        mcp=MCPConfig(servers=list(servers), private_networks=networks or [])
     )
     patches = [
         patch("src.server.runtime.agent_config", config),
@@ -224,18 +224,86 @@ async def test_header_and_org_grants_never_take_private_networks(env, client, ki
 
 
 @pytest.mark.asyncio
-async def test_a_builtin_no_longer_relayed_is_refused(env, client, monkeypatch):
-    # A deploy that takes ``relay`` off leaves the grant behind for a sync;
-    # meanwhile the relay serves no server the config does not route through it.
+@pytest.mark.parametrize(
+    ("granted", "deployed"),
+    [
+        (_server(), ()),
+        (_server(), (_server(enabled=False),)),
+        (_server(), (_server(relay=False),)),
+        (_server(), (_server(url="https://elsewhere.example/mcp"),)),
+        (_server(), (_server(name="warehouse-next"),)),
+        (
+            _server(relay=False, auth="acme_ticket", headers={}),
+            (_server(relay=False, auth="acme_ticket", headers={}),),
+        ),
+    ],
+    ids=["removed", "disabled", "off-relay", "repointed", "renamed", "kind-not-running"],
+)
+async def test_a_config_that_no_longer_backs_the_grant_is_refused(
+    env, client, monkeypatch, granted, deployed
+):
+    # A deploy leaves its users' grants behind for a sync; meanwhile the relay
+    # serves no server the config does not back. The user connected nothing
+    # here and has nothing to reconnect, so the answer is the operator's code,
+    # not the reconnect a user's own server asks for.
+    monkeypatch.setenv("WAREHOUSE_TOKEN", WAREHOUSE_TOKEN)
+    env.grant = _platform_grant(granted)
+
+    with _Stack(_serving(*deployed, kinds={})):
+        response = await _post(client, token=_jwt())
+
+    assert response.status_code == 503
+    assert _error(response) == "server_unconfigured"
+    assert response.text == "this server is not configured on this deployment"
+    assert env.vendor.sends == 0
+
+
+@pytest.mark.asyncio
+async def test_a_builtin_the_user_switched_off_stays_theirs_to_switch_on(
+    env, client, monkeypatch
+):
+    # The account's own switch is the user's to undo in Plugins, so it keeps
+    # the answer a user's own server gets.
     monkeypatch.setenv("WAREHOUSE_TOKEN", WAREHOUSE_TOKEN)
     server = _server()
     env.grant = _platform_grant(server)
 
-    with _Stack(_serving(_server(relay=False))):
+    with (
+        _Stack(_serving(server)),
+        patch(
+            "src.server.services.mcp_config.account_disabled_builtins",
+            AsyncMock(return_value=frozenset({SERVER})),
+        ),
+    ):
         response = await _post(client, token=_jwt())
 
     assert response.status_code == 401
     assert _error(response) == "needs_reauth"
+    assert env.vendor.sends == 0
+
+
+@pytest.mark.asyncio
+async def test_a_holders_grant_to_a_server_withheld_from_holders_is_not_found(
+    env, client, monkeypatch
+):
+    # Withheld from holders is a grant the sync would not have written, so it
+    # is answered as one that is not there, before the operator's checks.
+    monkeypatch.setenv("WAREHOUSE_TOKEN", WAREHOUSE_TOKEN)
+    holder = "shared-00000000-0000-0000-0000-000000000001"
+    server = _server()
+    env.grant = {**_platform_grant(server), "user_id": holder}
+
+    with (
+        _Stack(_serving(server)),
+        patch(
+            "src.server.services.shared_workspaces.holder.withheld_from_holder",
+            return_value=True,
+        ),
+    ):
+        response = await _post(client, token=_jwt(user_id=holder))
+
+    assert response.status_code == 404
+    assert _error(response) == "not_found"
     assert env.vendor.sends == 0
 
 

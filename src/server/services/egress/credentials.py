@@ -316,6 +316,11 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
     credential or its address, a user who switches it off for the account,
     and one its audience no longer admits, have to stop the relay spending
     the key before the next sync retires the grant.
+
+    Of these, only the user's own switch is theirs to undo, so only it gets
+    the reconnect answer a user's own server gets. The rest are the
+    deployment's config, which the user never connected and cannot repair,
+    so they get the operator's ``server_unconfigured``.
     """
     from src.server import runtime
     from src.server.database.shared_workspaces import is_holder
@@ -326,7 +331,9 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
     name = grant.get("server_name") or ""
     server = _builtin_server(name)
     if server is None or not server.relay_bound:
-        raise _unconfigured(name, "the built-in is gone or is not reached through the relay")
+        raise builtin_parts.server_unconfigured(
+            name, "the built-in is gone or is not reached through the relay"
+        )
     # A grant written before the server became one a holder goes without
     # outlives the change until the next sync: refused as a grant that is
     # not there, which is what the sync leaves.
@@ -336,9 +343,11 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
     if server.auth not in (None, DATA_TOKEN_AUTH):
         kind = builtin_parts.credential_kinds().get(server.auth)
         if kind is None:
-            raise _unconfigured(name, "no running part declares its credential kind")
+            raise builtin_parts.server_unconfigured(
+                name, "no running part declares its credential kind"
+            )
     if server.url != grant.get("destination_url"):
-        raise _unconfigured(name, "the built-in now points somewhere else")
+        raise builtin_parts.server_unconfigured(name, "the built-in now points somewhere else")
     if name in await account_disabled_builtins(grant["user_id"]):
         raise _unconfigured(name, "the user has switched it off")
     # Last of the refusals that read nothing of the frame, since it may wait
