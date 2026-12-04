@@ -178,10 +178,12 @@ Deliver both files and say which is the source. The docx is the thing the user e
 A filing or a web page that exists only as HTML (SEC EDGAR primary documents are `.htm`; a filing package almost never carries a PDF, so check its `index.json` before looking for one) renders through the same LibreOffice call with the Writer/Web filter named explicitly. There is no browser engine here, so this is the only HTML to PDF route:
 
 ```bash
-curl -sS -A "LangAlpha research@example.com" -o <task>/filing.htm "$URL"   # EDGAR rejects requests without a User-Agent
+curl -sS -A "$EDGAR_IDENTITY" -o <task>/filing.htm "$URL"   # SEC asks every client for a name and email as its User-Agent
 soffice -env:UserInstallation=file://$PROFILE --headless --norestore --nologo \
         --convert-to 'pdf:writer_web_pdf_Export' --outdir <task> <task>/filing.htm
 ```
+
+An empty `EDGAR_IDENTITY` means EDGAR access is not set up on this computer: tell the user rather than fetching with a made-up contact.
 
 The page comes out A4 whatever the source expects, a wide table wraps or splits across pages, and a statement that spans a page break is two tables to `extract.py`. Treat the result as a reading copy, not a facsimile: for numbers, prefer the filing's own structured data (the XBRL `Financial_Report.xlsx` or the R pages) and use the rendered PDF to confirm what the page says.
 
