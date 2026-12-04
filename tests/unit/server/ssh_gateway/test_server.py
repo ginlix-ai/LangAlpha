@@ -612,6 +612,35 @@ class TestWhatALoginMayHold:
         monkeypatch.setattr(admission.resource, "getrlimit", lambda _: (65536, 65536))
         assert admission.unchecked_slots() == admission.MAX_UNCHECKED_CONNECTIONS
 
+    @pytest.mark.parametrize(
+        ("limits", "raised", "warned"),
+        [
+            ((1024, 1048576), (1048576, 1048576), False),
+            ((1024, 2048), (2048, 2048), True),
+            ((65536, 65536), None, False),
+        ],
+    )
+    def test_the_soft_file_limit_is_lifted_and_a_low_hard_one_told(
+        self, monkeypatch, caplog, limits, raised, warned
+    ):
+        """No pod spec sets a container's open-file limit, so the gateway
+        lifts its soft limit itself, and says so where the runtime's hard
+        limit leaves it short of what its login cap is sized for."""
+        current = list(limits)
+        set_to = []
+
+        def setrlimit(_, value):
+            set_to.append(value)
+            current[:] = value
+
+        monkeypatch.setattr(server.resource, "getrlimit", lambda _: tuple(current))
+        monkeypatch.setattr(server.resource, "setrlimit", setrlimit)
+        with caplog.at_level(logging.INFO, logger=server.__name__):
+            server._raise_open_file_limit()
+
+        assert set_to == ([raised] if raised else [])
+        assert ("under the 4096 the gateway is sized for" in caplog.text) == warned
+
     @pytest.mark.asyncio
     async def test_a_connection_that_changes_its_name_is_disconnected(
         self, tunnels, monkeypatch
