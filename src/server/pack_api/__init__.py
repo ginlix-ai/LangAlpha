@@ -35,6 +35,7 @@ PUBLIC_MODULES: tuple[str, ...] = (
     "src.server.pack_api.http",  # what a pack's routes depend on
     "src.server.pack_api.mcp",  # a workspace's resolved MCP state
     "src.server.pack_api.mcp_catalog",  # a user's MCP catalog rows
+    "src.server.pack_api.migrations",  # the migration runner's lock, for a pack's own command
     "src.server.pack_api.outbox_jobs",  # the pack's own jobs on the hook outbox
     "src.server.pack_api.pending_work",  # work the pack keeps waiting on something removable
     "src.server.pack_api.relay",  # refusing a governed call at the egress relay, credential kinds

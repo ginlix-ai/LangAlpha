@@ -21,7 +21,9 @@ Subcommands::
 
 ``alembic upgrade head`` moves the base chain alone. Every command that
 writes holds one Postgres advisory lock for its whole pass, so two containers
-starting at once run one after the other.
+starting at once run one after the other. Every form of ``upgrade`` first
+asks each pack on disk that ships ``migrations/lineage.py`` whether the
+database may be upgraded at all (``UPGRADE_REFUSAL``).
 """
 
 from __future__ import annotations
@@ -29,11 +31,13 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib.util
+import os
 import re
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -73,6 +77,25 @@ _INI = REPOSITORY / "alembic.ini"
 #: before the revisions above it go down, so it reads only what stands both
 #: at its own revision and at every later one.
 DOWNGRADE_REFUSAL = "downgrade_refusal"
+
+#: The file in a pack's ``migrations/`` folder that holds ``UPGRADE_REFUSAL``.
+LINEAGE_FILE = "lineage.py"
+
+#: What a pack's ``LINEAGE_FILE`` defines: a function that takes a SQLAlchemy
+#: connection, only reads, and returns why this database must not be
+#: upgraded as it stands, or None. A database another line of the product
+#: built can carry a base version marker whose revision means something else
+#: here; an upgrade would trust it, skip what never ran, and commit part of
+#: its work before failing. The base cannot tell such a database apart, and
+#: the pack of the line that built it can, so the runner asks every pack on
+#: disk that ships the file, in a read-only transaction, before any chain
+#: moves.
+UPGRADE_REFUSAL = "upgrade_refusal"
+
+#: How long a statement of a lineage hook waits for a lock before the run
+#: gives up asking: a hook queued behind another session's lock would hold
+#: the run's advisory lock, and with it every container's start.
+LINEAGE_LOCK_TIMEOUT = "10s"
 
 #: A version table a pack's chain may record itself in: Postgres keeps 63
 #: bytes of a name and cuts the rest, so two longer names could share a table.
@@ -221,6 +244,64 @@ def pack_chains() -> tuple[Chain, ...]:
     return tuple(chain for chain in found if chain is not None)
 
 
+@dataclass(frozen=True)
+class Lineage:
+    """A pack's ``migrations/lineage.py``, whose ``UPGRADE_REFUSAL`` the
+    runner asks before an upgrade moves any chain."""
+
+    name: str
+    path: Path
+
+    def hook(self) -> Callable[[object], str | None]:
+        return _lineage_hook(self)
+
+
+@cache
+def _lineage_hook(lineage: Lineage) -> Callable[[object], str | None]:
+    """The file's ``UPGRADE_REFUSAL``, loaded by its path as a revision is,
+    so the pack's package and its imports are never loaded. A file that
+    cannot be loaded, or defines no hook, refuses the run: an upgrade the
+    pack could not be asked about is one it may have refused."""
+    from src.config.pack_roots import shown
+
+    where = f"the lineage file of the pack {lineage.name!r}, {shown(lineage.path)},"
+    spec = importlib.util.spec_from_file_location(
+        f"langalpha_pack_lineage_{lineage.name}", lineage.path
+    )
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as e:
+        raise MigrateError(
+            f"{where} could not be loaded, so the pack could not be asked whether this "
+            f"database may be upgraded, and nothing was changed: {type(e).__name__}: {e}"
+        ) from e
+    ask = getattr(module, UPGRADE_REFUSAL, None)
+    if not callable(ask):
+        raise MigrateError(
+            f"{where} defines no {UPGRADE_REFUSAL}(bind), so the pack could not be asked "
+            f"whether this database may be upgraded, and nothing was changed"
+        )
+    return ask
+
+
+def pack_lineage(name: str, folder: Path) -> Lineage | None:
+    """The lineage file of the pack in ``folder``, or None where it ships
+    none. A pack with no chain of its own may ship one: what line built a
+    database is not a question of the pack's tables."""
+    path = folder / "migrations" / LINEAGE_FILE
+    return Lineage(name=name, path=path) if path.is_file() else None
+
+
+def pack_lineages() -> tuple[Lineage, ...]:
+    """Every pack on disk that ships a lineage file, by name, found as
+    ``pack_chains`` finds chains."""
+    from src.packs import _folders
+
+    found = (pack_lineage(name, folder) for name, folder in sorted(_folders().items()))
+    return tuple(lineage for lineage in found if lineage is not None)
+
+
 # --- a chain read from its files -----------------------------------------------
 
 
@@ -335,8 +416,33 @@ class Database(Protocol):
         """Each of ``revisions`` whose ``downgrade_refusal`` says it cannot
         go down, with its words, asked in a read-only transaction."""
 
+    def lineage_refusals(self, lineages: Sequence[Lineage]) -> list[tuple[str, str]]:
+        """Each pack of ``lineages`` whose ``upgrade_refusal`` says this
+        database must not be upgraded, with its words, asked in a read-only
+        transaction."""
+
     def lock(self) -> AbstractContextManager[None]:
         """Holds the run's advisory lock until exit, however it exits."""
+
+
+def _judged(words: object) -> str | None:
+    """A refusal hook's answer as the runner takes it: None for nothing
+    found, words for a refusal. Anything else is a hook off its contract,
+    and an answer the runner cannot read refuses rather than lets the run
+    through."""
+    if words is None:
+        return None
+    if isinstance(words, str) and words.strip():
+        return words
+    return f"answered {words!r}, which is neither None nor words saying why it refuses"
+
+
+def _failure(error: Exception) -> str:
+    from sqlalchemy.exc import DBAPIError
+
+    if isinstance(error, DBAPIError):
+        return str(error.orig or error)
+    return f"{type(error).__name__}: {error}"
 
 
 class Postgres:
@@ -368,32 +474,64 @@ class Postgres:
 
         command.downgrade(chain.config(self.url), target)
 
-    def refusals(self, chain: Chain, revisions: Sequence[str]) -> list[tuple[str, str]]:
+    @contextmanager
+    def _read_only(self, *, lock_timeout: str | None = None) -> Iterator[object]:
+        """A connection on which every transaction is read-only, rolled back
+        however it exits, so a hook that writes fails rather than writes,
+        even after ending its transaction to open another. The session
+        settings are committed before a hook has the connection: Postgres
+        undoes a session ``SET`` when the transaction it ran in rolls back.
+        They end with the connection, which the pool never keeps."""
         from sqlalchemy import text
-        from sqlalchemy.exc import DBAPIError
 
-        found = []
         with self._engine.connect() as conn:
+            conn.execute(text("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"))
+            if lock_timeout is not None:
+                conn.execute(text(f"SET lock_timeout = '{lock_timeout}'"))
+            conn.commit()
             conn.execute(text("SET TRANSACTION READ ONLY"))
             try:
-                for revision in revisions:
-                    ask = getattr(chain.module(revision), DOWNGRADE_REFUSAL, None)
-                    if not callable(ask):
-                        continue
-                    try:
-                        words = ask(conn)
-                    except DBAPIError as e:
-                        # A failed statement leaves the transaction aborted,
-                        # so no later revision could be asked either.
-                        raise MigrateError(
-                            f"the {chain.name!r} chain's revision {revision} could not be "
-                            f"asked whether it can go down, and nothing was changed: "
-                            f"{e.orig or e}"
-                        ) from e
-                    if words:
-                        found.append((revision, words))
+                yield conn
             finally:
                 conn.rollback()
+
+    def refusals(self, chain: Chain, revisions: Sequence[str]) -> list[tuple[str, str]]:
+        found = []
+        with self._read_only() as conn:
+            for revision in revisions:
+                ask = getattr(chain.module(revision), DOWNGRADE_REFUSAL, None)
+                if not callable(ask):
+                    continue
+                try:
+                    words = ask(conn)
+                except Exception as e:
+                    # A failed statement leaves the transaction aborted, so
+                    # no later revision could be asked either.
+                    raise MigrateError(
+                        f"the {chain.name!r} chain's revision {revision} could not be "
+                        f"asked whether it can go down, and nothing was changed: {_failure(e)}"
+                    ) from e
+                if (refusal := _judged(words)) is not None:
+                    found.append((revision, refusal))
+        return found
+
+    def lineage_refusals(self, lineages: Sequence[Lineage]) -> list[tuple[str, str]]:
+        found = []
+        # Unlike a downgrade, which an operator runs and watches, this is
+        # asked at every container's start while the others wait on the
+        # run's lock, so a hook queued behind a lock must end.
+        with self._read_only(lock_timeout=LINEAGE_LOCK_TIMEOUT) as conn:
+            for lineage in lineages:
+                ask = lineage.hook()
+                try:
+                    words = ask(conn)
+                except Exception as e:
+                    raise MigrateError(
+                        f"the pack {lineage.name!r} could not be asked whether this "
+                        f"database may be upgraded, and nothing was changed: {_failure(e)}"
+                    ) from e
+                if (refusal := _judged(words)) is not None:
+                    found.append((lineage.name, refusal))
         return found
 
     @contextmanager
@@ -411,6 +549,14 @@ class Postgres:
             key = {"k": LOCK_KEY}
             take = text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))")
             if not conn.execute(take, key).scalar():
+                held = _held_here()
+                if held and held & _holding_sessions(conn):
+                    # A session this thread opened holds it: an enclosing
+                    # run, such as a pack's command moving the database
+                    # before it upgrades, which would wait on this one
+                    # forever. The enclosing run lets it go.
+                    yield
+                    return
                 # Polled, never waited on in one statement: a statement
                 # waiting holds a snapshot, and a CREATE INDEX CONCURRENTLY in
                 # the run holding the lock waits for every older snapshot, so
@@ -423,9 +569,12 @@ class Postgres:
                     time.sleep(LOCK_POLL_SECONDS)
                     if conn.execute(take, key).scalar():
                         break
+            session = (os.getpid(), *conn.execute(text(_SESSION)).one())
+            _HELD.set(_HELD.get() | {session})
             try:
                 yield
             finally:
+                _HELD.set(_HELD.get() - {session})
                 try:
                     conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
                 except DBAPIError as e:
@@ -443,7 +592,7 @@ class Postgres:
 #: ``pg_locks`` as its high 32 bits in ``classid``, its low 32 bits in
 #: ``objid`` and 1 in ``objsubid``, in the database it was taken in.
 _HOLDERS = """
-    SELECT l.pid, a.application_name
+    SELECT l.pid, a.application_name, a.backend_start
     FROM pg_locks AS l
     JOIN pg_stat_activity AS a ON a.pid = l.pid,
          (SELECT hashtextextended(:k, 0) AS key) AS k
@@ -462,7 +611,33 @@ def lock_holders(conn) -> list[tuple[int, str | None]]:
     advisory lock, read on the SQLAlchemy connection ``conn``."""
     from sqlalchemy import text
 
-    return [(pid, name) for pid, name in conn.execute(text(_HOLDERS), {"k": LOCK_KEY})]
+    return [(pid, name) for pid, name, _ in conn.execute(text(_HOLDERS), {"k": LOCK_KEY})]
+
+
+#: One session told apart from every other the server has had: a pid is
+#: reused once its session ends, its start time with it is not.
+_SESSION = "SELECT pid, backend_start FROM pg_stat_activity WHERE pid = pg_backend_pid()"
+
+#: The sessions holding the run's lock that this flow of control opened, each
+#: with the process that opened it. A context variable, so another thread and
+#: another task on one event loop each start with none and wait like another
+#: process; a forked child inherits the record, which is why it names the
+#: process.
+_HELD: ContextVar[frozenset[tuple[int, object, object]]] = ContextVar(
+    "migrate_lock_sessions", default=frozenset()
+)
+
+
+def _held_here() -> set[tuple[object, object]]:
+    me = os.getpid()
+    return {(pid, start) for owner, pid, start in _HELD.get() if owner == me}
+
+
+def _holding_sessions(conn) -> set[tuple[object, object]]:
+    """The sessions holding the run's lock in ``conn``'s database."""
+    from sqlalchemy import text
+
+    return {(pid, start) for pid, _, start in conn.execute(text(_HOLDERS), {"k": LOCK_KEY})}
 
 
 def _waiting_words(holders: Sequence[tuple[int, str | None]]) -> str:
@@ -503,6 +678,31 @@ def database_url() -> str:
     module = _database_module()
     module.load_environment()
     return module.database_url()
+
+
+@contextmanager
+def migration_lock(url: str | None = None) -> Iterator[str]:
+    """Holds the runner's advisory lock until exit, at ``url`` or the
+    database the runner reads, and yields that database's URL. A pack's
+    command that moves a database another line built holds it for its whole
+    pass, ``run_upgrade`` included, so a run starting meanwhile waits rather
+    than finds a database half moved."""
+    db = Postgres(url if url is not None else database_url())
+    with db.lock():
+        yield db.url
+
+
+def run_upgrade(url: str | None = None) -> None:
+    """Every chain to its head, as ``python -m src.packs.migrate upgrade``
+    runs them, at ``url`` or the database the runner reads: every pack's
+    lineage file asked first, then the base chain and each pack's by name,
+    refusing as it does with ``MigrateError``. Inside ``migration_lock`` on
+    the same database and thread it runs under the lock already held."""
+    upgrade(
+        Postgres(url if url is not None else database_url()),
+        _on_disk(None, pack_chains),
+        lineages=_on_disk(None, pack_lineages),
+    )
 
 
 # --- the commands --------------------------------------------------------------
@@ -565,12 +765,36 @@ def _refuse_unmet_requirements(db: Database, chain: Chain) -> None:
             )
 
 
+def _refuse_where_a_lineage_refuses(db: Database, lineages: Sequence[Lineage]) -> None:
+    if not lineages:
+        return
+    refused = db.lineage_refusals(sorted(lineages, key=lambda lineage: lineage.name))
+    if refused:
+        raise MigrateError(
+            "this database is not upgraded as it stands, and nothing was changed:"
+            + "".join(f"\n  the pack {name!r} refuses: {words}" for name, words in refused)
+        )
+
+
 def upgrade(
-    db: Database, packs: Sequence[Chain], *, base: bool = True
+    db: Database,
+    packs: Sequence[Chain],
+    *,
+    base: bool = True,
+    lineages: Sequence[Lineage] | None = None,
 ) -> None:
     """The base chain to its head (unless ``base`` is False), then each of
-    ``packs`` by name to its head, under the run's lock."""
+    ``packs`` by name to its head, under the run's lock. Refused before any
+    chain moves where a pack's lineage file refuses the database
+    (``UPGRADE_REFUSAL``), whichever chains the run would move: ``lineages``
+    where given, else every pack's on disk, so a caller that names none still
+    asks them."""
+    if lineages is None:
+        lineages = pack_lineages()
+    for lineage in lineages:
+        lineage.hook()
     with db.lock():
+        _refuse_where_a_lineage_refuses(db, lineages)
         if base:
             db.upgrade(BASE_CHAIN, "head")
         for chain in sorted(packs, key=lambda chain: chain.name):
@@ -720,12 +944,12 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _found(packs: Sequence[Chain] | None) -> tuple[Chain, ...]:
-    """The pack chains a command acts on: ``packs`` where given, else every
-    pack on disk, found through ``config.yaml``, whose faults become the
-    run's refusal rather than a traceback."""
-    if packs is not None:
-        return tuple(packs)
+def _on_disk(given: Sequence | None, find: Callable[[], tuple]) -> tuple:
+    """``given`` where it is, else what ``find`` reads off the packs on disk,
+    found through ``config.yaml``, whose faults become the run's refusal
+    rather than a traceback."""
+    if given is not None:
+        return tuple(given)
     import yaml
     from pydantic import ValidationError
 
@@ -733,7 +957,7 @@ def _found(packs: Sequence[Chain] | None) -> tuple[Chain, ...]:
     from src.packs import PackError
 
     try:
-        return pack_chains()
+        return find()
     except (PackError, PackRootsError, ValidationError, yaml.YAMLError) as e:
         raise MigrateError(f"the packs on disk could not be found: {e}") from e
 
@@ -743,11 +967,14 @@ def main(
     *,
     connect: Callable[[], Database] | None = None,
     packs: Sequence[Chain] | None = None,
+    lineages: Sequence[Lineage] | None = None,
 ) -> int:
     """Runs one command; 0 done, 3 for ``unknown`` finding a revision, 1 for
-    a refusal or failure, its words on stderr. Packs are found only for a
-    command that acts on them, so the base chain alone runs whatever the
-    packs' configuration holds."""
+    a refusal or failure, its words on stderr. ``packs`` and ``lineages``
+    stand in for the chains and lineage files on disk. Every ``upgrade``
+    needs the packs on disk, even ``--base-only``, since each one's lineage
+    file is asked first, so a run whose packs cannot be found is refused
+    rather than moving a database no pack was asked about."""
     from alembic.util import CommandError
     from sqlalchemy.exc import OperationalError
 
@@ -766,15 +993,16 @@ def main(
                 raise MigrateError("upgrade takes --base-only or a pack, not both")
             chains: tuple[Chain, ...] = ()
         else:
-            chains = _found(packs)
+            chains = _on_disk(packs, pack_chains)
+        asked = _on_disk(lineages, pack_lineages) if args.command == "upgrade" else ()
         db = connect() if connect is not None else Postgres(database_url())
         if args.command == "upgrade":
             if args.base_only:
-                upgrade(db, (), base=True)
+                upgrade(db, (), base=True, lineages=asked)
             elif args.pack:
-                upgrade(db, (_pack(args.pack, chains),), base=False)
+                upgrade(db, (_pack(args.pack, chains),), base=False, lineages=asked)
             else:
-                upgrade(db, chains)
+                upgrade(db, chains, lineages=asked)
         elif args.command == "downgrade":
             chain = BASE_CHAIN if args.chain == BASE else _pack(args.chain, chains)
             downgrade(db, chain, args.revision, chains)

@@ -110,6 +110,47 @@ So SQL is written out with its table names in the revision's own file, never ass
 
 A revision may set `adopts_existing = True`. Only the server's start reads it: where the pack's chain is unrecorded, every pending revision sets it and every table the pack declares exists, the server warns and starts instead of refusing. Nothing else acts on the flag, so a revision that sets it does the adopting itself: it does nothing where its tables exist, creates them where none do, and refuses a database where only some exist, as finance's `0001` does for the tables the base chain's history created. An ordinary revision never sets it.
 
+## A database another line built
+
+A line of the product that forked the base chain at some revision and numbered its own revisions on from there leaves a database whose base version marker can name a revision this build has with another meaning. `upgrade` would trust the marker, skip revisions that never ran, and fail many revisions later, after some had committed (several base revisions run autocommit blocks). The base cannot tell such a database apart. The pack that came from that line can.
+
+Such a pack ships `migrations/lineage.py` beside its `versions/` folder, or in a `migrations/` folder of its own where it keeps no chain, defining `upgrade_refusal(bind)`: why this database must not be upgraded as it stands, or None.
+
+```python
+"""What the notebook line leaves in a database it built."""
+
+from sqlalchemy import text
+
+
+def upgrade_refusal(bind) -> str | None:
+    if bind.execute(text("SELECT to_regclass('notebook_line_marker')")).scalar() is None:
+        return None
+    return (
+        "the notebook line built this database, and its base version marker is that "
+        "line's; move it first: python -m src.packs.notebook.move"
+    )
+```
+
+- Every form of `upgrade` (every chain, `--base-only`, one pack) asks every pack on disk that ships the file, whether or not `config.yaml` runs it, under the advisory lock and before any chain moves. A refusal stops the run, listing every pack that refused with its words, and changes nothing. So does a hook that fails or answers with anything but None or words, a file that cannot be loaded, or packs on disk that cannot be found. `alembic upgrade head` asks nothing: only the runner does.
+- The hook only reads. The runner asks it on a connection whose every transaction is read-only, one the hook opens after a commit or a rollback included, and rolls back, so a write fails and is reported as the pack's. A statement waiting more than 10 seconds for a lock fails the same way, since every container's start waits on the run.
+- `tests/unit/migrations/test_lineage_hooks.py` holds every pack's file to the hook, the constants and helpers it uses, SQL that is SELECT alone, no imports but `text` from SQLAlchemy, and no reach past `execute` (no `commit`, a raw connection or the engine). The runner loads the file by its path and never imports the pack's package itself, though only that test keeps the file from importing it.
+- `downgrade`, `current`, `unknown` and `revision` do not ask it. Neither does the server's start, which reads version tables without Alembic or SQLAlchemy and would serve a base marker ahead of its build; the `upgrade` the container entrypoint runs first is what stops such a database, and a refusal there ends the container's start.
+- Moving the database onto this build's chains is the pack's own command, run by an operator. An upgrade never runs it, and the hook only names it.
+
+The move holds the runner's advisory lock for its whole pass, the upgrade included, so a container starting mid-move waits rather than upgrading a database half moved and serving it before the pack has carried its data. `src.server.pack_api.migrations` gives the command what it needs: `migration_lock` holds the lock and yields the database's URL, and `upgrade` runs every chain as `python -m src.packs.migrate upgrade` does, lineage files first, raising `MigrateError` where it refuses. Called inside `migration_lock` on the same database, in the same thread or task, `upgrade` runs under the lock already held, and so does `main(["upgrade"])`; another thread, task or process waits for it.
+
+```python
+from src.server.pack_api.migrations import migration_lock, upgrade
+
+with migration_lock() as url:
+    ...  # prepare: rewrite what the other line left so the base marker means what this build reads, and the lineage file stops refusing
+    upgrade(url)  # every chain to its head
+    ...  # carry: move the line's data into this build's tables
+# released here, on success, on an exception, or when the process ends
+```
+
+Starting the runner as a subprocess (`python -m src.packs.migrate upgrade`) while holding the lock waits forever: the lock is the session's, and the subprocess is another session waiting for this one to end.
+
 ## A variant on a moving base
 
 - When the base moves under the pack, nothing in the pack's chain changes. A base change the pack's revisions rely on shows in the `schema.*` lines of `src/packs/CONTRACT.txt`'s diff (`python scripts/variant/contract.py --since <old pin>`): the cut, the columns a foreign key may reference and the functions a trigger may execute.

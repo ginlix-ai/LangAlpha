@@ -29,13 +29,16 @@ def _below_the_cut() -> str:
 class FakeDb:
     """Version tables in memory; an upgrade records the chain's head."""
 
-    def __init__(self, tables=None, fail_on=None, refusing=None):
+    def __init__(self, tables=None, fail_on=None, refusing=None, lineage_refusing=None):
         self.tables = dict(tables or {})
         self.calls = []
         self.fail_on = fail_on
         #: (chain name, revision) -> the words its downgrade_refusal returns.
         self.refusing = dict(refusing or {})
         self.asked = []
+        #: pack name -> the words its upgrade_refusal returns.
+        self.lineage_refusing = dict(lineage_refusing or {})
+        self.lineages_asked = []
         self.held = False
         self.released = 0
 
@@ -63,6 +66,16 @@ class FakeDb:
             if (chain.name, rev) in self.refusing
         ]
 
+    def lineage_refusals(self, lineages):
+        assert self.held, "a pack's lineage was asked outside the lock"
+        assert not self.calls, "a pack's lineage was asked after a chain moved"
+        self.lineages_asked.append(tuple(lineage.name for lineage in lineages))
+        return [
+            (lineage.name, self.lineage_refusing[lineage.name])
+            for lineage in lineages
+            if lineage.name in self.lineage_refusing
+        ]
+
     @contextmanager
     def lock(self):
         self.held = True
@@ -86,7 +99,7 @@ def _named(tmp_path, name):
 def test_upgrade_runs_the_base_and_then_each_pack_by_name(tmp_path):
     zeta, alpha = _named(tmp_path, "zeta"), _named(tmp_path, "alpha")
     db = FakeDb()
-    migrate.upgrade(db, (zeta, alpha))
+    migrate.upgrade(db, (zeta, alpha), lineages=())
     assert db.calls == [
         ("upgrade", "base", "head"),
         ("upgrade", "alpha", "head"),
@@ -128,7 +141,7 @@ def test_a_requirement_past_the_base_head_is_refused(tmp_path):
     )
     db = FakeDb()
     with pytest.raises(MigrateError, match="requires base revision 999, which this build's base"):
-        migrate.upgrade(db, (chain,))
+        migrate.upgrade(db, (chain,), lineages=())
     assert db.calls == [("upgrade", "base", "head")]
 
 
@@ -138,20 +151,20 @@ def test_a_pending_revision_with_no_requirement_is_refused(tmp_path):
     )
     db = FakeDb()
     with pytest.raises(MigrateError, match=r"revision 0001 sets no requires_base.*requires_base = "):
-        migrate.upgrade(db, (chain,))
+        migrate.upgrade(db, (chain,), lineages=())
     assert db.calls == [("upgrade", "base", "head")]
 
 
 def test_only_pending_revisions_are_held_to_their_requirement(notebook):
     db = FakeDb({"alembic_version": ("156",), "alembic_version_notebook": ("0002",)})
-    migrate.upgrade(db, (notebook,), base=False)
+    migrate.upgrade(db, (notebook,), base=False, lineages=())
     assert db.calls == [("upgrade", "notebook", "head")]
 
 
 def test_the_lock_is_released_when_a_chain_fails(notebook):
     db = FakeDb(fail_on="notebook")
     with pytest.raises(RuntimeError, match="notebook failed"):
-        migrate.upgrade(db, (notebook,))
+        migrate.upgrade(db, (notebook,), lineages=())
     assert db.released == 1 and not db.held
 
 
@@ -311,8 +324,14 @@ class _ReadConn:
     def one(self):
         return self.outside
 
+    def scalar(self):
+        return self.outside
+
     def rollback(self):
         self.sent.append("rollback")
+
+    def commit(self):
+        self.sent.append("commit")
 
 
 def test_the_database_asks_each_revision_read_only_and_changes_nothing(monkeypatch):
@@ -325,11 +344,17 @@ def test_the_database_asks_each_revision_read_only_and_changes_nothing(monkeypat
     [(revision, words)] = refused
     assert revision == "158"
     assert "2 automations row(s) whose trigger_type is not one of" in words
-    assert conn.sent[0] == "SET TRANSACTION READ ONLY"
-    assert conn.sent[1].startswith("SELECT (SELECT count(*) FROM wakeups")
-    assert conn.sent[2:] == ["rollback", "close"]
+    # The session's read-only default is committed before a hook has the
+    # connection, so a hook's own rollback cannot undo it.
+    assert conn.sent[:3] == [
+        "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY",
+        "commit",
+        "SET TRANSACTION READ ONLY",
+    ]
+    assert conn.sent[3].startswith("SELECT (SELECT count(*) FROM wakeups")
+    assert conn.sent[4:] == ["rollback", "close"]
     # Nothing but the counts was sent: no lock, no write.
-    assert len(conn.sent) == 4
+    assert len(conn.sent) == 6
 
 
 def test_revision_writes_the_next_file_with_its_rollback_note(tmp_path, monkeypatch, capsys):
@@ -438,11 +463,12 @@ def test_two_packs_naming_one_table_clash(deploy):
 class _LockConn:
     """A lock session that answers by statement and records what is sent."""
 
-    def __init__(self, takes, *, version=160000, unlock_fails=False, holders=((4242, "langalpha-migrate"),)):
+    def __init__(self, takes, *, version=160000, unlock_fails=False, holders=((4242, "langalpha-migrate", "t0"),), session=(1, "t1")):
         self.takes = iter(takes)
         self.version = version
         self.unlock_fails = unlock_fails
         self.holders = list(holders)
+        self.session = session
         self.sent = []
         self.options = {}
 
@@ -461,6 +487,8 @@ class _LockConn:
             raise OperationalError(text, {}, Exception("terminating connection"))
         if "FROM pg_locks" in text:
             return iter(self.holders)
+        if "pg_backend_pid()" in text:
+            return _Result(self.session)
         return _Result(None)
 
     def close(self):
@@ -472,6 +500,9 @@ class _Result:
         self.value = value
 
     def scalar(self):
+        return self.value
+
+    def one(self):
         return self.value
 
 
@@ -521,9 +552,10 @@ def test_a_run_waiting_for_the_lock_polls_and_never_blocks_in_a_statement(monkey
         "SHOW server_version_num",
         "SET idle_session_timeout = 0",
         "SELECT pg_try_advisory_lock",
-        "SELECT l.pid, a.application_name",
+        "SELECT l.pid, a.application_name, a.backend_start",
         "SELECT pg_try_advisory_lock",
         "SELECT pg_try_advisory_lock",
+        "SELECT pid, backend_start",
         "SELECT pg_advisory_unlock",
         "close",
     ]
@@ -536,13 +568,92 @@ def test_a_run_waiting_for_the_lock_polls_and_never_blocks_in_a_statement(monkey
 def test_a_long_wait_names_the_holder_again_every_report_period(monkeypatch, capsys):
     clock = iter(range(0, 1000, 10))
     monkeypatch.setattr(migrate.time, "monotonic", lambda: next(clock))
-    conn = _LockConn([False] * 7 + [True], holders=((7, None),))
+    conn = _LockConn([False] * 7 + [True], holders=((7, None, "t0"),))
     with _postgres(monkeypatch, conn).lock():
         pass
     told = capsys.readouterr().err.count("is held by pid 7 (no application name)")
     # A clock ten seconds on at every read, over seven polls: the run says
     # so at the first and then once thirty seconds have passed, twice more.
     assert told == 3
+
+
+def test_a_run_inside_a_lock_this_thread_holds_runs_under_it(monkeypatch):
+    """A pack's command moving a database holds the lock and then upgrades:
+    the inner run finds its own thread's session holding the lock, runs
+    under it and leaves it held, rather than waiting on itself forever."""
+    outer = _LockConn([True], session=(41, "t41"))
+    inner = _LockConn([False], holders=((41, "langalpha-migrate", "t41"),))
+    with _postgres(monkeypatch, outer).lock():
+        with _postgres(monkeypatch, inner).lock():
+            pass
+        assert migrate._held_here() == {(41, "t41")}
+    assert migrate._held_here() == set()
+    assert not any("unlock" in s for s in inner.sent)
+    assert inner.sent[-1] == "close"
+    assert any("pg_advisory_unlock" in s for s in outer.sent)
+
+
+def test_a_lock_held_by_a_session_of_another_thread_or_database_is_waited_for(monkeypatch, capsys):
+    """The holder matches only on a session this thread opened: one with the
+    same pid that started at another time, the same pid on another server
+    or database, or this process's other thread, is another run."""
+    outer = _LockConn([True], session=(41, "t41"))
+    other = _LockConn([False, True], holders=((41, "langalpha-migrate", "another start"),))
+    with _postgres(monkeypatch, outer).lock():
+        with _postgres(monkeypatch, other).lock():
+            pass
+    assert any("pg_advisory_unlock" in s for s in other.sent)
+    assert "held by pid 41 (langalpha-migrate)" in capsys.readouterr().err
+
+    import threading
+
+    seen = []
+    with _postgres(monkeypatch, _LockConn([True], session=(41, "t41"))).lock():
+        thread = threading.Thread(target=lambda: seen.append(migrate._held_here()))
+        thread.start()
+        thread.join()
+    assert seen == [set()]
+
+
+def test_a_forked_child_and_another_task_hold_nothing(monkeypatch):
+    """The record of a held lock belongs to the flow of control that took
+    it: a child forked inside the block inherits the record but is another
+    process, and a task already running on the same event loop never had
+    it, so each waits as another run would."""
+    import asyncio
+    from unittest.mock import patch
+
+    seen = {}
+
+    async def run():
+        held = asyncio.Event()
+        looked = asyncio.Event()
+
+        async def bystander():
+            await held.wait()
+            seen["task"] = migrate._held_here()
+            looked.set()
+
+        task = asyncio.create_task(bystander())
+        with _postgres(monkeypatch, _LockConn([True], session=(41, "t41"))).lock():
+            assert migrate._held_here() == {(41, "t41")}
+            held.set()
+            await looked.wait()
+            with patch.object(migrate.os, "getpid", return_value=99999):
+                seen["child"] = migrate._held_here()
+        await task
+
+    asyncio.run(run())
+    assert seen == {"task": set(), "child": set()}
+
+
+def test_the_lock_is_let_go_and_forgotten_when_the_block_raises(monkeypatch):
+    conn = _LockConn([True], session=(41, "t41"))
+    with pytest.raises(RuntimeError, match="the move failed"):
+        with _postgres(monkeypatch, conn).lock():
+            raise RuntimeError("the move failed")
+    assert migrate._held_here() == set()
+    assert any("pg_advisory_unlock" in s for s in conn.sent)
 
 
 def test_a_server_before_14_keeps_its_idle_session_setting(monkeypatch):
@@ -570,7 +681,7 @@ def test_a_run_whose_unlock_fails_exits_0(monkeypatch, capsys):
     conn = _LockConn([True], unlock_fails=True)
     db = _postgres(monkeypatch, conn)
     monkeypatch.setattr(db, "upgrade", lambda chain, target: None)
-    assert migrate.main(["upgrade", "--base-only"], connect=lambda: db) == 0
+    assert migrate.main(["upgrade", "--base-only"], connect=lambda: db, lineages=()) == 0
 
 
 # --- packs found only where a command needs them ---------------------------------
@@ -582,15 +693,16 @@ def broken_roots(monkeypatch, tmp_path):
     monkeypatch.setattr(pack_roots, "pack_roots", lambda: (DEFAULT_ROOT, tmp_path / "gone"))
 
 
-def test_the_base_chain_alone_runs_whatever_the_packs_configuration_holds(broken_roots):
-    db = FakeDb()
-    assert migrate.main(["upgrade", "--base-only"], connect=lambda: db) == 0
-    assert db.calls == [("upgrade", "base", "head")]
-
-
 @pytest.mark.parametrize(
     "command",
-    [["upgrade"], ["upgrade", "notebook"], ["downgrade", "base", BASE_CUT], ["current"], ["unknown"]],
+    [
+        ["upgrade"],
+        ["upgrade", "--base-only"],
+        ["upgrade", "notebook"],
+        ["downgrade", "base", BASE_CUT],
+        ["current"],
+        ["unknown"],
+    ],
 )
 def test_a_command_that_needs_the_packs_refuses_when_they_cannot_be_found(
     broken_roots, capsys, command
@@ -702,4 +814,224 @@ def test_a_refusal_that_fails_is_the_runs_refusal_naming_its_revision(monkeypatc
     assert "the 'base' chain's revision 158 could not be asked whether it can go down" in err
     assert "nothing was changed" in err and 'relation "wakeups" does not exist' in err
     assert downgraded == []
+    assert conn.sent[-2:] == ["rollback", "close"]
+
+
+# --- a pack's lineage, asked before an upgrade moves any chain ------------------------
+
+
+_REFUSES = '''\
+from sqlalchemy import text
+
+
+def upgrade_refusal(bind):
+    return bind.execute(text("SELECT line FROM line_marker")).scalar()
+'''
+
+
+def _lineage(root, name, source=_REFUSES, *, pack_py="raise RuntimeError('the pack was imported')\n"):
+    """A pack folder in ``root`` holding ``migrations/lineage.py`` and a
+    ``pack.py`` that fails if anything imports it."""
+    folder = root / name
+    (folder / "migrations").mkdir(parents=True)
+    (folder / "pack.py").write_text(pack_py)
+    (folder / "migrations" / "lineage.py").write_text(source)
+    return migrate.pack_lineage(name, folder)
+
+
+@pytest.mark.parametrize(
+    "command", [["upgrade"], ["upgrade", "--base-only"], ["upgrade", "notebook"]]
+)
+def test_a_refusing_lineage_stops_every_upgrade_before_any_chain_moves(
+    notebook, tmp_path, capsys, command
+):
+    vline = _lineage(tmp_path, "vline")
+    db = FakeDb(
+        {"alembic_version": (_below_the_cut(),)},
+        lineage_refusing={"vline": "the vline line built this database"},
+    )
+    assert migrate.main(command, connect=lambda: db, packs=(notebook,), lineages=(vline,)) == 1
+    assert db.calls == [] and db.released == 1
+    assert db.tables == {"alembic_version": (_below_the_cut(),)}
+    assert db.lineages_asked == [("vline",)]
+    err = capsys.readouterr().err
+    assert (
+        "this database is not upgraded as it stands, and nothing was changed:\n"
+        "  the pack 'vline' refuses: the vline line built this database"
+    ) in err
+
+
+def test_every_refusing_lineage_is_named_at_once_by_pack(tmp_path, capsys):
+    root = tmp_path / "root"
+    lineages = (_lineage(root, "wline"), _lineage(root, "vline"), _lineage(root, "xline"))
+    db = FakeDb(lineage_refusing={"wline": "second", "vline": "first"})
+    assert migrate.main(["upgrade"], connect=lambda: db, packs=(), lineages=lineages) == 1
+    assert db.lineages_asked == [("vline", "wline", "xline")]
+    err = capsys.readouterr().err
+    assert err.index("the pack 'vline' refuses: first") < err.index("the pack 'wline' refuses: second")
+    assert "xline" not in err
+
+
+def test_a_lineage_that_finds_nothing_lets_the_upgrade_through(notebook, tmp_path):
+    db = FakeDb()
+    lineages = (_lineage(tmp_path, "vline"),)
+    assert migrate.main(["upgrade"], connect=lambda: db, packs=(notebook,), lineages=lineages) == 0
+    assert db.lineages_asked == [("vline",)]
+    assert db.calls == [("upgrade", "base", "head"), ("upgrade", "notebook", "head")]
+
+
+def test_the_base_chain_alone_moves_once_every_lineage_is_asked(notebook, tmp_path):
+    db = FakeDb()
+    lineages = (_lineage(tmp_path, "vline"),)
+    assert migrate.main(
+        ["upgrade", "--base-only"], connect=lambda: db, packs=(notebook,), lineages=lineages
+    ) == 0
+    assert db.lineages_asked == [("vline",)]
+    assert db.calls == [("upgrade", "base", "head")]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["downgrade", "notebook", "0001"], ["current"], ["unknown"]],
+)
+def test_only_an_upgrade_asks_a_lineage(notebook, tmp_path, command):
+    db = FakeDb(
+        {"alembic_version": (BASE_HEAD,), "alembic_version_notebook": ("0002",)},
+        lineage_refusing={"vline": "never asked"},
+    )
+    lineages = (_lineage(tmp_path, "vline"),)
+    assert migrate.main(command, connect=lambda: db, packs=(notebook,), lineages=lineages) == 0
+    assert db.lineages_asked == []
+
+
+@pytest.mark.parametrize(
+    ("source", "words"),
+    [
+        ("def upgrade_refusal(bind:\n", "could not be loaded"),
+        ("from not_an_installed_module import LINE\n", "No module named 'not_an_installed_module'"),
+        ("UPGRADE_REFUSAL = 'not a function'\n", "defines no upgrade_refusal(bind)"),
+    ],
+)
+def test_a_lineage_that_cannot_be_asked_refuses_before_the_database_is_touched(
+    tmp_path, capsys, source, words
+):
+    lineages = (_lineage(tmp_path, "vline", source),)
+    db = FakeDb()
+    assert migrate.main(["upgrade"], connect=lambda: db, packs=(), lineages=lineages) == 1
+    assert db.calls == [] and db.released == 0
+    err = capsys.readouterr().err
+    assert "the lineage file of the pack 'vline'" in err and words in err
+    assert "nothing was changed" in err
+
+
+def test_lineages_are_found_on_disk_without_importing_a_pack(tmp_path, monkeypatch):
+    """The ``pack.py`` beside each lineage file raises when imported, as a
+    pack whose runtime imports fail where the runner runs would."""
+    _lineage(tmp_path, "vline")
+    pack_fixture.write_pack(tmp_path)  # a chain and no lineage
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "plain" / "pack.py").write_text("raise RuntimeError('imported')\n")
+    (tmp_path / "plain" / "migrations").mkdir()  # the folder, and no lineage file
+    monkeypatch.setattr(pack_roots, "pack_roots", lambda: (DEFAULT_ROOT, tmp_path))
+
+    found = migrate.pack_lineages()
+    assert [lineage.name for lineage in found] == ["vline"]
+    db = FakeDb({"alembic_version": (BASE_HEAD,)})
+    assert migrate.main(["upgrade", "notebook"], connect=lambda: db) == 0
+    assert db.lineages_asked == [("vline",)]
+    assert db.calls == [("upgrade", "notebook", "head")]
+
+
+def test_the_database_asks_each_lineage_read_only_and_changes_nothing(tmp_path, monkeypatch):
+    """Every transaction on the asking session is read-only, so a hook that
+    commits and writes again still fails; and a statement queued behind a
+    lock gives up rather than hold every container's start."""
+    conn = _ReadConn("the vline line built this database")
+    db = migrate.Postgres("postgresql+psycopg://u:p@localhost/d")
+    monkeypatch.setattr(db, "_engine", type("E", (), {"connect": lambda _self: conn})())
+    lineages = (_lineage(tmp_path, "vline"), _lineage(tmp_path, "wline"))
+
+    assert db.lineage_refusals(lineages) == [
+        ("vline", "the vline line built this database"),
+        ("wline", "the vline line built this database"),
+    ]
+    assert conn.sent == [
+        "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY",
+        f"SET lock_timeout = '{migrate.LINEAGE_LOCK_TIMEOUT}'",
+        "commit",
+        "SET TRANSACTION READ ONLY",
+        "SELECT line FROM line_marker",
+        "SELECT line FROM line_marker",
+        "rollback",
+        "close",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "words"),
+    [
+        (None, None),
+        ("refused", "refused"),
+        ("", "answered '', which is neither None nor words saying why it refuses"),
+        ("  ", "answered '  ', which is neither None nor words"),
+        (0, "answered 0, which is neither None nor words"),
+        (False, "answered False, which is neither None nor words"),
+        (("a", 1), "answered ('a', 1), which is neither None nor words"),
+    ],
+)
+def test_a_hook_answers_none_or_words_and_anything_else_refuses(tmp_path, monkeypatch, answer, words):
+    conn = _ReadConn(answer)
+    db = migrate.Postgres("postgresql+psycopg://u:p@localhost/d")
+    monkeypatch.setattr(db, "_engine", type("E", (), {"connect": lambda _self: conn})())
+    found = db.lineage_refusals((_lineage(tmp_path, "vline"),))
+    if words is None:
+        assert found == []
+    else:
+        [(name, said)] = found
+        assert name == "vline" and said.startswith(words)
+
+
+def test_a_hook_raising_anything_is_the_runs_refusal_naming_its_pack(tmp_path, monkeypatch, capsys):
+    conn = _ReadConn(None)
+    db = migrate.Postgres("postgresql+psycopg://u:p@localhost/d")
+    monkeypatch.setattr(db, "_engine", type("E", (), {"connect": lambda _self: conn})())
+    monkeypatch.setattr(db, "lock", contextmanager(lambda: (yield)))
+    lineages = (
+        _lineage(tmp_path, "vline", "def upgrade_refusal(bind):\n    return bind.no_such_method()\n"),
+    )
+    assert migrate.main(["upgrade"], connect=lambda: db, packs=(), lineages=lineages) == 1
+    err = capsys.readouterr().err
+    assert "the pack 'vline' could not be asked whether this database may be upgraded" in err
+    assert "nothing was changed: AttributeError:" in err and "no_such_method" in err
+    assert conn.sent[-2:] == ["rollback", "close"]
+
+
+def test_an_upgrade_given_no_lineages_asks_every_pack_on_disk(notebook, tmp_path, monkeypatch):
+    vline = _lineage(tmp_path, "vline")
+    monkeypatch.setattr(migrate, "pack_lineages", lambda: (vline,))
+    db = FakeDb(lineage_refusing={"vline": "refused"})
+    with pytest.raises(MigrateError, match="the pack 'vline' refuses: refused"):
+        migrate.upgrade(db, (notebook,))
+    assert db.calls == []
+
+
+@pytest.mark.parametrize("error", [ProgrammingError, InternalError])
+def test_a_lineage_that_fails_is_the_runs_refusal_naming_its_pack(tmp_path, monkeypatch, capsys, error):
+    """A hook naming what is not there fails as it is planned, and one that
+    writes fails on the read-only transaction; either is told, not a
+    traceback, and no chain moves."""
+    conn = _ReadConn(None, fails=error)
+    db = migrate.Postgres("postgresql+psycopg://u:p@localhost/d")
+    monkeypatch.setattr(db, "_engine", type("E", (), {"connect": lambda _self: conn})())
+    monkeypatch.setattr(db, "lock", contextmanager(lambda: (yield)))
+    upgraded = []
+    monkeypatch.setattr(db, "upgrade", lambda chain, target: upgraded.append(chain.name))
+    lineages = (_lineage(tmp_path, "vline"),)
+
+    assert migrate.main(["upgrade"], connect=lambda: db, packs=(), lineages=lineages) == 1
+
+    err = capsys.readouterr().err
+    assert "the pack 'vline' could not be asked whether this database may be upgraded" in err
+    assert "nothing was changed" in err
+    assert upgraded == []
     assert conn.sent[-2:] == ["rollback", "close"]

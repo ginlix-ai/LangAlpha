@@ -559,6 +559,21 @@ def _pack_schema() -> list[str]:
     return lines
 
 
+def _migration_hooks() -> list[str]:
+    """The functions the migration runner looks up by name in a pack's
+    files. A pack still spelling a name the base renamed would silently stop
+    being asked, so a rename shows here as a breaking line."""
+    from src.packs import migrate
+
+    return [
+        f"migrate.hooks.{migrate.DOWNGRADE_REFUSAL}: function (bind) -> str | None a pack revision"
+        f" may define, asked in a read-only transaction before a downgrade takes the revision down",
+        f"migrate.hooks.{migrate.UPGRADE_REFUSAL}: function (bind) -> str | None in a pack's"
+        f" migrations/{migrate.LINEAGE_FILE}, asked in a read-only transaction before an upgrade"
+        f" moves any chain",
+    ]
+
+
 # --- the web half: read from the slot type files ----------------------------
 
 _SLOT = re.compile(r"declare module 'virtual:packs/([\w-]+)' \{(.*?)\n\}", re.S)
@@ -642,6 +657,7 @@ SECTIONS = (
     ("public modules: names only", _names_only),
     ("reserved: names the base keeps", _reserved),
     ("schema: what a pack's migration chain may rely on in the base's schema", _pack_schema),
+    ("migrate: the hooks the migration runner asks of a pack's files", _migration_hooks),
     (
         "web: each slot's part and its members, and the wire types a web pack extends;"
         " a web pack's imports of the app's @/ modules are not yet a named surface",

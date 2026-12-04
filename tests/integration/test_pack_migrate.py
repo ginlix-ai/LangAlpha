@@ -8,7 +8,11 @@ base chain to head and the pack's to its own, recorded in
 then the table away; a pack revision requiring a base revision past the base
 chain's head is refused before anything of it is written. The server's boot
 check reads the states the runner leaves, and a run waiting for the lock finds
-the session holding it.
+the session holding it. A pack's lineage hook is asked on the real database:
+a refusal moves no chain, and a hook that writes, commits or rolls back to
+write, or waits on a lock is stopped and reported, as a downgrade's hook that
+rolls back to write is. A move holding the runner's lock upgrades under it,
+while another session waits.
 
 Runs against the database ``TEST_DB_*`` names, and leaves it as it found it
 but for the base chain, which it brings to head.
@@ -25,7 +29,14 @@ import psycopg
 import pytest
 
 from src.packs import migrate
-from src.packs.migrate import LOCK_KEY, MigrateError, Postgres, lock_holders, pack_chain
+from src.packs.migrate import (
+    LOCK_KEY,
+    MigrateError,
+    Postgres,
+    lock_holders,
+    pack_chain,
+    pack_lineage,
+)
 from src.server.services import pack_migrations
 from src.server.services.pack_migrations import PackMigrationsBehind, check_pack_migrations
 from tests.unit.migrations import pack_fixture
@@ -197,3 +208,125 @@ def test_a_waiting_run_names_the_session_holding_the_lock():
             holder.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (LOCK_KEY,))
     with db._engine.connect() as conn:
         assert lock_holders(conn) == []
+
+
+def _lineage(root, name: str, body: str):
+    folder = root / name
+    (folder / "migrations").mkdir(parents=True)
+    (folder / "pack.py").write_text("raise RuntimeError('the pack was imported')\n")
+    (folder / "migrations" / "lineage.py").write_text(
+        "from sqlalchemy import text\n\n\ndef upgrade_refusal(bind):\n" + body
+    )
+    return pack_lineage(name, folder)
+
+
+def test_a_lineage_hook_is_asked_read_only_before_any_chain_moves(tmp_path, monkeypatch):
+    uri = _uri()
+    monkeypatch.setattr(migrate, "LINEAGE_LOCK_TIMEOUT", "1s")
+    chain = pack_chain(pack_fixture.NAME, pack_fixture.write_pack(tmp_path / "root"))
+    db = Postgres(uri.replace("postgresql://", "postgresql+psycopg://", 1))
+    hooks = tmp_path / "hooks"
+    refusing = _lineage(
+        hooks, "vline",
+        '    marker = bind.execute(text("SELECT to_regclass(\'lineage_marker\')")).scalar()\n'
+        '    return None if marker is None else "the vline line built this database"\n',
+    )
+    writes = _lineage(hooks, "wline", '    bind.execute(text("CREATE TABLE lineage_written (id int)"))\n')
+    commits = _lineage(
+        hooks, "cline",
+        '    bind.commit()\n'
+        '    bind.execute(text("CREATE TABLE lineage_written (id int)"))\n'
+        '    bind.commit()\n',
+    )
+    rolls_back = _lineage(
+        hooks, "bline",
+        '    bind.rollback()\n'
+        '    bind.execute(text("CREATE TABLE lineage_written (id int)"))\n'
+        '    bind.commit()\n',
+    )
+    waits = _lineage(hooks, "lline", '    bind.execute(text("SELECT count(*) FROM lineage_marker")).scalar()\n')
+    with psycopg.connect(uri, autocommit=True) as conn:
+        conn.execute("CREATE TABLE lineage_marker (line text)")
+        before = conn.execute("SELECT to_regclass('alembic_version') IS NOT NULL").fetchone()[0]
+        base_at = conn.execute("SELECT version_num FROM alembic_version").fetchall() if before else None
+    try:
+        with pytest.raises(MigrateError, match="the pack 'vline' refuses: the vline line built"):
+            migrate.upgrade(db, (chain,), lineages=(refusing,))
+        for hook, why in (
+            (writes, "cannot execute CREATE TABLE in a read-only transaction"),
+            (commits, "cannot execute CREATE TABLE in a read-only transaction"),
+            (rolls_back, "cannot execute CREATE TABLE in a read-only transaction"),
+        ):
+            with pytest.raises(MigrateError, match=f"the pack '{hook.name}' could not be asked.*{why}"):
+                migrate.upgrade(db, (chain,), lineages=(hook,))
+        with psycopg.connect(uri) as holder:
+            holder.execute("LOCK TABLE lineage_marker IN ACCESS EXCLUSIVE MODE")
+            with pytest.raises(MigrateError, match="the pack 'lline' could not be asked.*lock timeout"):
+                migrate.upgrade(db, (chain,), lineages=(waits,))
+            holder.rollback()
+        with psycopg.connect(uri, autocommit=True) as conn:
+            assert _regclass(conn, "alembic_version_notebook") is None
+            assert _regclass(conn, "notebook_entries") is None
+            assert _regclass(conn, "lineage_written") is None
+            after = conn.execute("SELECT version_num FROM alembic_version").fetchall() if before else None
+            assert after == base_at
+    finally:
+        with psycopg.connect(uri, autocommit=True) as conn:
+            conn.execute("DROP TABLE IF EXISTS lineage_marker")
+            conn.execute("DROP TABLE IF EXISTS lineage_written")
+
+
+_ROLLS_BACK_TO_WRITE = '''
+
+def downgrade_refusal(bind):
+    from sqlalchemy import text
+
+    bind.rollback()
+    bind.execute(text("CREATE TABLE lineage_written (id int)"))
+    bind.commit()
+    return None
+'''
+
+
+def test_a_downgrade_hook_that_rolls_back_to_write_is_stopped(tmp_path):
+    uri = _uri()
+    first = pack_fixture.FIRST.replace("\n\ndef upgrade()", _ROLLS_BACK_TO_WRITE + "\n\ndef upgrade()")
+    chain = pack_chain(
+        pack_fixture.NAME, pack_fixture.write_pack(tmp_path / "root", revisions=(first,))
+    )
+    db = Postgres(uri.replace("postgresql://", "postgresql+psycopg://", 1))
+    try:
+        migrate.upgrade(db, (chain,), lineages=())
+        with pytest.raises(
+            MigrateError,
+            match="revision 0001 could not be asked.*cannot execute CREATE TABLE in a read-only",
+        ):
+            migrate.downgrade(db, chain, "base", (chain,))
+        with psycopg.connect(uri, autocommit=True) as conn:
+            assert _regclass(conn, "lineage_written") is None
+            assert _regclass(conn, "notebook_entries") is not None
+        assert db.applied(chain) == ("0001",)
+    finally:
+        with psycopg.connect(uri, autocommit=True) as conn:
+            conn.execute("DROP TABLE IF EXISTS lineage_written")
+            conn.execute("DROP TABLE IF EXISTS notebook_entries")
+            conn.execute("DROP TABLE IF EXISTS alembic_version_notebook")
+
+
+def test_a_move_upgrades_under_the_lock_it_holds_while_another_session_waits(tmp_path):
+    uri = _uri()
+    url = uri.replace("postgresql://", "postgresql+psycopg://", 1)
+    chain = pack_chain(pack_fixture.NAME, pack_fixture.write_pack(tmp_path / "root"))
+    take = "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))"
+    try:
+        with psycopg.connect(uri, autocommit=True) as other:
+            with migrate.migration_lock(url):
+                migrate.upgrade(Postgres(url), (chain,), lineages=())
+                assert other.execute(take, (LOCK_KEY,)).fetchone()[0] is False
+            assert other.execute(take, (LOCK_KEY,)).fetchone()[0] is True
+            other.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (LOCK_KEY,))
+        assert Postgres(url).applied(chain) == ("0002",)
+    finally:
+        with psycopg.connect(uri, autocommit=True) as conn:
+            conn.execute("DROP TABLE IF EXISTS notebook_entries")
+            conn.execute("DROP TABLE IF EXISTS alembic_version_notebook")
