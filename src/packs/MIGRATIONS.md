@@ -47,6 +47,27 @@ Rolling back starts an older build on a database a later one migrated. The runne
 
 The lineage files are asked first, as in every `upgrade`. Telling another line's database apart is their job alone: a database of another line that numbers its revisions on past this build's head, which no pack on disk ships a lineage file for, reads as ahead, and the start serves it.
 
+## Back to a build without the runner
+
+A build from before `BASE_CUT` has no runner. It starts through `alembic upgrade head`, which stops at a version table naming a revision it lacks (`Can't locate revision identified by '160'`), so it cannot start on a database this build migrated, and nothing in it can take the schema down. Only the newer image has the revisions, so the way down is run from it, with the database idle:
+
+1. Stop taking requests, then stop every process of the newer build. It writes rows the older checks refuse (160's rollback note), so a downgrade beside a serving build can fail partway.
+2. In a one-off container of the newer image, with the deployment's database settings:
+
+   ```bash
+   python -m src.packs.migrate current                      # which chains are applied
+   python -m src.packs.migrate downgrade <pack> base        # each pack that has a revision applied
+   python -m src.packs.migrate downgrade base <rev>         # <rev> is the older build's head
+   ```
+
+3. Start the older build. Its `alembic upgrade head` finds nothing to apply.
+
+The base chain before a pack's is refused, naming the pack's command. Either `downgrade` asks every revision it would take down first and refuses with each one's reason, changing nothing: 158, for one, refuses while a row holds a kind the older lists do not allow. A pack's version table stays behind, empty; the older build never reads it and the next `upgrade` fills it again. On large tables, run `scripts/ops/rewrite_msg_type.py --back` before step 1, as 160's note says, so its rewrite inside the window finds few rows.
+
+Run step 2 from the image's own files, and serve from them too. The image carries its entrypoint and revisions; a deployment that mounts `scripts/` or `migrations/` over them from a checkout ties each running container to whatever commit that checkout was last moved to. A deploy of the older commit moves it before the older build fails to start, and the newer container still serving would then restart into the older entrypoint and fail the same way.
+
+A turn the stop cut short is picked up by the build that starts next, as at any restart.
+
 ## Adding a table
 
 1. Name the tables on the pack's `ServerPart`: `tables=("notebook_entries",)`. A pack with a `migrations/versions` folder names its tables, a pack without one names none, and no two packs name one table; each is refused where packs load. A table the base chain creates is never a pack's: reference it through `PACK_FOREIGN_KEYS` instead.

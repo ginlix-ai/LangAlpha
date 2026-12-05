@@ -531,7 +531,8 @@ docker run --rm --entrypoint sh IMAGE -c \
 A rollback to an image older than that cannot migrate or skip: its migrate
 step fails, the new pod stays in `Init` while the current pods keep serving,
 and the rollout stalls. Undo it; do not roll back past that point with this
-kit.
+kit. The way down by hand, with the database idle, is in
+`src/packs/MIGRATIONS.md` ("Back to a build without the runner").
 
 ## Logs and health
 
