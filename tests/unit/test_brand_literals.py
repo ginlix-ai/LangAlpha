@@ -110,7 +110,6 @@ WAITING: dict[str, int] = {
     "plugins/langalpha_deliverables/skills/docx/scripts/comments.py": 2,
     "plugins/langalpha_deliverables/skills/docx/scripts/redline.py": 1,
     "plugins/langalpha_deliverables/skills/interactive-dashboard/SKILL.md": 5,
-    "plugins/langalpha_deliverables/skills/pdf/SKILL.md": 1,
     "plugins/langalpha_deliverables/skills/xlsx/SKILL.md": 5,
     "plugins/langalpha_service/skills/langalpha-doc/SKILL.md": 1,
     "plugins/langalpha_service/skills/langalpha-doc/references/plugins.md": 1,
