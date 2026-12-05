@@ -186,6 +186,42 @@ test.describe('activity live zone', () => {
     await expect(spinner).toHaveCount(0, { timeout: 10000 });
   });
 
+  // A running step carries a live glyph of its own, so the indicator under it
+  // made two marks at once. It is the turn's sign of life only when nothing
+  // else is: before the first step, between two, and in a pause of the reply.
+  for (const layout of ['status', 'rows']) {
+    test(`rests the indicator while a step runs, and brings it back between steps (${layout})`, async ({ page }) => {
+      await openThread(page, { layout });
+      await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
+        { ...sseEvents.toolCalls([{ name: 'Grep', args: { pattern: 'margin', path: 'data' }, id: 'g1' }]), holdUntil: 'first' },
+        sseEvents.finishToolCalls(),
+        { ...sseEvents.toolCallResult('g1', 'data/a.csv:1'), holdUntil: 'landed' },
+        { ...sseEvents.toolCalls([{ name: 'WebFetch', args: { url: 'https://one.example.com' }, id: 'w1' }]), holdUntil: 'second' },
+        sseEvents.finishToolCalls(),
+        sseEvents.toolCallResult('w1', 'Fetched'),
+        sseEvents.messageChunk('The margin held.'),
+        sseEvents.finishStop(),
+        sseEvents.creditUsage(),
+      ], delay: 30 });
+      await send(page, 'Check margins');
+      const mark = page.getByTestId('streaming-indicator');
+      await expect(mark).toHaveCSS('opacity', '1');
+      const rowHeight = async () => (await mark.boundingBox()).height;
+      const height = await rowHeight();
+      await releaseSSE('first');
+      await expect(page.getByText('margin', { exact: false }).first()).toBeVisible();
+      await expect(mark).toHaveCSS('opacity', '0');
+      // Faded, not gone: its row holds, so nothing under the step moves.
+      expect(await rowHeight()).toBe(height);
+      await releaseSSE('landed');
+      await expect(mark).toHaveCSS('opacity', '1', { timeout: 3000 });
+      await releaseSSE('second');
+      await expect(mark).toHaveCSS('opacity', '0');
+      await expect(page.getByText('The margin held.')).toBeVisible({ timeout: 10000 });
+      await expect(mark).toHaveCount(0, { timeout: 10000 });
+    });
+  }
+
   for (const turnDisplay of ['lean', 'verbose']) {
     test(`respects ${turnDisplay} reasoning in a live subagent transcript`, async ({ page }) => {
       const prefs = defaultResponses['GET /users/me/preferences'];

@@ -28,7 +28,7 @@ interface SegmentedControlProps<T extends string> {
 
 /**
  * Exclusive-choice row of pressed buttons, the Settings shape for theme, font
- * size and turn-end landing, and the shape a tool row uses for its binding. A
+ * size and reply scrolling, and the shape a tool row uses for its binding. A
  * plain button group rather than a Radix ToggleGroup: it keeps the markup and
  * theme-var styling the rows already shipped, and the pressed state is read by
  * screen readers as a toggle.

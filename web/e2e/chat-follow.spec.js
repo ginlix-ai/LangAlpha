@@ -2,10 +2,11 @@
  * The main transcript on a send: the reader's message is pinned near the
  * viewport top and the reply fills the room under it, which a floor under the
  * transcript (`data-transcript-floor`) holds open, so nothing scrolls while it
- * fits. A reply that outgrows the view is followed by a glide, one write per
- * frame, which these cases intercept at the moment a test can stage but a
- * reader only meets by chance: between a glide's write and its scroll event,
- * which arrives a frame later.
+ * fits. A reply that outgrows the view leaves it where it is and offers the
+ * jump. A reader who takes it, or who asked to be carried, is followed by a
+ * glide, one write per frame, which these cases intercept at the moment a
+ * test can stage but a reader only meets by chance: between a glide's write
+ * and its scroll event, which arrives a frame later.
  */
 import { configureSSE, releaseSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
 import { sseEvents } from './helpers/mockResponses.js';
@@ -141,6 +142,46 @@ test.describe('pin on send', () => {
     expect(prev.floor).toBe('');
   });
 
+  // One live mark at a time: the jump carries the turn's only while the
+  // turn's own is out of sight.
+  test('marks the jump as running only once the end of the turn is out of view', async ({ page }) => {
+    const opening = 'Mostly yields, not mix.';
+    await configureSSE({
+      method: 'POST',
+      path: `/api/v1/threads/${TH}/messages`,
+      events: [
+        sseEvents.messageChunk(opening, 'text', 2),
+        { ...sseEvents.messageChunk(' A richer mix should have lifted it.', 'text', 2), holdUntil: 'held' },
+        sseEvents.finishStop(2),
+        sseEvents.creditUsage(),
+      ],
+      delay: 10,
+    });
+    await page.locator('textarea').fill(QUESTION);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await view(page)).userTop, { timeout: 3000 }).toBeCloseTo(PIN_GAP, 0);
+    await expect(page.getByText(opening)).toBeVisible();
+    const pill = page.locator('.jump-to-latest-pill');
+    const mark = pill.locator('.breathing-dot');
+    const ownMark = page.getByTestId('streaming-indicator');
+
+    const box = await viewport(page).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + 200);
+    await page.mouse.wheel(0, -200);
+    await expect(pill).toHaveAttribute('data-state', 'open');
+    await expect(ownMark).toBeInViewport();
+    await expect(mark).toHaveCount(0);
+
+    await page.mouse.wheel(0, -600);
+    await expect(ownMark).not.toBeInViewport();
+    await expect(mark).toHaveCount(1);
+    await expect(pill).toHaveAccessibleName(/still arriving/);
+
+    await releaseSSE('held');
+    await expect(streaming(page)).toBeHidden({ timeout: 15000 });
+    await expect(mark).toHaveCount(0);
+  });
+
   test('pins at once for a reader who prefers reduced motion', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.locator('textarea').fill(QUESTION);
@@ -183,10 +224,11 @@ async function interceptFollow(page, minMove, onFollow) {
   await page.waitForFunction(() => window.__intercepted, null, { timeout: 8000 });
 }
 
+// A reader who asked to be carried ("Follow" in Settings).
 test.describe('streaming follow', () => {
   test.beforeEach(async ({ page }) => {
     await resetMockServer();
-    await openThread(page);
+    await openThread(page, { replyScroll: 'follow' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: buildEvents(8, { sections: 12 }), delay: 20 });
     await page.setViewportSize({ width: 1280, height: 720 });
     await send(page, 'Give me an earnings deep dive on NVDA');
@@ -318,7 +360,7 @@ test.describe('a count opened at the end of a live turn', () => {
   // The reply then ran on under the composer with nothing to bring them back.
   test('offers the jump once the end is out of view, takes it away when the count shuts, and follows the reply from it', async ({ page }) => {
     await resetMockServer();
-    await openThread(page);
+    await openThread(page, { replyScroll: 'follow' });
     await page.setViewportSize({ width: 1280, height: 720 });
     const events = paragraphs(14);
     for (let i = 0; i < 6; i++) {
@@ -384,7 +426,7 @@ test.describe('a count opened at the end of a live turn', () => {
   // pill came back over a view at the end, and the reply was not followed.
   test('leaves a jump taken while the toggled row is still held to land', async ({ page }) => {
     await resetMockServer();
-    await openThread(page);
+    await openThread(page, { replyScroll: 'follow' });
     await page.setViewportSize({ width: 1280, height: 720 });
     const events = paragraphs(14);
     for (let i = 0; i < 6; i++) {
@@ -579,5 +621,178 @@ test.describe('subagent follow', () => {
     await sidebar.getByTitle('Review the filings').click();
     await expect(page.getByText('Finding 1:', { exact: false })).toBeAttached();
     await expect.poll(() => page.evaluate((find) => new Function(`return ${find}`)().scrollTop, scrollerOf('Finding 1:'))).toBeCloseTo(left.top, -1);
+  });
+});
+
+test.describe('a reply that outgrows the view, for a reader who stays put', () => {
+  // The default: the follow lets go where it would have begun to carry the
+  // reader, so the page they are reading does not move, and the jump is
+  // offered in its place.
+  const longReply = (...gates) => {
+    const events = [];
+    for (const gate of gates) {
+      // Well past what the view holds, whichever font the text is set in.
+      for (let i = 0; i < 9; i++) events.push({ ...sseEvents.messageChunk(`${PARA.repeat(3)}\n\n`), delayAfter: 60 });
+      events.push({ ...sseEvents.messageChunk(`${PARA}\n\n`), holdUntil: gate });
+    }
+    events.push(sseEvents.finishStop(), sseEvents.creditUsage());
+    return events;
+  };
+  const pill = (page) => page.locator('.jump-to-latest-pill');
+  const liveMark = (page) => pill(page).locator('.breathing-dot');
+
+  test.beforeEach(async ({ page }) => {
+    await resetMockServer();
+    await openThread(page);
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  test('leaves the view on the pinned message, offers the jump, and follows again from it', async ({ page }) => {
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: longReply('outgrown', 'rejoined', 'done'), delay: 20 });
+    await send(page, QUESTION);
+    // Nine paragraphs are more than the view holds.
+    await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+    const parked = await view(page);
+    expect(Math.abs(parked.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+    // The turn's own mark is under the fold, so the jump carries it.
+    await expect(liveMark(page)).toHaveCount(1);
+    // More of the reply moves nothing.
+    await releaseSSE('outgrown');
+    await expect.poll(async () => (await view(page)).fromBottom).toBeGreaterThan(parked.fromBottom + 200);
+    expect((await view(page)).top).toBe(parked.top);
+    // The jump is a request to be carried, which lasts for the rest of the reply.
+    await pill(page).click();
+    await expect.poll(async () => (await view(page)).fromBottom).toBeLessThanOrEqual(AT_END);
+    await expect(pill(page)).toHaveAttribute('data-state', 'closed');
+    const height = () => page.evaluate(() => document.querySelector('main [data-transcript-content]').closest('.overflow-auto').scrollHeight);
+    const before = await height();
+    await releaseSSE('rejoined');
+    await expect.poll(height).toBeGreaterThan(before + 200);
+    await expect.poll(async () => (await view(page)).fromBottom).toBeLessThanOrEqual(NEAR_END);
+    await expect(pill(page)).toHaveAttribute('data-state', 'closed');
+    await releaseSSE('done');
+  });
+
+  test('stays where it is through the end of the turn', async ({ page }) => {
+    await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: longReply('outgrown'), delay: 20 });
+    await send(page, QUESTION);
+    await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
+    const parked = await view(page);
+    await expect(liveMark(page)).toHaveCount(1);
+    await releaseSSE('outgrown');
+    await expect(streaming(page)).toHaveCount(0, { timeout: 15000 });
+    // A finished reply is not marked as running.
+    await expect(liveMark(page)).toHaveCount(0);
+    // Past the fold the settled turn makes of its work.
+    await page.waitForTimeout(1200);
+    const settled = await view(page);
+    expect(settled.top).toBe(parked.top);
+    expect(Math.abs(settled.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+  });
+
+  // A hidden tab renders nothing, so the reply outgrows the view with no
+  // growth reported, and the tab's return finds the end already out of sight.
+  // No test browser hides a page, so the observers are held back here as a
+  // hidden tab holds them, and delivered after the return as it delivers them.
+  test('stays on the pinned message when the reply outgrew the view in a hidden tab', async ({ page }) => {
+    await page.addInitScript(() => {
+      const Native = window.ResizeObserver;
+      const held = [];
+      window.ResizeObserver = class extends Native {
+        constructor(report) {
+          super((entries, observer) => {
+            if (window.__away) held.push(() => report(entries, observer));
+            else report(entries, observer);
+          });
+        }
+      };
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (window.__away ? 'hidden' : 'visible') });
+      window.__leave = () => {
+        window.__away = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      window.__return = () => {
+        window.__away = false;
+        document.dispatchEvent(new Event('visibilitychange'));
+        requestAnimationFrame(() => held.splice(0).forEach((run) => run()));
+      };
+    });
+    const opening = 'Mostly yields, not mix.';
+    await configureSSE({
+      method: 'POST',
+      path: `/api/v1/threads/${TH}/messages`,
+      events: [
+        sseEvents.messageChunk(`${opening}\n\n`),
+        { ...sseEvents.messageChunk(`${PARA}\n\n`), holdUntil: 'away' },
+        ...longReply('outgrown'),
+      ],
+      delay: 20,
+    });
+    await send(page, QUESTION);
+    await expect(page.getByText(opening)).toBeVisible();
+    await expect.poll(async () => (await view(page)).userTop, { timeout: 3000 }).toBeCloseTo(PIN_GAP, 0);
+    const pinned = await view(page);
+
+    await page.evaluate(() => window.__leave());
+    await releaseSSE('away');
+    await expect.poll(async () => (await view(page)).fromBottom, { timeout: 20000 }).toBeGreaterThan(200);
+    await page.evaluate(() => window.__return());
+
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+    await expect(liveMark(page)).toHaveCount(1);
+    const back = await view(page);
+    expect(back.top).toBe(pinned.top);
+    expect(Math.abs(back.userTop - PIN_GAP)).toBeLessThanOrEqual(1);
+    await releaseSSE('outgrown');
+  });
+
+  // The file panel opening, or the window narrowing, rewraps a reply that
+  // fitted into one that does not.
+  test('stays on the pinned message when a narrower window is what takes the end out of view', async ({ page }) => {
+    await configureSSE({
+      method: 'POST',
+      path: `/api/v1/threads/${TH}/messages`,
+      events: [
+        ...Array.from({ length: 2 }, () => sseEvents.messageChunk(`${PARA.repeat(3)}\n\n`)),
+        sseEvents.messageChunk(`${PARA.repeat(2)}\n\n`),
+        { ...sseEvents.messageChunk(`${PARA}\n\n`), holdUntil: 'narrowed' },
+        sseEvents.finishStop(),
+        sseEvents.creditUsage(),
+      ],
+      delay: 20,
+    });
+    await send(page, QUESTION);
+    await expect.poll(async () => (await view(page)).userTop, { timeout: 3000 }).toBeCloseTo(PIN_GAP, 0);
+    const reply = page.locator('[data-message-role="assistant"]').last();
+    await expect(reply.locator('p')).toHaveCount(3, { timeout: 15000 });
+    await expect(reply.locator('p').nth(2)).toContainText(PARA.repeat(2).trim());
+    // Past the send's landing, which owns the view until it ends.
+    await page.waitForTimeout(500);
+    // The window is sized to what the reply takes, in whichever font it is
+    // set, so that it fits with a few pixels to spare and one more wrapped
+    // line is enough to outgrow it.
+    const spare = await page.evaluate(() => {
+      const content = document.querySelector('main [data-transcript-content]');
+      return content.closest('.overflow-auto').clientHeight - content.parentElement.getBoundingClientRect().height;
+    });
+    expect(spare).toBeGreaterThan(0);
+    const height = 720 - Math.floor(spare) + 12;
+    await page.setViewportSize({ width: 1280, height });
+    await page.waitForTimeout(500);
+    // It fits: the end is where the pin put the view.
+    expect((await view(page)).fromBottom).toBeLessThanOrEqual(AT_END);
+    await expect(pill(page)).toHaveAttribute('data-state', 'closed');
+
+    await page.setViewportSize({ width: 790, height });
+    await expect.poll(async () => (await view(page)).fromBottom).toBeGreaterThan(20);
+    // Past the second the rewrap holds its row for.
+    await page.waitForTimeout(1500);
+    const narrowed = await view(page);
+    expect(Math.abs(narrowed.userTop - PIN_GAP)).toBeLessThanOrEqual(2);
+    expect(narrowed.fromBottom).toBeGreaterThan(20);
+    await expect(pill(page)).toHaveAttribute('data-state', 'open');
+    await releaseSSE('narrowed');
   });
 });

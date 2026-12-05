@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import type { TurnEndScroll } from '@/lib/turnEndScroll';
+import type { ReplyScroll } from '@/lib/replyScroll';
 import type { ChatMessage } from '@/types/chat';
 import { useTranscriptFollow } from '../useTranscriptFollow';
 
@@ -15,7 +15,7 @@ interface Props {
   messages: ChatMessage[];
   isLoading: boolean;
   pendingInterrupt?: unknown;
-  turnEndScroll?: TurnEndScroll;
+  replyScroll?: ReplyScroll;
 }
 
 function setup(initial: Props) {
@@ -28,12 +28,12 @@ function setup(initial: Props) {
   };
   const scroller = document.createElement('div');
   const hook = renderHook(
-    ({ turnEndScroll = 'reply_start', pendingInterrupt = null, ...state }: Props) =>
+    ({ replyScroll = 'follow_start', pendingInterrupt = null, ...state }: Props) =>
       useTranscriptFollow(
         { ...starters, ...state, pendingInterrupt } as unknown as Parameters<typeof useTranscriptFollow>[0],
         follow,
         () => scroller,
-        turnEndScroll,
+        replyScroll,
       ),
     { initialProps: initial },
   );
@@ -83,12 +83,12 @@ describe('useTranscriptFollow turn end', () => {
     expect(follow.landOnReply).toHaveBeenCalledWith('a2');
   });
 
-  it('leaves a finished turn at the end under the default preference', () => {
+  it('leaves a finished turn at the end for a reader who only follows', () => {
     const before = [user('u1'), assistant('a1')];
-    const { follow, rerender } = setup({ messages: before, isLoading: false, turnEndScroll: 'bottom' });
+    const { follow, rerender } = setup({ messages: before, isLoading: false, replyScroll: 'follow' });
     const pending = [...before, user('u2'), assistant('a2')];
-    rerender({ messages: pending, isLoading: true, turnEndScroll: 'bottom' });
-    rerender({ messages: pending, isLoading: false, turnEndScroll: 'bottom' });
+    rerender({ messages: pending, isLoading: true, replyScroll: 'follow' });
+    rerender({ messages: pending, isLoading: false, replyScroll: 'follow' });
     expect(follow.landOnReply).not.toHaveBeenCalled();
   });
 

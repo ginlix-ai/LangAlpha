@@ -7,7 +7,7 @@ import { preparingCallsOf, samePreparing } from './pendingToolCalls';
 import { retainsNotice } from './notices';
 import { isContextNotice } from './messagePredicates';
 import { ANSWER_SCORE_HELD, ANSWER_SCORE_SHOWN, answerScore } from './answerText';
-import type { ActivityItem, PreparingToolCallData } from './activityTypes';
+import { isRunning, type ActivityItem, type PreparingToolCallData } from './activityTypes';
 import { EMPTY_OBJ, type ContentSegmentRecord, type FoldState, type MessageRecord, type ToolCallProcessRecord } from './types';
 import type { ProjectedMessage } from './turnProjection';
 
@@ -514,6 +514,14 @@ export function replyStartKey(projection: ContentProjection, fold: FoldState, en
   if (fold !== 'collapsed') return projection.lastTextKey;
   const shown = shownTexts(projection, endsReply);
   return projection.blocks.find((block) => shown.has(block.key))?.key;
+}
+
+/** Whether the bubble draws a step in flight: a call still being written, a
+ *  running call, or a thought being thought. Its row or the status line then
+ *  carries a live mark of its own. */
+export function showsRunningStep(projection: ContentProjection): boolean {
+  return !!projection.preparingToolCall?.calls.length
+    || projection.blocks.some((block) => block.type === 'activity' && block.items.some(isRunning));
 }
 
 /** The bubble keeps a text when its turn is collapsed. */

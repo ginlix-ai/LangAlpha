@@ -5,7 +5,7 @@
  */
 import { configureSSE, resetMockServer, mockAPI, test, expect } from '../fixtures.js';
 import { sseEvents } from '../helpers/mockResponses.js';
-import { TH, WS, chatViewOverrides } from '../helpers/chatScenario.js';
+import { TH, WS, chatViewOverrides, preferencesWith } from '../helpers/chatScenario.js';
 import { buildReply, buildEvents, buildCodeFile, END_MARKER, TAB_CALL_OUTPUT } from './streamFixture.js';
 import { installSmoothProbe } from './metrics.js';
 import { label, writeRun } from './run.js';
@@ -136,7 +136,9 @@ test.describe('streaming smoothness', () => {
   test('long reply at token cadence', async ({ page }, testInfo) => {
     test.skip(!['', 'code', 'tool'].includes(PANEL), `PERF_PANEL=${PANEL} is not a scenario`);
     await page.addInitScript(installSmoothProbe);
-    await mockAPI(page, { ...chatViewOverrides(), ...(PANEL ? panelOverrides() : {}) });
+    // A reader who is carried, the costlier of the two: every frame of the
+    // reply is drawn in view and the follow scrolls after it.
+    await mockAPI(page, { ...chatViewOverrides(), ...preferencesWith({ reply_scroll: 'follow' }), ...(PANEL ? panelOverrides() : {}) });
     // Wide enough for the tree to dock beside the file rather than float over it.
     if (PANEL) await page.setViewportSize({ width: 1600, height: 900 });
     await configureSSE({

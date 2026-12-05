@@ -485,7 +485,7 @@ describe('MarketChatPanel', () => {
     });
 
     describe('when a reply finishes', () => {
-      const REPLY_START = { other_preference: { turn_end_scroll: 'reply_start' } };
+      const REPLY_START = { other_preference: { reply_scroll: 'follow_start' } };
 
       /** A reader at the end of a thread while a turn streams a reply under
        *  them. The viewport is 400px; the reply's first line sits `replyAt` px

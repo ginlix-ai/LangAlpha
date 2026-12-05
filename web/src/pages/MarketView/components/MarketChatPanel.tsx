@@ -15,7 +15,7 @@ import { useWorkspace } from '@/hooks/useWorkspace';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useLocale } from '@/hooks/useLocale';
 import { compactNumber } from '@/lib/format';
-import { readTurnEndScroll } from '@/lib/turnEndScroll';
+import { readReplyScroll } from '@/lib/replyScroll';
 import { LiveMessageList } from '../../ChatAgent/components/MessageList';
 import { MessageActionsProvider } from '../../ChatAgent/components/messageList/MessageActionsContext';
 import { useMessageActionBundles } from '../../ChatAgent/components/chatView/useMessageActionBundles';
@@ -428,7 +428,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     { ...chat, ...summarized },
     follow,
     () => messagesContainer,
-    readTurnEndScroll(preferences),
+    readReplyScroll(preferences),
   );
 
   // The comments queued for this thread's next send, shown above the text
