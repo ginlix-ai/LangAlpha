@@ -223,6 +223,19 @@ describe('NoticePopover', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it("offers a warning's hide in place of Not now, and closes on it though the warning stays", async () => {
+    const run = vi.fn();
+    const nearing: ComposerNotice = {
+      key: 'plan:model-a:near', tone: 'warning', text: 'You have used 90%.', content: CONTENT, hide: { label: 'Hide until reset', run },
+    };
+    renderWithProviders(<Host shown={nearing} />);
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Not now' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide until reset' }));
+    expect(run).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('does not open a warning again that went while open and came back', async () => {
     const fallback = warning('fallback:model-a');
     const view = renderWithProviders(<Host shown={fallback} />);
