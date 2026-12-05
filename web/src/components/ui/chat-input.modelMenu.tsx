@@ -3,7 +3,7 @@ import { onModelPickerRequest } from '@/lib/modelPickerRequest';
 import { Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { NoticeHeader, NoticePopover, type ComposerNotice } from './chat-input.notices';
+import { NoticePopover, type ComposerNotice } from './chat-input.notices';
 import { getModelDisplayName } from './chat-input.helpers';
 import { ModelPicker, type ModelListProps } from './chat-input.modelPicker';
 import type { ModelTuning } from './chat-input.modelTuning';
@@ -228,7 +228,7 @@ export function ChatInputModelMenu({
       </Pill>
       <NoticePopover notice={notice} anchorRef={triggerRef} blocked={open} side={dropdownDirection === 'down' ? 'bottom' : 'top'} />
       <ModelPicker
-        notice={warning && <NoticeHeader notice={warning} onClose={() => setOpen(false)} />}
+        notice={warning}
         triggerRef={triggerRef}
         isOpen={open}
         onOpenChange={setOpen}

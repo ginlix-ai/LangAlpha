@@ -184,6 +184,13 @@ import { draftKeys } from '@/lib/composerDrafts';
 // whole transcript on every frame the composer resized (1.3ms a change on a
 // three-turn thread, against 0.1ms, and growing with the thread).
 const TRANSCRIPT_BOTTOM_PAD = 'pb-[calc(var(--composer-h,0px)+0.5rem)] *:[--composer-h:initial]';
+// A drawn scrollbar takes its width from one side of the transcript, which
+// would centre the column off the composer floating over the whole width.
+// The same width kept free on the other side holds them on one axis, and
+// keeps it while a short thread has no scrollbar yet. A hidden or overlay
+// scrollbar keeps no width on either side.
+const TRANSCRIPT_SCROLL = 'h-full w-full *:[scrollbar-gutter:stable_both-edges]';
+
 // The transcript column's width beside the minimap. Inline rather than a
 // second max-w utility, which cn() would merge away with max-w-3xl: that class
 // is the column's mark, which the scroll code (resolveScrollContent) and the
@@ -1832,7 +1839,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   would run it once on the tab left behind, spending the next tab's
                   saved place there. */}
               {activeAgentId === 'main' ? (
-                <ScrollArea key="main" ref={scrollAreaRef} className={`h-full w-full${!isMobile && !rightPanelType ? ' chat-scroll-hide-scrollbar' : ''}`}>
+                <ScrollArea key="main" ref={scrollAreaRef} className={cn(TRANSCRIPT_SCROLL, !isMobile && !rightPanelType && 'chat-scroll-hide-scrollbar')}>
                   {/* The floor a pinned send holds open (chatView/turnPin); a transition would
                       hand the pin last frame's floor. A thread opened mid-way sits at the
                       bottom under a skeleton, and back on top while a pin holds room. */}
@@ -1918,7 +1925,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               ) : activeAgent && activeAgent.type === WORKFLOW_TASK_TYPE ? (
                 // Workflow run detail — a run has no transcript of its own;
                 // its progress console replaces the generic subagent layout.
-                <ScrollArea key="subagent" ref={subagentScrollRoot} className="h-full w-full">
+                <ScrollArea key="subagent" ref={subagentScrollRoot} className={TRANSCRIPT_SCROLL}>
                   <div className={`${isMobile ? 'px-3 pt-3' : 'px-6 pt-4'} ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
                     <div className="w-full max-w-3xl">
                       <WorkflowRunDetail
@@ -1938,7 +1945,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   </div>
                 </ScrollArea>
               ) : activeAgent ? (
-                <ScrollArea key="subagent" ref={subagentScrollRoot} className="h-full w-full">
+                <ScrollArea key="subagent" ref={subagentScrollRoot} className={TRANSCRIPT_SCROLL}>
                   <div className={`${isMobile ? 'px-3 pt-3' : 'px-6 pt-4'} ${TRANSCRIPT_BOTTOM_PAD} flex justify-center`}>
                     <div className="w-full max-w-3xl space-y-2.5">
                       {/* Task description as header */}

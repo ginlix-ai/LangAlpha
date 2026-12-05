@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router';
 import type { ComponentProps } from 'react';
 import { ChatInputModelMenu } from '../chat-input.modelMenu';
 import type { ModelRowStatus } from '../chat-input.modelPicker';
+import { NoticeBody, type ComposerNotice } from '../chat-input.notices';
 import { modelGroups } from '@/lib/modelGroups';
 import type { Payer } from '@/lib/modelPayer';
 
@@ -344,6 +345,29 @@ describe('Claude Code', () => {
     expect(dot(openCode())).not.toBeNull();
     cleanup();
     expect(dot(openCode(() => true))).toBeNull();
+  });
+});
+
+describe('a warning heading the picker', () => {
+  it("hands focus to the search on Hide, though the other window's warning takes the row", () => {
+    const hide = vi.fn();
+    const nearing = (text: string): ComposerNotice => (
+      { key: 'plan:gpt-x:near', tone: 'warning', text, content: <NoticeBody />, hide: { label: 'Hide until reset', run: hide } }
+    );
+    const props = {
+      selectedModel: 'gpt-x', metadata, payers, groups, favorites: ['gpt-x'], recent: [],
+      onToggleFavorite, onSelectModel, rowStatus: () => ({}), dropdownDirection: 'up' as const, container: null,
+    };
+    const { rerender } = render(<MemoryRouter><ChatInputModelMenu {...props} notice={nearing('Weekly at 96%.')} /></MemoryRouter>);
+    fireEvent.click(screen.getByTitle('Select model'));
+    const picker = screen.getAllByRole('dialog').find((d) => within(d).queryByRole('searchbox'))!;
+    const button = within(picker).getByRole('button', { name: 'Hide until reset' });
+    button.focus();
+    fireEvent.click(button);
+    rerender(<MemoryRouter><ChatInputModelMenu {...props} notice={nearing('5-hour at 85%.')} /></MemoryRouter>);
+    expect(hide).toHaveBeenCalledOnce();
+    expect(within(picker).getByText('5-hour at 85%.')).toBeInTheDocument();
+    expect(document.activeElement).toBe(within(picker).getByRole('searchbox'));
   });
 });
 

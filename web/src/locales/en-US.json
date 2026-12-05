@@ -3009,6 +3009,7 @@
       "seven_day_overage_included": "7d Fable"
     },
     "near": "You've used {{percent}}% of your Claude plan's {{window}} limit. It resets at {{time}}.",
+    "hideNearing": "Hide until reset",
     "limitDetail": "{{short}} limit used up, resets {{time}}",
     "limitReached": "Limit reached",
     "pending": "Plan usage shows after the next Claude Code turn",
