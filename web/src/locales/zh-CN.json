@@ -2990,6 +2990,7 @@
       "seven_day_overage_included": "7 天 Fable"
     },
     "near": "{{window}}已用 {{percent}}%，将于 {{time}} 重置。",
+    "hideNearing": "重置前不再提示",
     "limitDetail": "{{short}}限额已用完，{{time}} 重置",
     "limitReached": "已达限额",
     "pending": "下一轮 Claude Code 运行后显示套餐用量",

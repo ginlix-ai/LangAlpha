@@ -186,12 +186,28 @@ export function limitDetail(t: Translate, limit: ClaudeCodePlanHeld, clock: Plan
   return t('claudeCodePlan.limitDetail', { short: t(`claudeCodePlan.short.${limit.window}`), time: planTime(limit.until, clock) });
 }
 
+/** Whether the user hid this nearing until its window resets. */
+export type NearingHidden = (near: WindowUse) => boolean;
+
+/** The window `model` is nearing: the fuller of those at `NEAR_LIMIT` or more
+ *  that the user has not hidden, while no limit holds the model. Hiding the
+ *  fuller one leaves the other free to warn once it nears too. */
+export function planNearing(
+  plan: ClaudeCodePlan | null | undefined, model: string, now: number, hidden: NearingHidden = () => false,
+): WindowUse | null {
+  if (planLimit(plan, model, now)) return null;
+  return planWindows(plan, now)
+    .filter((w) => w.used >= NEAR_LIMIT && !hidden(w))
+    .reduce<WindowUse | null>((top, w) => (!top || w.used > top.used ? w : top), null);
+}
+
 /** The composer's row on a Claude Code model: at the plan's limit, used up
  *  until the reset or running on usage credits until then; short of it, how
- *  much of the fuller window is used once that is `NEAR_LIMIT` or more. Null
- *  below it. */
+ *  much of the window `planNearing` names is used. Null below it, and while
+ *  every nearing window is hidden. */
 export function composerPlanLine(
   t: Translate, plan: ClaudeCodePlan | null | undefined, out: PlanOut, model: string, clock: PlanClock,
+  hidden?: NearingHidden,
 ): string | null {
   const limit = planLimit(plan, model, clock.now);
   if (plan && limit) {
@@ -199,8 +215,8 @@ export function composerPlanLine(
     const values = resetValues(t, heldReset(limit), clock);
     return values ? t(key, values) : t(`${key}Unknown`);
   }
-  const near = fullerWindow(plan, clock.now);
-  if (!near || near.used < NEAR_LIMIT) return null;
+  const near = planNearing(plan, model, clock.now, hidden);
+  if (!near) return null;
   return t('claudeCodePlan.near', {
     percent: percentOf(near.used), window: windowName(t, near.window), time: planTime(near.resetsAt, clock),
   });
