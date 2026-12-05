@@ -491,6 +491,14 @@ class AgentPart:
     no feature has is refused too; an absent part's flags are placed nowhere,
     so their anchors are read only once the part is installed, beside the
     parts it is installed with.
+
+    ``sandbox_env`` returns the environment names the part settles on every
+    computer the deployment trusts, each with its value or None for none. A
+    name it returns is the part's alone there: a built-in server's own entry
+    under it is not sent, so None leaves the name unset. It is read each time
+    a computer's environment is built, since a value may change while the
+    process runs, and returns the same names every time. A name another part
+    already settles is refused.
     """
 
     name: str
@@ -521,6 +529,7 @@ class AgentPart:
     user_data_counts: Callable[[str], Awaitable[Mapping[str, Any]]] | None = None
     bundles: Callable[[], Sequence[str]] | None = None
     features: Callable[[], Sequence[PlacedFeature]] | None = None
+    sandbox_env: Callable[[], Mapping[str, str | None]] | None = None
 
 
 V = TypeVar("V")
@@ -662,6 +671,7 @@ def _put_together() -> None:
     job_outbox()
     turn_keys()
     feature_catalog()
+    sandbox_env()
     # A loader of its own: the shared one fixes its session date when first
     # made, which is the first turn's to set.
     PromptLoader().env
@@ -722,6 +732,19 @@ def _check_bundles() -> None:
                     part,
                     name,
                 )
+
+
+def sandbox_env() -> dict[str, str | None]:
+    """What the installed parts settle of a trusted computer's environment:
+    each name with its value, or None where its part leaves it unset."""
+    return merge_by_part(
+        "sandbox env name",
+        (
+            (part.name, part.sandbox_env())
+            for part in _installed
+            if part.sandbox_env is not None
+        ),
+    )
 
 
 def web_tools() -> WebTools | None:

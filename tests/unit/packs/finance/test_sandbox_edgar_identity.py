@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from ptc_agent.config.core import (
+from harness.config.core import (
     CoreConfig,
     DaytonaConfig,
     FilesystemConfig,
@@ -17,12 +17,14 @@ from ptc_agent.config.core import (
 )
 from tests.unit.core.sandbox.fake_provider import fake_provider
 
+pytestmark = pytest.mark.pack("finance")
+
 OWN = "Jane Doe jane@doe-research.dev"
 SANDBOX = "Doe Research agents@doe-research.dev"
 
 
 def _sandbox(server_env=None, *, transport="http", trusted=True):
-    from ptc_agent.core.sandbox.ptc_sandbox import PTCSandbox
+    from harness.core.sandbox.sandbox import Sandbox
 
     server = (
         MCPServerConfig(
@@ -44,10 +46,10 @@ def _sandbox(server_env=None, *, transport="http", trusted=True):
         filesystem=FilesystemConfig(),
     )
     with patch(
-        "ptc_agent.core.sandbox.ptc_sandbox.create_provider",
+        "harness.core.sandbox.sandbox.create_provider",
         return_value=fake_provider("ssh", trusted_host=trusted),
     ):
-        return PTCSandbox(config=config)
+        return Sandbox(config=config)
 
 
 def _set(monkeypatch, name, value):

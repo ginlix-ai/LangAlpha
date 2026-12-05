@@ -93,6 +93,7 @@ harness.agent.parts.AgentPart.prompt_templates: field Callable[[], Path] | None 
 harness.agent.parts.AgentPart.prompt_vars: field Callable[[PromptBuild], Mapping[str, Any]] | None = None
 harness.agent.parts.AgentPart.provenance_extractors: field Callable[[], Mapping[str, ProvenanceExtractor]] | None = None
 harness.agent.parts.AgentPart.row_writers: field Callable[[RowBuild], tuple[Any, ...]] | None = None
+harness.agent.parts.AgentPart.sandbox_env: field Callable[[], Mapping[str, str | None]] | None = None
 harness.agent.parts.AgentPart.server_classes: field Callable[[], Mapping[str, Callable[[str | None], bool]]] | None = None
 harness.agent.parts.AgentPart.skills: field Callable[[], tuple[PlacedSkill, ...]] | None = None
 harness.agent.parts.AgentPart.subagents: field Callable[[], tuple[SubagentDefinition, ...]] | None = None
@@ -649,6 +650,7 @@ harness.agent.parts.install
 harness.agent.parts.installed
 harness.agent.parts.merge_by_part
 harness.agent.parts.place_by_anchor
+harness.agent.parts.sandbox_env
 harness.agent.parts.web_tools
 harness.agent.roles: module
 harness.agent.subagents.definition: module

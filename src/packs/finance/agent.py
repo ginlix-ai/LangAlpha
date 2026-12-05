@@ -306,6 +306,12 @@ def _bundles() -> tuple[str, ...]:
     return ("langalpha-market-data", "yfinance", "langalpha-research")
 
 
+def _sandbox_env() -> dict[str, str | None]:
+    from src.packs.finance.edgar_identity import sandbox_edgar_identity
+
+    return {"EDGAR_IDENTITY": sandbox_edgar_identity()}
+
+
 AGENT = AgentPart(
     name="finance",
     tool_sets=_tool_sets,
@@ -328,4 +334,5 @@ AGENT = AgentPart(
     user_data_counts=_user_data_counts,
     bundles=_bundles,
     features=_features,
+    sandbox_env=_sandbox_env,
 )
