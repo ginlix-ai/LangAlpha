@@ -112,9 +112,9 @@ async def _as_read(cur, user_id: str, rows: list[dict[str, Any]]) -> list[dict[s
     what the running packs add to each (``ServerPart.mcp_row_fields``).
 
     Read on the select's own cursor, once for all the rows: every catalog
-    select is one user's. Inside a caller's transaction the pack's read sees
-    what the select saw; a reader outside one (autocommit) runs it as a
-    statement of its own, just after.
+    select is one user's. The pack's read is a statement of its own, in a
+    caller's transaction or outside one, so under read committed it can see
+    a change committed after the select.
     """
     if not rows:
         return []
