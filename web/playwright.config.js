@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig } from '@playwright/test';
 
 // Use a dedicated port so E2E tests never collide with the user's dev server
@@ -84,13 +85,15 @@ export default defineConfig({
   // test sets the scenario it reads), so tests run in parallel one by one, not
   // a file at a time: a few long files would otherwise finish the run alone.
   fullyParallel: true,
-  // CI pins the count rather than take Playwright's half of the cores, which
+  // CI sets the count rather than take Playwright's half of the cores, which
   // in a container is half of the host's, not of the CPUs it may use. On the
   // CI image held to 4 CPUs, four workers ran the suite in about two thirds
   // of the time two took (3 runs each, retries off, none failing on four).
+  // Never more than the runner has: four on a 2 CPU runner miss the tests'
+  // frame and wait budgets, where two pass and finish sooner.
   // The benchmarks stay alone: a second browser on the same CPUs would move
   // the frame timings they measure.
-  workers: PERF ? 1 : CI ? 4 : undefined,
+  workers: PERF ? 1 : CI ? Math.min(4, availableParallelism()) : undefined,
   // CI keeps its console output and also writes the report the workflow uploads.
   reporter: CI ? [['dot'], ['html', { open: 'never' }]] : 'list',
   use: {
