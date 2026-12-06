@@ -57,15 +57,19 @@ directories:
   output: dist/${EDITION}
   buildResources: resources
 
-# The shell is a remote-URL wrapper: it carries no web bundle, so `files` is just
-# the shell itself. Everything the user sees is fetched at runtime, which is why
-# a web release needs no desktop release.
+# The shell itself. The hosted edition carries no web bundle, so everything its
+# user sees is fetched at runtime, which is why a web release needs no desktop
+# release there. An OSS build that runs its own stack gets that as `extraResources`,
+# added by scripts/build.mjs; see scripts/bundle-backend.mjs.
 files:
   - src/**/*
   - setup/**/*
   - outage/**/*
   - config/*.json
   - package.json
+  # The menu bar icons, which the shell loads at runtime. The rest of
+  # resources/ is packaging input and stays out of the archive.
+  - resources/tray*.png
 
 # Swapped for the hosted scheme by scripts/build.mjs on a saas build. Two
 # editions cannot both answer `langalpha://`: the OS picks one for the whole
@@ -75,12 +79,13 @@ protocols:
     schemes:
       - langalpha-oss
 
-# scripts/build.mjs adds two keys under this line on a mac build that has the
+# scripts/build.mjs adds keys under this line on a mac build. With the
 # remote-control helper: `extraFiles`, the binary into Contents/MacOS and its
 # generated launchd plist into Contents/Library/LaunchAgents, both build outputs
-# rather than source; and `sign`, scripts/sign-mac.mjs, which signs the helper
-# first, without the JIT entitlements below, then the rest with electron-builder's
-# own signer. A build without the helper keeps that signer alone.
+# rather than source. With a bundled backend: `minimumSystemVersion`. With
+# either: `sign`, scripts/sign-mac.mjs, which signs the helper without the JIT
+# entitlements below and the backend's Mach-O files, then the rest with
+# electron-builder's own signer. A build with neither keeps that signer alone.
 mac:
   category: public.app-category.finance
   target:
@@ -101,13 +106,18 @@ mac:
   # Signing and notarization are separate switches, and a build that has only
   # the first is refused by Gatekeeper on first launch exactly like an unsigned
   # one: the certificate proves who built it, the notarization ticket is what
-  # says Apple has seen it. electron-builder submits only when this says so.
-  #
-  # Committed false and flipped by scripts/build.mjs when a set of Apple
-  # credentials is actually present. `true` with none is a build that packages
-  # for twenty minutes and then fails at the submission, which is the wrong
-  # thing to hand a contributor who only wanted to check that packaging works.
+  # says Apple has seen it. electron-builder's own notarizer stays off for good:
+  # it holds one connection to Apple for the whole wait and fails the build when
+  # that drops. `afterSign` below notarizes instead.
   notarize: false
+
+# Notarizes the signed .app before any target is built from it, so the DMG and
+# the updater's zip carry the stapled app. Committed null and set to
+# scripts/notarize.mjs by scripts/build.mjs when a set of Apple credentials is
+# actually present: notarizing with none is a build that packages for twenty
+# minutes and then fails at the submission, which is the wrong thing to hand a
+# contributor who only wanted to check that packaging works.
+afterSign: null
 
 dmg:
   # Off by default in electron-builder, and on here because Gatekeeper assesses a

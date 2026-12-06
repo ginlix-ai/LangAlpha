@@ -7,42 +7,23 @@
  */
 import type { CompactionProfileName, NativeCompactionKind } from '@/hooks/useAllModels';
 
-export const EFFORT_LABELS: Record<string, string> = {
-  none: 'chat.modelSelector.effortNone',
-  minimal: 'chat.modelSelector.effortMinimal',
-  low: 'chat.modelSelector.effortLow',
-  medium: 'chat.modelSelector.effortMedium',
-  high: 'chat.modelSelector.effortHigh',
-  xhigh: 'chat.modelSelector.effortXhigh',
-  max: 'chat.modelSelector.effortMax',
-};
+export { EFFORT_LABELS, EFFORT_ORDER, effortLabelFor } from './effortLabels';
+import { EFFORT_LABELS, EFFORT_ORDER } from './effortLabels';
 
-/** Weakest first — the order a ladder is drawn in, whatever subset a model honors. */
-export const EFFORT_ORDER: readonly string[] = [
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-];
-
-/** The trigger pill and its measure twin must render the same string, so both
- *  resolve the label through here rather than building the key by hand. */
-export function effortLabelFor(t: (key: string) => string, level: string | null): string | null {
-  return level && EFFORT_LABELS[level] ? t(EFFORT_LABELS[level]) : null;
-}
-
-/** The levels the composer's effort menu lists: those it has a word for. */
+/** The levels the composer's model picker lists: those it has a word for. */
 export function tuningMenuLevels(efforts: readonly string[]): string[] {
   return efforts.filter((level) => EFFORT_LABELS[level]);
 }
 
-/** Whether the composer shows its effort pill: a level to pick, or a Codex
- *  model's speed. The pill and the toolbar's room for it ask the same thing. */
-export function hasTuningMenu(efforts: readonly string[], isCodexModel: boolean): boolean {
-  return tuningMenuLevels(efforts).length > 0 || isCodexModel;
+/** A Codex model, the one kind with a speed to pick (its priority tier). */
+export function isCodexModel(meta: { sdk?: string } | null | undefined): boolean {
+  return meta?.sdk === 'codex';
+}
+
+/** Whether the composer's model picker has anything to tune on a model: a
+ *  level to pick, or a Codex model's speed. */
+export function modelHasTuning(meta: { reasoning_efforts?: string[]; sdk?: string } | null | undefined): boolean {
+  return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || isCodexModel(meta);
 }
 
 /**
@@ -97,8 +78,8 @@ export type GuidanceLevel = (typeof GUIDANCE_LEVELS)[number];
  * length — which it is not.
  */
 export const GUIDANCE_LABELS: Record<GuidanceLevel, string> = {
-  lean: 'settings.modelTuning.guidanceLean',
-  detailed: 'settings.modelTuning.guidanceDetailed',
+  lean: 'settings:modelTuning.guidanceLean',
+  detailed: 'settings:modelTuning.guidanceDetailed',
 };
 
 export function isGuidanceLevel(value: unknown): value is GuidanceLevel {

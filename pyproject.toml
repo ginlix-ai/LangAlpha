@@ -20,11 +20,11 @@ dependencies = [
     # >=1.6.11: src/observability/langsmith_tracer.py builds its tracer from
     # tracers.context._get_tracer_kwargs, which replaced _get_tracer_project there.
     "langchain-core>=1.6.11",
-    "langchain-openai>=1.6.0",
+    "langchain-openai>=1.8.1",
     # Declared directly because src/llms/vendor/langchain_zai imports it; the 3.x floor is the HTTPX2 client migration.
     "openai>=3.8.0",
     "langchain-anthropic>=1.0.0",
-    "langchain_google_genai>=2.0.0",
+    "langchain_google_genai>=4.5.1",
     "langchain-deepseek>=0.1.4",
     "langchain-openrouter>=0.2.9",
     # LangGraph — floor pinned at the beta DeltaChannel on-disk format (messages
@@ -61,9 +61,12 @@ dependencies = [
     "pypdf>=4.0.0",
     "youtube-transcript-api>=1.0.0",
     "playwright",
-    "fastapi>=0.113.0",
+    "fastapi>=0.115.0",
     "anyio>=4.0.0",
     "uvicorn>=0.27.1",
+    # uvicorn runs each worker on uvloop when it can import it; asyncio's own
+    # loop spends more CPU handing work between a turn's tasks. No Windows build.
+    "uvloop>=0.22.1; sys_platform != 'win32'",
     # The preview proxy subclasses the asyncio client to refuse redirects.
     "websockets>=15.0",
     # The public suffix list, for the preview base's separate-site check.
@@ -109,13 +112,15 @@ dependencies = [
     "tavily-python>=0.7.18",
     "PyJWT[crypto]>=2.13",
     "langalpha-market-protocol",
+    "langalpha-chartkit",
+    "langalpha-edgar-engine",
     "certifi>=2026.1.4",
     "requests>=2.32.5",
     "croniter>=2.0.0",
     # Declared directly because zoneinfo falls back to it: slim OS images ship
     # without the retired zone names browsers still send (Asia/Calcutta).
     "tzdata>=2025.2",
-    "aiodocker>=0.23.0",
+    "aiodocker>=0.26,<0.27",
     "charset-normalizer>=3.4.0",
     "opentelemetry-api>=1.41.1",
     "exchange-calendars>=4.13.2",
@@ -124,7 +129,7 @@ dependencies = [
     # Imported directly (empty Registry = the no-remote-refs discipline), not
     # just as jsonschema's transitive.
     "referencing>=0.30",
-    "e2b>=2.53.1,<3",
+    "e2b>=2.53.1,<2.54",
     # SSH computers. 2.24.1 is the floor because the far end is a machine its
     # owner controls: it bounds packet lengths and stops a server writing
     # outside the paths an SFTP client asked for.
@@ -132,10 +137,16 @@ dependencies = [
     # Past threads are searched on the server with the agent's own pattern;
     # RE2 matches in linear time, so no pattern can hold a worker's loop.
     "google-re2>=1.1.20251105",
+    # Error tracking, off unless SENTRY_DSN is set. A base dependency rather
+    # than part of `observability`, so setting the DSN never meets an image
+    # built without the SDK. 2.62 is the first with the httpx2 integration.
+    "sentry-sdk[fastapi]>=2.62",
 ]
 
 [tool.uv.sources]
 langalpha-market-protocol = { path = "libs/market-protocol", editable = true }
+langalpha-chartkit = { path = "libs/chartkit", editable = true }
+langalpha-edgar-engine = { path = "libs/edgar-engine", editable = true }
 
 [project.optional-dependencies]
 dev = [
@@ -148,6 +159,10 @@ test = [
     "pytest-cov>=4.1.0",
     "pytest-asyncio>=1.3.0",
     "pytest-socket>=0.7.0",
+    "pytest-xdist>=3.8.0",
+    # Ceiling: tests/integration/conftest.py turns its last rerun of a Daytona
+    # outage into a skip, which leans on how it reports reruns.
+    "pytest-rerunfailures>=16.7,<17",
     # The xlsx skill test builds fixture workbooks; openpyxl is a sandbox package, not an app one.
     "openpyxl>=3.1.5",
 ]
@@ -173,7 +188,7 @@ pdf = ["playwright>=1.49"]
 # never run a Claude Code turn do not carry the CLI; the package is imported
 # only by that runtime. Pinned exactly: the runtime subclasses the SDK's
 # subprocess transport, which is internal API.
-claude-code = ["claude-agent-sdk==0.2.174"]
+claude-code = ["claude-agent-sdk==0.2.180"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ptc_agent"]
@@ -183,9 +198,9 @@ required-version = ">=0.6.15"
 
 [tool.ruff]
 extend-exclude = ["src/llms/vendor", "src/ptc_agent/core/sandbox/livefs_runtime/mfusepy.py"]
-# The package supports 3.11; a [tool.ruff] table of its own would make it the
+# The packages support 3.11; a [tool.ruff] table of its own would make it the
 # config root and drop the rules below.
-per-file-target-version = { "libs/market-protocol/**" = "py311" }
+per-file-target-version = { "libs/market-protocol/**" = "py311", "libs/chartkit/**" = "py311", "libs/edgar-engine/**" = "py311", "src/ptc_agent/core/sandbox/browser_runtime/**" = "py39" }
 
 [tool.ruff.lint]
 ignore = ["E741"]  # allow short names like l, O, I (common in OHLCV code)
@@ -226,4 +241,8 @@ dev = [
     "pytest>=9.0.1",
     "pytest-asyncio>=1.3.0",
     "pytest-socket>=0.7.0",
+    "pytest-xdist>=3.8.0",
+    # Ceiling: tests/integration/conftest.py turns its last rerun of a Daytona
+    # outage into a skip, which leans on how it reports reruns.
+    "pytest-rerunfailures>=16.7,<17",
 ]

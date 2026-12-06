@@ -25,9 +25,30 @@ const BUILD_CONFIG = path.join(CONFIG_DIR, 'build.json')
 const STASHED_BUILD_CONFIG = fs.existsSync(BUILD_CONFIG) ? fs.readFileSync(BUILD_CONFIG) : null
 
 const opened = []
+// Every text the shell put on the clipboard.
+const copied = []
 const errorBoxes = []
 const exits = []
+// Every `app.quit()` the shell asked for, since the last `loadShell`.
+const quits = []
+// Whether `app.whenReady()` resolves. Off by default, so requiring main.js
+// registers its policy and stops there; a test of what only a ready app does
+// (the menu bar window, closing the last window, quitting) turns it on.
+let ready = false
+// The menu bar icons the shell made, in order, since the last `loadShell`.
+const trays = []
+// What `Menu.setApplicationMenu` was last given: the template, since
+// `buildFromTemplate` hands it back as it is.
+let applicationMenu = null
+// What `screen` reports: one display, a 1512x982 Mac screen under a 33px menu bar.
+const display = { bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 33, width: 1512, height: 949 } }
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'la-test-'))
+
+// The home folder the shell sees. Remote control's helper folder is built from
+// it, and on a Mac the shell writes the browser host's record there at launch:
+// the suite must never touch the folder of an installed app of the same name.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'la-home-'))
+os.homedir = () => home
 
 // Mutable so a test can put the machine offline, which is the one input to the
 // outage page's copy that cannot be produced on demand any other way.
@@ -61,6 +82,12 @@ function resetLoginItems() {
 // What `ipcMain.handle` was given, by channel, so a test can call a handler the
 // way a renderer's invoke reaches it.
 const ipcHandlers = new Map()
+// And what `ipcMain.on` was given, for the messages a renderer sends rather
+// than invokes.
+const ipcListeners = new Map()
+// What main answers the preload's `shell:window-facts` with while `loadPreload`
+// runs it.
+let preloadFacts = null
 
 // What Electron falls back to with no `productName`: the package.json `name`.
 // Nothing should ever run on it — main sets the edition's name before anything
@@ -87,14 +114,160 @@ class FakeWebContents extends EventEmitter {
   constructor(window) {
     super()
     this.window = window
-    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false }
+    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false, getAllEntries: () => [] }
   }
 
   getURL() { return this.window.loaded.at(-1) || '' }
+  loadURL(url) { return this.window.loadURL(url) }
   setWindowOpenHandler() {}
-  send() {}
+  getZoomFactor() { return this.zoomFactor || 1 }
+  send(channel, ...args) { (this.sent ||= []).push([channel, ...args]) }
   async executeJavaScript() { return null }
 }
+
+// A window's `contentView`, holding child views in order, the last on top.
+class FakeContentView {
+  constructor() { this.children = [] }
+  addChildView(view) {
+    this.children = this.children.filter((v) => v !== view)
+    this.children.push(view)
+  }
+
+  removeChildView(view) { this.children = this.children.filter((v) => v !== view) }
+}
+
+// A tab's debugger: attached once, and answering what `answer` says.
+class FakeDebugger extends EventEmitter {
+  constructor() {
+    super()
+    this.attached = false
+    this.sent = []
+    this.answer = null
+  }
+
+  attach() {
+    if (this.attached) throw new Error('Another debugger is already attached')
+    this.attached = true
+  }
+
+  detach() { this.attached = false }
+  isAttached() { return this.attached }
+  async sendCommand(method, params, sessionId) {
+    this.sent.push({ method, params, sessionId })
+    return this.answer ? this.answer(method, params, sessionId) : {}
+  }
+}
+
+let devtoolsIds = 0
+
+// The WebContents of a WebContentsView: a page that goes where it is sent.
+class FakeViewContents extends EventEmitter {
+  constructor(webPreferences = {}) {
+    super()
+    this.webPreferences = webPreferences
+    this.session = webPreferences.session || null
+    this.url = ''
+    this.title = ''
+    this.destroyed = false
+    this.debugger = new FakeDebugger()
+    this.devtoolsId = `TARGET${(devtoolsIds += 1)}`
+    this.navigationHistory = { canGoBack: () => false, canGoForward: () => false }
+  }
+
+  getOrCreateDevToolsTargetId() { return this.devtoolsId }
+  getURL() { return this.url }
+  getTitle() { return this.title }
+  loadURL(url) {
+    this.url = url
+    this.emit('did-navigate', {}, url)
+    return Promise.resolve()
+  }
+
+  setWindowOpenHandler(handler) { this.openHandler = handler }
+  setAudioMuted(muted) { this.muted = muted }
+  // One view has the keyboard at a time, as in a window.
+  focus() { FakeViewContents.focused = this }
+  isFocused() { return FakeViewContents.focused === this }
+  async executeJavaScript(code) { (this.ran ||= []).push(code) }
+  async capturePage() {
+    if (this.capturing) await this.capturing()
+    return { isEmpty: () => false, toJPEG: () => Buffer.from(`still-${this.devtoolsId}`) }
+  }
+  isDestroyed() { return this.destroyed }
+  close() {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.emit('destroyed')
+  }
+}
+
+class FakeWebContentsView {
+  constructor(options = {}) {
+    this.options = options
+    this.webContents = options.webContents || new FakeViewContents(options.webPreferences)
+    this.bounds = { x: 0, y: 0, width: 0, height: 0 }
+  }
+
+  setBounds(bounds) { this.bounds = { ...bounds } }
+  getBounds() { return { ...this.bounds } }
+  setBackgroundColor(color) { this.background = color }
+}
+
+// A window with no page of its own: the park window the browser's tabs live on.
+class FakeBaseWindow extends EventEmitter {
+  constructor(options = {}) {
+    super()
+    this.options = options
+    this.contentView = new FakeContentView()
+    this.destroyed = false
+    this.visible = false
+    baseWindows.push(this)
+  }
+
+  isDestroyed() { return this.destroyed }
+  setIgnoreMouseEvents(value) { this.ignoresMouse = value }
+  setHiddenInMissionControl(value) { this.hiddenInMissionControl = value }
+  setVisibleOnAllWorkspaces(value) { this.onAllWorkspaces = value }
+  showInactive() { this.visible = true }
+  close() {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.emit('closed')
+  }
+}
+const baseWindows = []
+
+// A session per partition, as `fromPartition` answers: the same one for a name.
+class FakeSession extends EventEmitter {
+  constructor(partition) {
+    super()
+    this.partition = partition
+    this.jar = []
+    this.cleared = []
+    const jar = this.jar
+    this.cookies = {
+      get: async () => jar.map((c) => ({ ...c })),
+      // As Electron's: a cookie of the same name, domain and path is replaced.
+      set: async (details) => {
+        const cookie = { ...details, domain: details.domain || new URL(details.url).hostname, path: details.path || '/' }
+        const same = jar.findIndex((c) => c.name === cookie.name && c.domain === cookie.domain && c.path === cookie.path)
+        if (same === -1) jar.push(cookie)
+        else jar[same] = cookie
+      },
+    }
+  }
+
+  setPermissionRequestHandler(handler) { this.requestHandler = handler }
+  setPermissionCheckHandler(handler) { this.checkHandler = handler }
+  setUserAgent(ua) { this.userAgent = ua }
+  async clearStorageData(options) {
+    this.cleared.push(options || 'all')
+    if (!options || options.storages?.includes('cookies')) this.jar.length = 0
+  }
+
+  async clearCache() { this.cleared.push('cache') }
+}
+const sessions = new Map()
 
 class FakeBrowserWindow extends EventEmitter {
   constructor(options = {}) {
@@ -103,6 +276,7 @@ class FakeBrowserWindow extends EventEmitter {
     this.loaded = []
     this.destroyed = false
     this.webContents = new FakeWebContents(this)
+    this.contentView = new FakeContentView()
     windows.push(this)
   }
 
@@ -115,18 +289,50 @@ class FakeBrowserWindow extends EventEmitter {
   static fromWebContents(wc) { return (wc && wc.window) || null }
 
   isDestroyed() { return this.destroyed }
+  getBounds() { return this.bounds || { x: 0, y: 0, width: this.options.width || 0, height: this.options.height || 0 } }
+  setBounds(bounds) { this.bounds = { ...bounds }; (this.boundsSet ||= []).push({ ...bounds }) }
+  destroy() { this.close() }
   loadURL(url) { this.loaded.push(url); return Promise.resolve() }
   loadFile(file) { this.loaded.push(`file://${file}`); return Promise.resolve() }
-  show() {}
+  show() { this.visible = true }
+  hide() { this.visible = false }
+  isVisible() { return Boolean(this.visible) }
   focus() { focusOrder.push(this) }
   isMinimized() { return false }
+  isFocused() { return false }
   restore() {}
   setBackgroundColor() {}
+  setVisibleOnAllWorkspaces() {}
+  setOverlayIcon() {}
   close() {
     if (this.destroyed) return
     this.destroyed = true
     this.emit('closed')
   }
+}
+
+// The menu bar icon, as much of Electron's as tray.js touches.
+class FakeTray extends EventEmitter {
+  constructor(image) {
+    super()
+    this.image = image
+    this.destroyed = false
+    this.bounds = { x: 1000, y: 0, width: 24, height: 33 }
+    trays.push(this)
+  }
+
+  isDestroyed() { return this.destroyed }
+  destroy() { this.destroyed = true }
+  getBounds() { return this.bounds }
+  setTitle(title, options) {
+    this.title = title
+    this.titleOptions = options
+  }
+
+  setImage(image) { this.image = image }
+  setToolTip(tip) { this.tooltip = tip }
+  setContextMenu(menu) { this.menu = menu }
+  popUpContextMenu(menu) { this.popped = menu }
 }
 
 // What the remote-page preload handed to the page, keyed as the page sees it.
@@ -155,6 +361,7 @@ const electronStub = {
     getPath: () => userData,
     getVersion: () => '0.0.0-test',
     isPackaged: false,
+    isReady: () => false,
     setAsDefaultProtocolClient: () => true,
     on: (event, handler) => {
       if (!appHandlers.has(event)) appHandlers.set(event, [])
@@ -167,12 +374,21 @@ const electronStub = {
       loginItems.status = settings.openAtLogin ? loginItems.onRegister : 'not-registered'
     },
     exit: (code) => { exits.push(code) },
-    // Never resolves, so requiring main.js registers its policy and stops there
-    // rather than trying to open windows in a runtime that has none.
-    whenReady: () => new Promise(() => {}),
+    quit: () => { quits.push(Date.now()) },
+    // Windows-only calls, reached when a test runs the shell as Windows.
+    setAppUserModelId: () => {},
+    setUserTasks: () => {},
+    setBadgeCount: () => true,
+    // Never resolves unless a test asked for a ready app, so requiring main.js
+    // registers its policy and stops there rather than trying to open windows
+    // in a runtime that has none.
+    whenReady: () => (ready ? Promise.resolve() : new Promise(() => {})),
   },
   shell: {
     openExternal: async (url) => { opened.push(url) },
+  },
+  clipboard: {
+    writeText: (text) => { copied.push(text) },
   },
   dialog: {
     showErrorBox: (title, content) => { errorBoxes.push({ title, content }) },
@@ -183,12 +399,60 @@ const electronStub = {
     showSaveDialog: async () => saveDialog,
   },
   BrowserWindow: FakeBrowserWindow,
-  Menu: { buildFromTemplate: (t) => t, setApplicationMenu: () => {} },
-  ipcMain: { on: () => {}, handle: (channel, handler) => { ipcHandlers.set(channel, handler) } },
+  BaseWindow: FakeBaseWindow,
+  WebContentsView: FakeWebContentsView,
+  session: {
+    fromPartition: (partition) => {
+      if (!sessions.has(partition)) sessions.set(partition, new FakeSession(partition))
+      return sessions.get(partition)
+    },
+  },
+  Tray: FakeTray,
+  nativeImage: {
+    createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
+    createEmpty: () => ({ empty: true }),
+    createFromBitmap: () => ({ bitmap: true }),
+  },
+  powerMonitor: new EventEmitter(),
+  // Squirrel's, which the shell listens on for a quit that installs an update.
+  autoUpdater: new EventEmitter(),
+  nativeTheme: { themeSource: 'system' },
+  screen: {
+    getDisplayMatching: () => display,
+    getDisplayNearestPoint: () => display,
+    getCursorScreenPoint: () => ({ x: 0, y: 0 }),
+  },
+  Menu: {
+    buildFromTemplate: (t) => t,
+    setApplicationMenu: (menu) => { applicationMenu = menu },
+    getApplicationMenu: () => (applicationMenu
+      ? { items: applicationMenu, getMenuItemById: (id) => findMenuItem(applicationMenu, (i) => i.id === id) }
+      : null),
+  },
+  ipcMain: {
+    on: (channel, handler) => { ipcListeners.set(channel, handler) },
+    handle: (channel, handler) => { ipcHandlers.set(channel, handler) },
+  },
   // The renderer half, for running the real preload rather than reading it.
   contextBridge: { exposeInMainWorld: (key, api) => { exposed[key] = api } },
-  ipcRenderer: { invoke: async () => undefined, sendSync: () => undefined },
+  ipcRenderer: {
+    invoke: async () => undefined,
+    sendSync: (channel) => (channel === 'shell:window-facts' ? preloadFacts : undefined),
+  },
 }
+
+/** The first item in a menu template, at any depth, that `match` takes. */
+function findMenuItem(template, match) {
+  for (const item of template || []) {
+    if (match(item)) return item
+    const inner = findMenuItem(item.submenu, match)
+    if (inner) return inner
+  }
+  return null
+}
+
+/** An item of the application menu the shell installed, by its label. */
+const appMenuItem = (label) => findMenuItem(applicationMenu, (i) => i.label === label)
 
 const load = Module._load
 Module._load = function (request, ...rest) {
@@ -202,8 +466,28 @@ Module._load = function (request, ...rest) {
  */
 /** Every shell loaded here, so `cleanup` can close what each one opened. */
 const SHELLS = []
+// And every browser host, whose gate a ready shell on macOS starts at launch.
+const HOSTS = []
 
-function loadShell({ edition = 'oss', appOrigin, platformOrigin, serverUrl = null, loginPath, settings } = {}) {
+/**
+ * `platform` is what `process.platform` reads while the modules load, which is
+ * when main reads its platform traits; it is put back before this returns.
+ */
+function loadShell({ platform, ...options } = {}) {
+  if (!platform) return loadShellAs(options)
+  const real = Object.getOwnPropertyDescriptor(process, 'platform')
+  Object.defineProperty(process, 'platform', { value: platform })
+  try {
+    return loadShellAs(options)
+  } finally {
+    Object.defineProperty(process, 'platform', real)
+  }
+}
+
+function loadShellAs({
+  edition = 'oss', appOrigin, platformOrigin, serverUrl = null, loginPath, settings, ready: readyApp = false,
+  buildConfig,
+} = {}) {
   if (edition === 'saas') {
     fs.writeFileSync(BUILD_CONFIG, JSON.stringify({
       edition: 'saas',
@@ -212,6 +496,9 @@ function loadShell({ edition = 'oss', appOrigin, platformOrigin, serverUrl = nul
       pairingOrigin: 'https://api.example.com',
       ...(loginPath ? { loginPath } : {}),
     }))
+  } else if (buildConfig) {
+    // What a packaged OSS build carries beside the committed defaults.
+    fs.writeFileSync(BUILD_CONFIG, JSON.stringify({ edition: 'oss', ...buildConfig }))
   } else {
     fs.rmSync(BUILD_CONFIG, { force: true })
   }
@@ -223,6 +510,10 @@ function loadShell({ edition = 'oss', appOrigin, platformOrigin, serverUrl = nul
   appHandlers.clear()
   windows.length = 0
   focusOrder.length = 0
+  quits.length = 0
+  trays.length = 0
+  applicationMenu = null
+  ready = readyApp
   fs.rmSync(path.join(userData, 'settings.json'), { force: true })
   // Written before the store is required, so a test can hand it the contents of
   // a settings.json rather than a shape the store itself produced. That is the
@@ -236,6 +527,7 @@ function loadShell({ edition = 'oss', appOrigin, platformOrigin, serverUrl = nul
     store,
     config: require(path.join(SRC, 'config.js')),
     origins: require(path.join(SRC, 'origins.js')),
+    backend: require(path.join(SRC, 'backend.js')),
     policy: require(path.join(SRC, 'policy.js')),
     oauth: require(path.join(SRC, 'oauth.js')),
     deeplink: require(path.join(SRC, 'deeplink.js')),
@@ -245,14 +537,17 @@ function loadShell({ edition = 'oss', appOrigin, platformOrigin, serverUrl = nul
     captive: require(path.join(SRC, 'captive.js')),
     remoteControl: require(path.join(SRC, 'remoteControl.js')),
     main: require(path.join(SRC, 'main.js')),
+    pageFacts: require(path.join(SRC, 'pageFacts.js')),
   }
-  // `oauth` is the one module here that can own an OS resource. A callback
+  // `oauth` and the browser host are the modules here that can own an OS
+  // resource, a listening port each. A callback
   // listener outlives the suite that opened it -- and a suite need not have
   // asked for one, since a sign-in refused for want of a port starts one so the
   // next attempt is not refused for a condition that already cleared. Left open,
   // it holds the runner's event loop past the last test and the file is reported
   // cancelled rather than passed.
   SHELLS.push(shell.oauth)
+  HOSTS.push(shell.main.browserHost)
   return shell
 }
 
@@ -291,6 +586,111 @@ function quietly(fn) {
   return warned
 }
 
+/** Run `fn` with console.log and console.warn captured, and answer with every line, in order. */
+function logged(fn) {
+  const lines = []
+  const { log, warn } = console
+  console.log = (...a) => lines.push(a.join(' '))
+  console.warn = (...a) => lines.push(a.join(' '))
+  try {
+    fn()
+  } finally {
+    console.log = log
+    console.warn = warn
+  }
+  return lines
+}
+
+/**
+ * An IPC event from `win`'s page at `url`: the window is moved there and its
+ * main frame runs as `origin` (the URL's own unless said otherwise), which is
+ * what the shell's sender checks read.
+ */
+function from(win, url, origin = new URL(url).origin) {
+  win.loadURL(url)
+  win.webContents.mainFrame = { origin }
+  return { sender: win.webContents, senderFrame: win.webContents.mainFrame }
+}
+
+/** A `close` event, which records whether a handler refused it. */
+const closeEvent = () => ({ prevented: false, preventDefault() { this.prevented = true } })
+
+/** What Electron does to a window in a quit's sweep: asks, and closes it if nobody refused. */
+function sweep(win) {
+  const event = closeEvent()
+  win.emit('close', event)
+  if (!event.prevented) win.close()
+  return event
+}
+
+/** The menu bar window the shell has open, if any. */
+function menubarWindow() {
+  const isMenubar = (w) => !w.destroyed && new URL(w.loaded.at(-1) || 'about:blank').pathname === '/desktop/menubar'
+  return windows.filter(isMenubar).at(-1) || null
+}
+
+/**
+ * A shell whose app is ready: `whenReady` has run, so the menu bar window and
+ * its icon exist, and closing or quitting is decided as it is at a desk. A test
+ * ends it the way the app ends, with `emitApp('will-quit')`.
+ */
+async function readyShell(options) {
+  const shell = loadShell({ ...options, ready: true })
+  // The ready handler awaits the sign-in callback server before it opens anything.
+  for (let i = 0; i < 50 && !menubarWindow(); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  if (!menubarWindow()) throw new Error('the ready app made no menu bar window')
+  // The page calls in as it mounts, which is what lets the panel open.
+  const bar = menubarWindow()
+  ipcListeners.get('shell:set-tray-items')(from(bar, bar.loaded.at(-1)), [], { refreshMs: 300000 })
+  return shell
+}
+
+/** Intervals that run when told to, by period. */
+function fakeTimers() {
+  const live = new Map()
+  let id = 0
+  return {
+    setInterval(fn, ms) { live.set(++id, { fn, ms }); return id },
+    clearInterval(handle) { live.delete(handle) },
+    periods: () => [...live.values()].map((t) => t.ms).sort((a, b) => a - b),
+    fire(ms) { for (const t of [...live.values()]) if (t.ms === ms) t.fn() },
+  }
+}
+
+// Electron's Notification, as much of it as notify.js touches. Not on the stub
+// unless a test puts it there (`useNotifications`): without it the shell reads
+// notifications as unsupported, which is what every other test wants.
+const notifications = []
+class FakeNotification extends EventEmitter {
+  static isSupported() { return FakeNotification.supported }
+  static remove(ids) { FakeNotification.removed.push(...[].concat(ids)) }
+  constructor(options) {
+    super()
+    this.options = options
+    this.closed = false
+    notifications.push(this)
+  }
+
+  show() { this.shown = true }
+  close() { this.closed = true; this.emit('close', {}) }
+}
+FakeNotification.supported = true
+FakeNotification.removed = []
+
+/** Put the fake Notification on the stub, with nothing posted yet. */
+function useNotifications() {
+  notifications.length = 0
+  FakeNotification.removed.length = 0
+  FakeNotification.supported = true
+  electronStub.Notification = FakeNotification
+}
+
+function dropNotifications() {
+  delete electronStub.Notification
+}
+
 /**
  * Load the packaged entry rather than main, with a config written to fail
  * validation. The entry's whole job is what happens when a require throws, so it
@@ -308,23 +708,23 @@ function loadEntryWith(buildConfig) {
 }
 
 /**
- * Run the real remote-page preload and answer with what it exposed. It reads
- * `location` to decide whether it is on the outage page, so a remote page is
- * stood in for while it runs.
+ * Run the real remote-page preload and answer with what it exposed. `facts` is
+ * what main answers its `shell:window-facts` with. It reads `location` to decide
+ * whether it is on the outage page, so a remote page is stood in for while it
+ * runs.
  */
-function loadPreload(argv = []) {
+function loadPreload(facts = null) {
   const file = path.join(SRC, 'preload.js')
   delete require.cache[file]
   for (const key of Object.keys(exposed)) delete exposed[key]
   const had = Object.prototype.hasOwnProperty.call(globalThis, 'location')
   const saved = globalThis.location
   globalThis.location = { protocol: 'https:' }
-  const savedArgv = process.argv
-  process.argv = [...savedArgv, ...argv]
+  preloadFacts = facts
   try {
     require(file)
   } finally {
-    process.argv = savedArgv
+    preloadFacts = null
     if (had) globalThis.location = saved
     else delete globalThis.location
   }
@@ -343,14 +743,19 @@ function tempDir(prefix) {
 
 function cleanup() {
   for (const oauth of SHELLS.splice(0)) oauth.stopCallbackServer()
+  for (const host of HOSTS.splice(0)) host?.stop()
   if (STASHED_BUILD_CONFIG) fs.writeFileSync(BUILD_CONFIG, STASHED_BUILD_CONFIG)
   else fs.rmSync(BUILD_CONFIG, { force: true })
   fs.rmSync(userData, { recursive: true, force: true })
+  fs.rmSync(home, { recursive: true, force: true })
   for (const dir of TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true })
 }
 
 module.exports = {
-  loadShell, loadEntryWith, loadPreload, cleanup, opened, electronStub, setOnline, setSaveDialog, tempDir,
+  loadShell, loadEntryWith, loadPreload, cleanup, opened, copied, electronStub, setOnline, setSaveDialog, tempDir,
   emitApp, windows, focusOrder, signedIn, openUrl, isAccount, navigateFrom, quietly,
-  loginItems, resetLoginItems, messageBoxes, setMessageBox, ipcHandlers,
+  loginItems, resetLoginItems, messageBoxes, setMessageBox, ipcHandlers, ipcListeners, quits, trays, display,
+  logged, from, closeEvent, sweep, menubarWindow, readyShell, fakeTimers, appMenuItem, findMenuItem,
+  notifications, FakeNotification, useNotifications, dropNotifications,
+  home, baseWindows, sessions, FakeWebContentsView, FakeViewContents,
 }

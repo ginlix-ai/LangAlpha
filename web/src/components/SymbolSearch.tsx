@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
+import { TickerLogo } from '@/components/TickerLogo';
 import { useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
 import { useSymbolSearch } from '@/hooks/useSymbolSearch';
@@ -66,8 +67,8 @@ export function SymbolSearch({ onPick }: SymbolSearchProps): React.ReactElement 
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={t('marketView.symbolSearch.placeholder')}
-          aria-label={t('marketView.symbolSearch.placeholder')}
+          placeholder={t('marketView:symbolSearch.placeholder')}
+          aria-label={t('marketView:symbolSearch.placeholder')}
           role="combobox"
           aria-expanded={listOpen}
           aria-controls={listId}
@@ -92,13 +93,14 @@ export function SymbolSearch({ onPick }: SymbolSearchProps): React.ReactElement 
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick(hit.symbol, hit)}
             >
+              <TickerLogo symbol={hit.symbol} />
               <span className="symbol-search-symbol">{hit.symbol}</span>
               {hit.name && <span className="symbol-search-name">{hit.name}</span>}
             </li>
           ))}
           {hits.length === 0 && !loading && (
             <li role="presentation" className="symbol-search-none">
-              {typedTicker ? t('marketView.symbolSearch.openTyped', { symbol: typedTicker }) : t('marketView.symbolSearch.noMatches')}
+              {typedTicker ? t('marketView:symbolSearch.openTyped', { symbol: typedTicker }) : t('marketView:symbolSearch.noMatches')}
             </li>
           )}
         </ul>

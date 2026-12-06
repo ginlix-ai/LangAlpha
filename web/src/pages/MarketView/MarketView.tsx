@@ -1,28 +1,33 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import React, { useState, useRef, useEffect, useEffectEvent, useCallback, useMemo } from 'react';
+import { NavigationType, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { Info } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
 import './MarketView.css';
 import StockHeader from './components/StockHeader';
 import MarketChart from './components/MarketChart';
+import { ChartToolButton } from './components/ChartToolButton';
 import type { MarketChartHandle } from './components/MarketChart';
 import ChatInput from '../../components/ui/chat-input';
-import type { ComposerScope, ComposerSend } from '../../components/ui/chat-input.types';
+import type { ComposerScope, ComposerSend, ReadyAttachment } from '../../components/ui/chat-input.types';
 import MarketChatPanel from './components/MarketChatPanel';
-import MarketSidebarPanel from './components/MarketSidebarPanel';
+import { QuoteList } from './components/quoteList/QuoteList';
+import { QuoteListDrawer } from './components/quoteList/QuoteListDrawer';
 import { INTERVALS } from './utils/chartConstants';
 import { MARKET_VIEW_ROUTE_PARAMS, readMarketViewRoute } from './utils/marketRoute';
+import { useEditSearchParams } from '@/hooks/useEditSearchParams';
 import { useWorkspaces } from '@/hooks/useWorkspaces';
 import { homeWorkspaceQuery, resolveChatWorkspace } from '@/hooks/useHomeWorkspace';
 import type { Workspace } from '@/types/api';
 import type { StockSearchHit } from '@/lib/marketUtils';
 import type { Freshness } from '@/types/market';
-import { attachmentsToContexts } from '../ChatAgent/utils/fileUpload';
+import { attachmentSendParts, type AttachmentMeta } from '../ChatAgent/utils/fileUpload';
 import { useThreadModel } from '../ChatAgent/hooks/useThreadModel';
 import { useThreadSubagents } from '../ChatAgent/hooks/useThreadSubagents';
 import { useThreadTuning } from '../ChatAgent/hooks/useThreadTuning';
-import { ThreadNotices } from '../ChatAgent/components/chatView/ThreadNotices';
+import { RetiredModelNotice } from '../ChatAgent/components/chatView/RetiredModelNotice';
+import { useComposerNotices } from '../ChatAgent/components/chatView/useComposerNotices';
 import { motion, AnimatePresence } from '@/lib/framer';
 import { SPRING_DRAG, TWEEN } from '@/lib/motion';
 import CompanyOverviewPanel from './components/CompanyOverviewPanel';
@@ -33,23 +38,25 @@ import { MarketDataWSProvider, useMarketDataWSContext } from './contexts/MarketD
 import { displaySpelling, formatMoney } from '@/lib/bars';
 import { displayOverrideFromHit, type SymbolDisplayOverride } from '@/lib/displayName';
 import { loadPref, savePref } from './utils/prefs';
+import { recordRecentTicker } from '@/lib/recentTickers';
 import { useRestoredWorkspace } from './hooks/useRestoredWorkspace';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { ChartComposerContext, createChartComposer, useChartAskHandler, useChartComposer } from '@/components/chart/chartComposer';
 
 import { useStockData } from './hooks/useStockData';
 import { useStockQuoteModel } from './hooks/useStockQuoteModel';
-import { useChartAnnotationSync } from './hooks/useChartAnnotationSync';
-import { marketViewAnnotationContext } from './constants/annotationPrompt';
-import { normalizeTimeframe, subscribeLiveAnnotationAdd } from './stores/chartAnnotationStore';
-import { chartSelectionStore, isConfirmedFor, useChartSelections } from './stores/chartSelectionStore';
-import { buildChartSelectionSend } from './utils/selectionSend';
-
-interface AttachmentItem {
-  dataUrl: string;
-  file: { name: string; size: number };
-  type: string;
-  preview?: string | null;
-}
+import { useChartLegendSlots } from './hooks/useChartLegendSlots';
+import { chartIdFor, chartKeyParts, chartParts, normalizeTimeframe } from '@/lib/bars/chartId';
+import { getShowLayersRequest, subscribeLayerView, type ShowLayersRequest } from './stores/layerViewStore';
+import { buildMarketSendContexts } from './utils/marketSend';
+import { useCommentUi } from '../ChatAgent/components/viewers/html/comments/useCommentUi';
+import { ArtifactCommentSendContext } from '../ChatAgent/components/artifactComments/sendContext';
+import type { ChatCommentSends } from '../ChatAgent/components/artifactComments/useChatCommentSends';
+import type { ArtifactCommentRef } from '../ChatAgent/components/artifactComments/artifactCommentReply';
+import { layerAskContext } from './utils/layerAsk';
+import { draftKeys } from '@/lib/composerDrafts';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 
 // Stable identity for the pre-data render, so the reconcile effect's
 // `workspaces` dependency doesn't change on every render before the fetch
@@ -75,14 +82,14 @@ interface ChartMetadata {
 
 // Literal keys so the catalog key test sees every question.
 const QUICK_QUERY_KEYS = [
-  'marketView.quickQuery.q1',
-  'marketView.quickQuery.q2',
-  'marketView.quickQuery.q3',
-  'marketView.quickQuery.q4',
-  'marketView.quickQuery.q5',
-  'marketView.quickQuery.q6',
-  'marketView.quickQuery.q7',
-  'marketView.quickQuery.q8',
+  'marketView:quickQuery.q1',
+  'marketView:quickQuery.q2',
+  'marketView:quickQuery.q3',
+  'marketView:quickQuery.q4',
+  'marketView:quickQuery.q5',
+  'marketView:quickQuery.q6',
+  'marketView:quickQuery.q7',
+  'marketView:quickQuery.q8',
 ] as const;
 
 function pickQuickQueryIndices(): number[] {
@@ -94,16 +101,20 @@ function pickQuickQueryIndices(): number[] {
 function MarketViewInner() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
+  const editSearchParams = useEditSearchParams();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { prices: wsPrices, connectionStatus: wsStatus, dataLevel: wsDataLevel, ginlixDataEnabled, subscribe: wsSubscribe, unsubscribe: wsUnsubscribe } = useMarketDataWSContext();
+  const { prices: wsPrices, connectionStatus: wsStatus, dataLevel: wsDataLevel, subscribe: wsSubscribe, unsubscribe: wsUnsubscribe } = useMarketDataWSContext();
   // A chart link is the page's opening state, not a correction applied after
   // it: MarketChatPanel reads a symbol or workspace that changes after its
   // mount as a scope change the user made, and drops the forwarded `?thread`
   // for a fresh chat. Seeded here, the effect below re-applies the same values
   // and React bails, so the link's conversation survives the landing.
   const [openingRoute] = useState(() => readMarketViewRoute(searchParams));
+  const navigationType = useNavigationType();
+  // The symbol the address last named, which the page has already followed.
+  const urlSymbol = useRef(openingRoute.symbol ? displaySpelling(openingRoute.symbol) : null);
   // Every way in (link, saved pref, search, sidebar, chip) lands on the display
   // spelling, so a `600519.SS` link, its header, pref and chart keys all read
   // `600519.SH` from the first render.
@@ -111,6 +122,7 @@ function MarketViewInner() {
     () => displaySpelling(openingRoute.symbol || loadPref('symbol', 'GOOGL')) || 'GOOGL',
   );
   const [selectedStockDisplay, setSelectedStockDisplay] = useState<SymbolDisplayOverride | null>(null);
+  usePageTabTitle(selectedStock);
   const wsHasData = wsPrices.has(selectedStock);
   const streamsLive = wsStatus === 'connected' && wsHasData;
 
@@ -140,12 +152,18 @@ function MarketViewInner() {
     return INTERVALS.some(({ key }) => key === stored) ? stored : '1day';
   });
   const chartRef = useRef<MarketChartHandle>(null);
+  const { collectViews } = useChartComposer();
+  // The chart's comments. On a desktop they go to the chat panel beside it,
+  // through its sends; a phone has no chat beside, and each send starts its
+  // own turn in the workspace.
+  const isMobile = useIsMobile();
+  const [chatSends, setChatSends] = useState<Pick<ChatCommentSends, 'sender' | 'sends'> | null>(null);
+  const commentUi = useCommentUi(null, chatSends?.sends);
   const [chartImage, setChartImage] = useState<string | null>(null);       // base64 data URL
   const [chartImageDesc, setChartImageDesc] = useState<string | null>(null); // text description for LLM
   const [showOverview, setShowOverview] = useState<boolean>(false);
   const [mobileTab, setMobileTab] = useState<'watchlist' | null>(null);
   const [chatExpanded, setChatExpanded] = useState(false);
-  const isMobile = useIsMobile();
 
   const [prefillMessage, setPrefillMessage] = useState<string>('');
   // The composer's scope, stored under its old pref name and values so a
@@ -201,6 +219,7 @@ function MarketViewInner() {
 
   // Persist user preferences to localStorage (dedicated effects — no other side effects)
   useEffect(() => { savePref('symbol', selectedStock); }, [selectedStock]);
+  useEffect(() => { recordRecentTicker(selectedStock); }, [selectedStock]);
   useEffect(() => { savePref('interval', selectedInterval); }, [selectedInterval]);
 
   useEffect(() => {
@@ -225,29 +244,45 @@ function MarketViewInner() {
   // The FAB unmounts its composer after every send, so the model lives here,
   // which outlives the FAB. No thread is behind it: a send opens a new thread
   // in the chat view, and the pick goes with that navigation. The Chief of Staff
-  // opens that thread in Home, which runs the default model as a workspace
-  // does.
-  const threadModel = useThreadModel({ threadId: null, isLoading: false });
+  // opens that thread in Home, whose turn may start on another Default than
+  // the account's.
+  const threadModel = useThreadModel({ threadId: null, isLoading: false, chiefOfStaff: scope === 'all' });
   // The Subagents pick lives here too, so a fold keeps it. The send carries
   // it into the thread it opens.
   const subagents = useThreadSubagents({ threadId: null });
   // The thread's own effort and fast mode, held here for the same reason.
   const tuning = useThreadTuning({ threadId: null });
+  // What the FAB's composer says about its next send, as every thread host's does.
+  const notices = useComposerNotices({
+    threadId: null,
+    threadModel,
+    subagents,
+    workspaceId: selectedWorkspaceId,
+    chiefOfStaff: scope === 'all',
+  });
 
   // Home's id, which the Chief of Staff runs in. Retried, since
-  // a failed first fetch would otherwise leave the Chief of Staff annotations
-  // unscoped until something refetches it.
+  // a failed first fetch would otherwise leave the Chief of Staff's chart
+  // layers unscoped until something refetches it.
   const { data: homeWorkspace } = useQuery({ ...homeWorkspaceQuery(queryClient), retry: 3 });
 
   // The workspace the chat runs in: Home under the Chief of Staff, the selected
-  // one otherwise. The chart shows the agent-drawn instance for it, and since
-  // annotations are keyed by (workspace_id, chart_id), this single id scopes
-  // both the persistence sync and the live chart selection.
+  // one otherwise. The chart shows the agent's layers drawn in it.
   const activeWorkspaceId = scope === 'all' ? homeWorkspace?.workspace_id ?? null : selectedWorkspaceId;
-  useChartAnnotationSync(activeWorkspaceId, selectedStock);
 
-  // Switch the chart to a given instance — used by the live-add auto-focus
-  // below and by an annotation chip that jumps to a different ticker.
+  // The toolbar's pick of a workspace sets the workspace and then the side in
+  // one press, and a link may name both: either way they land as one move.
+  const moveScope = useCallback((move: Partial<ScopeMove>) => {
+    if (move.workspaceId !== undefined) selectWorkspace(move.workspaceId);
+    if (move.scope) setScope(move.scope);
+  }, [selectWorkspace]);
+  const pickScope = useCallback((next: ComposerScope) => moveScope({ scope: next }), [moveScope]);
+  // Picking a workspace is picking its side too, as the toolbar does next.
+  const pickWorkspace = useCallback((id: string) => moveScope({ workspaceId: id, scope: 'workspace' }), [moveScope]);
+  const moveFromRoute = useEffectEvent(moveScope);
+
+  // Switch the chart to a given instance: for a request to show layers below,
+  // and a layer chip that jumps to a different ticker.
   const handleJumpToChart = useCallback((symbol: string, timeframe?: string | null) => {
     const sym = displaySpelling(symbol || '');
     if (!sym) return;
@@ -263,66 +298,112 @@ function MarketViewInner() {
     }
   }, [selectedStock]);
 
-  // Auto-apply: when the agent draws an annotation from the chat panel on a
-  // different instance than what's on screen (e.g. the user asks to mark GOOGL
-  // while viewing AAPL), bring the chart to that symbol+timeframe so the new
-  // drawing is actually visible instead of silently landing off-screen. Scoped
-  // to the active workspace's live draws (the store's live-add channel only
-  // fires for fresh SSE adds, not server re-sync).
+  // A request to show layers made while the page is open (the agent publishing
+  // from the chat panel, a card's chip) brings the chart to their instance when
+  // it is in this workspace, so a layer drawn on GOOGL while AAPL is on screen
+  // does not land out of sight. The chart there frames them.
+  const onShowLayers = useEffectEvent((req: ShowLayersRequest) => {
+    const { workspaceId, symbol, timeframe } = chartKeyParts(req.key);
+    if (workspaceId === activeWorkspaceId) handleJumpToChart(symbol, timeframe);
+  });
   useEffect(() => {
-    return subscribeLiveAnnotationAdd((add) => {
-      if (!activeWorkspaceId || add.workspaceId !== activeWorkspaceId) return;
-      handleJumpToChart(add.symbol, add.timeframe);
+    let seen = getShowLayersRequest();
+    return subscribeLayerView(() => {
+      const req = getShowLayersRequest();
+      if (!req || req === seen) return;
+      seen = req;
+      onShowLayers(req);
     });
-  }, [activeWorkspaceId, handleJumpToChart]);
+  }, []);
+
+  // The mobile composer has no handle to add a context pill through, so the
+  // chart's "ask about this layer" becomes its draft instead. The desktop chat
+  // panel answers with a pill.
+  useChartAskHandler(isMobile ? (req) => {
+    setPrefillMessage(t('marketView:layers.askDraft', { label: layerAskContext(req).label }));
+    setChatExpanded(true);
+  } : null);
+
+  // A comment on a chart of this workspace comes forward on it, the chart
+  // moved to its ticker and timeframe first.
+  const { requestFocus } = commentUi;
+  const showChartComment = useCallback((path: string, commentId: string) => {
+    const chart = chartParts(path);
+    if (!chart) return;
+    handleJumpToChart(chart.symbol, chart.timeframe);
+    requestFocus({ kind: 'chart', path, commentId });
+  }, [handleJumpToChart, requestFocus]);
+  // As a line in the chat beside naming one does.
+  const openChartComment = useCallback((comment: ArtifactCommentRef) => {
+    if (comment.kind === 'chart' && comment.workspaceId === activeWorkspaceId) showChartComment(comment.path, comment.commentId);
+  }, [activeWorkspaceId, showChartComment]);
+  // And a row in the chart's list for one on another of its timeframes.
+  const chartComments = useMemo(
+    () => ({ ui: commentUi, tabId: CHART_COMMENTS_TAB, active: true, openComment: showChartComment }),
+    [commentUi, showChartComment],
+  );
 
   // Chat return path — captured from URL when navigating from chat DetailPanel
   const [chatReturnPath, setChatReturnPath] = useState<string | null>(null);
 
   // Handle URL parameters (symbol + returnTo from chat context, and ws when
-  // opening a chart-annotation card from ChatAgent). Preserve
+  // opening a chart layer card from ChatAgent). Preserve
   // `?thread` so MarketChatPanel can pick it up to resume the right
   // conversation in the same workspace. On the first render the state above is
   // already seeded from the same route, so this re-applies identical values;
   // it earns its keep for a link followed while the page is already mounted.
   useEffect(() => {
     const route = readMarketViewRoute(searchParams);
-    if (route.symbol) {
-      const symbol = displaySpelling(route.symbol);
-      if (symbol && symbol !== selectedStock) {
-        setSelectedStock(symbol);
-        setSelectedStockDisplay(null);
-        setChartMeta(null);
-      }
+    // The ticker stays in the address, so the page at an address is one
+    // ticker: a page tab, a reload or a copied link comes back to it. A new
+    // symbol in the address is followed when a link, a tab or Back brought it;
+    // otherwise the address is made to name the ticker on screen, replacing its
+    // entry. That write is told from a link by the replace: while it is on its
+    // way the address still names the ticker the page left, and followed then
+    // it would switch the page back.
+    const symbol = route.symbol ? displaySpelling(route.symbol) : null;
+    let follow = false;
+    if (symbol && symbol !== urlSymbol.current) {
+      urlSymbol.current = symbol;
+      follow = navigationType !== NavigationType.Replace && symbol !== selectedStock;
     }
-    // Land on the timeframe the expanded card was drawn for, so its annotations
+    if (follow && symbol) {
+      setSelectedStock(symbol);
+      setSelectedStockDisplay(null);
+      setChartMeta(null);
+    } else if (symbol !== selectedStock) {
+      editSearchParams((params) => params.set('symbol', selectedStock), { replace: true });
+    }
+    // Land on the timeframe the expanded card was drawn for, so its layers
     // (keyed by symbol:timeframe) show immediately. Validate against the chart's
     // own interval allowlist so a stale/hand-crafted ?tf= can't strand the chart
-    // on an unknown interval (empty data + annotations keyed to a dead chart_id).
+    // on an unknown interval (empty data + layers keyed to a dead chart_id).
     if (route.timeframe && INTERVALS.some((i) => i.key === route.timeframe)) {
       setSelectedInterval(route.timeframe);
     }
-    // Apply workspace before scope so MarketChatPanel resolves the right
-    // workspace when it mounts the forwarded thread.
-    if (route.workspaceId) {
-      selectWorkspace(route.workspaceId);
-    }
-    if (route.scope) {
-      setScope(route.scope);
+    // Workspace and scope as one move, as the picker makes it.
+    if (route.workspaceId || route.scope) {
+      moveFromRoute({
+        ...(route.workspaceId ? { workspaceId: route.workspaceId } : {}),
+        ...(route.scope ? { scope: route.scope } : {}),
+      });
     }
     if (route.returnTo) {
       setChatReturnPath(route.returnTo);
     }
-    // `thread` stays for MarketChatPanel, which consumes it itself.
-    const consumed = MARKET_VIEW_ROUTE_PARAMS.filter((key) => key !== 'thread' && searchParams.has(key));
+    // A comment a phone opened from the chat comes forward on the chart the
+    // route lands on, as one the Market chat names does.
+    const commentChart = route.commentId ? chartIdFor(route.symbol, route.timeframe) : null;
+    if (route.commentId && commentChart) requestFocus({ kind: 'chart', path: commentChart, commentId: route.commentId });
+    // `thread` stays for MarketChatPanel, which consumes it itself, and
+    // `symbol` stays as the page's own address.
+    const consumed = MARKET_VIEW_ROUTE_PARAMS.filter((key) => key !== 'thread' && key !== 'symbol' && searchParams.has(key));
     if (consumed.length > 0) {
-      setSearchParams((prev) => {
-        const next = new URLSearchParams(prev);
-        for (const key of consumed) next.delete(key);
-        return next;
+      editSearchParams((params) => {
+        for (const key of consumed) params.delete(key);
       }, { replace: true });
     }
-  }, [searchParams, selectedStock, setSearchParams, selectWorkspace]);
+  }, [searchParams, selectedStock, editSearchParams, requestFocus, navigationType]);
 
   const handleStockSearch = useCallback((symbol: string, searchResult?: StockSearchHit | null) => {
     setSelectedStock(displaySpelling(symbol));
@@ -356,14 +437,28 @@ function MarketViewInner() {
     displayOverride: selectedStockDisplay,
   });
 
-  // A confirmed chart selection for the live chart rides on send (even with an
-  // empty box), so let the mobile input treat it as sendable content.
-  const { selections: chartSelections } = useChartSelections();
-  const hasChartSelectionForChart = useMemo(() => {
-    const sym = (selectedStock || '').toUpperCase();
-    const tf = normalizeTimeframe(selectedInterval);
-    return chartSelections.some((s) => isConfirmedFor(s, sym, tf));
-  }, [chartSelections, selectedStock, selectedInterval]);
+  // Desktop: the quote rides the chart's own toolbar, as in the chat's chart
+  // panel, with the figures a wide page has room for in the row beneath.
+  const legend = useChartLegendSlots({
+    symbol: selectedStock,
+    quote,
+    onSwitchSymbol: handleStockSearch,
+    source: { wsStatus, wsHasData, wsDataLevel, chartFreshness },
+    detail: 'full',
+  });
+  // The reveal leads the chart's toolbar, the page's top row; memoized as
+  // `legend.toolbarLead` is, so the chart's memo holds.
+  const toolbarLead = useMemo(
+    () => (
+      <div className="flex items-center gap-2 min-w-0">
+        <SidebarReveal titlebar />
+        {legend.toolbarLead}
+      </div>
+    ),
+    [legend.toolbarLead],
+  );
+  const toggleOverview = useCallback(() => setShowOverview((v) => !v), []);
+
 
   const handleCaptureChart = useCallback(async () => {
     if (!chartRef.current) return;
@@ -434,63 +529,22 @@ function MarketViewInner() {
     setChartImageDesc(parts.join('\n'));
   }, [selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote.currency, quote.places]);
 
-  const handleSendMessage = useCallback(async (message: string, attachments: AttachmentItem[] = [], _slashCommands: string[] = [], { model, reasoningEffort, fastMode }: { model?: string | null; reasoningEffort?: string | null; fastMode?: boolean | null } = {}) => {
-    // Build additional_context from chart image + file attachments.
-    // The drawing tools are always bound; the chart-annotation skill rides
-    // every send for its drawing guide and to tell the agent which ticker +
-    // timeframe "the chart" is, so it edits the instance the user is actually
-    // viewing (chart_id = SYMBOL:timeframe).
-    const sym = (selectedStock || '').toUpperCase();
-    const tf = normalizeTimeframe(selectedInterval);
-    const contexts: unknown[] = [
-      {
-        type: 'skills',
-        name: 'chart-annotation',
-        instruction: sym ? marketViewAnnotationContext(sym, tf) : undefined,
-      },
-    ];
+  const handleSendMessage = useCallback(async (message: string, attachments: ReadyAttachment[] = [], _slashCommands: string[] = [], { model, reasoningEffort, fastMode }: { model?: string | null; reasoningEffort?: string | null; fastMode?: boolean | null } = {}) => {
+    const send = buildMarketSendContexts(selectedStock || '', selectedInterval, collectViews());
+    const contexts: unknown[] = [send.skill];
     if (chartImage) {
       contexts.push({ type: 'image', data: chartImage, description: chartImageDesc || undefined });
     }
-    if (attachments && attachments.length > 0) {
-      contexts.push(...attachmentsToContexts(attachments as any));
-    }
-    // Append every confirmed chart selection (region/price level + note) for
-    // the live (sym, tf); a stale one is dropped. The same set is snapshotted
-    // for the sent message's cards, and a lone note becomes the message text
-    // when the user typed nothing (so the bubble isn't empty).
-    const {
-      contexts: selectionContexts,
-      snapshots: selectionSnapshots,
-      attachments: selectionAttachments,
-      outgoingMessage,
-    } = buildChartSelectionSend(sym, tf, message);
-    contexts.push(...selectionContexts);
+    const attached = attachmentSendParts(attachments);
+    contexts.push(...attached.contexts);
     const imageContext = contexts.length > 0 ? contexts : null;
 
     // Build attachment metadata for display in user message bubble
-    const metaItems = [];
+    const metaItems: AttachmentMeta[] = [];
     if (chartImage) {
-      metaItems.push({
-        name: chartImageDesc || 'Chart',
-        type: 'image',
-        size: 0,
-        preview: chartImage,
-        dataUrl: chartImage,
-      });
+      metaItems.push({ name: chartImageDesc || 'Chart', type: 'image', size: 0, dataUrl: chartImage });
     }
-    if (attachments && attachments.length > 0) {
-      attachments.forEach((a) => {
-        metaItems.push({
-          name: a.file.name,
-          type: a.type,
-          size: a.file.size,
-          preview: a.preview || null,
-          dataUrl: a.dataUrl,
-        });
-      });
-    }
-    metaItems.push(...selectionAttachments);
+    metaItems.push(...attached.meta);
     const attachmentMeta = metaItems.length > 0 ? metaItems : null;
 
     // The selected workspace, or, under the Chief of Staff, Home, which the server
@@ -500,7 +554,7 @@ function MarketViewInner() {
       if (!workspaceId) {
         toast({
           variant: 'destructive',
-          title: t('marketView.chatHistory.noWorkspace'),
+          title: t('marketView:chatHistory.noWorkspace'),
           description: t('agents.market.noWorkspaceToast'),
         });
         return;
@@ -509,13 +563,13 @@ function MarketViewInner() {
       navigate(`/chat/t/__default__`, {
         state: {
           workspaceId,
-          initialMessage: outgoingMessage,
+          initialMessage: message,
           ...(subagents.toSend !== undefined ? { subagentsAllowed: subagents.toSend } : {}),
           additionalContext: imageContext,
           // Carry the chart-annotation skill over so the agent starts with
           // the drawing guide (the tools themselves are always bound).
           skills: ['chart-annotation'],
-          ...(selectionSnapshots.length > 0 ? { chartSelections: selectionSnapshots } : {}),
+          ...(send.chartViews.length > 0 ? { chartViews: send.chartViews } : {}),
           ...(attachmentMeta ? { attachmentMeta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
@@ -523,7 +577,6 @@ function MarketViewInner() {
           ...tuning.toSend,
         },
       });
-      chartSelectionStore.clearAll();
     } catch (error) {
       console.error('Error opening the chat:', error);
       toast({
@@ -534,14 +587,29 @@ function MarketViewInner() {
     }
     setChartImage(null);
     setChartImageDesc(null);
-  }, [navigate, toast, t, queryClient, chartImage, chartImageDesc, scope, selectedWorkspaceId, selectedStock, selectedInterval, subagents.toSend, tuning.toSend]);
+  }, [navigate, toast, t, queryClient, chartImage, chartImageDesc, scope, selectedWorkspaceId, selectedStock, selectedInterval, subagents.toSend, tuning.toSend, collectViews]);
 
-  const handleSidebarSymbolClick = useCallback((symbol: string) => {
+  const handleListPick = useCallback((symbol: string) => {
     setSelectedStock(displaySpelling(symbol));
     setSelectedStockDisplay(null);
     setChartMeta(null);
     setShowOverview(false);
   }, []);
+
+  // The chart toolbar's own end: the watchlist and holdings, then the company overview.
+  const toolbarTrail = useMemo(() => (
+    <>
+      <QuoteListDrawer symbol={selectedStock} onPick={handleListPick} />
+      <ChartToolButton
+        onClick={toggleOverview}
+        title={t('marketView:companyOverview')}
+        aria-pressed={showOverview}
+        className={showOverview ? 'chart-tool-btn-active' : undefined}
+      >
+        <Info size={14} />
+      </ChartToolButton>
+    </>
+  ), [selectedStock, handleListPick, toggleOverview, showOverview, t]);
 
   const handleQuickQuery = useCallback(async (queryText: string) => {
     await handleCaptureChartForContext();
@@ -593,20 +661,18 @@ function MarketViewInner() {
           Page-wide, so the chat and watchlist columns stay draggable too; it
           overlaps the header rather than pushing it down (App.css). */}
       <div className="chrome-drag-strip" aria-hidden="true" />
-      <h1 className="sr-only">{t('marketView.pageHeading', { symbol: selectedStock })}</h1>
+      <h1 className="sr-only">{t('marketView:pageHeading', { symbol: selectedStock })}</h1>
       {isMobile ? (
         <div className="market-mobile-layout">
           <StockHeader
             symbol={selectedStock}
             quote={quote}
-            chartMeta={chartMeta}
-            onToggleOverview={() => setShowOverview(v => !v)}
+            onToggleOverview={toggleOverview}
             onSwitchSymbol={handleStockSearch}
             onOpenWatchlist={() => setMobileTab('watchlist')}
             wsStatus={wsStatus}
             wsHasData={wsHasData}
             wsDataLevel={wsDataLevel}
-            ginlixDataEnabled={ginlixDataEnabled}
             chartFreshness={chartFreshness}
           />
 
@@ -630,7 +696,7 @@ function MarketViewInner() {
               liveTick={wsPrices.get(selectedStock)?.barData || null}
               wsStatus={wsStatus}
               marketStatus={marketStatus}
-              selectionTools
+              comments={chartComments}
             />
           </div>
 
@@ -641,21 +707,24 @@ function MarketViewInner() {
             onCollapse={() => setChatExpanded(false)}
             className="market-mobile-chat-float"
           >
-            {(threadModel.retired || threadModel.lapsed || threadModel.offer || subagents.offer !== null) && (
+            {threadModel.retired && (
               // A card of its own: the retired notice is transparent, and the
-              // FAB floats over the chart.
+              // FAB floats over the chart. What else the thread says about the
+              // next send is on the composer's controls.
               <div
                 className="flex flex-col gap-1.5 mb-1.5 p-1.5 rounded-2xl border"
                 style={{ backgroundColor: 'var(--color-bg-card)', borderColor: 'var(--color-border-muted)' }}
               >
-                <ThreadNotices model={threadModel} subagents={subagents} />
+                <RetiredModelNotice {...threadModel.retired} className="px-3" />
               </div>
             )}
             <ChatInput
-              onSend={(send: ComposerSend) => { void handleSendMessage(send.message, send.files as unknown as AttachmentItem[], [], send.modelOptions); setChatExpanded(false); }}
+              onSend={(send: ComposerSend) => { void handleSendMessage(send.message, send.files, [], send.modelOptions); setChatExpanded(false); }}
+              draftKey={draftKeys.market}
               scope={scope}
-              onScopeChange={setScope}
+              onScopeChange={pickScope}
               model={threadModel.model}
+              sendModel={threadModel.sendModel}
               onPickModel={threadModel.pickModel}
               subagentsAllowed={subagents.allowed}
               onToggleSubagents={subagents.setAllowed}
@@ -664,18 +733,18 @@ function MarketViewInner() {
               onPickFastMode={tuning.setFastMode}
               workspaces={selectableWorkspaces}
               selectedWorkspaceId={selectedWorkspaceId}
-              onWorkspaceChange={selectWorkspace}
+              onWorkspaceChange={pickWorkspace}
               onCaptureChart={handleCaptureChartForContext}
               chartImage={chartImage}
               onRemoveChartImage={() => { setChartImage(null); setChartImageDesc(null); }}
               prefillMessage={prefillMessage}
               onClearPrefill={() => setPrefillMessage('')}
-              hasExternalContext={hasChartSelectionForChart}
-              placeholder={t('marketView.chatPanel.askStockPlaceholder')}
+              placeholder={t('marketView:chatPanel.askStockPlaceholder')}
               // The desktop panel waits out the same check: until it confirms
               // the restored workspace there is none to send to, and
               // a send would clear the draft into the no-workspace toast.
               disabled={scope === 'workspace' && workspacePending}
+              notices={notices}
             />
           </MobileFabChat>
 
@@ -705,13 +774,12 @@ function MarketViewInner() {
                     borderColor: 'var(--color-border-muted)',
                   }}
                 >
-                  <MarketSidebarPanel
+                  <QuoteList
                     activeSymbol={selectedStock}
-                    onSymbolClick={(symbol) => {
-                      handleSidebarSymbolClick(symbol);
+                    onPick={(symbol) => {
+                      handleListPick(symbol);
                       setMobileTab(null);
                     }}
-                    marketStatus={marketStatus}
                   />
                 </motion.div>
               </>
@@ -738,20 +806,6 @@ function MarketViewInner() {
         <>
           <div className="market-content-wrapper">
             <div className="market-left-panel">
-              <div className="market-titlebar">
-                <StockHeader
-                  symbol={selectedStock}
-                  quote={quote}
-                  chartMeta={chartMeta}
-                  onToggleOverview={() => setShowOverview(v => !v)}
-                  onSwitchSymbol={handleStockSearch}
-                  wsStatus={wsStatus}
-                  wsHasData={wsHasData}
-                  wsDataLevel={wsDataLevel}
-                  ginlixDataEnabled={ginlixDataEnabled}
-                  chartFreshness={chartFreshness}
-                />
-              </div>
               <div className="market-chart-area">
                 {showOverview && (
                   <CompanyOverviewPanel
@@ -762,6 +816,7 @@ function MarketViewInner() {
                     loading={overviewLoading}
                   />
                 )}
+                <ArtifactCommentSendContext value={chatSends?.sender ?? null}>
                 <MarketChart
                   ref={chartRef}
                   symbol={selectedStock}
@@ -780,15 +835,16 @@ function MarketViewInner() {
                   liveTick={wsPrices.get(selectedStock)?.barData || null}
                   wsStatus={wsStatus}
                   marketStatus={marketStatus}
-                  selectionTools
+                  comments={chartComments}
+                  toolbarLead={toolbarLead}
+                  toolbarLeadKey={legend.toolbarLeadKey}
+                  measureToolbarLead={legend.measureToolbarLead}
+                  toolbarTrail={toolbarTrail}
+                  toolbarSubrow={legend.toolbarSubrow}
                 />
+                </ArtifactCommentSendContext>
               </div>
             </div>
-            <MarketSidebarPanel
-              activeSymbol={selectedStock}
-              onSymbolClick={handleSidebarSymbolClick}
-              marketStatus={marketStatus}
-            />
             <div className="market-resize-handle" onMouseDown={handleDragStart} />
             <div className="market-right-panel" style={{ width: chatPanelWidth }}>
               <div className="market-right-panel-inner">
@@ -796,12 +852,12 @@ function MarketViewInner() {
                   symbol={selectedStock}
                   interval={selectedInterval}
                   scope={scope}
-                  onScopeChange={setScope}
+                  onScopeChange={pickScope}
                   activeWorkspaceId={activeWorkspaceId}
                   workspaces={selectableWorkspaces}
                   selectedWorkspaceId={selectedWorkspaceId}
                   workspacePending={workspacePending}
-                  onWorkspaceChange={selectWorkspace}
+                  onWorkspaceChange={pickWorkspace}
                   chartImage={chartImage}
                   chartImageDesc={chartImageDesc}
                   onCaptureChart={handleCaptureChartForContext}
@@ -814,6 +870,8 @@ function MarketViewInner() {
                   onNavigateSubagent={(tid, taskId) => navigate(`/chat/t/${tid}/${taskId}`)}
                   onReturnToChat={chatReturnPath ? () => navigate(chatReturnPath) : undefined}
                   onJumpToChart={handleJumpToChart}
+                  onCommentSends={setChatSends}
+                  onOpenChartComment={openChartComment}
                 />
               </div>
             </div>
@@ -824,10 +882,24 @@ function MarketViewInner() {
   );
 }
 
+/** The chart's own id among the page's comment targets: it has one chart. */
+const CHART_COMMENTS_TAB = 'market-chart';
+
+/** Where the chat runs: the side, and the workspace the workspace side remembers. */
+interface ScopeMove {
+  scope: ComposerScope;
+  workspaceId: string | null;
+}
+
 function MarketView() {
+  // The page's chart reaches the composer through here: the desktop panel's
+  // and the mobile one's.
+  const [chartComposer] = useState(createChartComposer);
   return (
     <MarketDataWSProvider>
-      <MarketViewInner />
+      <ChartComposerContext value={chartComposer}>
+        <MarketViewInner />
+      </ChartComposerContext>
     </MarketDataWSProvider>
   );
 }

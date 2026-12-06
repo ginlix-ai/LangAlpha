@@ -32,10 +32,10 @@ const EXPECTED = ['index', 'rolldown-runtime', 'vendor-react']
 // The gzipped first-load payload: the entry and its preloads, index.html, the
 // entry stylesheet and the largest locale catalog. Measured against platform
 // mode, which is what ships (oss builds land ~60 kB lower), and read against CI's
-// gzip, which runs about 1.8 kB above a local build of the same tree. Headroom is
-// deliberately thin, so routine growth shows up here instead of being quietly
-// absorbed. Raise it only for a measured cause, and put that cause in the commit
-// message that raises it; the line's history is the record of why it moved.
+// gzip, which runs about 1.8 kB above a local build of the same tree. The ceiling
+// is a review tripwire, not a target: a build that crosses it fails so the growth
+// gets looked at, and the payload is revisited when it reaches the ceiling. Put
+// the cause in the commit message of any change that raises it.
 const MAX_EAGER_KB = 500
 
 const outDir = process.argv[2] || 'dist'
@@ -80,18 +80,18 @@ if (!assets.length) {
 // Attribute order carries no meaning in HTML, and requiring type before src is
 // not merely brittle here — it fails silently in the direction that matters. A
 // second entry written `<script src="…" type="module">` would go uncounted, so
-// this gate would still see exactly one and pass, while currentBuild()'s
-// `script[type="module"][src]` selector takes it as the first match and
-// compares the wrong filename for every visitor.
+// this gate would still see exactly one and pass, while currentBuild(), which
+// takes the first module script under the build's asset folder, could read it
+// and compare the wrong filename for every visitor.
 const moduleScripts = [...html.matchAll(/<script\b([^>]*)>/g)]
   .map(([, attrs]) => attrs)
   .filter((attrs) => /\btype\s*=\s*"module"/.test(attrs))
   .map((attrs) => /\bsrc\s*=\s*"([^"]+)"/.exec(attrs))
   .filter((m) => m !== null)
 
-// currentBuild() takes querySelector's first match. More than one module script
-// and it may read something that is not the entry, and then `build !== mine` is
-// true for every visitor — a permanent, undismissable "new version" toast.
+// currentBuild() takes the first module script among the build's own assets.
+// With more than one it may read something that is not the entry, and then
+// `build !== mine` is true for every visitor: a permanent "new version" toast.
 if (moduleScripts.length !== 1) {
   console.error(`\n✗ expected exactly 1 module <script> in ${indexPath}, found ${moduleScripts.length}`)
   console.error('  staleBuild.tsx currentBuild() reads the first one and assumes it is')
@@ -169,6 +169,9 @@ const zlib = `zlib ${process.versions.zlib}`
 // alongside the entry. The largest counts, since that is what some visitor
 // pays. A build without the preload fails here rather than reading light while
 // every visitor waits on a request that only starts once the entry has run.
+// The namespace folders (locales/<ns>/) are not counted: they load with the
+// lazy chunks that read them, after first paint, and the copyNamespaces build
+// plugin fails a bundle whose entry reads one.
 const catalogs = [...html.matchAll(CATALOG_URL)]
   .map(([, locale, file]) => ({ locale, bytes: gz(file) }))
 

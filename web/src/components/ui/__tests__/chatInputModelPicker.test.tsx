@@ -3,11 +3,12 @@
  * ways to pay switch, and what a pick, a search and a star do.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { cleanup, render, screen, fireEvent, within } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import type { ComponentProps } from 'react';
 import { ChatInputModelMenu } from '../chat-input.modelMenu';
 import type { ModelRowStatus } from '../chat-input.modelPicker';
+import { NoticeBody, type ComposerNotice } from '../chat-input.notices';
 import { modelGroups } from '@/lib/modelGroups';
 import type { Payer } from '@/lib/modelPayer';
 
@@ -18,6 +19,13 @@ vi.mock('@/hooks/usePayerLabel', async () => {
 });
 
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
+// An account with no organization: no rule narrows the picker.
+vi.mock('@/hooks/useAccount', () => ({
+  useAccount: () => ({
+    organization: null, policy: null, unknown: false, suspended: false, organizationName: null,
+    setterName: () => ({ start: '', mid: '' }),
+  }),
+}));
 
 const metadata = {
   'claude-opus': { display_name: 'Claude Opus 9', provider: 'anthropic', access_type: 'api_key' },
@@ -222,7 +230,8 @@ describe('a row', () => {
 
   it('checks the current model', () => {
     const dialog = open();
-    expect(within(within(dialog).getByRole('row')).getByText('Current model')).toBeInTheDocument();
+    const row = within(dialog).getAllByRole('row').find((r) => r.dataset.key === 'gpt-x');
+    expect(row && within(row).getByText('Current model')).toBeInTheDocument();
   });
 });
 
@@ -246,6 +255,25 @@ describe('Claude Code', () => {
     rowStatus: (m): ModelRowStatus => (signedOut(m) ? { unavailable: SIGNED_OUT } : {}),
   });
 
+  // A plan hold ends at its reset while the picker stays open: the picker
+  // draws its rows again on the minute, not only when it opens.
+  it('offers a held row again once its reset passes, the picker still open', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-11-06T19:05:00Z'), toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const reset = Date.now() + 30_000;
+      const dialog = open({
+        metadata: codeMetadata, payers: codePayers, groups: codeGroups,
+        rowStatus: (m): ModelRowStatus => (m === 'claude-opus-code' && Date.now() < reset ? { unavailable: 'Plan limit used up' } : {}),
+      });
+      fireEvent.click(tab(dialog, 'Claude Code'));
+      expect(within(dialog).getByRole('row')).toHaveAttribute('aria-disabled', 'true');
+      act(() => { vi.advanceTimersByTime(61_000); });
+      expect(within(dialog).getByRole('row')).not.toHaveAttribute('aria-disabled', 'true');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is a provider of its own, whose header no tag repeats', () => {
     const dialog = openCode();
     fireEvent.click(tab(dialog, 'Claude Code'));
@@ -257,10 +285,17 @@ describe('Claude Code', () => {
   });
 
   // Among Favorites the tag is all that tells it from the same model on a key.
-  it('keeps its tag on a row beside other providers', () => {
+  // Favorites group by who pays, so a plan's models sit under its name, ahead
+  // of what a key pays for, and the rows carry no tag of their own.
+  it('names its plan once above its favorites, ahead of a key', () => {
     const dialog = open({ metadata: codeMetadata, payers: codePayers, groups: codeGroups, favorites: ['gpt-x', 'claude-opus-code'] });
-    const row = within(dialog).getAllByRole('row').find((r) => r.dataset.key === 'claude-opus-code');
-    expect(row && within(row).getByText('Claude Code')).toBeInTheDocument();
+    const rows = within(dialog).getAllByRole('row');
+    const header = rows.findIndex((r) => !r.dataset.key && within(r).queryByText('Claude Code'));
+    const model = rows.findIndex((r) => r.dataset.key === 'claude-opus-code');
+    expect(header).toBeGreaterThanOrEqual(0);
+    expect(model).toBe(header + 1);
+    expect(within(rows[model]).queryByText('Claude Code')).toBeNull();
+    expect(model).toBeLessThan(rows.findIndex((r) => r.dataset.key === 'gpt-x'));
   });
 
   // A row held back with nothing to fix from here (the token is still being
@@ -310,6 +345,29 @@ describe('Claude Code', () => {
     expect(dot(openCode())).not.toBeNull();
     cleanup();
     expect(dot(openCode(() => true))).toBeNull();
+  });
+});
+
+describe('a warning heading the picker', () => {
+  it("hands focus to the search on Hide, though the other window's warning takes the row", () => {
+    const hide = vi.fn();
+    const nearing = (text: string): ComposerNotice => (
+      { key: 'plan:gpt-x:near', tone: 'warning', text, content: <NoticeBody />, hide: { label: 'Hide until reset', run: hide } }
+    );
+    const props = {
+      selectedModel: 'gpt-x', metadata, payers, groups, favorites: ['gpt-x'], recent: [],
+      onToggleFavorite, onSelectModel, rowStatus: () => ({}), dropdownDirection: 'up' as const, container: null,
+    };
+    const { rerender } = render(<MemoryRouter><ChatInputModelMenu {...props} notice={nearing('Weekly at 96%.')} /></MemoryRouter>);
+    fireEvent.click(screen.getByTitle('Select model'));
+    const picker = screen.getAllByRole('dialog').find((d) => within(d).queryByRole('searchbox'))!;
+    const button = within(picker).getByRole('button', { name: 'Hide until reset' });
+    button.focus();
+    fireEvent.click(button);
+    rerender(<MemoryRouter><ChatInputModelMenu {...props} notice={nearing('5-hour at 85%.')} /></MemoryRouter>);
+    expect(hide).toHaveBeenCalledOnce();
+    expect(within(picker).getByText('5-hour at 85%.')).toBeInTheDocument();
+    expect(document.activeElement).toBe(within(picker).getByRole('searchbox'));
   });
 });
 

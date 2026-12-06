@@ -32,6 +32,8 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import type { DragEndEvent, DragStartEvent, Modifier } from '@dnd-kit/core';
+import { whenIdle } from '@/lib/whenIdle';
+import { LANDING_ATTR } from './loadMoreFocus';
 
 /** dnd-kit's gate: `true` disables both aspects, the object form keeps a row droppable. */
 export type DragGate = boolean | { draggable: boolean; droppable: boolean };
@@ -179,15 +181,6 @@ const IDLE_TIMEOUT_MS = 2000;
 const IDLE_FALLBACK_MS = 300;
 const RETRY_MS = 250;
 
-function whenIdle(run: () => void): () => void {
-  if (typeof window.requestIdleCallback === 'function') {
-    const id = window.requestIdleCallback(run, { timeout: IDLE_TIMEOUT_MS });
-    return () => window.cancelIdleCallback(id);
-  }
-  const id = window.setTimeout(run, IDLE_FALLBACK_MS);
-  return () => window.clearTimeout(id);
-}
-
 /** CSS animations and transitions running on the rows, in document order. */
 function rowAnimations(root: HTMLElement): Animation[] {
   if (typeof root.getAnimations !== 'function') return [];
@@ -204,21 +197,25 @@ function findSection(root: HTMLElement, wsId: string): HTMLElement | undefined {
 /** Set by ./NavigationRows on each element that takes focus or animates, unique within its section. */
 const NAV_KEY_ATTR = 'data-nav-key';
 
-/** An element's identity in either tree: its section and its own nav key. */
+/** An element's identity in either tree: its section and its own nav key.
+ *  A row outside every section (Load all) has no section, and its key is
+ *  unique among such rows. */
 interface NavId {
-  wsId: string;
+  wsId: string | null;
   key: string;
 }
 
 function identify(el: Element): NavId | null {
   const key = el.getAttribute(NAV_KEY_ATTR);
-  const wsId = el.closest<HTMLElement>('[data-ws-id]')?.dataset.wsId;
-  return key !== null && wsId ? { wsId, key } : null;
+  const wsId = el.closest<HTMLElement>('[data-ws-id]')?.dataset.wsId ?? null;
+  return key !== null ? { wsId, key } : null;
 }
 
 function findTwin(root: HTMLElement, { wsId, key }: NavId): Element | undefined {
-  const keyed = findSection(root, wsId)?.querySelectorAll(`[${NAV_KEY_ATTR}]`) ?? [];
-  return Array.from(keyed).find((el) => el.getAttribute(NAV_KEY_ATTR) === key);
+  const scope = wsId === null ? root : findSection(root, wsId);
+  const keyed = Array.from(scope?.querySelectorAll(`[${NAV_KEY_ATTR}]`) ?? []);
+  return keyed.find((el) => el.getAttribute(NAV_KEY_ATTR) === key
+    && (wsId !== null || el.closest('[data-ws-id]') === null));
 }
 
 /**
@@ -290,7 +287,10 @@ function swapWouldShow(root: HTMLElement): boolean {
   );
   return (
     root.querySelector('[data-ws-id]:hover, [data-ws-id] [data-state="open"]') !== null ||
-    (focused !== null && root.contains(focused) && focused.closest('[data-ws-id]') !== null && holdsFocus(focused)) ||
+    // A "show more" pressed from the keyboard is still to land its focus, and
+    // the remount would lose it.
+    root.querySelector(`[${LANDING_ATTR}]`) !== null ||
+    (focused !== null && root.contains(focused) && identify(focused) !== null && holdsFocus(focused)) ||
     (selection !== null && !selection.isCollapsed && root.contains(selection.anchorNode)) ||
     // A dialog or menu opened from a row hands focus back to it on close,
     // which for a menu comes after its exit animation, once its trigger has
@@ -452,7 +452,7 @@ export function useNavTreeKit(rootRef: RefObject<HTMLElement | null>): NavTreeVa
     doc.addEventListener('pointercancel', onPointerEnd, true);
     doc.addEventListener('visibilitychange', onAbandon);
     window.addEventListener('blur', onAbandon);
-    const cancelIdle = loadedKit ? () => {} : whenIdle(load);
+    const cancelIdle = loadedKit ? () => {} : whenIdle(load, { timeout: IDLE_TIMEOUT_MS, fallbackMs: IDLE_FALLBACK_MS });
     // Not from here: a swap flushes synchronously, which React refuses to do
     // from inside an effect.
     if (loadedKit) retry = window.setTimeout(step, 0);

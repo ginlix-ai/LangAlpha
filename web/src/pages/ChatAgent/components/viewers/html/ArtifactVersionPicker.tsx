@@ -11,9 +11,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { sharedSeq } from '@/hooks/useArtifact';
 import { useLocale } from '@/hooks/useLocale';
 import { shortMonthDay } from '@/lib/format';
 import type { ArtifactVersionView } from '../../filePanel/useArtifactVersionView';
+import '../../filePanel/portChip.css';
 import './ArtifactVersionPicker.css';
 
 /** The radio value of the live file, which no version number can be. */
@@ -38,8 +40,10 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
   const locale = useLocale();
   const { record, version, updatedTo } = view;
   const latestSeq = record?.latest_seq ?? 0;
-  // Whether visitors see the latest now; an unshared file keeps its versions.
+  // An unshared file keeps its versions, and a shared one's visitors may sit
+  // behind the latest, on the version the owner last published.
   const shared = !!record?.shared;
+  const visitorsAt = sharedSeq(record);
   const announcing = updatedTo !== null;
 
   // A pick closes the menu, which hands focus back to the trigger; an open
@@ -48,11 +52,13 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
 
   if (latestSeq < 1) return null;
   const label = version === null
-    ? t(shared ? 'artifact.publishedVersion' : 'artifact.unsharedVersion', { seq: latestSeq })
+    ? visitorsAt > 0
+      ? t('artifact.publishedVersion', { seq: visitorsAt })
+      : shared ? t('publish:published') : t('artifact.unsharedVersion', { seq: latestSeq })
     : announcing
-      ? t('filePanel.pageUpdated', { seq: version })
-      : t('filePanel.pageVersion', { seq: version });
-  const name = version === null ? t('artifact.liveName') : t('filePanel.pageVersionName', { seq: version });
+      ? t('filePanel:pageUpdated', { seq: version })
+      : t('filePanel:pageVersion', { seq: version });
+  const name = version === null ? t('artifact.liveName') : t('filePanel:pageVersionName', { seq: version });
   const face = <SwapCell swapKey={label}>{label}</SwapCell>;
   const list = view.versions ?? [];
 
@@ -68,7 +74,7 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
               data-artifact-version-picker=""
               className="file-panel-port-chip artifact-version-chip"
               aria-label={name}
-              title={t('filePanel.pageVersions')}
+              title={t('filePanel:pageVersions')}
             >
               {face}
               <ChevronDown className="h-3 w-3" />
@@ -80,7 +86,7 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
               variant="outline"
               size="sm"
               aria-label={name}
-              title={t('filePanel.pageVersions')}
+              title={t('filePanel:pageVersions')}
               className="h-[30px] gap-1 px-2 text-xs sm:px-2.5"
             >
               {face}
@@ -124,9 +130,12 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
                 <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ opacity: v.seq === version ? 1 : 0 }} aria-hidden="true" />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="flex items-center gap-1.5">
-                    <span>{t('filePanel.pageVersion', { seq: v.seq })}</span>
+                    <span>{t('filePanel:pageVersion', { seq: v.seq })}</span>
                     {v.seq === latestSeq && (
-                      <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel.pageLatest')}</span>
+                      <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel:pageLatest')}</span>
+                    )}
+                    {v.seq === visitorsAt && visitorsAt !== latestSeq && (
+                      <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel:pageShared')}</span>
                     )}
                     <span className="ml-auto pl-2 text-xs tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>
                       {shortMonthDay(new Date(v.published_at), locale)}

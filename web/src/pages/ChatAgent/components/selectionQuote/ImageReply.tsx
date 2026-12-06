@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { useTranslation } from 'react-i18next';
 import { MessageSquare } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
@@ -49,18 +49,19 @@ function ReplyButton({ anchor, boundsRef, onReply, onLost }: {
   const ref = useRef<HTMLDivElement>(null);
   const { position, offscreen } = useAnchoredPosition(anchor, ref, boundsRef, placeAtCorner, onLost);
   const label = t('context.quote.replyToImage');
-  return createPortal(
-    <div
-      ref={ref}
-      {...surfaceProps}
-      className="selection-quote-toolbar"
-      style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position && !offscreen ? 'visible' : 'hidden' }}
-    >
-      <button type="button" className="selection-quote-icon" title={label} aria-label={label} onClick={onReply}>
-        <MessageSquare className="h-4 w-4" />
-      </button>
-    </div>,
-    document.body,
+  return (
+    <OverlayPortal>
+      <div
+        ref={ref}
+        {...surfaceProps}
+        className="selection-quote-toolbar"
+        style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position && !offscreen ? 'visible' : 'hidden' }}
+      >
+        <button type="button" className="selection-quote-icon" title={label} aria-label={label} onClick={onReply}>
+          <MessageSquare className="h-4 w-4" />
+        </button>
+      </div>
+    </OverlayPortal>
   );
 }
 

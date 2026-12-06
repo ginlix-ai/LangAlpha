@@ -143,7 +143,9 @@ async def test_a_turn_naming_no_model_runs_the_threads_own():
 
     assert resp.status_code == 200
     m["meta"].assert_awaited_once_with("tid-mine")
-    m["turn_model"].assert_awaited_once_with(USER, "tid-mine", named=None, held="m-pin")
+    m["turn_model"].assert_awaited_once_with(
+        USER, "tid-mine", named=None, held="m-pin", clear_dead=True
+    )
     assert _resolved_model(m["resolve"]) == "m-pin"
     # Nothing new was named, so there is nothing to keep.
     assert m["astream"].call_args.kwargs["named_model"] is None
@@ -181,18 +183,23 @@ async def test_home_is_bound_only_once_the_admission_gates_pass(admitted):
     credit = AsyncMock(
         side_effect=None if admitted else HTTPException(status_code=402, detail="quota")
     )
-    route = MagicMock(return_value=TurnRoute("home-ws", "chief_of_staff"))
+    route = MagicMock(return_value=TurnRoute("home-ws", "chief_of_staff", USER))
     bind = AsyncMock(return_value="home-ws")
     with (
         _send_stubs(owner_id=USER),
         patch("src.server.dependencies.usage_limits.enforce_credit_limit", new=credit),
         patch("src.server.services.turn_runtime.turn_route", new=route),
         patch("src.server.services.turn_runtime.ensure_home", new=bind),
+        patch(
+            "src.server.services.home_placement.place_home_turn",
+            new=AsyncMock(return_value=None),
+        ) as place,
     ):
         resp = await _send()
 
     assert resp.status_code == (200 if admitted else 402)
     assert bind.await_count == (1 if admitted else 0)
+    assert place.await_count == (1 if admitted else 0)
 
 
 @pytest.mark.asyncio
@@ -211,11 +218,39 @@ async def test_a_named_model_runs_and_is_kept():
 
     assert resp.status_code == 200
     m["turn_model"].assert_awaited_once_with(
-        USER, "tid-mine", named="m-named", held="m-pin"
+        USER, "tid-mine", named="m-named", held="m-pin", clear_dead=True
     )
     assert _resolved_model(m["resolve"]) == "m-named"
     # Kept only while the thread still holds the model this send read.
     assert m["astream"].call_args.kwargs["named_model"] == NamedModel("m-named", seen="m-pin")
+
+
+@pytest.mark.asyncio
+async def test_a_hand_off_naming_a_model_runs_it_and_keeps_it():
+    """A Chief of Staff hand-off is a background dispatch with the service
+    token; its named model is judged and kept as a person's send is."""
+    from fastapi.responses import JSONResponse
+
+    prime = AsyncMock(return_value=JSONResponse({"status": "dispatched"}))
+    with (
+        _send_stubs(owner_id=USER, stored_model="m-pin", turn_model="m-named") as m,
+        patch(f"{THREADS_MOD}._get_service_token", return_value="svc-token"),
+        patch(f"{THREADS_MOD}._prime_dispatch", new=prime),
+    ):
+        resp = await _send(
+            llm_model="m-named",
+            headers={
+                "X-Service-Token": "svc-token",
+                "X-User-Id": USER,
+                "X-Dispatch": "background",
+            },
+        )
+
+    assert resp.status_code == 200
+    assert _resolved_model(m["resolve"]) == "m-named"
+    kwargs = m["astream"].call_args.kwargs
+    assert kwargs["dispatched"] is True
+    assert kwargs["named_model"] == NamedModel("m-named", seen="m-pin")
 
 
 def _refusal(kind):
@@ -268,7 +303,7 @@ async def test_a_new_thread_holds_no_model():
         resp = await _send(path="/api/v1/threads/messages")
 
     assert resp.status_code == 200
-    assert m["turn_model"].await_args.kwargs == {"named": None, "held": None}
+    assert m["turn_model"].await_args.kwargs == {"named": None, "held": None, "clear_dead": True}
     assert _resolved_model(m["resolve"]) is None
 
 
@@ -314,20 +349,25 @@ async def test_keep_named_model_keeps_only_a_named_model(named_model, remembers)
         remember.assert_not_awaited()
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("wake", "asked"), [({"wakeup": {"v": 1, "notices": []}}, True), ({}, False)])
-async def test_a_wake_turn_asks_whether_it_may_run_unattended(wake, asked):
-    """A wakeup's turn never runs on a stored setup token (``require_attended``),
-    asked before the stream with the resolved turn and its request."""
-    from src.server.services.llm.claude_code import unattended
+@pytest.mark.parametrize(
+    "turn",
+    [
+        {"wakeup": {"v": 1, "notices": []}},
+        {"origin": {"type": "automation", "id": "a-1"}},
+        {"origin": {"type": "agent", "id": "cos-1", "agent": "chief_of_staff"}},
+        {"query_type": "system"},
+    ],
+    ids=["a-wakeup", "an-automation", "a-chief-of-staff-hand-off", "a-report-back"],
+)
+async def test_a_turn_nobody_started_runs_on_the_setup_token_the_user_stored(turn):
+    from src.server.services.llm.claude_code import Admitted
 
-    attended = MagicMock()
     with (
-        _send_stubs(owner_id=USER, stored_model="m-pin", turn_model="m-pin"),
+        _send_stubs(owner_id=USER, stored_model="m-pin", turn_model="m-pin") as m,
         patch(f"{THREADS_MOD}._get_service_token", return_value="svc-token"),
-        patch("src.server.services.llm.claude_code.require_attended", attended),
     ):
-        resp = await _send(headers={"X-Service-Token": "svc-token"}, tuning=wake)
+        m["resolve"].return_value.claude_code_admitted = Admitted("stored_token", "stored_token")
+        resp = await _send(headers={"X-Service-Token": "svc-token"}, tuning=turn)
 
     assert resp.status_code == 200
-    attended.assert_called_once()
-    assert unattended(attended.call_args.args[1]) is asked
+    m["astream"].assert_called_once()

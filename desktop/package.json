@@ -16,15 +16,18 @@
     "test": "node --test --test-concurrency=1",
     "preview": "node scripts/preview.mjs",
     "icons": "node scripts/make-icons.mjs",
+    "tray-icons": "node scripts/make-tray-icons.mjs",
     "build": "node scripts/write-build-config.mjs && node scripts/make-icons.mjs && node scripts/build.mjs --dir",
     "dist": "node scripts/write-build-config.mjs && node scripts/make-icons.mjs && node scripts/build.mjs"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.9",
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "electron": "^43.4.0",
     "electron-builder": "^26.15.3",
+    "graceful-fs": "4.2.11",
     "sharp": "^0.33.5"
   }
 }

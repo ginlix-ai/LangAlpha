@@ -6,16 +6,27 @@ first from ginlix-data (vendor Tushare), whose rows come in FMP's camelCase
 shape; every other listing, and any CN miss, comes from FMP. A CN read that
 failed, rather than came back empty, still falls back to FMP, but the answer
 then says so (`fallback_from`), and an FMP miss after it is an error.
-Historical valuation, insider trades and technical indicators come from FMP
-alone. `source` names the vendor that answered, and the envelope around
-`data` is the standard market-data contract (AGENT_CONTRACT.md).
+Insider trades and technical indicators come from FMP alone. The ownership tools read LangAlpha Data's SEC store when it is configured;
+without it, 13F holders come from FMP, a manager's portfolio and Form 144
+notices from EDGAR through edgar_engine (set EDGAR_IDENTITY to a name and an
+email), and the mutual fund holders, insider roster and ownership breakdown
+are unavailable. `source` names the vendor that answered, and the envelope
+around `data` is the standard market-data contract (AGENT_CONTRACT.md).
 
 Tools:
 - get_financial_statements: Raw income/balance/cash flow (multi-year)
 - get_financial_ratios: Raw ratios and key metrics (multi-year)
 - get_growth_metrics: Raw growth rates (multi-year)
-- get_historical_valuation: Raw DCF and enterprise value (multi-year)
+- get_analyst_ratings: Consensus target, rating counts, rating changes, price targets
+- get_analyst_estimates: Consensus estimates by fiscal period
+- get_earnings_surprises: Reported EPS and revenue against consensus
 - get_insider_trades: Insider trading transactions and aggregate stats
+- get_institutional_holders: 13F managers holding a US stock, a page at a time
+- get_manager_holdings: One 13F manager's portfolio and its changes, a page at a time
+- get_mutual_fund_holders: N-PORT funds holding a US-listed security, a page at a time
+- get_insider_roster: Insiders of a US company and the shares each last reported
+- get_ownership_breakdown: Insider and 13F institution shares as fractions of shares outstanding
+- get_proposed_insider_sales: Form 144 notices of proposed insider sales, a page at a time
 - get_dividends_and_splits: Dividend history and stock split history
 - get_shares_float: Shares float, outstanding shares, and float percentage
 - get_key_executives: Key executives with title and compensation
@@ -36,23 +47,31 @@ except ModuleNotFoundError:  # imported as a package module (tests)
 
 import asyncio
 import logging
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 
 from data_client.fmp import close_fmp_client, get_fmp_client
+from data_client.fmp.analyst import (
+    estimate_rows,
+    price_targets,
+    rating_actions,
+    rating_counts,
+    surprise_rows,
+    target_consensus,
+)
 from data_client.lifespan import closing_lifespan
 from data_client.market_data_provider import symbol_market
 from data_client.normalize import (
-    declared_venue,
+    listing_currency,
     minor_unit_places,
     populated,
-    scale_price,
     series_labels,
 )
 from data_client.ginlix_data import close_ginlix_mcp_client, get_ginlix_mcp_client
 from data_client.ginlix_data.cn_financial import GinlixDataCnFinancialSource
 from mcp_servers._envelope import error_from_exception, make_error, make_response
+from mcp_servers._ownership_tools import register as register_ownership_tools
 from mcp_servers._schemas import (
     ANY,
     BAR_LABELS,
@@ -65,9 +84,9 @@ from mcp_servers._schemas import (
     envelope_schema,
     output_model,
 )
+from market_protocol import InstrumentRef
 from market_protocol.enums import AssetClass
 from market_protocol.symbology import (
-    UNKNOWN_MIC,
     is_family_index,
     to_canonical,
     to_display,
@@ -107,17 +126,24 @@ def _canonical(symbol: str) -> str:
         return symbol
 
 
+def _equity_ref(symbol: str) -> InstrumentRef | None:
+    """*symbol* resolved as an equity, so a company ticker that collides with
+    an index alias (COMP) stays the company; None when it does not resolve."""
+    try:
+        return to_canonical(symbol, asset_class=AssetClass.EQUITY)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _fmp_symbol(symbol: str) -> str:
     """FMP's spelling for an input ticker (``^GSPC``, ``AAPL``, ``600519.SH``).
 
     Not the display spelling: FMP reads an index as ``^GSPC``, never ``SPX``, and
-    a canonical key (``AAPL.XNAS``) not at all. Resolved as an equity so a company
-    ticker that collides with an index alias (COMP) stays the company; the FMP
-    client respells ``.SH`` itself.
+    a canonical key (``AAPL.XNAS``) not at all. The FMP client respells
+    ``.SH`` itself.
     """
-    try:
-        ref = to_canonical(symbol, asset_class=AssetClass.EQUITY)
-    except Exception:  # noqa: BLE001
+    ref = _equity_ref(symbol)
+    if ref is None:
         return symbol
     legacy = to_legacy_api(ref)
     return f"^{legacy}" if is_family_index(ref) else legacy
@@ -143,23 +169,46 @@ def _http_miss(exc: httpx.HTTPError) -> str:
     return type(exc).__name__
 
 
-async def _from_fmp(disp: str, read, *, data_type: str, **extra) -> dict:
-    """Answer a tool from FMP: *read* takes the client and returns the payload.
+async def _fmp_read(disp: str, read) -> tuple[Any, dict | None]:
+    """*read*'s answer from the FMP client, or the error envelope in its place.
 
-    The one place an FMP read gets its client, its envelope and its error, so a
-    tool passes only what it reads.
+    The one place an FMP read gets its client and its error, so a tool passes
+    only what it reads.
     """
     try:
         client = await get_fmp_client()
     except Exception:  # noqa: BLE001
-        return make_error("client_unavailable", _CLIENT_UNAVAILABLE, symbol=disp)
+        return None, make_error("client_unavailable", _CLIENT_UNAVAILABLE, symbol=disp)
     try:
-        payload = await read(client)
+        return await read(client), None
     except Exception as e:  # noqa: BLE001
-        return error_from_exception(e, _UPSTREAM_FAILED, symbol=disp)
+        return None, error_from_exception(e, _UPSTREAM_FAILED, symbol=disp)
+
+
+async def _labels(read, what: str, disp: str) -> list:
+    """A read that only labels an answer: its failure is logged and reads as no rows."""
+    try:
+        return await read or []
+    except Exception as exc:  # noqa: BLE001 - the answer still stands without its labels
+        logger.warning("FMP %s unavailable for %s: %s", what, disp, type(exc).__name__)
+        return []
+
+
+async def _from_fmp(disp: str, read, *, data_type: str, **extra) -> dict:
+    """Answer a tool from FMP: *read* takes the client and returns the payload."""
+    payload, error = await _fmp_read(disp, read)
+    if error:
+        return error
     return make_response(
         payload or [], source=_SOURCE, symbol=disp, data_type=data_type, **extra
     )
+
+
+def _limit_error(disp: str, limit: int, most: int | None = None) -> dict | None:
+    if limit >= 1 and (most is None or limit <= most):
+        return None
+    span = f"between 1 and {most}" if most else "at least 1"
+    return make_error("invalid_argument", f"limit must be {span}, not {limit}", symbol=disp)
 
 
 async def _cn_first(disp: str, cn_read, fmp_read, *, data_type: str, **extra) -> dict:
@@ -336,14 +385,14 @@ async def get_financial_ratios(
     Returns:
         dict: {symbol, count, data, source, data_type, period, fallback_from?,
         note?}. data is {key_metrics, ratios}: period records, newest first.
-        key_metrics fields: marketCap, enterpriseValue, evToEBITDA,
+        key_metrics fields: marketCap, enterpriseValue, evToEBITDA, evToSales,
         freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,
         currentRatio, debtToEquityRatio, priceToEarningsRatio. source "tushare"
-        rows lack price-based fields (see get_historical_valuation). date is
-        "YYYY-MM-DD". Quarter rows: flow-based fields cover that quarter alone;
-        P/E fields annualize its EPS (x4). fallback_from: source that failed
-        before FMP answered. An empty quarterly read adds a note. On error:
-        {error: <code>, detail, symbol}.
+        rows lack both lists' price-based fields (see get_historical_valuation).
+        date is "YYYY-MM-DD". Quarter rows: flow-based fields cover that
+        quarter alone; P/E fields annualize its EPS (x4). fallback_from:
+        source that failed before FMP answered. An empty quarterly read adds a
+        note. On error: {error: <code>, detail, symbol}.
     """
     disp = _canonical(symbol)
     api = _fmp_symbol(symbol)
@@ -427,16 +476,91 @@ async def get_growth_metrics(
     return result
 
 
-_OUT_GET_HISTORICAL_VALUATION = output_model(
-    "GetHistoricalValuationOut",
+_MAX_RATING_ROWS = 100
+_OUT_GET_ANALYST_RATINGS = output_model(
+    "GetAnalystRatingsOut",
     envelope_schema(
         RECORDS_BY_KEY,
         frame=("symbol",),
         echo={
             "currency": described(
                 STR,
-                "ISO 4217 currency of current_dcf's dcf and stockPrice;"
-                " omitted when the listing's venue is unknown.",
+                "ISO 4217 currency of the price targets; omitted when the"
+                " listing's venue is unknown.",
+            ),
+            "data_type": STR,
+        },
+    ),
+)
+
+
+@mcp.tool()
+async def get_analyst_ratings(
+    symbol: str,
+    limit: int = 50,
+) -> _OUT_GET_ANALYST_RATINGS:
+    """Fetch analyst views: consensus price target, monthly rating counts, and
+    each firm's rating changes and price targets. Firm lists are mostly US
+    listings.
+
+    Args:
+        symbol: Ticker, e.g. "AAPL", "TSM".
+        limit: Rows per list, 1 to 100.
+
+    Returns:
+        dict: {symbol, currency?, count, data, source, data_type}. data is
+        {target_consensus, rating_counts, rating_actions, price_targets}, lists
+        newest first; count sums them. target_consensus: at most one row
+        {high, low, median, mean}. rating_counts, monthly: date, strongBuy,
+        buy, hold, sell, strongSell. rating_actions: date, gradingCompany,
+        previousGrade, newGrade, action. price_targets: date, analystCompany,
+        priceTarget, priceWhenPosted, newsTitle, newsURL.
+        Prices in currency, dates "YYYY-MM-DD". On error: {error: <code>,
+        detail, symbol}.
+    """
+    disp = _canonical(symbol)
+    if refused := _limit_error(disp, limit, _MAX_RATING_ROWS):
+        return refused
+    api = _fmp_symbol(symbol)
+    places = minor_unit_places(symbol)
+    ref = _equity_ref(symbol)
+
+    def cut(rows):
+        return (rows or [])[:limit]
+
+    async def _views(client):
+        consensus, counts, actions, targets = await asyncio.gather(
+            client.get_price_target_consensus(api),
+            client.get_grades_historical(api, limit=limit),
+            client.get_stock_grades(api, limit=limit),
+            client.get_price_target_news(api, limit=limit),
+        )
+        return {
+            "target_consensus": target_consensus(consensus or [], places),
+            # FMP answers every grade whatever limit asks for, so each list is cut here.
+            "rating_counts": rating_counts(cut(counts)),
+            "rating_actions": rating_actions(cut(actions)),
+            "price_targets": price_targets(cut(targets), places, ref.tz if ref else None),
+        }
+
+    return await _from_fmp(
+        disp,
+        _views,
+        data_type="analyst_ratings",
+        currency=listing_currency(ref),
+    )
+
+
+_OUT_GET_ANALYST_ESTIMATES = output_model(
+    "GetAnalystEstimatesOut",
+    envelope_schema(
+        RECORDS,
+        frame=("symbol",),
+        echo={
+            "currency": described(
+                STR,
+                "ISO 4217 currency of every estimate: the issuer's reporting"
+                " currency; omitted when no statement names it.",
             ),
             "data_type": STR,
             "period": STR,
@@ -446,82 +570,110 @@ _OUT_GET_HISTORICAL_VALUATION = output_model(
 
 
 @mcp.tool()
-async def get_historical_valuation(
+async def get_analyst_estimates(
     symbol: str,
     period: Literal["annual", "quarter"] = "annual",
     limit: int = 10,
-) -> _OUT_GET_HISTORICAL_VALUATION:
-    """Fetch DCF fair value and enterprise value history.
+) -> _OUT_GET_ANALYST_ESTIMATES:
+    """Fetch consensus analyst estimates by fiscal period for revenue, EBITDA,
+    EBIT, net income, SG&A and EPS. Past periods keep their final consensus.
 
     Args:
         symbol: Ticker, e.g. "AAPL", "0700.HK", "600519.SH".
-        period: "annual" | "quarter".
-        limit: Number of periods (default 10).
+        period: "annual" | "quarter" (a half-yearly reporter's are half-years).
+        limit: Periods back from the furthest one estimated, often years out
+            (default 10).
 
     Returns:
-        dict: {symbol, currency, count, data, source, data_type, period}. data
-        is {current_dcf, historical_dcf, enterprise_value}, each a list; count
-        is the total. current_dcf fields: symbol, date, dcf, stockPrice, per
-        share in `currency` (absent when the venue is unknown). historical_dcf
-        is always []. enterprise_value fields, newest first: date,
-        reportedCurrency, stockPrice, marketCapitalization, enterpriseValue,
-        priced in reportedCurrency (the filings' currency, which can differ
-        from `currency`; null when unknown). Field names are FMP-native
-        camelCase; date is "YYYY-MM-DD".
-        On error: {error: <code>, detail, symbol}.
+        dict: {symbol, currency?, count, data, source, data_type, period}. data:
+        list, latest period end first, of date (period end, "YYYY-MM-DD"),
+        revenueAvg, revenueLow, revenueHigh, the same for ebitda, ebit,
+        netIncome, sgaExpense and eps, numAnalystsRevenue, numAnalystsEps.
+        Figures are in currency (the filings') and EPS on the statements'
+        per-share basis; null means no estimate. On error: {error: <code>,
+        detail, symbol}.
     """
     disp = _canonical(symbol)
+    if refused := _limit_error(disp, limit):
+        return refused
     api = _fmp_symbol(symbol)
-    try:
-        client = await get_fmp_client()
-    except Exception:  # noqa: BLE001
-        return make_error("client_unavailable", _CLIENT_UNAVAILABLE, symbol=disp)
-
-    try:
-        current_dcf = await client.get_dcf(api)
-        historical_dcf = await client.get_historical_dcf(api, period=period, limit=limit)
-        enterprise_value = await client.get_enterprise_value(api, period=period, limit=limit)
-    except Exception as e:  # noqa: BLE001
-        return error_from_exception(e, _UPSTREAM_FAILED, symbol=disp)
-
-    try:
-        key_metrics = await client.get_key_metrics(api, period=period, limit=limit)
-    except Exception as exc:  # noqa: BLE001 - it only labels the rows, which still answer
-        logger.warning("FMP key metrics unavailable for %s: %s", disp, type(exc).__name__)
-        key_metrics = []
-
-    # FMP prices the DCF row in the listing's trading currency (in pence on a
-    # pence venue) and the enterprise-value rows in the filings' currency, which
-    # only the key-metrics row for the same period names.
-    try:
-        ref = to_canonical(symbol, asset_class=AssetClass.EQUITY)
-    except Exception:  # noqa: BLE001
-        ref = None
-    # A venue the protocol does not know resolves to a USD default, not its currency.
-    currency = ref.price_currency if ref and declared_venue(ref) != UNKNOWN_MIC else None
-    places = minor_unit_places(symbol)
-    reported = {row.get("date"): row.get("reportedCurrency") for row in key_metrics or []}
+    answer, error = await _fmp_read(disp, lambda client: asyncio.gather(
+        client.get_analyst_estimates(api, period=period, limit=limit),
+        _labels(client.get_income_statement(api, period="annual", limit=1), "income statement", disp),
+    ))
+    if error:
+        return error
+    rows, statements = answer
     return make_response(
-        {
-            "current_dcf": [
-                {
-                    **{k: v for k, v in row.items() if k != "Stock Price"},
-                    "dcf": scale_price(row.get("dcf"), places),
-                    "stockPrice": scale_price(row.get("Stock Price", row.get("stockPrice")), places),
-                }
-                for row in current_dcf or []
-            ],
-            "historical_dcf": historical_dcf or [],
-            "enterprise_value": [
-                {**row, "reportedCurrency": reported.get(row.get("date"))}
-                for row in enterprise_value or []
-            ],
-        },
+        estimate_rows(rows or []),
         source=_SOURCE,
         symbol=disp,
-        currency=currency,
-        data_type="historical_valuation",
+        currency=(statements or [{}])[0].get("reportedCurrency"),
+        data_type="analyst_estimates",
         period=period,
+    )
+
+
+_OUT_GET_EARNINGS_SURPRISES = output_model(
+    "GetEarningsSurprisesOut",
+    envelope_schema(
+        RECORDS,
+        frame=("symbol",),
+        echo={
+            "currency": described(
+                STR,
+                "ISO 4217 currency of the EPS and revenue figures; present"
+                " only for a US listing that files in US dollars.",
+            ),
+            "data_type": STR,
+        },
+    ),
+)
+
+
+@mcp.tool()
+async def get_earnings_surprises(
+    symbol: str,
+    limit: int = 12,
+) -> _OUT_GET_EARNINGS_SURPRISES:
+    """Fetch each report's EPS and revenue against the consensus estimate
+    before it, and the next scheduled report.
+
+    Args:
+        symbol: Ticker, e.g. "AAPL", "0700.HK".
+        limit: Reports, the next scheduled one included (default 12).
+
+    Returns:
+        dict: {symbol, currency?, count, data, source, data_type}. data: list,
+        newest first, of date (announcement day), fiscalDateEnding (end of
+        the quarter or half-year reported; null if still to come or
+        unmatched), epsActual, epsEstimated, revenueActual, revenueEstimated;
+        actuals are null for a report to come. EPS is the consensus basis,
+        which often leaves out one-time items, unlike statement epsDiluted.
+        currency is present only for a US listing that files in US dollars.
+        Dates are "YYYY-MM-DD". On error: {error: <code>, detail, symbol}.
+    """
+    disp = _canonical(symbol)
+    if refused := _limit_error(disp, limit):
+        return refused
+    api = _fmp_symbol(symbol)
+    answer, error = await _fmp_read(disp, lambda client: asyncio.gather(
+        client.get_earnings_report(api, limit=limit),
+        # Two periods past the oldest report, so each finds its period end.
+        _labels(client.get_income_statement(api, period="quarter", limit=limit + 2), "income statement", disp),
+    ))
+    if error:
+        return error
+    reports, statements = answer
+    # FMP gives a US listing's figures in US dollars only when it also files in
+    # them: a foreign issuer's rows mix dollar estimates with home-currency actuals.
+    files_in_usd = bool(statements) and statements[0].get("reportedCurrency") == "USD"
+    return make_response(
+        surprise_rows(reports or [], statements),
+        source=_SOURCE,
+        symbol=disp,
+        currency="USD" if symbol_market(disp) == "us" and files_in_usd else None,
+        data_type="earnings_surprises",
     )
 
 
@@ -551,8 +703,9 @@ async def get_insider_trades(
         dict: {symbol, count, data, source, data_type}. data is {trades, stats},
         each a list; count is the total across both. trades fields, newest
         first: filingDate, transactionDate, reportingName, transactionType,
-        securitiesTransacted, price. Only "P-Purchase" and "S-Sale" are
-        open-market trades; others are awards, exercises or tax withholding.
+        securitiesTransacted, price (null when the filing states none). Only
+        "P-Purchase" and "S-Sale" are open-market trades; others are awards,
+        exercises or tax withholding.
         stats, one row per calendar quarter: year, quarter, totalPurchases,
         totalSales (counts of P and S trades), totalAcquired, totalDisposed
         (shares, all transaction types). Field names are FMP-native camelCase;
@@ -578,6 +731,9 @@ async def get_insider_trades(
 
     except Exception as e:  # noqa: BLE001
         return error_from_exception(e, _UPSTREAM_FAILED, symbol=disp)
+
+
+register_ownership_tools(mcp)
 
 
 _OUT_GET_DIVIDENDS_AND_SPLITS = output_model(
@@ -764,10 +920,7 @@ async def get_technical_indicator(
     except Exception:  # noqa: BLE001
         return make_error("client_unavailable", _CLIENT_UNAVAILABLE, symbol=disp)
 
-    try:
-        ref = to_canonical(symbol, asset_class=AssetClass.EQUITY)
-    except Exception:  # noqa: BLE001
-        ref = None
+    ref = _equity_ref(symbol)
     try:
         data = await client.get_technical_indicator(
             api, indicator=indicator, period=period, timeframe=timeframe

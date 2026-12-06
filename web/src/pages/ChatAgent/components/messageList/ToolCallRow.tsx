@@ -2,16 +2,18 @@ import React, { memo } from 'react';
 import { Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { categorizeTool, getDisplayName, getToolIcon, getPreparingText } from '../toolDisplayConfig';
+import { categorizeTool, getDisplayName, getToolIcon, getPreparingText, isFailedCall } from '../toolDisplayConfig';
 import { ToolIcon } from '../ToolIcon';
 import { completedToolTitle, completedToolSummary, liveToolLabel } from './activitySummary';
 import { filePathOf } from './groupFileToolRuns';
+import { AGENT_PATH_TRAITS } from '../../utils/agentPathTraits';
 import { classifyAgentPath } from '../../utils/agentPaths';
-import { RunningTitle, RowIcon, FailedIconBadge } from './ActivityRowParts';
+import { RunningTitle, RowIcon, FailedIconBadge, MoreInFlight } from './ActivityRowParts';
 import { SwapCell } from '@/components/ui/crossfade';
 import type { ToolActivityItem, PreparingCall } from './activityTypes';
 import { ToolCallCommandState } from '../commands/CommandState';
 import { isCommandTool } from '../commands/commandWords';
+import { useLaNames } from '../../hooks/useLaNames';
 
 const RUNNING_VERB_KEY: Record<string, string> = { Read: 'read', Edit: 'edit', Write: 'write' };
 
@@ -22,8 +24,8 @@ const RUNNING_VERB_KEY: Record<string, string> = { Read: 'read', Edit: 'edit', W
 function runningLine(item: ToolActivityItem, t: (key: string) => string): { verb: string; pill: string | null } {
   const verbKey = RUNNING_VERB_KEY[item.toolName || ''];
   const filePath = verbKey ? filePathOf(item) : null;
-  if (verbKey && filePath && classifyAgentPath(filePath, item.root).kind === 'file') {
-    return { verb: t(`toolArtifact.running.${verbKey}`), pill: completedToolSummary(item, t) || filePath.split('/').pop() || null };
+  if (verbKey && filePath && AGENT_PATH_TRAITS[classifyAgentPath(filePath, item.root).kind].plainFile) {
+    return { verb: t(`toolArtifact:running.${verbKey}`), pill: completedToolSummary(item, t) || filePath.split('/').pop() || null };
   }
   return { verb: liveToolLabel(item, t), pill: null };
 }
@@ -46,7 +48,7 @@ export function RunningLine({ item, onOpenPill }: { item: ToolActivityItem; onOp
 export function PreparingTimelineRow({ tc }: { tc: PreparingCall }): React.ReactElement {
   const { t } = useTranslation();
   const toolName = tc.toolName || '';
-  const displayName = toolName ? getDisplayName(toolName, t) : t('toolArtifact.toolCall');
+  const displayName = toolName ? getDisplayName(toolName, t) : t('toolArtifact:toolCall');
   const IconComponent: LucideIcon = toolName ? getToolIcon(toolName) : Wrench;
   const prepText = getPreparingText(toolName, tc.argsLength, t);
 
@@ -59,6 +61,7 @@ export function PreparingTimelineRow({ tc }: { tc: PreparingCall }): React.React
         <div className="titem-line">
           <RunningTitle label={displayName} />
           <span className="truncate" style={{ fontSize: '0.75rem', opacity: 0.55 }}>{prepText}</span>
+          <MoreInFlight />
         </div>
       </div>
     </div>
@@ -79,22 +82,23 @@ export const ToolCallRow = memo(function ToolCallRow({ item, onClick, running = 
   const args = item.toolCall?.args;
   const artifact = item.toolCallResult?.artifact;
   const title = completedToolTitle(item, t);
-  const summary = completedToolSummary(item, t);
-  const isFailed = item.isFailed === true || item._liveState === 'failed';
-  const failedLabel = t('toolArtifact.a11y.toolCallFailed');
+  const laNames = useLaNames([{ toolName, args }]);
+  const summary = completedToolSummary(item, t, laNames);
+  const isFailed = isFailedCall(item);
+  const failedLabel = t('toolArtifact:a11y.toolCallFailed');
 
   // Decide the destination tab label for the pill tooltip.
   const cat = categorizeTool(toolName, item.toolCall, item.root);
   const isMemory = cat === 'memoryRead' || cat === 'memoryWrite';
   const tabLabel = isMemory
-    ? t('filePanel.tabs.memory')
+    ? t('filePanel:tabs.memory')
     : cat === 'memo' || cat === 'memoWrite'
-      ? t('filePanel.tabs.memo')
-      : t('filePanel.tabs.files');
+      ? t('filePanel:tabs.memo')
+      : t('filePanel:tabs.files');
 
   // No pill → the row title becomes the click target so the affordance isn't
   // lost (e.g., memory/memo index rows where the verb already names the file).
-  const openInTabLabel = t('toolArtifact.a11y.openInTab', { tab: tabLabel });
+  const openInTabLabel = t('toolArtifact:a11y.openInTab', { tab: tabLabel });
   const titleNode = summary ? (
     <span className="titem-title">{title}</span>
   ) : (
@@ -103,7 +107,6 @@ export const ToolCallRow = memo(function ToolCallRow({ item, onClick, running = 
       onClick={onClick}
       className="titem-title titem-title-button"
       title={openInTabLabel}
-      aria-label={openInTabLabel}
     >
       {title}
     </button>
@@ -122,7 +125,10 @@ export const ToolCallRow = memo(function ToolCallRow({ item, onClick, running = 
             tense and its pill in, in one cell, so the row holds still. */}
         <SwapCell swapKey={running ? 'running' : 'settled'} layerClassName="titem-line">
           {running ? (
-            <RunningLine item={item} onOpenPill={onClick} />
+            <>
+              <RunningLine item={item} onOpenPill={onClick} />
+              <MoreInFlight />
+            </>
           ) : (
             <>
               {titleNode}
@@ -132,12 +138,13 @@ export const ToolCallRow = memo(function ToolCallRow({ item, onClick, running = 
                     type="button"
                     onClick={onClick}
                     className="obj"
-                    title={t('toolArtifact.a11y.openInTab', { tab: tabLabel })}
+                    title={t('toolArtifact:a11y.openInTab', { tab: tabLabel })}
                   >
                     {summary}
                   </button>
                 </span>
               )}
+              <MoreInFlight />
               {/* A call that moved to the background returned before its
                   command ended; the row follows the command from there. */}
               {isCommandTool(toolName) && <ToolCallCommandState toolCallId={item.toolCallId} />}

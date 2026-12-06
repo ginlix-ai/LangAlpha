@@ -83,14 +83,14 @@ async def test_snapshot_row_source_passes_through(client):
     # The provider chain stamps each resolved row with the filling provider;
     # the endpoint model must expose it, absent-source rows serialize null.
     rows = [
-        {"symbol": "AAPL", "price": 190.0, "source": "ginlix-data"},
+        {"symbol": "AAPL", "price": 190.0, "source": "langalpha-data"},
         {"symbol": "MSFT", "price": 420.0},
     ]
     with _stub_quotes(rows):
         resp = await client.get("/api/v1/market-data/snapshots/stocks?symbols=AAPL,MSFT")
     assert resp.status_code == 200
     snaps = {s["symbol"]: s for s in resp.json()["snapshots"]}
-    assert snaps["AAPL"]["source"] == "ginlix-data"
+    assert snaps["AAPL"]["source"] == "langalpha-data"
     assert snaps["MSFT"]["source"] is None
 
 
@@ -115,6 +115,14 @@ async def test_single_snapshot_carries_the_instrument_currency(client):
         resp = await client.get("/api/v1/market-data/snapshots/stocks/600519.SS")
     assert resp.status_code == 200
     assert resp.json()["currency"] == "CNY"
+
+
+async def test_a_snapshot_on_an_unknown_venue_names_no_currency(client):
+    rows = [{"symbol": "PETR4.SA", "price": 45.78}, {"symbol": "BRK-B", "price": 571.48}]
+    with _stub_quotes(rows):
+        resp = await client.get("/api/v1/market-data/snapshots/stocks?symbols=PETR4.SA,BRK.B")
+    assert resp.status_code == 200
+    assert [s["currency"] for s in resp.json()["snapshots"]] == [None, "USD"]
 
 
 async def test_upstream_currency_wins_over_the_derived_one(client):

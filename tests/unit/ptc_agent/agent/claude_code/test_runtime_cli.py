@@ -14,6 +14,8 @@ import base64
 import json
 import os
 import shlex
+import time
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 import pytest
@@ -22,9 +24,12 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt import ToolNode
 
-from ptc_agent.agent.claude_code.cli import COMPACT_INSTRUCTIONS
+from ptc_agent.agent.claude_code.agent_plan import AgentPlan
+from ptc_agent.agent.claude_code.cli import COMPACT_INSTRUCTIONS, RuntimeSpec
 from ptc_agent.agent.claude_code.compaction import CompactionRules
 from ptc_agent.agent.claude_code.launcher import Credential, LocalLauncher
+from ptc_agent.agent.claude_code import runtime
+from ptc_agent.agent.claude_code.plan import PlanWatch
 from ptc_agent.agent.claude_code.runtime import (
     TURN_KEY,
     TURN_QUERIES,
@@ -33,13 +38,30 @@ from ptc_agent.agent.claude_code.runtime import (
     build_claude_code_graph,
     token_works,
 )
-from ptc_agent.agent.middleware.steering import ALL_KINDS, SteeredReport, SteeringMiddleware, steers_ahead_message
-from ptc_agent.agent.middleware.runtime_context.durable import DurableUpdate, build_update_message, render_update_row
+from ptc_agent.agent.middleware.compaction.brief import BRIEF_CONFIG_KEY, BRIEF_KEY, BRIEF_PREFIX, HANDOFF_UI_NAME, THREAD_PREFIX
+from ptc_agent.agent.middleware.credit_gate import CreditGateState, CreditLease, current_credit_gate
+from ptc_agent.agent.middleware.model_resilience import CATALOG_MODEL_KEY
+from ptc_agent.agent.middleware.steering import ALL_KINDS, SteeredReport, SteeringMiddleware, TaskResume, steers_ahead_message
+from ptc_agent.agent.middleware.plan import PLAN_CALLS_KEY
+from ptc_agent.agent.middleware.plan_close_out import CLOSE_OUT_KEY, PlanCloseOutMiddleware
+from ptc_agent.agent.middleware.runtime_context.durable import (
+    DurableUpdate,
+    build_update_message,
+    render_update_row,
+    runtime_update_from_message,
+)
+from ptc_agent.agent.middleware.runtime_context.turn import (
+    PLAN_CHECK_IN_ROW_KIND,
+    PLAN_CLOSE_OUT_ROW_KIND,
+    PLAN_NUDGE_ROW_KIND,
+)
+from ptc_agent.agent.tools.plan import UpdatePlanTool
 from ptc_agent.agent.middleware.runtime_context.envelope import frame_reminder
+from src.llms.claude_code import PLAN_NOTICE_KEY, ClaudeCodeTarget, PlanLimit, PlanStopped
 from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
 from .conftest import TEST_KEY
-from .fake_api import TOKEN, FakeMessagesAPI
+from .fake_api import CLOSE_OUT_TEXT, TOKEN, FakeMessagesAPI, unified
 from .harness import bash, new_graph, run_turn, spec
 
 pytestmark = [pytest.mark.enable_socket, pytest.mark.asyncio]
@@ -54,9 +76,9 @@ BIG_PDF = base64.b64encode(b"%PDF-1.4\n%" + b"x" * 1_200_000 + b"\n1 0 obj<<>>en
 
 
 async def turn(api: FakeMessagesAPI, graph, thread: str, messages: list, callbacks: list | None = None,
-               baseline=None) -> dict:
+               baseline=None, configurable: dict | None = None) -> dict:
     launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, token=TOKEN if api.first_party else None)
-    return await run_turn(SPEC, launcher, graph, thread, messages, callbacks, baseline)
+    return await run_turn(SPEC, launcher, graph, thread, messages, callbacks, baseline, configurable=configurable)
 
 
 async def test_a_tool_call_runs_through_the_tool_node_under_its_own_name():
@@ -67,6 +89,8 @@ async def test_a_tool_call_runs_through_the_tool_node_under_its_own_name():
     assert isinstance(result, ToolMessage) and result.tool_call_id == ai_call.tool_calls[0]["id"]
     assert result.content == "ran: echo spike-$((6*7))"
     assert isinstance(final, AIMessage) and "ran: echo spike-$((6*7))" in final.text
+    # Each answer names the catalog row it ran on, which a transcript records.
+    assert {m.response_metadata[CATALOG_MODEL_KEY] for m in (ai_call, final)} == {"claude-haiku-5-5-code"}
     sent = api.model_requests[0]
     assert [t["name"] for t in sent["tools"]] == ["Bash"]
     assert not any("Attribution for git" in str(m.get("content")) for m in sent["messages"])
@@ -263,10 +287,11 @@ async def test_a_session_keeps_its_prompt_and_tools_past_a_compaction_the_cli_ma
     assert values["claude_session"]["pinned"]["system_prompt"] == started.system_prompt
 
 
-async def test_a_session_the_cli_compacted_on_an_old_pin_moves_at_the_next_turn_start():
-    """Its context is small after that compaction, so no size or cache rule
-    would move it for a whole context more, on a prompt the build no longer
-    sends."""
+async def test_a_session_the_cli_compacted_on_an_old_pin_moves_at_its_next_launch_without_compacting_again():
+    """That compaction was the move's chance, so the next turn's launch takes
+    the build's prompt and tools on the context it left, with no summary of
+    its own: the CLI is handed the records without the ones that kept the
+    old prompt past the compaction."""
     @tool("Bash")
     async def long_output(command: str) -> str:
         """Run a shell command."""
@@ -281,14 +306,26 @@ async def test_a_session_the_cli_compacted_on_an_old_pin_moves_at_the_next_turn_
         await run_turn(started, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("FACT: the code word is heron")])
         compacted = await run_turn(deployed, LocalLauncher(env={**env, **COMPACTS_EARLY}, token=TOKEN), graph, "t-due",
                                    [HumanMessage("RUN_TOOL please")])
+        last = api.model_requests[-1]
         n = len(api.model_requests)
         moved = await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("RECALL it")])
-        summary, after = api.model_requests[n:]
+        (after,) = api.model_requests[n:]
+        m = len(api.model_requests)
+        await run_turn(deployed, LocalLauncher(env=env, token=TOKEN), graph, "t-due", [HumanMessage("ECHO again")])
+        (later,) = api.model_requests[m:]
     session = compacted["claude_session"]
     assert any(e.get("subtype") == "compact_boundary" for e in session["entries"]) and session["repin_due"]
-    assert session["pinned"]["system_prompt"] == started.system_prompt in json.dumps(summary["system"])
-    assert deployed.system_prompt in json.dumps(after["system"])
-    assert moved["claude_session"]["pinned"]["system_prompt"] == deployed.system_prompt and "repin_due" not in moved["claude_session"]
+    assert session["pinned"]["system_prompt"] == started.system_prompt in json.dumps(last["system"])
+    assert deployed.system_prompt in json.dumps(after["system"]) and started.system_prompt not in json.dumps(after["system"])
+    # It goes on from the context the CLI's compaction left, the turn that compacted included
+    # (the summary's pointer at the transcript is rewritten on every later launch), and the
+    # turn after it builds on the move's request.
+    assert "This session is being continued" in json.dumps(after["messages"][0])
+    assert _cacheable(after)["messages"][1: len(last["messages"])] == _cacheable(last)["messages"][1:]
+    assert _cacheable(later)["messages"][: len(after["messages"])] == _cacheable(after)["messages"]
+    assert moved["claude_session"]["pinned"]["system_prompt"] == deployed.system_prompt
+    assert "repin_due" not in moved["claude_session"]
+    assert deployed.system_prompt in json.dumps(later["system"])
 
 
 async def test_a_compaction_the_cli_makes_mid_turn_is_signalled_ahead_of_the_reply_after_it():
@@ -429,7 +466,7 @@ async def test_the_cli_compacts_before_a_request_only_at_the_threshold_it_was_gi
 async def test_each_reply_carries_and_streams_the_threshold_the_cli_compacts_at():
     """The live ring reads the event and replay reads the stamp, so both show
     the thread's threshold rather than a default."""
-    from ptc_agent.agent.middleware.compaction.utils import context_threshold
+    from ptc_agent.agent.middleware.compaction.usage_event import context_threshold
 
     graph = new_graph()
     async with FakeMessagesAPI() as api:
@@ -571,7 +608,9 @@ async def test_a_compaction_whose_summary_is_refused_fails_in_its_own_words_and_
         api.refused = frozenset({TOKEN})
         saved = _SavedToken(TOKEN)
         with pytest.raises(ClaudeTurnFailed) as failed:
-            await compact(SPEC, session["pinned"], LocalLauncher(env=env, saved=saved), thread_key="t-compact-refused",
+            refusing = LocalLauncher(env=env, saved=saved)
+            await compact(SPEC, session["pinned"], refusing, plan=PlanWatch(refusing, SPEC.model, stop_at_limit=False),
+                          thread_key="t-compact-refused",
                           identity="test-user", records=session)
     assert failed.value.kind == "auth_failed" and "401" in str(failed.value)
     assert saved.refusals == [TOKEN]
@@ -629,6 +668,45 @@ async def test_a_compaction_between_turns_moves_the_session_to_this_builds_pin_a
     assert sum(e.get("subtype") == "compact_boundary" for e in after["claude_session"]["entries"]) == 1
 
 
+async def test_a_detached_compaction_keeps_the_sessions_pin_and_the_next_launch_moves_it_without_another():
+    deployed = dataclasses.replace(SPEC, system_prompt="You are the redeployed test agent. Reply tersely.")
+    saver = InMemorySaver()
+    graph = build_claude_code_graph(ToolNode(SPEC.tools), checkpointer=saver)
+    between = runtime.session_graph(saver)
+    config = {"configurable": {"thread_id": "t-detached"}}
+    async with FakeMessagesAPI(first_party=True) as api:
+        launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, token=TOKEN)
+        await run_turn(SPEC, launcher, graph, "t-detached", [HumanMessage("FACT: the code word is heron")])
+        turned = await run_turn(SPEC, launcher, graph, "t-detached", [HumanMessage("RUN_TOOL please")])
+        before = (await between.aget_state(config)).values
+        detached = RuntimeSpec.detached(ClaudeCodeTarget(model=SPEC.model, metadata=SPEC.billing))
+        n = len(api.model_requests)
+        compaction = await ClaudeTurn(detached, launcher, identity="test-user", thread_key="t-detached").compact_between_turns(before)
+        (summary,) = api.model_requests[n:]
+        await between.aupdate_state(config, compaction.update(), as_node=runtime.BETWEEN_TURNS_NODE)
+        written = await graph.aget_state(config)
+        after = await run_turn(deployed, launcher, graph, "t-detached", [HumanMessage("RECALL it")])
+        nxt = api.model_requests[n + 1:]
+    assert before == turned
+    assert SPEC.system_prompt in json.dumps(summary["system"])
+    assert written.next == ()
+    assert written.values["claude_session"]["pinned"]["system_prompt"] == SPEC.system_prompt
+    assert written.values["claude_session"]["repin_due"] is True
+    assert after["messages"][-1].text.startswith("I remember")
+    # One request, on the build's prompt: the move made no summary of its own.
+    assert len(nxt) == 1 and deployed.system_prompt in json.dumps(nxt[0]["system"])
+    assert after["claude_session"]["pinned"]["system_prompt"] == deployed.system_prompt
+    assert not after["claude_session"].get("repin_due")
+    assert sum(e.get("subtype") == "compact_boundary" for e in after["claude_session"]["entries"]) == 1
+
+
+async def test_a_detached_compaction_leaves_a_session_with_no_pin_of_its_own():
+    unpinned = {"messages": [HumanMessage("hi")], "claude_session": {"session_id": "s-1", "entries": []}}
+    detached = RuntimeSpec.detached(ClaudeCodeTarget(model=SPEC.model))
+    launcher = LocalLauncher(env={}, token=TOKEN)
+    assert await ClaudeTurn(detached, launcher, identity="test-user", thread_key="t-unpinned").compact_between_turns(unpinned) is None
+
+
 async def test_a_refused_request_fails_the_turn_and_commits_no_reply():
     graph = new_graph()
     async with FakeMessagesAPI() as api:
@@ -637,6 +715,101 @@ async def test_a_refused_request_fails_the_turn_and_commits_no_reply():
     assert failed.value.kind == "auth_failed"
     values = (await graph.aget_state({"configurable": {"thread_id": "t-refused"}})).values
     assert not any(isinstance(m, AIMessage) for m in values.get("messages", []))
+
+
+def _billed_at_the_limit() -> dict[str, str]:
+    """A response the plan ran out on, billed to usage credits."""
+    resets = {"five_hour": int(time.time()) + 3600, "seven_day": int(time.time()) + 86400}
+    return unified("rejected", five_hour=1.0, seven_day=0.6, resets=resets, claim="five_hour", overage="allowed",
+                   overage_in_use=True)
+
+
+async def test_a_reply_billed_to_usage_credits_under_stop_is_committed_with_the_notice():
+    async with FakeMessagesAPI(first_party=True, limits=[_billed_at_the_limit()]) as api:
+        values = await turn(api, new_graph(), "t-billed", [HumanMessage("hello")])
+    notice = values["messages"][-1].response_metadata[PLAN_NOTICE_KEY]
+    assert (notice["reason"], notice["window"]) == ("billed_credits", "five_hour")
+
+
+async def test_under_stop_the_cli_is_stopped_at_the_batch_end_after_a_response_billed_to_usage_credits():
+    async with FakeMessagesAPI(first_party=True, limits=[_billed_at_the_limit()]) as api:
+        with pytest.raises(PlanStopped) as stopped:
+            await turn(api, new_graph(), "t-gate", [HumanMessage("RUN_TOOL please")])
+        assert len(api.model_requests) == 1, "nothing more is asked of Claude past the limit"
+    assert (stopped.value.window, stopped.value.credits_billed) == ("five_hour", True)
+
+
+async def test_under_stop_a_reply_cut_at_the_output_limit_is_stopped_at_its_continuation():
+    """The CLI asks for the continuation as the cut reply ends, before the
+    response's report reaches the run, so that one request can go out; the
+    CLI is interrupted then, and the turn ends at the limit."""
+    graph = new_graph()
+    async with FakeMessagesAPI(first_party=True, limits=[_billed_at_the_limit()]) as api:
+        with pytest.raises(PlanStopped) as stopped:
+            await turn(api, graph, "t-maxtok-billed", [HumanMessage("MAX_TOKENS please")])
+        asked = len(api.model_requests)
+    values = (await graph.aget_state({"configurable": {"thread_id": "t-maxtok-billed"}})).values
+    assert [m.text for m in values["messages"] if isinstance(m, AIMessage)][0] == "part one"
+    assert (stopped.value.window, stopped.value.credits_billed) == ("five_hour", True)
+    assert asked <= 2, "no continuation is asked for past the one under way"
+
+
+class _HeldRow:
+    """A credential's row another run kept the plan's limit on."""
+
+    def __init__(self, limit: PlanLimit, *, read_s: float = 0) -> None:
+        self.held, self.read_s = limit, read_s
+        self.reads: list[tuple[str, str]] = []
+
+    async def open(self):
+        pass
+
+    async def out(self):
+        return "stop"
+
+    def record(self, signed_in, reading):
+        pass
+
+    async def limit(self, signed_in, model):
+        self.reads.append((signed_in, model))
+        await asyncio.sleep(self.read_s)
+        return self.held
+
+    async def written(self):
+        pass
+
+
+async def test_under_stop_a_limit_the_row_holds_stops_the_turn_before_its_first_request():
+    row = _HeldRow(PlanLimit("seven_day", datetime.now(UTC) + timedelta(days=1)))
+    async with FakeMessagesAPI(first_party=True) as api:
+        launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, token=TOKEN, plan=row)
+        with pytest.raises(PlanStopped) as stopped:
+            await run_turn(SPEC, launcher, new_graph(), "t-held", [HumanMessage("hello")])
+        assert api.model_requests == [], "the CLI is asked nothing once the row says the plan is used up"
+    assert (stopped.value.window, stopped.value.credits_billed) == ("seven_day", False)
+    assert row.reads == [("saved", SPEC.model)]
+
+
+async def test_under_stop_a_turn_resumed_from_its_tool_results_asks_nothing_once_the_row_holds_a_limit():
+    """A resumed CLI carries on as soon as it is initialized, with no query
+    to hold back, so the gate is asked first, however slow its read."""
+    graph = new_graph()
+    async with FakeMessagesAPI(first_party=True) as api:
+        env = {**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}
+        await run_turn(SPEC, LocalLauncher(env=env, token=TOKEN), graph, "t-resume-held", [HumanMessage("RUN_TOOL please")])
+        history = [s async for s in graph.aget_state_history({"configurable": {"thread_id": "t-resume-held"}})]
+        after_tools = next(s for s in history if s.next == ("model",) and isinstance(s.values["messages"][-1], ToolMessage))
+        asked = len(api.model_requests)
+        row = _HeldRow(PlanLimit("seven_day", datetime.now(UTC) + timedelta(days=1)), read_s=0.5)
+        turn = ClaudeTurn(SPEC, LocalLauncher(env=env, token=TOKEN, plan=row), identity="test-user", thread_key="t-resume-held")
+        config = {"configurable": {"thread_id": "t-resume-held", TURN_KEY: turn,
+                                   "checkpoint_id": after_tools.config["configurable"]["checkpoint_id"]}}
+        try:
+            with pytest.raises(PlanStopped):
+                await asyncio.wait_for(graph.ainvoke(None, config), 60)
+        finally:
+            await turn.close()
+        assert api.model_requests[asked:] == [], "the resumed CLI asks nothing before the gate answers"
 
 
 async def test_usage_is_recorded_under_the_stamp_the_spec_carries():
@@ -705,8 +878,8 @@ class _SavedToken:
     async def read(self) -> Credential:
         return Credential(self.token)
 
-    async def refused(self, credential: Credential) -> None:
-        self.refusals.append(credential.secret)
+    async def refused(self) -> None:
+        self.refusals.append(self.token)
 
 
 async def test_a_turn_runs_on_the_saved_token_and_reports_one_anthropic_refuses():
@@ -720,23 +893,6 @@ async def test_a_turn_runs_on_the_saved_token_and_reports_one_anthropic_refuses(
     assert failed.value.kind == "auth_failed"
     assert (good.refusals, bad.refusals) == ([], [revoked])
     assert api.credentials[0] == TOKEN and set(api.credentials[1:]) == {revoked}
-
-
-class _SavedKey(_SavedToken):
-    """A user's Anthropic API key as a turn's launcher reads it."""
-
-    async def read(self) -> Credential:
-        return Credential(self.token, kind="api_key")
-
-
-async def test_a_turn_on_an_api_key_sends_it_as_one_on_every_request():
-    key, graph = "sk-ant-api03-user-key", new_graph()
-    async with FakeMessagesAPI(first_party=True) as api:
-        launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"}, saved=_SavedKey(key))
-        await run_turn(SPEC, launcher, graph, "t-key", [HumanMessage("RUN_TOOL please")])
-        await run_turn(SPEC, launcher, graph, "t-key", [HumanMessage("ECHO again")])
-    assert len(api.requests) > 2
-    assert set(api.api_keys) == {key} and set(api.credentials) == {key}, "never as a bearer token"
 
 
 async def test_the_token_check_asks_anthropic_and_tells_a_refused_token_from_a_good_one():
@@ -1056,7 +1212,7 @@ async def test_a_steer_sent_while_a_call_runs_reaches_claude_right_after_its_res
     assert isinstance(result, ToolMessage) and isinstance(reply, AIMessage)
     assert steering.content == STEERED
     assert steering.additional_kwargs["held_jobs"] == {"run_id": "run-1", "job_ids": ["job-0"]}
-    assert [e["type"] for e in events] == ["steering_delivered"]
+    assert [e["type"] for e in events if e["type"] != "stream_heartbeat"] == ["steering_delivered"]
     assert inbox.confirmed == ["job-0"]
     told = [m["content"] if isinstance(m["content"], str) else m["content"][0]["text"] for m in after if m["role"] == "system"]
     assert any(t.startswith("The user sent a new message while you were working:\nUse the other file.\n") for t in told)
@@ -1075,7 +1231,7 @@ async def test_steers_waiting_as_a_query_ends_are_the_turns_next_query_up_to_its
     assert trigger.content == "User sent additional instructions." and trigger.additional_kwargs["lc_source"] == "orchestrator"
     assert steering.content == STEERED and inbox.confirmed == ["job-0"]
     assert [b["text"] for b in again["content"] if b["type"] == "text"][-2:] == [trigger.content, STEERED]
-    assert [e["type"] for e in events] == ["steering_delivered"]
+    assert [e["type"] for e in events if e["type"] != "stream_heartbeat"] == ["steering_delivered"]
 
     async with FakeMessagesAPI() as api:
         await _steered_turn(api, _Inbox(endless=True), ToolNode([]), "t-endless", [HumanMessage("hello")])
@@ -1098,7 +1254,7 @@ async def test_the_steers_a_turn_opened_with_are_shown_and_closed_once_claude_ha
             events = [e async for e in graph.astream({"messages": [ahead, user]}, config, stream_mode="custom")]
         finally:
             await claude.close()
-    assert [e["type"] for e in events] == ["steering_delivered"]
+    assert [e["type"] for e in events if e["type"] != "stream_heartbeat"] == ["steering_delivered"]
     assert inbox.confirmed == ["job-0"]
 
 
@@ -1214,6 +1370,7 @@ async def test_a_turn_leaves_the_rules_it_ran_under_for_the_composers_reading_be
 
     from ptc_agent.agent.claude_code.session import RULES_KEY
     from src.server.services import thread_status
+    from src.server.utils import checkpoint_helpers
 
     rules = CompactionRules(0, threshold=100_000, cold_tokens=100)
     graph = new_graph()
@@ -1223,7 +1380,345 @@ async def test_a_turn_leaves_the_rules_it_ran_under_for_the_composers_reading_be
     assert {k: values[RULES_KEY][k] for k in ("threshold", "cold_tokens", "floor_tokens")} == {
         "threshold": 100_000, "cold_tokens": 100, "floor_tokens": 0}
     monkeypatch.setattr(thread_status, "get_checkpointer", lambda: graph.checkpointer)
+    monkeypatch.setattr(checkpoint_helpers, "get_checkpointer", lambda: graph.checkpointer)
     monkeypatch.setattr(thread_status, "turn_base_checkpoint_id", AsyncMock(return_value=None))
     told = await thread_status.read_next_summary("t-rules", latest={})
     assert told["reason"] == "cold" and told["at"] > told["now"]
 
+
+
+class _Resumes(_Inbox):
+    """And a task whose run ended before it read the message left for it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.released: list[tuple] = []
+        self.resumes = [TaskResume(task_id="k1", job_ids=["job-r"], entries=[{"input_id": "i-1", "content": "Also check Q3."}])]
+
+    async def take_resumes(self, thread_id, run_id):
+        taken, self.resumes = self.resumes, []
+        return taken
+
+    async def release_resumes(self, thread_id, run_id, task_id, job_ids, *, counted=True, final=False):
+        self.released.append((thread_id, run_id, task_id, job_ids))
+
+
+async def test_a_task_left_a_message_resumes_as_the_turn_opens_with_no_request_of_its_own():
+    """As a langalpha turn's steering does before its first model call: the
+    resume is the steering's call, run with no CLI through the agent's tool
+    stack, which settles the rows it holds by its result (here a resume that
+    started no run of its own gives them back), and Claude, which made no call
+    for it, reads its result after the notice it came with."""
+    from langchain.agents import create_agent
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    inbox, resumed = _Resumes(), []
+
+    @tool("Task")
+    async def task(action: str, task_id: str, prompt: str) -> str:
+        """Launch or resume a background task."""
+        resumed.append((action, task_id, prompt))
+        return "Resumed **Task-1** in background with new instructions."
+
+    steering = SteeringMiddleware(report_inbox=inbox, kinds=("steer", "resume"))
+    agent = create_agent(FakeListChatModel(responses=["x"]), tools=[task], middleware=[steering])
+    graph = build_claude_code_graph(agent.builder.nodes["tools"].runnable, checkpointer=InMemorySaver())
+    async with FakeMessagesAPI() as api:
+        launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"})
+        claude = ClaudeTurn(SPEC, launcher, identity="test-user", thread_key="t-resume", steering=steering)
+        config = {"configurable": {"thread_id": "t-resume", TURN_KEY: claude}, "metadata": {"run_id": "run-1"}}
+        try:
+            with mock.patch("ptc_agent.agent.claude_code.mid_turn.build_message_checker", inbox.checker):
+                await graph.ainvoke({"messages": [HumanMessage("Follow-up instructions arrived.")]}, config)
+        finally:
+            await claude.close()
+        requests = list(api.model_requests)
+    values = (await graph.aget_state({"configurable": {"thread_id": "t-resume"}})).values
+    _, call, result, reply = values["messages"]
+    assert [(a, t) for a, t, _ in resumed] == [("resume", "k1")] and "Also check Q3." in resumed[0][2]
+    assert call.additional_kwargs["lc_source"] == "steering" and result.tool_call_id == call.tool_calls[0]["id"]
+    assert inbox.released == [("t-resume", "run-1", "k1", ["job-r"])]
+    assert isinstance(reply, AIMessage) and len(requests) == 1
+    [asked] = [m for m in requests[0]["messages"] if m["role"] == "user"]
+    assert asked["content"] == [
+        {"type": "text", "text": "Follow-up instructions arrived."},
+        {"type": "text", "text": frame_reminder("Resumed **Task-1** in background with new instructions.")},
+    ]
+
+
+def _sent_text(body: dict) -> str:
+    return json.dumps(body["messages"])
+
+
+async def test_a_thread_another_model_replied_on_last_opens_a_session_of_its_own_on_the_brief_it_was_handed():
+    graph = new_graph()
+    async with FakeMessagesAPI() as api:
+        first = await turn(api, graph, "t-brief", [HumanMessage("FACT: claude was here")])
+        before = len(api.model_requests)
+        brief = {"text": BRIEF_PREFIX + "BRIEF BODY", "through": "other-1", "source": "model", "from_model": "deepseek-flash"}
+        values = await turn(api, graph, "t-brief", [AIMessage("another model's reply", id="other-1"), HumanMessage("new")],
+                            configurable={BRIEF_CONFIG_KEY: brief})
+        sent = _sent_text(api.model_requests[before])
+    assert "BRIEF BODY" in sent and "new" in sent
+    assert "claude was here" not in sent and "another model's reply" not in sent
+    assert values["claude_session"]["session_id"] != first["claude_session"]["session_id"]
+    assert values[BRIEF_KEY] == brief
+    assert values["messages"][-1].text == "ECHO new"
+    [mark] = [r for r in values["ui"] if r["name"] == HANDOFF_UI_NAME]
+    assert mark["props"]["from_model"] == "deepseek-flash" and mark["props"]["summary_text"] == "BRIEF BODY"
+
+
+async def test_a_turn_handed_no_brief_after_another_models_reply_opens_on_one_put_together_without_a_model():
+    graph = new_graph()
+    old = [HumanMessage("what is the plan"), AIMessage("another model's plan", id="other-1"), HumanMessage("go on")]
+    async with FakeMessagesAPI() as api:
+        values = await turn(api, graph, "t-digest", old)
+        sent = _sent_text(api.model_requests[0])
+    assert BRIEF_PREFIX.splitlines()[0] in sent and "what is the plan" in sent
+    assert values[BRIEF_KEY]["through"] == "other-1" and values[BRIEF_KEY]["source"] != "model"
+    assert values["messages"][-1].text == "ECHO go on"
+
+
+async def test_a_brief_of_the_thread_itself_is_kept_without_its_text_and_rendered_again_where_read():
+    graph = new_graph()
+    old = [HumanMessage("what is the plan"), AIMessage("another model's plan", id="other-1"), HumanMessage("go on")]
+    handed = {"text": THREAD_PREFIX + "THE THREAD AS TEXT", "through": "other-1", "source": "thread",
+              "from_model": "deepseek-flash", "room": 50_000}
+    slim = {key: value for key, value in handed.items() if key != "text"}
+    async with FakeMessagesAPI() as api:
+        values = await turn(api, graph, "t-thread", old, configurable={BRIEF_CONFIG_KEY: handed})
+        sent = _sent_text(api.model_requests[0])
+        again = await turn(api, new_graph(), "t-thread-again", old, configurable={BRIEF_CONFIG_KEY: slim})
+        rendered = _sent_text(api.model_requests[1])
+    assert "THE THREAD AS TEXT" in sent and values[BRIEF_KEY] == slim
+    assert "the conversation so far is below as" in rendered and "another model's plan" in rendered
+    assert again[BRIEF_KEY] == slim and again["messages"][-1].text == "ECHO go on"
+
+
+async def test_once_claude_replies_after_the_brief_the_next_turn_resumes_its_session():
+    graph = new_graph()
+    async with FakeMessagesAPI() as api:
+        briefed = await turn(api, graph, "t-after", [AIMessage("another model's reply", id="other-1"), HumanMessage("one")])
+        before = len(api.model_requests)
+        values = await turn(api, graph, "t-after", [HumanMessage("two")])
+        sent = _sent_text(api.model_requests[before])
+    assert values["claude_session"]["session_id"] == briefed["claude_session"]["session_id"]
+    assert "ECHO one" in sent and sent.count(BRIEF_PREFIX.splitlines()[0]) == 1
+    assert [r["name"] for r in values["ui"]].count(HANDOFF_UI_NAME) == 1
+
+
+async def test_a_call_another_model_left_open_is_answered_without_asking_the_cli():
+    graph = new_graph()
+    call = {"name": "Bash", "args": {"command": "sleep 1"}, "id": "call-other", "type": "tool_call"}
+    old = [HumanMessage("start"), AIMessage("", tool_calls=[call], id="other-1"), HumanMessage("go on")]
+    async with FakeMessagesAPI() as api:
+        started = time.monotonic()
+        values = await turn(api, graph, "t-open", old)
+        took = time.monotonic() - started
+    _, ai, answer, again, reply = values["messages"]
+    assert isinstance(answer, ToolMessage) and answer.tool_call_id == "call-other" and answer.status == "error"
+    assert again.content == "go on" and reply.text == "ECHO go on"
+    assert took < 8
+
+
+#: A plan with its first step running and its second to come.
+RUNNING_PLAN = [{"title": "Gather the data", "status": "in_progress"}, {"title": "Write it up", "status": "pending"}]
+FINISHED_PLAN = [{**s, "status": "completed"} for s in RUNNING_PLAN]
+
+
+async def _planned_turn(api, thread: str, prompt: str, *, plan=RUNNING_PLAN, pending: bool = False,
+                        ran: list | None = None, steer: str | None = None) -> tuple[dict, list]:
+    """A turn whose agent keeps a plan, from ``plan``, with the real
+    ``UpdatePlan``; ``pending`` says something will report back, and
+    ``steer`` is sent into the thread as the close-out's pending read is
+    made, so it waits while the close-out runs. Returns its state and what it
+    streamed as messages."""
+
+    @tool("Bash")
+    async def bash(command: str) -> str:
+        """Run a shell command."""
+        (ran if ran is not None else []).append(command)
+        return f"ran: {command}"
+
+    inbox = _Inbox()
+
+    async def work_pending(since) -> bool:
+        if steer is not None:
+            inbox.send(steer)
+        return pending
+
+    update_plan = UpdatePlanTool()
+    graph = build_claude_code_graph(ToolNode([bash, update_plan]), checkpointer=InMemorySaver(),
+                                    plan=AgentPlan(PlanCloseOutMiddleware(work_pending)))
+    launcher = LocalLauncher(env={**api.cli_env(), "CLAUDE_CODE_MAX_RETRIES": "0"})
+    claude = ClaudeTurn(dataclasses.replace(SPEC, tools=[bash, update_plan]), launcher, identity="test-user", thread_key=thread,
+                        steering=SteeringMiddleware(report_inbox=inbox, kinds=("steer",)))
+    config = {"configurable": {"thread_id": thread, TURN_KEY: claude}, "metadata": {"run_id": "run-1"}}
+    streamed = []
+    try:
+        with mock.patch("ptc_agent.agent.claude_code.mid_turn.build_message_checker", inbox.checker):
+            async with asyncio.timeout(120):
+                async for chunk, _ in graph.astream({"messages": [HumanMessage(prompt)], "plan": plan}, config,
+                                                    stream_mode="messages"):
+                    streamed.append(chunk)
+    finally:
+        await claude.close()
+    return (await graph.aget_state({"configurable": {"thread_id": thread}})).values, streamed
+
+
+def _rows(values: dict, kind: str) -> list:
+    return [m for m in values["messages"] if (row := runtime_update_from_message(m)) is not None and row.kind == kind]
+
+
+def _hook_context(api) -> list[str]:
+    """What the CLI sent Claude as tool hooks' context, request by request."""
+    return [b["text"] for r in api.model_requests for m in r["messages"] if m["role"] == "system" and isinstance(m["content"], list)
+            for b in m["content"] if "hook additional context" in b.get("text", "")]
+
+
+def _ask_text(request: dict) -> str:
+    (asked,) = [m for m in request["messages"] if m["role"] == "user"][-1:]
+    return asked["content"] if isinstance(asked["content"], str) else " ".join(b.get("text", "") for b in asked["content"])
+
+
+def _unstreamed_after(answer: AIMessage, streamed: list) -> None:
+    """Nothing of the close-out reached the stream: no token of its reply's
+    text, and no message but the plan calls the thread keeps."""
+    assert not any(CLOSE_OUT_TEXT in str(c.content) for c in streamed)
+    assert all(not c.text and [t["name"] for t in c.tool_calls] == ["UpdatePlan"]
+               for c in streamed if isinstance(c, AIMessage) and c.id != answer.id)
+
+
+async def test_a_step_left_running_through_a_run_of_calls_is_checked_in_on_with_the_calls_results():
+    async with FakeMessagesAPI() as api:
+        values, _ = await _planned_turn(api, "t-check-in", "SERIAL 7", pending=True)
+        told = _hook_context(api)
+        requests = len(api.model_requests)
+    (row,) = _rows(values, PLAN_CHECK_IN_ROW_KIND)
+    # No request of its own: seven calls, one batch each, and the answer.
+    assert requests == 8
+    assert row.content.startswith("Your plan has not moved for a while")
+    assert "Step 1 of 2, “Gather the data”, has been the step in progress for your last 6 tool calls." in row.content
+    assert len(told) == 1 and told[0].startswith(f"PostToolUse:Bash hook additional context: {row.content}\n")
+    # Committed right after the sixth result, where Claude read it.
+    results = [i for i, m in enumerate(values["messages"]) if isinstance(m, ToolMessage)]
+    assert values["messages"].index(row) == results[5] + 1
+    # The check-in restarts the count, which the request's later turns carry on.
+    assert values[PLAN_CALLS_KEY]["since_touch"] == 1
+
+
+async def test_a_request_running_long_with_no_plan_is_asked_for_one_once():
+    async with FakeMessagesAPI() as api:
+        values, _ = await _planned_turn(api, "t-nudge", "SERIAL 10", plan=[])
+        told = _hook_context(api)
+    (row,) = _rows(values, PLAN_NUDGE_ROW_KIND)
+    assert row.content == ("You have made 8 tool calls on this request without a plan. "
+                           "If the work has three or more distinct steps, show it with `UpdatePlan`.")
+    assert len(told) == 1 and told[0].startswith(f"PostToolUse:Bash hook additional context: {row.content}\n")
+    assert values[PLAN_CALLS_KEY] == {"since_touch": 10, "without_plan": None}
+    assert not _rows(values, PLAN_CLOSE_OUT_ROW_KIND)
+
+
+@pytest.mark.parametrize("prompt", ["CLOSE_OUT", "CLOSE_OUT_BASH_FIRST"])
+async def test_an_answer_leaving_steps_unfinished_is_closed_out_in_one_silent_request(prompt):
+    """Whichever order its calls come in, the refused one never runs and the
+    CLI stops once the plan call's result is in."""
+    ran = []
+    async with FakeMessagesAPI() as api:
+        values, streamed = await _planned_turn(api, f"t-close-out-{prompt}", prompt, ran=ran)
+        requests = api.model_requests
+    assert len(requests) == 2
+    assert "Your turn ended with 2 plan steps not marked finished: “Gather the data”, “Write it up”." in _ask_text(requests[1])
+    assert ran == []
+    _, answer, ask, reply, result = values["messages"]
+    assert isinstance(answer, AIMessage) and answer.text == f"ECHO {prompt}"
+    _unstreamed_after(answer, streamed)
+    assert runtime_update_from_message(ask).kind == PLAN_CLOSE_OUT_ROW_KIND
+    assert [c["name"] for c in reply.tool_calls] == ["UpdatePlan"] and not reply.text
+    assert reply.additional_kwargs[CLOSE_OUT_KEY] is True
+    assert isinstance(result, ToolMessage) and result.content == "Plan finished."
+    assert values["plan"] == FINISHED_PLAN
+    # The plan call moved the plan, so nothing counts against a step.
+    assert values[PLAN_CALLS_KEY] == {"since_touch": 0, "without_plan": None}
+
+
+@pytest.mark.parametrize("prompt, requested", [("CLOSE_OUT_BASH", 2), ("CLOSE_OUT_UNKNOWN", 3), ("CLOSE_OUT_FAIL", 2)],
+                         ids=["no-plan-call", "unknown-tool", "request-fails"])
+async def test_a_close_out_that_keeps_nothing_leaves_the_turn_ending_on_its_answer(prompt, requested):
+    """A reply with no plan call is not kept, and neither is its ask, which
+    the next turn's prompt would otherwise hand Claude again. A call the CLI
+    turns away itself has it ask Claude again, which is read as the
+    close-out's too; a request that fails ends the turn as if none had been
+    asked, since the user has the answer."""
+    ran = []
+    async with FakeMessagesAPI() as api:
+        values, streamed = await _planned_turn(api, f"t-kept-nothing-{prompt}", prompt, ran=ran)
+        requests = len(api.model_requests)
+    assert requests == requested and ran == []
+    _, answer = values["messages"]
+    assert isinstance(answer, AIMessage) and answer.text == f"ECHO {prompt}"
+    assert [c for c in streamed if isinstance(c, AIMessage) and c.id != answer.id and (c.text or c.tool_calls)] == []
+    assert values["plan"] == RUNNING_PLAN
+
+
+async def test_a_cli_that_exits_during_the_close_out_leaves_the_turn_ending_on_its_answer(monkeypatch):
+    """The CLI's exit after its init fails a query as the SDK reports it,
+    not as a result the turn reads, and a close-out's is given up all the
+    same: the user has the answer, and the ask leaves with it."""
+    again = runtime._Run.again
+
+    async def exits(self, prompt, *args):
+        await again(self, prompt, *args)
+        transport = self.client._transport
+        while not hasattr(transport, "_process"):
+            transport = transport._transport
+        transport._process.kill()
+
+    monkeypatch.setattr(runtime._Run, "again", exits)
+    async with FakeMessagesAPI() as api:
+        values, _ = await _planned_turn(api, "t-close-out-exits", "CLOSE_OUT")
+    _, answer = values["messages"]
+    assert isinstance(answer, AIMessage) and answer.text == "ECHO CLOSE_OUT"
+    assert values["plan"] == RUNNING_PLAN
+
+
+async def test_a_steer_sent_during_the_close_out_is_the_turns_next_query():
+    async with FakeMessagesAPI() as api:
+        values, streamed = await _planned_turn(api, "t-close-out-steer", "CLOSE_OUT", steer="Use the other file.")
+        requests = len(api.model_requests)
+    assert requests == 3
+    _, answer, ask, reply, result, trigger, steering, steered = values["messages"]
+    assert runtime_update_from_message(ask).kind == PLAN_CLOSE_OUT_ROW_KIND and reply.additional_kwargs[CLOSE_OUT_KEY]
+    assert result.content == "Plan finished." and values["plan"] == FINISHED_PLAN
+    assert trigger.additional_kwargs["lc_source"] == "orchestrator" and steering.content == STEERED
+    # Answered as any steer is, and streamed: it is the turn's answer now.
+    assert isinstance(steered, AIMessage) and steered.text
+    assert any(isinstance(c, AIMessage) and c.text == steered.text for c in streamed)
+
+
+@pytest.mark.parametrize("held", ["query-limit", "credit-gate"])
+async def test_no_close_out_is_asked_where_the_turn_may_send_no_query(held, monkeypatch):
+    if held == "query-limit":
+        monkeypatch.setattr(runtime, "TURN_QUERIES", 1)
+    lease = CreditLease(recorded_as="u", sender="u", run_ref="r", port=None)
+    lease.denial = {"message": "Out of credits."}
+    token = current_credit_gate.set(CreditGateState(run_ref="r", kind="run", port=None, lease=lease)) if held == "credit-gate" else None
+    try:
+        async with FakeMessagesAPI() as api:
+            values, _ = await _planned_turn(api, f"t-held-{held}", "CLOSE_OUT")
+            requests = len(api.model_requests)
+    finally:
+        if token is not None:
+            current_credit_gate.reset(token)
+    assert requests == 1
+    assert not _rows(values, PLAN_CLOSE_OUT_ROW_KIND) and values["messages"][-1].text == "ECHO CLOSE_OUT"
+
+
+@pytest.mark.parametrize("plan, pending", [(RUNNING_PLAN, True), (FINISHED_PLAN, False)],
+                         ids=["work-pending", "plan-finished"])
+async def test_no_close_out_is_asked_when_work_will_report_back_or_the_plan_is_finished(plan, pending):
+    async with FakeMessagesAPI() as api:
+        values, _ = await _planned_turn(api, "t-no-close-out", "CLOSE_OUT", plan=plan, pending=pending)
+        requests = len(api.model_requests)
+    assert requests == 1
+    assert not _rows(values, PLAN_CLOSE_OUT_ROW_KIND) and values["messages"][-1].text == "ECHO CLOSE_OUT"

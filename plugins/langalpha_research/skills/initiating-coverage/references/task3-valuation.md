@@ -310,7 +310,7 @@ Base Case: Rev CAGR = 25%, EBITDA Margin = 32% → $56
 - EBITDA margin
 
 **Data sources**, in tier order (`.agents/skills/research-conventions/references/evidence.md`):
-- `get_financial_statements`, `get_financial_ratios` and `get_historical_valuation` from the fundamentals MCP server for peer financials and multiples
+- `get_financial_statements` and `get_financial_ratios` from the fundamentals MCP server for peer financials and multiples
 - `yf_analysis` MCP `get_revenue_estimates` and `get_earnings_estimates` for each peer's forward revenue and EPS, the `0y` and `+1y` records' `avg` with `numberofanalysts`; NTM is the two fiscal years blended by the months remaining in the current one, the blend stated in the table note. The feed carries no observation date, so the vintage is the retrieval time, labelled as such
 - Forward EBITDA and forward net income have no consensus feed, so EV/EBITDA (NTM) is `n/a` for a peer unless a filing or a dated broker figure supplies it with its source, and P/E (NTM) is price over NTM EPS from the feed above, never market cap over an inferred net income
 - The peers' own 10-Ks and 10-Qs via `get_sec_filing` for reported actuals, which beat any normalized series when the two disagree

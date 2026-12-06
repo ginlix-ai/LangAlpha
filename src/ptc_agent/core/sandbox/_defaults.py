@@ -3,7 +3,9 @@
 NOTE: `Dockerfile.sandbox` (the Docker provider's image) hand-mirrors
 `DEFAULT_DEPENDENCIES`, `SANDBOX_NODE_VERSION`, `SANDBOX_PLAYWRIGHT_VERSION`,
 `SANDBOX_IMAGE_ENV` and `sandbox_thread_env` below; it cannot import this module
-at build time. Keep both in sync when editing either.
+at build time. Keep both in sync when editing either. The browser's binary,
+Chrome's stable name and its policy are units of `toolset_runtime/units.json`,
+which every image installs with the same command.
 """
 
 SANDBOX_NODE_VERSION = "24.22.0"  # Pinned; mirrored in Dockerfile.sandbox.
@@ -79,6 +81,10 @@ DEFAULT_DEPENDENCIES = [
     # market_protocol's session calendars, which tell the market-data servers
     # whether a bar has settled.
     "exchange-calendars==4.13.2",
+    # edgar_engine's EDGAR client, which the fundamentals server's ownership
+    # tools read through when no LangAlpha Data is configured. Pinned to the
+    # version uv.lock gives the server, as yfinance is.
+    "edgartools==5.62.1",
     # Visualization
     "matplotlib",
     "seaborn",
@@ -106,12 +112,16 @@ DEFAULT_DEPENDENCIES = [
     # Web scraping. 0.5 removed the Playwright browser tier that
     # mcp_servers/_browser.py and the web-scraping skill drive.
     "scrapling[all]==0.4.15",
-    "html-to-markdown",
+    # 3.5 added the exclude_selectors that mcp_servers/_extract.py passes.
+    "html-to-markdown>=3.5,<4",
     "trafilatura",
     "youtube-transcript-api",
     # Browser automation
     f"playwright=={SANDBOX_PLAYWRIGHT_VERSION}",
     # Utilities
+    # Unlocks the person's everyday browser's cookies to bring its sign-ins
+    # into the agent's browser (browser_runtime/everyday.py).
+    "cryptography",
     "tqdm",
     "tabulate",
 ]

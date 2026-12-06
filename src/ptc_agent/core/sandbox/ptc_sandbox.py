@@ -2,7 +2,7 @@
 
 import asyncio
 import shlex
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from pathlib import Path
 from types import TracebackType
 from typing import Any
@@ -11,6 +11,7 @@ import structlog
 
 
 from ptc_agent.config.core import CoreConfig
+from ptc_agent.core.sandbox.asset_gate import AssetGate
 from ptc_agent.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
     SANDBOX_IMAGE_ENV,
@@ -23,14 +24,17 @@ from ptc_agent.core.sandbox.platform_secrets import (
 from ptc_agent.core.sandbox.providers import create_provider
 from ptc_agent.core.sandbox.providers._image_recipe import builtin_mcp_packages
 from ptc_agent.core.sandbox.jobs import (
+    Arrival,
     Ended,
     Failed,
+    JobContext,
     JobOutcome,
     JobRef,
     JobSpec,
     Running,
     StoppedJob,
 )
+from ptc_agent.core.sandbox.drive_mount import NO_DRIVE, DriveHandle
 from ptc_agent.core.sandbox.livefs_mount import (
     CallFiler,
     HistoryFiles,
@@ -42,6 +46,7 @@ from ptc_agent.core.sandbox.runtime import (
     HostUnavailablePolicy,
     PreviewInfo,
     RuntimeState,
+    SandboxFailureKind,
     SandboxGoneError,
     SandboxRuntime,
     SandboxTransientError,
@@ -70,6 +75,7 @@ from ptc_agent.core.sandbox import mcp_setup as _mcp_setup
 from ptc_agent.core.sandbox import reconnect as _reconnect
 from ptc_agent.core.sandbox import tool_overlay as _tool_overlay
 from ptc_agent.core.sandbox import sessions as _sessions
+from ptc_agent.core.sandbox import unreachable as _unreachable
 
 logger = structlog.get_logger(__name__)
 
@@ -101,12 +107,22 @@ class PTCSandbox:
         # Set by the host while the file mount serves this sandbox; None
         # means the store-backed paths are not on its filesystem.
         self.livefs: MountHandle | None = None
+        # Held by the host while it brings a workspace's synced files up to
+        # date off a turn's path; the agent's calls on the computer wait on it.
+        self.assets = AssetGate()
         # Set by the host: files who each command's call runs for, which a
         # save through the mount and a call the ``la`` CLI makes both read.
         self.call_filer: CallFiler | None = None
+        # Set by the host while it meters paid relay calls: the line naming
+        # what a command's calls, under its call id, cost.
+        self.paid_calls: Callable[[str], Awaitable[str]] | None = None
         # Set by the host on a machine the mount never serves, whose past
         # threads the file tools then read in process.
         self.history: HistoryFiles | None = None
+        # Set by the host at each acquire: its view of the Drive mount here,
+        # which the tools ask before a call names the Drive. Until then the
+        # Drive is none of this sandbox's business.
+        self.drive: DriveHandle = NO_DRIVE
         # A reconnect found the mount gone: it booted the sandbox, or nothing
         # answered at the mount's path. The host records that before it next
         # reads what was recorded of the mount, which still says it serves.
@@ -124,12 +140,9 @@ class PTCSandbox:
         self._tool_refresh_lock = asyncio.Lock()
         self._download_semaphore = asyncio.Semaphore(4)
 
-        # Per-port sessions for preview servers (port → (session_id, cmd_id))
-        self._preview_sessions: dict[int, tuple[str, str]] = {}
-        # The workspace that started each locally tracked preview. A computer
-        # serves several workspaces, so a sibling must not inherit or replace
-        # the process merely because it asked for the same port.
-        self._preview_owners: dict[int, str] = {}
+        # The preview session this process started on each port, for its logs
+        # and its stop. Whose a port is, the machine's session list says.
+        self._preview_sessions: dict[int, str] = {}
         # Per-port locks to serialize start_and_get_preview_url (avoids races)
         self._preview_locks: dict[int, asyncio.Lock] = {}
 
@@ -210,6 +223,18 @@ class PTCSandbox:
     def files_as_command_user(self) -> bool:
         """Whether a file call here runs as the user commands run as."""
         return type(self.provider).files_as_command_user
+
+    @property
+    def installs_browser(self) -> bool:
+        """Whether this computer's machine sets the agent's browser up itself,
+        as one its owner brought does, rather than having it from the image."""
+        return type(self.provider).installs_browser
+
+    @property
+    def serves_toolset(self) -> bool:
+        """Whether the server converges this computer's machine onto the tool
+        table."""
+        return type(self.provider).serves_toolset
 
     @property
     def recreatable(self) -> bool:
@@ -299,6 +324,7 @@ class PTCSandbox:
             )
 
         if self._init_error:
+            _unreachable.note_call(self, self._init_error)
             raise self._init_error
 
     def is_ready(self) -> bool:
@@ -476,6 +502,8 @@ class PTCSandbox:
                 for key, value in server.env.items():
                     if key == "INTERNAL_SERVICE_TOKEN":
                         continue  # Never inject platform token into sandbox
+                    if key == "EDGAR_IDENTITY":
+                        continue  # Set below, only when it is usable
                     if key in platform_secret_bindings:
                         # The provider puts an opaque placeholder there for a
                         # managed platform Secret. Never put the real host
@@ -508,7 +536,40 @@ class PTCSandbox:
                 servers=sorted(withheld_from),
             )
 
+        identity = self._sandbox_edgar_identity()
+        if identity:
+            env_vars["EDGAR_IDENTITY"] = identity
+
         return env_vars
+
+    @staticmethod
+    def _sandbox_edgar_identity() -> str | None:
+        """The name and email every EDGAR client in the sandbox (the
+        fundamentals server, edgartools in agent code, a fetch from the shell)
+        sends as its User-Agent, under any fundamentals transport.
+
+        EDGAR_SANDBOX_IDENTITY when set, so what the agent fetches is never
+        sent under the contact the deployment's own requests use; otherwise
+        EDGAR_IDENTITY. None when the chosen one is a placeholder or otherwise
+        unusable: a set EDGAR_SANDBOX_IDENTITY is never replaced by
+        EDGAR_IDENTITY.
+        """
+        import os
+
+        from src.data_client.edgar_access import usable_edgar_identity
+
+        name = (
+            "EDGAR_SANDBOX_IDENTITY"
+            if (os.environ.get("EDGAR_SANDBOX_IDENTITY") or "").strip()
+            else "EDGAR_IDENTITY"
+        )
+        identity = usable_edgar_identity(os.environ.get(name))
+        if identity is None and name == "EDGAR_SANDBOX_IDENTITY":
+            logger.warning(
+                "EDGAR_SANDBOX_IDENTITY is not a usable name and email, so "
+                "sandboxes get no EDGAR identity"
+            )
+        return identity
 
     async def setup_sandbox_workspace(
         self,
@@ -762,12 +823,45 @@ class PTCSandbox:
             )
             logger.info("Sandbox stopped", sandbox_id=self.sandbox_id)
         except Exception as e:
-            # Log warning but don't raise - sandbox may already be stopped or unavailable
+            # A refused stop raises, or the caller records the computer stopped
+            # over a machine still running, which Docker and SSH never stop on
+            # their own. A sandbox already gone or down is what a stop wants.
+            if await self._stop_already_done(e):
+                logger.info(
+                    "Sandbox already down; nothing to stop",
+                    sandbox_id=self.sandbox_id,
+                    error=str(e),
+                )
+                return
             logger.warning(
                 "Failed to stop sandbox",
                 sandbox_id=self.sandbox_id,
                 error=str(e),
             )
+            raise
+
+    async def _stop_already_done(self, exc: Exception) -> bool:
+        if self._is_gone(exc):
+            return True
+        if self.runtime is None:
+            return False
+        try:
+            # Read fresh: Daytona and E2B cache the state, which still says
+            # running when the stop landed but its response was lost.
+            state = await asyncio.wait_for(self.runtime.refresh_state(), timeout=30)
+        except Exception as e:  # noqa: BLE001 - an unreadable state is not down
+            return self._is_gone(e)
+        return state in (
+            RuntimeState.STOPPED,
+            RuntimeState.ARCHIVED,
+            RuntimeState.ARCHIVING,
+        )
+
+    def _is_gone(self, exc: Exception) -> bool:
+        return (
+            isinstance(exc, SandboxGoneError)
+            or self.provider.classify_error(exc) is SandboxFailureKind.SANDBOX_GONE
+        )
 
     async def _setup_workspace(self, dir_name: str | None = None) -> None:
         """Create workspace directory structure."""
@@ -848,7 +942,7 @@ class PTCSandbox:
         repo_root = config_dir or Path.cwd()
         local_src_dir = (repo_root / "src").resolve()
 
-        files = _internal_package_uploads(local_src_dir, livefs=self.mounts_livefs)
+        files = _internal_package_uploads(local_src_dir, type(self.provider))
         if not files:
             logger.warning(
                 "Skipping internal package upload - local src/__init__.py not found",
@@ -931,19 +1025,27 @@ class PTCSandbox:
         **kwargs: Any,
     ) -> Any:
         on_transient = self._ensure_sandbox_connected if allow_reconnect else None
-        result = await async_retry_with_backoff(
-            func,
-            *args,
-            retry_policy=retry_policy,
-            is_transient=self.provider.is_transient_error,
-            on_transient=on_transient,
-            rebind=self._make_rebinder(self.runtime) if allow_reconnect else None,
-            retries=retries,
-            initial_delay_s=initial_delay_s,
-            total_timeout=total_timeout,
-            **kwargs,
-        )
+        try:
+            result = await async_retry_with_backoff(
+                func,
+                *args,
+                retry_policy=retry_policy,
+                is_transient=self.provider.is_transient_error,
+                on_transient=on_transient,
+                rebind=self._make_rebinder(self.runtime) if allow_reconnect else None,
+                retries=retries,
+                initial_delay_s=initial_delay_s,
+                total_timeout=total_timeout,
+                **kwargs,
+            )
+        except Exception as e:
+            # After every retry and the reconnect: the call's last word on
+            # whether the machine answers, which a tool would otherwise
+            # swallow into text.
+            _unreachable.note_call(self, e)
+            raise
         _reconnect.call_served(self)
+        _unreachable.note_call(self, None)
         return result
 
     def _make_rebinder(
@@ -1014,7 +1116,7 @@ class PTCSandbox:
         try:
             if self.runtime:
                 # Clean up preview sessions; deleting the sandbox ends the rest
-                for sid in dict.fromkeys(sid for sid, _ in self._preview_sessions.values()):
+                for sid in dict.fromkeys(self._preview_sessions.values()):
                     try:
                         await self._runtime_call(
                             self.runtime.delete_session, sid,
@@ -1023,7 +1125,6 @@ class PTCSandbox:
                     except Exception:
                         logger.debug("Failed to delete session", session_id=sid)
                 self._preview_sessions.clear()
-                self._preview_owners.clear()
 
                 if self._kept_for_salvage:
                     logger.info(
@@ -1124,6 +1225,8 @@ class PTCSandbox:
         disabled_skills: frozenset[str] = frozenset(),
         reusing_sandbox: bool = False,
         force_refresh: bool = False,
+        rebuild_overlay: bool = False,
+        known_layout_version: int | None = None,
         project: "ProjectContext | None" = None,
         root_owner_dir_name: str | None = None,
         workspace_dir_names: tuple[str, ...] = (),
@@ -1136,6 +1239,8 @@ class PTCSandbox:
             disabled_skills=disabled_skills,
             reusing_sandbox=reusing_sandbox,
             force_refresh=force_refresh,
+            rebuild_overlay=rebuild_overlay,
+            known_layout_version=known_layout_version,
             project=project,
             root_owner_dir_name=root_owner_dir_name,
             workspace_dir_names=workspace_dir_names,
@@ -1189,10 +1294,14 @@ class PTCSandbox:
         return await _mcp_setup._upload_discovery_client(self, extra_servers)
 
     async def _install_tool_modules(
-        self, *, project: ProjectContext, tool_version: str | None = None
+        self,
+        *,
+        project: ProjectContext,
+        mcp_registry: MCPRegistry,
+        tool_version: str | None = None,
     ) -> None:
         return await _tool_overlay.install_tool_modules(
-            self, project=project, tool_version=tool_version
+            self, project=project, mcp_registry=mcp_registry, tool_version=tool_version
         )
 
     async def workspace_overlay_missing(
@@ -1242,18 +1351,16 @@ class PTCSandbox:
         *,
         working_dir: str | None = None,
         wait_s: float | None,
-        thread_id: str | None = None,
-        call_id: str | None = None,
-        allowed_servers: frozenset[str] | None = None,
+        context: JobContext = JobContext(),
+        until: Arrival | None = None,
     ) -> JobOutcome:
         return await _execution.start_bash_job(
             self,
             command,
             working_dir=working_dir,
             wait_s=wait_s,
-            thread_id=thread_id,
-            call_id=call_id,
-            allowed_servers=allowed_servers,
+            context=context,
+            until=until,
         )
 
     async def run_foreground(self, spec: JobSpec, timeout: int) -> Ended | Failed:
@@ -1264,21 +1371,24 @@ class PTCSandbox:
         code: str,
         *,
         wait_s: float | None,
-        thread_id: str | None = None,
-        call_id: str | None = None,
-        allowed_servers: frozenset[str] | None = None,
+        context: JobContext = JobContext(),
+        until: Arrival | None = None,
     ) -> JobOutcome:
         return await _execution.start_code_job(
             self,
             code,
             wait_s=wait_s,
-            thread_id=thread_id,
-            call_id=call_id,
-            allowed_servers=allowed_servers,
+            context=context,
+            until=until,
         )
 
-    async def continue_job(self, outcome: Running, wait_s: float | None) -> JobOutcome:
-        return await _execution.continue_job(self, outcome, wait_s)
+    async def continue_job(
+        self, outcome: Running, wait_s: float | None, *, until: Arrival | None = None
+    ) -> JobOutcome:
+        return await _execution.continue_job(self, outcome, wait_s, until=until)
+
+    async def watch_job(self, outcome: Running) -> None:
+        await _execution.watch_job(self, outcome)
 
     async def read_ended_job(self, outcome: Running) -> JobOutcome:
         return await _execution.read_ended_job(self, outcome)
@@ -1291,8 +1401,10 @@ class PTCSandbox:
 
     # -- sessions --
 
-    async def get_preview_url(self, port: int, expires_in: int = 3600) -> PreviewInfo:
-        return await _sessions.get_preview_url(self, port, expires_in)
+    async def get_preview_url(
+        self, port: int, expires_in: int = 3600, *, wake: bool = True
+    ) -> PreviewInfo:
+        return await _sessions.get_preview_url(self, port, expires_in, wake=wake)
 
     async def get_preview_link(self, port: int, *, wake: bool = True) -> PreviewInfo:
         return await _sessions.get_preview_link(self, port, wake=wake)
@@ -1358,6 +1470,11 @@ class PTCSandbox:
 
     async def awrite_file_text(self, filepath: str, content: str) -> bool:
         return await _files.awrite_file_text(self, filepath, content)
+
+    async def awrite_file_text_guarded(
+        self, filepath: str, content: str, guard: "_files.WriteGuard"
+    ) -> str | None:
+        return await _files.awrite_file_text_guarded(self, filepath, content, guard)
 
     def path_write_lock(self, normalized_path: str):
         return _files.path_write_lock(self, normalized_path)

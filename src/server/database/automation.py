@@ -17,7 +17,6 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from src.server.database.home_workspace import get_home_workspace_id
 from src.server.database.pool import get_db_connection
 from src.server.utils.db import UpdateQueryBuilder
 
@@ -47,7 +46,7 @@ EXECUTION_COLUMNS = """
     e.status, e.conversation_thread_id,
     e.scheduled_at, e.started_at, e.completed_at,
     e.error_message, e.skip_reason, e.failure_reason, e.server_id,
-    e.delivery_result, e.created_at, e.dismissed_at,
+    e.delivery_result, e.created_at, e.dismissed_at, e.wait_reason,
     e.result_excerpt AS excerpt
 """
 
@@ -262,13 +261,8 @@ async def list_automations(
     status: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
-    computer_id: Optional[str] = None,
 ) -> tuple[List[Dict[str, Any]], int]:
     """List automations for a user with optional status filter.
-
-    ``computer_id`` keeps the page to what that computer's token reaches:
-    the automations that run in a workspace on it, never one in Home, which
-    is out of a computer's reach wherever it sits.
 
     Returns:
         Tuple of (list of automation dicts, total count).
@@ -279,14 +273,6 @@ async def list_automations(
     if status:
         where_parts.append("status = %s")
         params.append(status)
-    if computer_id is not None:
-        # One with no workspace runs in Home, and the inequality drops it too.
-        where_parts.append(
-            "automations.workspace_id <> %s::uuid AND EXISTS (SELECT 1 FROM workspaces w"
-            " WHERE w.workspace_id = automations.workspace_id"
-            " AND w.computer_id = %s::uuid)"
-        )
-        params += [get_home_workspace_id(user_id), computer_id]
 
     where_clause = " AND ".join(where_parts)
 
@@ -473,6 +459,69 @@ async def update_automation(
             return dict(result) if result else None
 
 
+async def read_thread_pin(
+    automation_id: str, user_id: str, *, workspace_id: str
+) -> Optional[str]:
+    """The thread the automation is pinned to now, while it still continues
+    a thread in ``workspace_id``; None once its pin was cleared (its thread
+    deleted) or the automation moved."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                SELECT conversation_thread_id FROM automations
+                WHERE automation_id = %s AND user_id = %s
+                  AND workspace_id = %s AND thread_strategy = 'continue'
+                """,
+                (automation_id, user_id, workspace_id),
+            )
+            row = await cur.fetchone()
+            return str(row[0]) if row and row[0] else None
+
+
+async def replace_automation_thread(
+    automation_id: str,
+    user_id: str,
+    *,
+    workspace_id: str,
+    expected: Optional[str],
+    thread_id: str,
+) -> Optional[str]:
+    """Pin ``thread_id`` in place of ``expected``, the pin the firing read,
+    and answer the pin the automation holds afterwards. Two firings that
+    overlap each make a thread to pin; only the first replaces ``expected``,
+    and the other is answered with that one's thread, so both continue the
+    same thread. Both the write and the read hold only while the automation
+    still continues a thread in ``workspace_id``, where the firing resolved
+    its turn: an edit that moved it elsewhere pins a thread there, which this
+    firing cannot run. The read is its own statement: one in the update's
+    would see the snapshot from before a concurrent pin committed. None when
+    the automation is gone, moved, or holds no pin."""
+    async with get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                UPDATE automations SET conversation_thread_id = %s, updated_at = NOW()
+                WHERE automation_id = %s AND user_id = %s
+                  AND workspace_id = %s AND thread_strategy = 'continue'
+                  AND conversation_thread_id IS NOT DISTINCT FROM %s::uuid
+                """,
+                (thread_id, automation_id, user_id, workspace_id, expected),
+            )
+            if cur.rowcount:
+                return thread_id
+            await cur.execute(
+                """
+                SELECT conversation_thread_id FROM automations
+                WHERE automation_id = %s AND user_id = %s
+                  AND workspace_id = %s AND thread_strategy = 'continue'
+                """,
+                (automation_id, user_id, workspace_id),
+            )
+            row = await cur.fetchone()
+            return str(row[0]) if row and row[0] else None
+
+
 async def delete_automation(
     automation_id: str, user_id: str, *, conn=None
 ) -> bool:
@@ -525,6 +574,7 @@ async def claim_due_automations(
                     SELECT {AUTOMATION_COLUMNS}
                     FROM automations
                     WHERE status = 'active'
+                      AND trigger_type <> 'price'
                       AND next_run_at IS NOT NULL
                       AND next_run_at <= %s
                     ORDER BY next_run_at ASC
@@ -588,6 +638,7 @@ async def claim_price_firing(automation_id: str, server_id: str) -> Optional[str
                     UPDATE automations
                     SET status = 'executing', next_run_at = NULL, last_run_at = NOW()
                     WHERE automation_id = %s AND status = 'active'
+                      AND (next_run_at IS NULL OR next_run_at <= NOW())
                 """, (automation_id,))
                 if cur.rowcount == 0:
                     return None
@@ -624,7 +675,9 @@ async def update_automation_next_run(
 
 
 async def get_active_price_automations() -> List[Dict[str, Any]]:
-    """Get all active price-triggered automations (for PriceMonitorService)."""
+    """Get all active price-triggered automations (for PriceMonitorService),
+    but one whose firing was put off until ``next_run_at``
+    (``automation_executions.DEFER_INTERVAL``)."""
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(f"""
@@ -632,6 +685,7 @@ async def get_active_price_automations() -> List[Dict[str, Any]]:
                 FROM automations
                 WHERE trigger_type = 'price'
                   AND status = 'active'
+                  AND (next_run_at IS NULL OR next_run_at <= NOW())
             """)
             results = await cur.fetchall()
             return [dict(row) for row in results]

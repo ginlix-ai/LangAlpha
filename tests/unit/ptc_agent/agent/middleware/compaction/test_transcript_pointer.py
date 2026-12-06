@@ -36,7 +36,7 @@ class _Mount:
             raise ConnectionError("store down")
         if self.outcome == "hangs":
             await asyncio.sleep(10)
-        return self.outcome
+        return target if self.outcome is True else None
 
 
 def _backend(outcome, linked: bool):
@@ -101,9 +101,9 @@ async def test_summary_points_at_transcript_only_when_readable(monkeypatch, outc
     mw = _middleware(monkeypatch, backend)
     requests: list = []
 
-    def recording(prompt, messages, turns=None):
+    def recording(prompt, messages, turns=None, **kwargs):
         requests.append(turns)
-        return build_summary_request(prompt, messages, turns)
+        return build_summary_request(prompt, messages, turns, **kwargs)
 
     build_summary_request = compact_module.build_summary_request
     monkeypatch.setattr(compact_module, "build_summary_request", recording)
@@ -155,7 +155,7 @@ class _History:
         if self.outcome == "raises":
             raise ConnectionError("store down")
         self.saved.append((target, messages, window))
-        return self.outcome
+        return target if self.outcome is True else None
 
 
 def _history_backend(history):

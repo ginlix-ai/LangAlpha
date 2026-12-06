@@ -52,22 +52,22 @@ export default function FeedView({ automations, readings, onOpenAutomation, onOp
 
   const near = nearDayKeys(new Date(now));
   const dayLabel = (key: string, date: Date) =>
-    key === near.today ? t('automation.today') : key === near.yesterday ? t('automation.yesterday') : formatDayHeading(date, locale);
+    key === near.today ? t('automation:today') : key === near.yesterday ? t('automation:yesterday') : formatDayHeading(date, locale);
 
   return (
     <div className="automations-feed">
-      <section className="automations-feed-main" aria-label={t('automation.viewFeed')}>
+      <section className="automations-feed-main" aria-label={t('automation:viewFeed')}>
         {error && runs.length === 0 ? (
-          <ListError>{t('automation.loadFailed')}</ListError>
+          <ListError>{t('automation:loadFailed')}</ListError>
         ) : isLoading ? (
           <FeedDaySkeleton />
         ) : runs.length === 0 ? (
-          <p className="automations-quiet-note">{t('automation.noRunsYet')}</p>
+          <p className="automations-quiet-note">{t('automation:noRunsYet')}</p>
         ) : (
           <>
             {days.map((day) => (
               <div key={day.key} className="automations-day">
-                <h2 className="automations-kicker automations-day-heading">{dayLabel(day.key, day.date)}</h2>
+                <h2 className="automations-kicker automations-day-heading rule-b">{dayLabel(day.key, day.date)}</h2>
                 {day.runs.map((run) => (
                   <RunEntry
                     key={run.automation_execution_id}
@@ -83,7 +83,7 @@ export default function FeedView({ automations, readings, onOpenAutomation, onOp
             {hasNextPage && (
               <div className="flex justify-center pt-4">
                 <HeaderButton variant="secondary" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage}>
-                  {t(isFetchingNextPage ? 'common.loading' : 'automation.loadMore')}
+                  {t(isFetchingNextPage ? 'common.loading' : 'automation:loadMore')}
                 </HeaderButton>
               </div>
             )}
@@ -134,11 +134,11 @@ function FeedDaySkeleton() {
   return (
     <div className="automations-day">
       <span className="sr-only">{t('common.loading')}</span>
-      <div className="automations-kicker automations-day-heading" aria-hidden="true" data-testid="feed-skeleton-heading">
+      <div className="automations-kicker automations-day-heading rule-b" aria-hidden="true" data-testid="feed-skeleton-heading">
         <SkeletonBar className="w-12" />
       </div>
       {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="automation-run" aria-hidden="true" data-testid="feed-skeleton-run">
+        <div key={i} className="automation-run rule-b" aria-hidden="true" data-testid="feed-skeleton-run">
           <div className="automation-mono automation-run-time"><SkeletonBar className="w-14" /></div>
           <div className="min-w-0 flex-1">
             <div className="automation-run-head">
@@ -186,7 +186,7 @@ function RunEntry({
   if (run.status !== 'completed') meta.push(t(ui.labelKey));
   meta.push(placeLabel(run));
   if (ui.live) {
-    if (run.started_at) meta.push(t('automation.startedAgo', { when: relativeTime(run.started_at, locale, now) }));
+    if (run.started_at) meta.push(t('automation:startedAgo', { when: relativeTime(run.started_at, locale, now) }));
   } else if (view.showDuration) {
     meta.push(formatDuration(run.started_at, run.completed_at, t));
   }
@@ -198,7 +198,7 @@ function RunEntry({
   const remedy = ui.danger && automation ? automationActions(automation).remedy : null;
 
   return (
-    <article className="automation-run">
+    <article className="automation-run rule-b">
       <div className="automation-mono automation-run-time">{formatClock(runTime(run), locale)}</div>
       <div className="min-w-0 flex-1">
         <div className="automation-run-head">

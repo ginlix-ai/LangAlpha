@@ -19,7 +19,7 @@ from market_protocol import display_spelling, to_major_units
 from market_protocol.symbology import MINOR_UNIT_PLACES
 
 from src.data_client.base import SCREEN_HOME_EXCHANGES
-from src.data_client.normalize import scale_quote_prices
+from src.data_client.normalize import minor_unit_places, scale_price, scale_quote_prices
 
 from .data_source import _fetch_single_snapshot
 from .yahoo import yahoo_ticker
@@ -119,21 +119,6 @@ _EARNINGS_KEY_MAP: dict[str, str] = {
     "surprisepct": "surprisePercentage",
 }
 
-# SPDR sector ETF symbols — stable proxies for GICS sector performance
-_SECTOR_ETFS: dict[str, str] = {
-    "Basic Materials": "XLB",
-    "Communication Services": "XLC",
-    "Consumer Cyclical": "XLY",
-    "Consumer Defensive": "XLP",
-    "Energy": "XLE",
-    "Financial Services": "XLF",
-    "Healthcare": "XLV",
-    "Industrials": "XLI",
-    "Real Estate": "XLRE",
-    "Technology": "XLK",
-    "Utilities": "XLU",
-}
-
 # FMP camelCase screener filter → (yfinance screener field, operator)
 _SCREENER_FILTER_MAP: dict[str, tuple[str, str]] = {
     "marketCapMoreThan": ("intradaymarketcap", "GT"),
@@ -201,11 +186,12 @@ def _get_profile(symbol: str) -> list[dict[str, Any]]:
         "ceo": None,
         "fullTimeEmployees": info.get("fullTimeEmployees"),
         "ipoDate": None,
-        "marketCap": fi.get("marketCap"),
         "price": float(fi.get("lastPrice", 0) or 0) or None,
         "beta": info.get("beta"),
     }
-    return scale_quote_prices([{k: _clean_value(v) for k, v in profile.items()}], symbol)
+    row = scale_quote_prices([{k: _clean_value(v) for k, v in profile.items()}], symbol)[0]
+    row["marketCap"] = _market_cap(ticker, info, symbol, row["price"])
+    return [row]
 
 
 def _get_realtime_quote(symbol: str) -> list[dict[str, Any]]:
@@ -225,17 +211,35 @@ def _get_realtime_quote(symbol: str) -> list[dict[str, Any]]:
         "dayHigh": snap["high"],
         "dayLow": snap["low"],
         "volume": snap["volume"],
-        "marketCap": info.get("marketCap"),
         "pe": info.get("trailingPE"),
         "eps": info.get("trailingEps"),
     }
     row = scale_quote_prices([row], symbol)[0]
-    if row["marketCap"] is None:
-        # Yahoo's info omits it for some listings (A-shares); price it here on
-        # the scaled price, since fast_info's own multiplies a pence quote.
-        shares = _clean_value(ticker.fast_info.get("shares"))
-        row["marketCap"] = shares * row["price"] if shares else None
+    row["marketCap"] = _market_cap(ticker, info, symbol, row["price"])
     return [row]
+
+
+def _market_cap(
+    ticker: yf.Ticker, info: dict[str, Any], symbol: str, price: float | None = None
+) -> float | None:
+    """Yahoo's market cap in the listing's major unit.
+
+    fast_info's own multiplies shares by the quote as listed, so a London line
+    quoted in pence reads 100x high. Info's cap is in pounds; where info omits
+    it (A-shares), shares are priced at *price*, already in the major unit, or
+    else at fast_info's last price scaled to it. Without a share count,
+    fast_info's cap is Yahoo's own figure, and no price is fetched.
+    """
+    cap = _clean_value(info.get("marketCap"))
+    if cap:
+        return cap
+    fi = ticker.fast_info
+    shares = _clean_value(fi.get("shares"))
+    if not shares:
+        return _clean_value(fi.get("marketCap"))
+    if price is None:
+        price = scale_price(_clean_value(fi.get("lastPrice")), minor_unit_places(symbol))
+    return shares * price if price else None
 
 
 def _get_income_statements(
@@ -309,13 +313,12 @@ def _percent_to_fraction(val: Any) -> float | None:
 # table reads one shape whichever provider served it.
 def _get_key_metrics(symbol: str) -> list[dict[str, Any]]:
     ticker = yahoo_ticker(symbol)
-    fi = ticker.fast_info
     info = ticker.info or {}
     if not info:
         return []
     metrics = {
         "symbol": symbol,
-        "marketCap": fi.get("marketCap"),
+        "marketCap": _market_cap(ticker, info, symbol),
         "enterpriseValueTTM": info.get("enterpriseValue"),
         "evToEBITDATTM": info.get("enterpriseToEbitda"),
         "returnOnEquityTTM": info.get("returnOnEquity"),
@@ -472,23 +475,6 @@ def _get_earnings_history(symbol: str, limit: int) -> list[dict[str, Any]]:
             record[key] = _clean_value(row[col])
         records.append(_remap_keys(record, _EARNINGS_KEY_MAP))
     return records
-
-
-def _get_single_sector_perf(sector_name: str, etf_symbol: str) -> dict[str, Any] | None:
-    """Fetch daily change for one sector via its representative ETF."""
-    try:
-        snap = _fetch_single_snapshot(etf_symbol)
-        pct = snap["change_percent"] if snap else None
-        if pct is None:
-            return None
-        sign = "+" if pct >= 0 else ""
-        return {
-            "sector": sector_name,
-            "changePctStr": f"{sign}{pct:.2f}%",
-        }
-    except Exception:
-        logger.debug("Failed to fetch sector perf for %s (%s)", sector_name, etf_symbol)
-        return None
 
 
 # Yahoo's largest screen page, and the pages a screen that filters its rows
@@ -741,18 +727,6 @@ class YFinanceFinancialSource:
         self, symbol: str, segment_type: str = "product", **kwargs: Any
     ) -> list[dict[str, Any]]:
         return []  # Not available in yfinance
-
-    async def get_sector_performance(
-        self, target_date: str | None = None
-    ) -> list[dict[str, Any]]:
-        # yfinance has no date-aware sector endpoint; we always return today's snapshot.
-        del target_date
-        tasks = [
-            asyncio.to_thread(_get_single_sector_perf, name, etf)
-            for name, etf in _SECTOR_ETFS.items()
-        ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        return [r for r in results if isinstance(r, dict)]
 
     async def screen_stocks(self, **filters: Any) -> list[dict[str, Any]]:
         return await asyncio.to_thread(_screen_stocks_sync, **filters)

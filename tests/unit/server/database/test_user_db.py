@@ -248,6 +248,7 @@ async def test_get_user_with_preferences(user_mock_db, mock_cursor):
         "has_api_key": False,
         "has_oauth_token": False,
         "auth_provider": None,
+        "computer_choice": None,
         "created_at": now,
         "updated_at": now,
         "last_login_at": None,
@@ -289,6 +290,7 @@ async def test_get_user_with_preferences_no_prefs(user_mock_db, mock_cursor):
         "has_api_key": False,
         "has_oauth_token": False,
         "auth_provider": None,
+        "computer_choice": None,
         "created_at": now,
         "updated_at": now,
         "last_login_at": None,
@@ -331,6 +333,65 @@ async def test_delete_user_preferences(user_mock_db, mock_cursor):
     assert result is True
     sql = mock_cursor.execute.call_args[0][0]
     assert "DELETE FROM user_preferences" in sql
+
+
+@pytest.mark.asyncio
+async def test_delete_user_preferences_keeps_the_overrides_it_is_told_to(user_mock_db, mock_cursor):
+    """Reset keeps a server-written grant, and nothing else of the row."""
+    from src.server.database.user import delete_user_preferences
+
+    mock_cursor.rowcount = 1
+    mock_cursor.fetchone.return_value = {
+        "other_preference": {"theme": "dark", "feature_overrides": {"claude_oauth": True, "market_watch": True}},
+    }
+
+    assert await delete_user_preferences("user-1", keep_overrides=["claude_oauth"]) is True
+    sql, params = mock_cursor.execute.call_args[0]
+    assert "INSERT INTO user_preferences" in sql
+    assert params[0] == "user-1"
+    assert params[1].obj == {"feature_overrides": {"claude_oauth": True}}
+    assert params[2].obj == {}
+
+
+@pytest.mark.asyncio
+async def test_delete_user_preferences_keeps_model_settings(user_mock_db, mock_cursor):
+    """Reset clears the investing profile, never the models turns run on."""
+    from src.server.database.user import delete_user_preferences
+
+    mock_cursor.rowcount = 1
+    model = {"preferred_model": "deepseek-flash", "custom_providers": [{"name": "mine"}]}
+    mock_cursor.fetchone.return_value = {
+        "other_preference": {
+            "theme": "dark",
+            "starred_models": ["deepseek-flash"],
+            "claude_code_plan_out": "credits",
+            "search_provider": "tavily",
+            "preferred_background_model": "legacy-copy",
+        },
+        "model_preference": model,
+    }
+
+    assert await delete_user_preferences("user-1") is True
+    sql, params = mock_cursor.execute.call_args[0]
+    assert "INSERT INTO user_preferences" in sql
+    assert params[1].obj == {
+        "starred_models": ["deepseek-flash"],
+        "claude_code_plan_out": "credits",
+        "search_provider": "tavily",
+        "preferred_background_model": "legacy-copy",
+    }
+    assert params[2].obj == model
+
+
+@pytest.mark.asyncio
+async def test_delete_user_preferences_writes_nothing_back_without_a_kept_override(user_mock_db, mock_cursor):
+    from src.server.database.user import delete_user_preferences
+
+    mock_cursor.rowcount = 1
+    mock_cursor.fetchone.return_value = {"other_preference": {"feature_overrides": {"market_watch": True}}}
+
+    await delete_user_preferences("user-1", keep_overrides=["claude_oauth"])
+    assert "DELETE FROM user_preferences" in mock_cursor.execute.call_args[0][0]
 
 
 @pytest.mark.asyncio
@@ -392,7 +453,7 @@ async def test_get_user_preferences_cache_hit():
 
     assert result is not None
     assert result["user_id"] == "user-1"
-    cache.client.get.assert_awaited_once_with("user_prefs:v2:user-1")
+    cache.client.get.assert_awaited_once_with("user_prefs:v3:user-1")
     # DB should NOT have been called
     cursor.execute.assert_not_awaited()
 
@@ -434,11 +495,42 @@ async def test_get_user_preferences_cache_miss():
     # Cache was populated with JSON
     cache.client.set.assert_awaited_once()
     set_call = cache.client.set.call_args
-    assert set_call[0][0] == "user_prefs:v2:user-1"
+    assert set_call[0][0] == "user_prefs:v3:user-1"
     # The second positional arg is JSON; verify it round-trips
     stored = json.loads(set_call[0][1])
     assert stored["user_id"] == "user-1"
     assert set_call[1]["ex"] == 86400
+
+@pytest.mark.asyncio
+async def test_get_user_preferences_uncached_reads_the_row_and_leaves_the_cache_alone():
+    """A read that must see the latest write skips a stale cached copy and never writes one."""
+    cache = _make_cache(get_return=json.dumps({"user_id": "stale"}).encode())
+    cursor = AsyncMock()
+    cursor.fetchone = AsyncMock(return_value=_prefs_row())
+    conn = AsyncMock()
+
+    @asynccontextmanager
+    async def _cursor_cm(**kwargs):
+        yield cursor
+
+    conn.cursor = _cursor_cm
+
+    @asynccontextmanager
+    async def _fake_db():
+        yield conn
+
+    with patch(
+        "src.utils.cache.redis_cache.get_cache_client", return_value=cache
+    ), patch(
+        "src.server.database.user.get_db_connection", new=_fake_db
+    ):
+        from src.server.database.user import get_user_preferences
+
+        result = await get_user_preferences("user-1", cached=False)
+
+    assert result["user_id"] == "user-1"
+    cache.client.get.assert_not_awaited()
+    cache.client.set.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -453,4 +545,4 @@ async def test_invalidate_user_prefs_cache():
 
         await invalidate_user_prefs_cache("user1")
 
-    cache.client.delete.assert_awaited_once_with("user_prefs:v2:user1")
+    cache.client.delete.assert_awaited_once_with("user_prefs:v3:user1")

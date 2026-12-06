@@ -18,19 +18,32 @@ const setupOf = (s: Status): ClaudeCodeSetup => ({
   computers: [],
   saved_token_runs: true,
   cloud: false,
+  too_small: [],
 });
 vi.mock('@/hooks/useClaudeCode', () => ({
   useClaudeCodeSetup: () => ({ setup: setupOf(status.current), isLoading: false }),
   useClaudeCodeStatus: () => ({ ...status.current, enabled: status.current.state !== 'off', runsHere: status.current.state !== 'off', saved: false }),
   useClaudeCodeComputers: () => ({ computers: [], isLoading: false }),
 }));
+vi.mock('@/hooks/useAllModels', () => ({ useAllModels: () => ({ models: {}, metadata: {} }) }));
+vi.mock('@/hooks/useSlotDefaultModels', async (original) => ({
+  ...(await original<typeof import('@/hooks/useSlotDefaultModels')>()),
+  useDefaultModel: () => null,
+}));
 vi.mock('@/hooks/useProviderCatalog', () => ({
   useProviderCatalog: () => ({ keyGroups: [], planGroups: [], localEntries: [], placeOf: () => undefined, optionFor: () => null }),
 }));
 vi.mock('@/hooks/useConfiguredProviders', () => ({
   useConfiguredProviders: () => ({ providers: [], withdrawn: [], configuredSet: new Set(), statusLoading: false, statusError: false }),
+  useOAuthStatus: () => ({ data: undefined }),
 }));
 vi.mock('@/api/model', () => ({ saveClaudeCodeToken: vi.fn(), removeClaudeCodeToken: vi.fn() }));
+// Pinned, since the no-token detail differs by mode and VITE_HOST_MODE can come from web/.env or another file's stub.
+vi.mock('@/config/hostMode', async (original) => ({
+  ...(await original<typeof import('@/config/hostMode')>()),
+  HOST_MODE: 'oss',
+  isPlatformMode: false,
+}));
 
 import { ModelAccessSection } from '../ModelAccessSection';
 
@@ -40,9 +53,9 @@ const SIGNED_IN: Status = { ...base, state: 'signed_in', email: 'user@example.co
 const openView = () => {
   fireEvent.click(within(screen.getByText('Claude Code').closest('li') as HTMLElement).getByRole('button', { name: 'Manage' }));
 };
-/** The saved token's row, in the view's Saved token group. */
+/** The saved token's row, in the view's Setup token group. */
 const row = () => {
-  const group = within(screen.getByRole('dialog', { name: 'Claude Code' })).getByText('Saved token').parentElement as HTMLElement;
+  const group = within(screen.getByRole('dialog', { name: 'Claude Code' })).getByText('Setup token').parentElement as HTMLElement;
   return within(group).getByRole('listitem');
 };
 
@@ -71,7 +84,7 @@ describe('ModelAccessSection: Claude Code', () => {
     expect(within(row()).getByText('Not connected')).toBeInTheDocument();
     fireEvent.click(within(row()).getByRole('button', { name: 'Add setup token' }));
     expect(screen.getByRole('dialog', { name: 'Add a setup token' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Setup token')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in with Claude' })).toBeInTheDocument();
   });
 
   // A check that never answers must not hold the token out of reach.
@@ -93,14 +106,15 @@ describe('ModelAccessSection: Claude Code', () => {
     expect(within(row()).getAllByRole('button').map((b) => b.textContent || b.getAttribute('aria-label'))).toEqual(['Replace', 'More actions']);
   });
 
-  it('once connected, replaces or removes the token, removal confirmed first', () => {
+  it('once connected, replaces or removes the token, removal confirmed first', async () => {
     status.current = { ...base, state: 'signed_in' };
     renderWithProviders(<ModelAccessSection />);
     openView();
     expect(within(row()).getByText('Connected')).toBeInTheDocument();
     fireEvent.click(within(row()).getByRole('button', { name: 'Replace' }));
-    expect(screen.getByRole('dialog', { name: 'Replace setup token' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Replace setup token' })).getByRole('button', { name: 'Close' }));
+    // Uncovered, the view is exposed again once its inert attribute is gone.
+    await screen.findByRole('dialog', { name: 'Claude Code' });
     clickRemove(row());
     expect(screen.getByRole('dialog', { name: 'Remove the Claude Code setup token?' })).toBeInTheDocument();
   });
@@ -131,7 +145,7 @@ describe('ModelAccessSection: Claude Code', () => {
   it('wraps the no-token detail rather than cutting it off', () => {
     renderWithProviders(<ModelAccessSection />);
     openView();
-    expect(within(row()).getByText('Its own setup token, not your Claude Code sign-in')).not.toHaveClass('truncate');
+    expect(within(row()).getByText('Runs Claude Code on this server')).not.toHaveClass('truncate');
   });
 
   it('says why a refused token stopped working, and offers a new one or its removal', () => {
@@ -189,8 +203,7 @@ describe('ModelAccessSection: Claude Code', () => {
 
   it('opens the sheet from a link, and closing it drops the link', () => {
     renderWithProviders(<ModelAccessSection />, { route: CLAUDE_CODE_TOKEN_URL });
-    expect(screen.getByRole('dialog', { name: 'Add a setup token' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a setup token' })).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

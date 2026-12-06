@@ -9,11 +9,13 @@ import { cn } from '@/lib/utils';
 export const MENU_ROW = cn(
   // The list's p-1 plus px-2 puts each icon under the search field's, 12px in
   // from the panel edge.
-  'flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-[0.8125rem] text-(--color-text-primary) outline-hidden',
+  'flex cursor-default select-none items-center gap-2 rounded-sm px-2 row-inset text-[0.8125rem] text-(--color-text-primary) outline-hidden',
   // The tint every floating list marks its row with (dropdown-menu's
   // ITEM_HIGHLIGHT). The current row takes the check alone, never the tint, so
-  // the row under the pointer is the only one that is lit.
-  'data-focused:bg-accent/15 data-hovered:bg-accent/15',
+  // the row under the pointer is the only one that is lit. Focus lights a row
+  // only from the keyboard: a pressed row keeps focus, and lit by it, it would
+  // stay lit beside the hovered one after the pointer moved on.
+  'data-focus-visible:bg-accent/15 data-hovered:bg-accent/15',
   'data-focus-visible:outline-current',
 );
 
@@ -30,8 +32,8 @@ export const MENU_SECTION = '[&+&]:-mx-1 [&+&]:mt-1 [&+&]:border-t [&+&]:border-
  * answers while it is open. Blur closes it when focus moves to another
  * control, but react-aria ignores focus falling to the page, so a press on
  * something that takes no focus is caught here; the pill's own press toggles
- * it. Its content unmounts when it closes, so whatever the content holds (a
- * query, a tab) starts over on the next opening.
+ * it, and only that. Its content unmounts when it closes, so whatever the
+ * content holds (a query, a tab) starts over on the next opening.
  */
 export function ComposerPopover({
   triggerRef, isOpen, onOpenChange, direction, align, container, label, className, children,
@@ -79,6 +81,10 @@ export function ComposerPopover({
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       isNonModal
+      // A press on the pill focuses it before its toggle runs, and the blur
+      // closing the panel first would let the toggle open it again. The toggle
+      // alone answers that press.
+      shouldCloseOnInteractOutside={(el) => !(lastInputWasPointer() && triggerRef.current?.contains(el))}
       placement={direction === 'down' ? `bottom ${align}` : `top ${align}`}
       offset={6}
       UNSTABLE_portalContainer={isMobile && container ? container : undefined}
@@ -90,7 +96,8 @@ export function ComposerPopover({
       <Dialog
         data-composer-panel
         aria-label={label}
-        className="flex min-h-0 flex-col outline-hidden"
+        // Fills a panel given a height of its own.
+        className="flex min-h-0 flex-1 flex-col outline-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {children}

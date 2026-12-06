@@ -6,6 +6,8 @@ export const APP_SECTIONS = [
   'news',
   'automations',
   'orders',
+  'library',
+  'drive',
   'plugins',
   'settings',
   'connectors',

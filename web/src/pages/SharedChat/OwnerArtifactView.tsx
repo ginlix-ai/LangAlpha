@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { toast } from '@/components/ui/use-toast';
 import { useEnsureArtifact } from '@/hooks/useArtifact';
+import { targetFor } from '@/lib/artifactTarget';
 import { ThreadLifecycleFeed } from '@/lib/threadLifecycle/ThreadLifecycleFeed';
 import PublishDialog from '../ChatAgent/components/PublishDialog';
 import {
@@ -77,9 +78,9 @@ export default function OwnerArtifactView({ code, metadata }: {
   // in this tab, at the section it named, and Back returns here. The section
   // comes as the link's own fragment, already escaped.
   const openLink = (linked: string, fragment: string) => {
-    ensureArtifact(workspaceId, linked).then(
+    ensureArtifact(workspaceId, targetFor('file', linked)).then(
       (artifact) => window.location.assign(fragment ? `${artifact.url}#${fragment}` : artifact.url),
-      () => toast({ description: t('publish.linkFailed'), variant: 'destructive' }),
+      () => toast({ description: t('publish:linkFailed'), variant: 'destructive' }),
     );
   };
   const [anchor] = useState(() => {
@@ -100,8 +101,8 @@ export default function OwnerArtifactView({ code, metadata }: {
         // The print fallback opens this page again, never the served URL,
         // which carries the grant.
         openUrl: shareLinkHref(code),
-        printHint: t('filePanel.pdfPrintHint'),
-        generatingHint: t('filePanel.pdfGenerating'),
+        printHint: t('filePanel:pdfPrintHint'),
+        generatingHint: t('filePanel:pdfGenerating'),
       });
     } finally {
       setPdfBusy(false);
@@ -116,10 +117,10 @@ export default function OwnerArtifactView({ code, metadata }: {
         name={name}
         actions={(
           <>
-            <CommentTools tabId={VIEW_ID} workspaceId={workspaceId} path={path} ui={ui} variant="bar" modeDisabled={versionView.version !== null} />
+            <CommentTools tabId={VIEW_ID} workspaceId={workspaceId} target={{ kind: 'file', path }} ui={ui} variant="bar" modeDisabled={versionView.version !== null} />
             <ArtifactVersionPicker view={versionView} variant="bar" />
-            <ShareTopBarAction icon={RefreshCw} label={t('filePanel.reloadPage')} onClick={() => setReloads((n) => n + 1)} />
-            <ShareTopBarAction icon={FileDown} label={t('filePanel.saveAsPdf')} onClick={() => void savePdf()} disabled={pdfBusy} />
+            <ShareTopBarAction icon={RefreshCw} label={t('filePanel:reloadPage')} onClick={() => setReloads((n) => n + 1)} />
+            <ShareTopBarAction icon={FileDown} label={t('filePanel:saveAsPdf')} onClick={() => void savePdf()} disabled={pdfBusy} />
             <ShareTopBarAction icon={Link2} label={t('artifact.publish')} onClick={() => setPublishOpen(true)} />
           </>
         )}

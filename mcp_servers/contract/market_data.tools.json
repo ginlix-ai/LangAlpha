@@ -106,7 +106,7 @@
       },
       {
         "name": "get_financial_ratios",
-        "description": "Fetch raw historical key metrics and financial ratios.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, source, data_type, period, fallback_from?,\n    note?}. data is {key_metrics, ratios}: period records, newest first.\n    key_metrics fields: marketCap, enterpriseValue, evToEBITDA,\n    freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,\n    currentRatio, debtToEquityRatio, priceToEarningsRatio. source \"tushare\"\n    rows lack price-based fields (see get_historical_valuation). date is\n    \"YYYY-MM-DD\". Quarter rows: flow-based fields cover that quarter alone;\n    P/E fields annualize its EPS (x4). fallback_from: source that failed\n    before FMP answered. An empty quarterly read adds a note. On error:\n    {error: <code>, detail, symbol}.\n",
+        "description": "Fetch raw historical key metrics and financial ratios.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, count, data, source, data_type, period, fallback_from?,\n    note?}. data is {key_metrics, ratios}: period records, newest first.\n    key_metrics fields: marketCap, enterpriseValue, evToEBITDA, evToSales,\n    freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,\n    currentRatio, debtToEquityRatio, priceToEarningsRatio. source \"tushare\"\n    rows lack both lists' price-based fields (see get_historical_valuation).\n    date is \"YYYY-MM-DD\". Quarter rows: flow-based fields cover that\n    quarter alone; P/E fields annualize its EPS (x4). fallback_from:\n    source that failed before FMP answered. An empty quarterly read adds a\n    note. On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -297,25 +297,16 @@
         }
       },
       {
-        "name": "get_historical_valuation",
-        "description": "Fetch DCF fair value and enterprise value history.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\".\n    limit: Number of periods (default 10).\n\nReturns:\n    dict: {symbol, currency, count, data, source, data_type, period}. data\n    is {current_dcf, historical_dcf, enterprise_value}, each a list; count\n    is the total. current_dcf fields: symbol, date, dcf, stockPrice, per\n    share in `currency` (absent when the venue is unknown). historical_dcf\n    is always []. enterprise_value fields, newest first: date,\n    reportedCurrency, stockPrice, marketCapitalization, enterpriseValue,\n    priced in reportedCurrency (the filings' currency, which can differ\n    from `currency`; null when unknown). Field names are FMP-native\n    camelCase; date is \"YYYY-MM-DD\".\n    On error: {error: <code>, detail, symbol}.\n",
+        "name": "get_analyst_ratings",
+        "description": "Fetch analyst views: consensus price target, monthly rating counts, and\neach firm's rating changes and price targets. Firm lists are mostly US\nlistings.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"TSM\".\n    limit: Rows per list, 1 to 100.\n\nReturns:\n    dict: {symbol, currency?, count, data, source, data_type}. data is\n    {target_consensus, rating_counts, rating_actions, price_targets}, lists\n    newest first; count sums them. target_consensus: at most one row\n    {high, low, median, mean}. rating_counts, monthly: date, strongBuy,\n    buy, hold, sell, strongSell. rating_actions: date, gradingCompany,\n    previousGrade, newGrade, action. price_targets: date, analystCompany,\n    priceTarget, priceWhenPosted, newsTitle, newsURL.\n    Prices in currency, dates \"YYYY-MM-DD\". On error: {error: <code>,\n    detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
               "title": "Symbol",
               "type": "string"
             },
-            "period": {
-              "default": "annual",
-              "enum": [
-                "annual",
-                "quarter"
-              ],
-              "title": "Period",
-              "type": "string"
-            },
             "limit": {
-              "default": 10,
+              "default": 50,
               "title": "Limit",
               "type": "integer"
             }
@@ -323,7 +314,7 @@
           "required": [
             "symbol"
           ],
-          "title": "get_historical_valuationArguments",
+          "title": "get_analyst_ratingsArguments",
           "type": "object"
         },
         "outputSchema": {
@@ -366,7 +357,93 @@
               "type": "string"
             },
             "currency": {
-              "description": "ISO 4217 currency of current_dcf's dcf and stockPrice; omitted when the listing's venue is unknown.",
+              "description": "ISO 4217 currency of the price targets; omitted when the listing's venue is unknown.",
+              "type": "string"
+            },
+            "data_type": {
+              "type": "string"
+            },
+            "error": {
+              "description": "Machine-readable error code (error responses only).",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Human-readable error detail (error responses only).",
+              "type": "string"
+            }
+          },
+          "title": "GetAnalystRatingsOut",
+          "type": "object"
+        }
+      },
+      {
+        "name": "get_analyst_estimates",
+        "description": "Fetch consensus analyst estimates by fiscal period for revenue, EBITDA,\nEBIT, net income, SG&A and EPS. Past periods keep their final consensus.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".\n    period: \"annual\" | \"quarter\" (a half-yearly reporter's are half-years).\n    limit: Periods back from the furthest one estimated, often years out\n        (default 10).\n\nReturns:\n    dict: {symbol, currency?, count, data, source, data_type, period}. data:\n    list, latest period end first, of date (period end, \"YYYY-MM-DD\"),\n    revenueAvg, revenueLow, revenueHigh, the same for ebitda, ebit,\n    netIncome, sgaExpense and eps, numAnalystsRevenue, numAnalystsEps.\n    Figures are in currency (the filings') and EPS on the statements'\n    per-share basis; null means no estimate. On error: {error: <code>,\n    detail, symbol}.\n",
+        "inputSchema": {
+          "properties": {
+            "symbol": {
+              "title": "Symbol",
+              "type": "string"
+            },
+            "period": {
+              "default": "annual",
+              "enum": [
+                "annual",
+                "quarter"
+              ],
+              "title": "Period",
+              "type": "string"
+            },
+            "limit": {
+              "default": 10,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "title": "get_analyst_estimatesArguments",
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": true,
+          "anyOf": [
+            {
+              "required": [
+                "count",
+                "data",
+                "source"
+              ]
+            },
+            {
+              "required": [
+                "error",
+                "detail"
+              ]
+            }
+          ],
+          "properties": {
+            "symbol": {
+              "description": "Echoed ticker or identifier.",
+              "type": "string"
+            },
+            "count": {
+              "description": "Number of records in data.",
+              "type": "integer"
+            },
+            "data": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "Upstream data source.",
+              "type": "string"
+            },
+            "currency": {
+              "description": "ISO 4217 currency of every estimate: the issuer's reporting currency; omitted when no statement names it.",
               "type": "string"
             },
             "data_type": {
@@ -384,13 +461,90 @@
               "type": "string"
             }
           },
-          "title": "GetHistoricalValuationOut",
+          "title": "GetAnalystEstimatesOut",
+          "type": "object"
+        }
+      },
+      {
+        "name": "get_earnings_surprises",
+        "description": "Fetch each report's EPS and revenue against the consensus estimate\nbefore it, and the next scheduled report.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\".\n    limit: Reports, the next scheduled one included (default 12).\n\nReturns:\n    dict: {symbol, currency?, count, data, source, data_type}. data: list,\n    newest first, of date (announcement day), fiscalDateEnding (end of\n    the quarter or half-year reported; null if still to come or\n    unmatched), epsActual, epsEstimated, revenueActual, revenueEstimated;\n    actuals are null for a report to come. EPS is the consensus basis,\n    which often leaves out one-time items, unlike statement epsDiluted.\n    currency is present only for a US listing that files in US dollars.\n    Dates are \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "inputSchema": {
+          "properties": {
+            "symbol": {
+              "title": "Symbol",
+              "type": "string"
+            },
+            "limit": {
+              "default": 12,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "title": "get_earnings_surprisesArguments",
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": true,
+          "anyOf": [
+            {
+              "required": [
+                "count",
+                "data",
+                "source"
+              ]
+            },
+            {
+              "required": [
+                "error",
+                "detail"
+              ]
+            }
+          ],
+          "properties": {
+            "symbol": {
+              "description": "Echoed ticker or identifier.",
+              "type": "string"
+            },
+            "count": {
+              "description": "Number of records in data.",
+              "type": "integer"
+            },
+            "data": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "Upstream data source.",
+              "type": "string"
+            },
+            "currency": {
+              "description": "ISO 4217 currency of the EPS and revenue figures; present only for a US listing that files in US dollars.",
+              "type": "string"
+            },
+            "data_type": {
+              "type": "string"
+            },
+            "error": {
+              "description": "Machine-readable error code (error responses only).",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Human-readable error detail (error responses only).",
+              "type": "string"
+            }
+          },
+          "title": "GetEarningsSurprisesOut",
           "type": "object"
         }
       },
       {
         "name": "get_insider_trades",
-        "description": "Fetch insider transactions from SEC Form 4 filings, with quarterly totals.\nHK and A-share listings return empty lists.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Number of recent transactions (default 50).\n\nReturns:\n    dict: {symbol, count, data, source, data_type}. data is {trades, stats},\n    each a list; count is the total across both. trades fields, newest\n    first: filingDate, transactionDate, reportingName, transactionType,\n    securitiesTransacted, price. Only \"P-Purchase\" and \"S-Sale\" are\n    open-market trades; others are awards, exercises or tax withholding.\n    stats, one row per calendar quarter: year, quarter, totalPurchases,\n    totalSales (counts of P and S trades), totalAcquired, totalDisposed\n    (shares, all transaction types). Field names are FMP-native camelCase;\n    dates are \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "description": "Fetch insider transactions from SEC Form 4 filings, with quarterly totals.\nHK and A-share listings return empty lists.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Number of recent transactions (default 50).\n\nReturns:\n    dict: {symbol, count, data, source, data_type}. data is {trades, stats},\n    each a list; count is the total across both. trades fields, newest\n    first: filingDate, transactionDate, reportingName, transactionType,\n    securitiesTransacted, price (null when the filing states none). Only\n    \"P-Purchase\" and \"S-Sale\" are open-market trades; others are awards,\n    exercises or tax withholding.\n    stats, one row per calendar quarter: year, quarter, totalPurchases,\n    totalSales (counts of P and S trades), totalAcquired, totalDisposed\n    (shares, all transaction types). Field names are FMP-native camelCase;\n    dates are \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -461,6 +615,658 @@
             }
           },
           "title": "GetInsiderTradesOut",
+          "type": "object"
+        }
+      },
+      {
+        "name": "get_institutional_holders",
+        "description": "Investment managers holding a US stock, from SEC Form 13F: each manager's share\nposition for one quarter and its change from the quarter before.\n13F covers managers with $100M+ in US equities, long share positions only.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    period: Quarter end \"YYYY-MM-DD\"; default the latest quarter at least\n        3 days past its 45-day filing deadline; a quarter before its\n        deadline is partial.\n    limit: Holders to return (default 100, at most 500).\n    offset: Holders to skip. Next page: offset=next_offset with the\n        answer's period and build. A build replaced since fails with error\n        rebuilt; start again at offset 0.\n\nReturns:\n    dict: {symbol, period, build, holders_total, offset, next_offset, count,\n    data, source}. data is a list of {holder, filer_cik, shares, value, pctheld,\n    pctchange, value_status, filing_date, accession, url}, most shares first;\n    next_offset is null on the last page. value is US dollars; pctheld (of\n    shares outstanding, null for multi-class issuers and ADRs) and pctchange\n    (null for a new holder, or when either quarter's reports are not all\n    held and readable) are fractions. value_status: as_filed, rescaled\n    (filed in thousands or with a unit error, now dollars), excluded\n    (value null) or null (units not checked). accession is \";\"-joined\n    when an amendment added lines; url is the 13F filing (the first listed\n    when accession holds several), null without an accession. Dates\n    \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "inputSchema": {
+          "properties": {
+            "symbol": {
+              "title": "Symbol",
+              "type": "string"
+            },
+            "period": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Period"
+            },
+            "limit": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "offset": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            },
+            "build": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Build"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "title": "get_institutional_holdersArguments",
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": true,
+          "anyOf": [
+            {
+              "required": [
+                "count",
+                "data",
+                "source"
+              ]
+            },
+            {
+              "required": [
+                "error",
+                "detail"
+              ]
+            }
+          ],
+          "properties": {
+            "symbol": {
+              "description": "Echoed ticker or identifier.",
+              "type": "string"
+            },
+            "count": {
+              "description": "Number of records in data.",
+              "type": "integer"
+            },
+            "data": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "Upstream data source.",
+              "type": "string"
+            },
+            "period": {
+              "description": "Quarter end the rows report, \"YYYY-MM-DD\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "build": {
+              "description": "Build of the period this page was read from; pass it back as build with next_offset. Null when the source has none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "offset": {
+              "description": "Holders skipped before this page.",
+              "type": "integer"
+            },
+            "next_offset": {
+              "description": "Offset of the next page; null on the last page.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "holders_total": {
+              "description": "Holders in the whole ranked list.",
+              "type": "integer"
+            },
+            "error": {
+              "description": "Machine-readable error code (error responses only).",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Human-readable error detail (error responses only).",
+              "type": "string"
+            }
+          },
+          "title": "GetInstitutionalHoldersOut",
+          "type": "object"
+        }
+      },
+      {
+        "name": "get_manager_holdings",
+        "description": "One investment manager's SEC Form 13F portfolio for a quarter, with what it bought\nand sold since the quarter before. 13F filers are managers (Berkshire Hathaway,\nVanguard Group), not single funds.\n\nArgs:\n    manager: SEC CIK, e.g. \"1067983\" or \"0001067983\", or the name as filed.\n        A name matching several managers returns invalid_argument with\n        candidates.\n    period: Quarter end \"YYYY-MM-DD\"; default the latest quarter at least\n        3 days past its 45-day filing deadline. A later quarter answers once\n        the manager has filed it.\n    limit: Positions to return (default 500, at most 5000).\n    offset: Positions to skip. Next page: offset=next_offset with the\n        answer's period and build. A build replaced since fails with error\n        rebuilt; start again at offset 0.\n\nReturns:\n    dict: {manager, filer_cik, period, build, filing_date, url, prior_url,\n    positions_total, offset, next_offset, count, data, source}. url is the\n    13F report's filing; prior_url the quarter before's, null when not\n    held. data is a list of {ticker, issuer, cusip, title_class, sh_prn,\n    put_call, shares, value, value_status, weight, change, shares_prior,\n    accession}, one per cusip, sh_prn and put_call,\n    largest value first, null values and sold_out last; next_offset is\n    null on the last page. value is US dollars; weight is a fraction of the\n    portfolio; change is new, increased, decreased, unchanged or sold_out\n    (shares 0). change and shares_prior are null when either quarter's\n    reports are not all held and readable. accession is the report a\n    position comes from, \";\"-joined when several, null for sold_out. On\n    error: {error: <code>, detail, manager, candidates?}.\n",
+        "inputSchema": {
+          "properties": {
+            "manager": {
+              "title": "Manager",
+              "type": "string"
+            },
+            "period": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Period"
+            },
+            "limit": {
+              "default": 500,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "offset": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            },
+            "build": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Build"
+            }
+          },
+          "required": [
+            "manager"
+          ],
+          "title": "get_manager_holdingsArguments",
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": true,
+          "anyOf": [
+            {
+              "required": [
+                "count",
+                "data",
+                "source"
+              ]
+            },
+            {
+              "required": [
+                "error",
+                "detail"
+              ]
+            }
+          ],
+          "properties": {
+            "count": {
+              "description": "Number of records in data.",
+              "type": "integer"
+            },
+            "data": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "Upstream data source.",
+              "type": "string"
+            },
+            "manager": {
+              "description": "The manager's name as filed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "filer_cik": {
+              "description": "The manager's SEC CIK, 10 digits.",
+              "type": "string"
+            },
+            "period": {
+              "description": "Quarter end the rows report, \"YYYY-MM-DD\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "build": {
+              "description": "Build of the period this page was read from; pass it back as build with next_offset. Null when the source has none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "offset": {
+              "description": "Positions skipped before this page.",
+              "type": "integer"
+            },
+            "next_offset": {
+              "description": "Offset of the next page; null on the last page.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "filing_date": {
+              "description": "Latest filing date of the report, \"YYYY-MM-DD\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "description": "The 13F report's filing on sec.gov.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prior_url": {
+              "description": "The quarter before's 13F filing on sec.gov; null when not held.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "positions_total": {
+              "description": "Positions in the whole ranked list.",
+              "type": "integer"
+            },
+            "error": {
+              "description": "Machine-readable error code (error responses only).",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Human-readable error detail (error responses only).",
+              "type": "string"
+            }
+          },
+          "title": "GetManagerHoldingsOut",
+          "type": "object"
+        }
+      },
+      {
+        "name": "get_mutual_fund_holders",
+        "description": "Registered funds (mutual funds, ETFs, closed-end funds) holding a US-listed\nsecurity, from each fund's latest public SEC Form N-PORT report.\nNo money market funds. A fund's report turns public 60 days after its fiscal\nquarter ends, so funds report as of different dates.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Holders to return (default 100, at most 500).\n    offset: Holders to skip. Next page: offset=next_offset with the\n        answer's build. A build replaced since fails with error rebuilt;\n        start again at offset 0.\n\nReturns:\n    dict: {symbol, build, holders_total, offset, next_offset, count, data,\n    source}.\n    data is a list of {fund, series_id, registrant, shares, value, pctheld,\n    pct_of_fund, pctchange, date_reported, filing_date, accession, url}, most\n    shares first; next_offset is null on the last page. value is US dollars\n    on date_reported; pctheld (of shares outstanding, null for multi-class\n    issuers and ADRs), pct_of_fund (of the fund's net assets) and pctchange\n    (null for a new holder) are fractions; url is the fund's N-PORT filing.\n    Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "inputSchema": {
+          "properties": {
+            "symbol": {
+              "title": "Symbol",
+              "type": "string"
+            },
+            "limit": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "offset": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            },
+            "build": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Build"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "title": "get_mutual_fund_holdersArguments",
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": true,
+          "anyOf": [
+            {
+              "required": [
+                "count",
+                "data",
+                "source"
+              ]
+            },
+            {
+              "required": [
+                "error",
+                "detail"
+              ]
+            }
+          ],
+          "properties": {
+            "symbol": {
+              "description": "Echoed ticker or identifier.",
+              "type": "string"
+            },
+            "count": {
+              "description": "Number of records in data.",
+              "type": "integer"
+            },
+            "data": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "Upstream data source.",
+              "type": "string"
+            },
+            "build": {
+              "description": "Build this page was read from; pass it back as build with next_offset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "holders_total": {
+              "description": "Holders in the whole ranked list.",
+              "type": "integer"
+            },
+            "offset": {
+              "description": "Holders skipped before this page.",
+              "type": "integer"
+            },
+            "next_offset": {
+              "description": "Offset of the next page; null on the last page.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "error": {
+              "description": "Machine-readable error code (error responses only).",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Human-readable error detail (error responses only).",
+              "type": "string"
+            }
+          },
+          "title": "GetMutualFundHoldersOut",
+          "type": "object"
+        }
+      },
+      {
+        "name": "get_insider_roster",
+        "description": "Insiders of a US company (officers, directors, 10% owners) and the shares each\nlast reported holding on SEC Forms 3, 4 and 5.\nNo filing marks an exit, so the roster lists owners who filed in the last two\nyears.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n\nReturns:\n    dict: {symbol, count, data, source}. data is a list of {name, owner_cik,\n    relationship, officer_title, shares_direct, as_of_direct,\n    shares_indirect, as_of_indirect, indirect_detail, latest_transaction,\n    latest_transaction_date, latest_filing_date, url}, most shares (direct\n    plus indirect) first. shares_* are common shares as of the latest report\n    stating them (as_of_*); indirect_detail is a list of {nature, shares};\n    relationship is a list of director, officer, ten_percent_owner, other;\n    latest_transaction is a Form 4 code, e.g. \"S-Sale\"; url is the latest\n    filing. Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "inputSchema": {
+          "properties": {
+            "symbol": {
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "title": "get_insider_rosterArguments",
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": true,
+          "anyOf": [
+            {
+              "required": [
+                "count",
+                "data",
+                "source"
+              ]
+            },
+            {
+              "required": [
+                "error",
+                "detail"
+              ]
+            }
+          ],
+          "properties": {
+            "symbol": {
+              "description": "Echoed ticker or identifier.",
+              "type": "string"
+            },
+            "count": {
+              "description": "Number of records in data.",
+              "type": "integer"
+            },
+            "data": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "Upstream data source.",
+              "type": "string"
+            },
+            "error": {
+              "description": "Machine-readable error code (error responses only).",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Human-readable error detail (error responses only).",
+              "type": "string"
+            }
+          },
+          "title": "GetInsiderRosterOut",
+          "type": "object"
+        }
+      },
+      {
+        "name": "get_ownership_breakdown",
+        "description": "The shares of a US company held by insiders (officers and directors, by their\nlast Forms 3, 4 and 5) and by 13F institutions, as fractions of shares\noutstanding, with the institution count.\nFractions are null for multi-class issuers and ADRs, which state no single share\ncount.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    period: 13F quarter end \"YYYY-MM-DD\"; default the latest quarter at\n        least 3 days past its 45-day filing deadline. Insider shares are the\n        latest reported, whatever the period.\n\nReturns:\n    dict: {symbol, period, count, data, source}. data is {insiders_pct,\n    institutions_pct, institutions_float_pct, institutions_count,\n    insider_shares, institution_shares, shares_outstanding,\n    shares_outstanding_date}. *_pct are fractions (0.66 = 66%), capped at 1\n    (managers sharing a block can both report it); institutions_float_pct\n    divides by shares outstanding less insider shares. On error: {error:\n    <code>, detail, symbol}.\n",
+        "inputSchema": {
+          "properties": {
+            "symbol": {
+              "title": "Symbol",
+              "type": "string"
+            },
+            "period": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Period"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "title": "get_ownership_breakdownArguments",
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": true,
+          "anyOf": [
+            {
+              "required": [
+                "count",
+                "data",
+                "source"
+              ]
+            },
+            {
+              "required": [
+                "error",
+                "detail"
+              ]
+            }
+          ],
+          "properties": {
+            "symbol": {
+              "description": "Echoed ticker or identifier.",
+              "type": "string"
+            },
+            "count": {
+              "description": "Number of records in data.",
+              "type": "integer"
+            },
+            "data": {
+              "type": "object"
+            },
+            "source": {
+              "description": "Upstream data source.",
+              "type": "string"
+            },
+            "period": {
+              "description": "13F quarter end the institution figures report, \"YYYY-MM-DD\"; insider shares are the latest reported.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "description": "Machine-readable error code (error responses only).",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Human-readable error detail (error responses only).",
+              "type": "string"
+            }
+          },
+          "title": "GetOwnershipBreakdownOut",
+          "type": "object"
+        }
+      },
+      {
+        "name": "get_proposed_insider_sales",
+        "description": "Form 144 notices for a US company: an insider's or affiliate's planned sale of\nrestricted or control shares, filed when the order is placed, before any Form 4.\nA notice does not oblige the sale. EDGAR holds notices from 2023-04-13 on.\n\nArgs:\n    symbol: Ticker, e.g. \"AAPL\".\n    limit: Notices to return (default 50, at most 100).\n    offset: Notices to skip. Next page: offset=next_offset with the\n        answer's build. A build replaced since fails with error rebuilt;\n        start again at offset 0.\n\nReturns:\n    dict: {symbol, build, notices_total, offset, next_offset, covered_from?,\n    count, data, source}. covered_from, present while older notices still\n    load, is the earliest filing date held.\n    data is a list of {filing_date, seller, seller_cik, relationship,\n    security_class, shares_to_sell, market_value, approx_sale_date,\n    plan_adoption_date, acquired, sold_past_3_months, accession, url, form,\n    amends}, one per notice and security class, newest filed first;\n    next_offset is null on the last page. form is 144 or 144/A; a 144/A\n    restates in full the notice whose accession is amends (null for a 144),\n    so use it in place of that notice. market_value is US dollars; relationship\n    is a list of director, officer, ten_percent_owner, other; acquired is a\n    list of {date, nature, shares}; sold_past_3_months of {date, shares,\n    proceeds}. Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}.\n",
+        "inputSchema": {
+          "properties": {
+            "symbol": {
+              "title": "Symbol",
+              "type": "string"
+            },
+            "limit": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "offset": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            },
+            "build": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Build"
+            }
+          },
+          "required": [
+            "symbol"
+          ],
+          "title": "get_proposed_insider_salesArguments",
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": true,
+          "anyOf": [
+            {
+              "required": [
+                "count",
+                "data",
+                "source"
+              ]
+            },
+            {
+              "required": [
+                "error",
+                "detail"
+              ]
+            }
+          ],
+          "properties": {
+            "symbol": {
+              "description": "Echoed ticker or identifier.",
+              "type": "string"
+            },
+            "count": {
+              "description": "Number of records in data.",
+              "type": "integer"
+            },
+            "data": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "source": {
+              "description": "Upstream data source.",
+              "type": "string"
+            },
+            "build": {
+              "description": "Anchor of the list this page was read from; pass it back as build with next_offset. Null when the source has none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "notices_total": {
+              "description": "Notices in the whole list; it can count some that pages skip once read (another issuer's, or unreadable).",
+              "type": "integer"
+            },
+            "offset": {
+              "description": "Notices skipped before this page.",
+              "type": "integer"
+            },
+            "next_offset": {
+              "description": "Offset of the next page; null on the last page.",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "covered_from": {
+              "description": "Earliest filing date held while older notices still load; absent once every notice is held.",
+              "type": "string"
+            },
+            "error": {
+              "description": "Machine-readable error code (error responses only).",
+              "type": "string"
+            },
+            "detail": {
+              "description": "Human-readable error detail (error responses only).",
+              "type": "string"
+            }
+          },
+          "title": "GetProposedInsiderSalesOut",
           "type": "object"
         }
       },
@@ -1238,7 +2044,7 @@
     "tools": [
       {
         "name": "get_options_chain",
-        "description": "List an underlying's options contracts; use to find contract tickers.\n\nUS-listed underlyings only; a listing on a known non-US venue is refused.\n\nArgs:\n    underlying_ticker: Underlying stock ticker, e.g. \"AAPL\".\n    contract_type: \"call\" or \"put\" (default: both).\n    expiration_date_gte: Min expiration \"YYYY-MM-DD\".\n    expiration_date_lte: Max expiration \"YYYY-MM-DD\".\n    strike_price_gte: Min strike price.\n    strike_price_lte: Max strike price.\n    limit: Max contracts (default 50, max 1000).\n\nReturns:\n    dict: {symbol, underlying_ticker, currency, timezone, count, data,\n    source, truncated?}. data: list of {ticker, contract_type,\n    expiration_date, strike_price, shares_per_contract, primary_exchange};\n    strike_price in `currency` major units. truncated: true if more\n    contracts match than limit. On error: {error: <code>, detail}.\n",
+        "description": "List an underlying's options contracts; use to find contract tickers.\n\nUS-listed underlyings only; a listing on a known non-US venue is refused.\n\nArgs:\n    underlying_ticker: Underlying stock ticker, e.g. \"AAPL\".\n    contract_type: \"call\" or \"put\" (default: both).\n    expiration_date_gte: Min expiration \"YYYY-MM-DD\".\n    expiration_date_lte: Max expiration \"YYYY-MM-DD\".\n    strike_price_gte: Min strike price.\n    strike_price_lte: Max strike price.\n    limit: Max contracts (default 50, max 1000).\n\nReturns:\n    dict: {symbol, underlying_ticker, currency?, timezone, count, data,\n    source, truncated?}. data: list of {ticker, contract_type,\n    expiration_date, strike_price, shares_per_contract, primary_exchange};\n    strike_price in `currency` major units. truncated: true if more\n    contracts match than limit. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
             "underlying_ticker": {
@@ -1479,7 +2285,7 @@
       },
       {
         "name": "get_options_snapshot",
-        "description": "Fetch real-time snapshots for options contracts; use for live quotes.\n\nSession OHLCV is always present; bid/ask and last trade populate during\nmarket hours. ginlix-data only.\n\nArgs:\n    options_tickers: One or more OCC tickers, comma-separated\n        (e.g. \"O:AAPL260618C00220000,O:AAPL260618C00230000\").\n\nReturns:\n    dict: {currency, timezone, count, data, source}. currency/timezone are\n    the underlying's, set only when all contracts share one (else omitted).\n    data: list of snapshot dicts, each with ticker, name, market_status,\n    session (OHLCV + change), last_quote (bid/ask/midpoint), last_trade\n    (price/size); prices in `currency` major units. On error:\n    {error: <code>, detail}.\n",
+        "description": "Options snapshots: session prices, greeks, IV and open interest.\n\nArgs:\n    options_tickers: OCC tickers, comma-separated, e.g. \"O:AAPL260618C00220000\".\n\nReturns:\n    dict: {currency?, timezone?, count, data, source}. data: list of\n    {ticker, name, market_status, session, greeks, implied_volatility,\n    open_interest, break_even_price, underlying_asset, last_quote,\n    last_trade}, keys if known.\n    session: OHLCV, change, timeframe (\"DELAYED\": 15 min), last_updated\n    (when the feed showed it), stale (true: not traded this session;\n    close, change, volume are the last_updated day's); an undated session\n    may be from any past day. greeks {delta, gamma, theta, vega};\n    implied_volatility decimal; underlying_asset {ticker, price,\n    last_updated, timeframe}. Times exchange-local \"YYYY-MM-DD HH:MM:SS\";\n    prices in `currency` major units. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
             "options_tickers": {
@@ -1553,7 +2359,7 @@
     "tools": [
       {
         "name": "get_stock_data",
-        "description": "Fetch OHLCV price bars for a stock.\n\nIntervals: 1min|5min|15min|30min|1hour|4hour|1day. Intraday needs start_date\nand end_date.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\", LSE \"VOD.L\".\n    interval: See above.\n    start_date: \"YYYY-MM-DD[ HH:MM]\".\n    end_date: Same format.\n\nReturns:\n    dict: {symbol, interval, currency, timezone, count, data, source,\n    price_treatment, name?, in_progress?, truncated?, incomplete?}. data:\n    list of {date, open, high, low, close, volume} ascending (oldest first);\n    date exchange-local \"YYYY-MM-DD[ HH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar; some daily feeds omit it.\n    truncated: true if a size cap cut the oldest bars. incomplete: true if\n    bars in the window are missing. On error: {error: <code>, detail}.\n",
+        "description": "Fetch OHLCV price bars for a stock.\n\nIntervals: 1min|5min|15min|30min|1hour|4hour|1day. Intraday needs start_date\nand end_date.\n\nArgs:\n    symbol: Ticker — US \"AAPL\", HK \"0700.HK\", A-share \"600519.SH\", LSE \"VOD.L\".\n    interval: See above.\n    start_date: \"YYYY-MM-DD[ HH:MM]\".\n    end_date: Same format.\n\nReturns:\n    dict: {symbol, interval, currency?, timezone, count, data, source,\n    price_treatment, name?, in_progress?, truncated?, incomplete?}. data:\n    list of {date, open, high, low, close, volume} ascending (oldest first);\n    date exchange-local \"YYYY-MM-DD[ HH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar; some daily feeds omit it.\n    truncated: true if a size cap cut the oldest bars. incomplete: true if\n    bars in the window are missing. On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {
@@ -1692,7 +2498,7 @@
       },
       {
         "name": "get_asset_data",
-        "description": "Fetch OHLCV bars for a stock, commodity, crypto, or forex pair.\n\nIntervals: 1min|5min|1hour|1day; intraday needs dates.\n\nArgs:\n    symbol: Commodity \"GCUSD\", crypto \"BTCUSD\", forex \"EURUSD\".\n    asset_type: stock|commodity|crypto|forex.\n    interval: See above.\n    from_date: \"YYYY-MM-DD[ HH:MM]\".\n    to_date: Same format.\n\nReturns:\n    dict: {symbol, asset_type, interval, currency, timezone, count, data,\n    source, price_treatment, name?, in_progress?, truncated?, incomplete?}.\n    data: list of {date, open, high, low, close, volume} ascending; date\n    exchange-local \"YYYY-MM-DD[ HH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar. truncated: true if a size cap\n    cut the oldest bars. incomplete: true if bars in the window are missing.\n    On error: {error: <code>, detail}.\n",
+        "description": "Fetch OHLCV bars for a stock, commodity, crypto, or forex pair.\n\nIntervals: 1min|5min|1hour|1day; intraday needs dates.\n\nArgs:\n    symbol: Commodity \"GCUSD\", crypto \"BTCUSD\", forex \"EURUSD\".\n    asset_type: stock|commodity|crypto|forex.\n    interval: See above.\n    from_date: \"YYYY-MM-DD[ HH:MM]\".\n    to_date: Same format.\n\nReturns:\n    dict: {symbol, asset_type, interval, currency?, timezone, count, data,\n    source, price_treatment, name?, in_progress?, truncated?, incomplete?}.\n    data: list of {date, open, high, low, close, volume} ascending; date\n    exchange-local \"YYYY-MM-DD[ HH:MM:SS]\"; prices in `currency` major\n    units. price_treatment: raw|split_adjusted|dividend_adjusted.\n    in_progress: date of a forming last bar. truncated: true if a size cap\n    cut the oldest bars. incomplete: true if bars in the window are missing.\n    On error: {error: <code>, detail}.\n",
         "inputSchema": {
           "properties": {
             "symbol": {

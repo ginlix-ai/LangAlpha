@@ -1,10 +1,12 @@
 import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
+import { useTranslation } from "react-i18next"
 
 import { cn } from "@/lib/utils"
-import { closeAutoFocus } from "@/lib/inputModality"
+import { closeAutoFocus, focusIsLost } from "@/lib/inputModality"
 import { useIsMobile } from "@/hooks/useIsMobile"
+import { ModalOverlay } from "./overlay-portal"
 
 // A sheet whose gesture fails to load still opens and closes, it just does not
 // swipe. index.html's preload listener reports a chunk a deploy removed.
@@ -47,19 +49,56 @@ const DIALOG_MOBILE_SHEET_CLASSES =
 const DIALOG_CENTERED_CLASSES =
   "fixed left-[50%] top-[50%] z-1030 grid w-full max-w-lg gap-4 border bg-background p-6 shadow-lg [transform:translate(-50%,-50%)] rounded-lg max-h-[85vh] overflow-y-auto pop-in-center *:min-w-0";
 
+// Pinned near the top and centred by its margins, not a transform, so it can
+// grow downward without its first row moving: the command palette.
+const DIALOG_COMMAND_CLASSES =
+  "fixed inset-x-0 mx-auto top-[min(14vh,7.5rem)] z-1030 flex flex-col w-[calc(100vw-1.5rem)] max-w-[620px] max-h-[min(36rem,calc(100dvh-8rem))] overflow-hidden border bg-background shadow-lg rounded-xl pop-in-top *:min-w-0";
+
 function DialogContent({
   className,
   children,
   variant = 'default',
+  onFocusCapture,
   onCloseAutoFocus,
   ref,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
-  /** 'default' = bottom-sheet on mobile, centered on desktop. 'centered' = always centered. */
-  variant?: 'default' | 'centered';
+  /** 'default' = bottom-sheet on mobile, centered on desktop. 'centered' = always centered.
+   *  'command' = pinned near the top on every screen, with no close button: Escape closes it. */
+  variant?: 'default' | 'centered' | 'command';
 }) {
+  const { t } = useTranslation();
   const isMobile = useIsMobile();
   const swipeEnabled = isMobile && variant === 'default';
+
+  // Radix hands focus back to a Dialog.Trigger on close, and a dialog opened
+  // from state has none, so a keyboard user would be dropped on <body>. What
+  // held focus at open takes it back then, after Radix's own return has run
+  // and only where it left focus nowhere, so a trigger or a handler that
+  // places focus itself is left alone. What held it is read from the first
+  // focus to enter the dialog, which a field's autoFocus moves in before
+  // Radix's own open focus runs, and which says where focus came from.
+  const returnFocusRef = React.useRef<HTMLElement | null>(null);
+  const enteredRef = React.useRef(false);
+  const handleFocusCapture = (event: React.FocusEvent<HTMLDivElement>) => {
+    if (!enteredRef.current) {
+      enteredRef.current = true;
+      const from = event.relatedTarget;
+      returnFocusRef.current = from instanceof HTMLElement && !event.currentTarget.contains(from) ? from : null;
+    }
+    onFocusCapture?.(event);
+  };
+  const handleCloseAutoFocus = (event: Event) => {
+    // Prevents the event after a click, so this returns focus only after keys.
+    closeAutoFocus(onCloseAutoFocus)(event);
+    const held = returnFocusRef.current;
+    returnFocusRef.current = null;
+    enteredRef.current = false;
+    if (!held || event.defaultPrevented) return;
+    queueMicrotask(() => {
+      if (focusIsLost() && held.isConnected) held.focus({ preventScroll: true });
+    });
+  };
 
   // Hidden close button ref — clicking it triggers Radix's onOpenChange(false)
   const closeRef = React.useRef<HTMLButtonElement>(null);
@@ -85,21 +124,26 @@ function DialogContent({
       <DialogPortal>
         <DialogOverlay />
         <DialogPrimitive.Content
+          data-slot="dialog"
+          data-sheet=""
           aria-describedby={undefined}
           ref={containerRefCb}
           className={cn(DIALOG_MOBILE_SHEET_CLASSES, className)}
-          onCloseAutoFocus={closeAutoFocus(onCloseAutoFocus)}
+          onFocusCapture={handleFocusCapture}
+          onCloseAutoFocus={handleCloseAutoFocus}
           {...props}
         >
           {/* Drag handle */}
           <div
             ref={setHandleNode}
+            data-slot="sheet-handle"
             className="flex justify-center pt-3 pb-1 shrink-0 cursor-grab active:cursor-grabbing"
             style={{ touchAction: 'none' }}
           >
+            {/* Drawn as MobileBottomSheet's bar is. */}
             <div
-              className="w-10 h-1 rounded-full"
-              style={{ backgroundColor: 'var(--color-border-default)' }}
+              className="w-10 h-1 rounded-[calc(var(--cs-radius-mark,9999px)/2)]"
+              style={{ backgroundColor: 'var(--color-shell-edge, var(--color-border-default))' }}
             />
           </div>
           {/* Scrollable content — mirrors MobileBottomSheet inner div */}
@@ -110,6 +154,7 @@ function DialogContent({
           >
             {children}
           </div>
+          <ModalOverlay />
           {/* Hidden close button for swipe dismiss */}
           <DialogPrimitive.Close ref={closeRef} className="hidden" aria-hidden />
           {/* Content renders only while open, so this loads on first open. */}
@@ -126,25 +171,28 @@ function DialogContent({
     );
   }
 
-  // Desktop bottom-sheet or centered: single-element, native scroll
+  // Desktop bottom-sheet, centered or command: single-element, native scroll
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
+        data-slot="dialog"
         aria-describedby={undefined}
         ref={ref}
         className={cn(
-          DIALOG_CENTERED_CLASSES,
+          variant === 'command' ? DIALOG_COMMAND_CLASSES : DIALOG_CENTERED_CLASSES,
           className
         )}
-        onCloseAutoFocus={closeAutoFocus(onCloseAutoFocus)}
+        onFocusCapture={handleFocusCapture}
+        onCloseAutoFocus={handleCloseAutoFocus}
         {...props}>
         {children}
-        <DialogPrimitive.Close
+        <ModalOverlay />
+        {variant !== 'command' && <DialogPrimitive.Close
           className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
           <X className="h-4 w-4" />
-          <span className="sr-only">Close</span>
-        </DialogPrimitive.Close>
+          <span className="sr-only">{t('common.close')}</span>
+        </DialogPrimitive.Close>}
       </DialogPrimitive.Content>
     </DialogPortal>
   );
@@ -176,6 +224,8 @@ function DialogTitle({
 }: React.ComponentProps<typeof DialogPrimitive.Title>) {
   return (
     <DialogPrimitive.Title
+      data-slot="dialog-title"
+      data-bracket="title"
       className={cn("text-lg font-semibold leading-none tracking-tight", className)}
       {...props} />
   )
@@ -187,6 +237,7 @@ function DialogDescription({
 }: React.ComponentProps<typeof DialogPrimitive.Description>) {
   return (
     <DialogPrimitive.Description
+      data-slot="dialog-desc"
       className={cn("text-sm text-muted-foreground", className)}
       {...props} />
   )

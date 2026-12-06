@@ -5,14 +5,17 @@
  * page that something overtook on its way changes nothing.
  */
 import type { AssistantMessage, ChatMessage } from '@/types/chat';
+import type { ForkDividerEvent } from '@/types/api';
 import { createRecentlySentTracker } from '../../hooks/utils/recentlySentTracker';
 import { createRequestKeyTracker } from '../../hooks/utils/requestKey';
 import { flushOffloadBatch } from '../../hooks/utils/contextWindowEvent';
+import { withPageTotals } from '../tokenUsage';
 import type { SSEEvent, SubagentHistoryData, TokenUsage } from '../types';
 import { ownerOfToolCall } from '../toolCallOwner';
 import type { SubagentTerminalStatus } from '../subagents/subagentStatus';
 import type { HistoryRuntime } from '../runtime';
 import { loadConversationHistory } from './replayHistory';
+import type { PageBudget } from './pageBudget';
 import { applyHistoryToolResult, markSteeredResumeCards, settleResumedInterrupts } from './resumeSettlement';
 
 /** Where a replayed page starts, and whether older turns remain. A page
@@ -54,13 +57,15 @@ export interface OlderHistoryPage {
   renderedInterruptIds: Set<string>;
   /** Models the page's turns ran on. */
   threadModels: string[];
+  /** Where a fork's borrowed turns end, when this page holds that point. */
+  forkDivider: ForkDividerEvent | null;
   /** Tasks the page touched, merged with what newer pages held of them. */
   subagents: Map<string, SubagentHistoryData>;
   /** The runs the page alone holds of each task it touched. */
   ownSubagents: Map<string, SubagentHistoryData>;
   /** Tokens the page's model calls read and wrote, for totals the server
    *  sent no count for. */
-  tokens: { input: number; output: number };
+  tokens: { input: number; output: number; cached: number | null };
 }
 
 /** Newer page's knowledge of a task folded over an older page's. */
@@ -97,17 +102,18 @@ function mergeSubagentHistory(older: SubagentHistoryData, newer: SubagentHistory
  *
  * Only the transcript comes from an older page, and its calls' tokens when the
  * server sent no count for the totals. The rest of the thread-level state a
- * replay sets (the context window and last output, the fallback suggestion,
- * the todo card, the rendered-turn watermark, the replayed run ids, a paused
- * interrupt) belongs to the newest turns, which the newest page already set.
+ * replay sets (the context window and the newest call, the fallback suggestion,
+ * the rendered-turn watermark, the replayed run ids, a paused interrupt)
+ * belongs to the newest turns, which the newest page already set.
  */
 export async function loadOlderHistoryPage(
   rt: HistoryRuntime,
-  request: { threadId: string; beforeTurn: number; limit: number; signal: AbortSignal },
+  request: { threadId: string; beforeTurn: number; page: PageBudget; signal: AbortSignal },
   carry: HistoryCarry,
 ): Promise<OlderHistoryPage | null> {
   let local: ChatMessage[] = [];
   let models: string[] = [];
+  let forkDivider: ForkDividerEvent | null = null;
   const usage: { current: TokenUsage | null } = { current: null };
   const noop = () => {};
   const renderedInterruptIds = new Set(rt.renderedInterruptIdsRef.current);
@@ -117,7 +123,6 @@ export async function loadOlderHistoryPage(
     workspaceId: rt.workspaceId,
     threadId: request.threadId,
     t: rt.t,
-    updateTodoListCard: null,
     setMessages: (next) => {
       local = typeof next === 'function' ? next(local) : next;
     },
@@ -131,6 +136,9 @@ export async function loadOlderHistoryPage(
     },
     setTokenUsage: (next) => {
       usage.current = typeof next === 'function' ? next(usage.current) : next;
+    },
+    setForkDivider: (next) => {
+      forkDivider = typeof next === 'function' ? next(forkDivider) : next;
     },
     setReloadTrigger: noop,
     setThreadId: noop,
@@ -168,7 +176,7 @@ export async function loadOlderHistoryPage(
       loadFeedback: async () => {},
       projectSubagentHistory: noop,
       beforeTurn: request.beforeTurn,
-      limit: request.limit,
+      page: request.page,
       signal: request.signal,
       onPage: (page) => {
         loaded.page = page;
@@ -237,9 +245,14 @@ export async function loadOlderHistoryPage(
     },
     renderedInterruptIds,
     threadModels: models,
+    forkDivider,
     subagents,
     ownSubagents: ownCarry.subagents,
-    tokens: { input: usage.current?.totalInput ?? 0, output: usage.current?.totalOutput ?? 0 },
+    tokens: {
+      input: usage.current?.totalInput ?? 0,
+      output: usage.current?.totalOutput ?? 0,
+      cached: usage.current ? usage.current.totalCached : 0,
+    },
   };
 }
 
@@ -266,6 +279,18 @@ function settleClosedTaskChips(
   });
 }
 
+/** What committing an older page reads of the live session. */
+export interface OlderPageCommitDeps {
+  projectSubagentHistory: (byTaskId: Map<string, SubagentHistoryData>) => void;
+  /** Puts a task's runs ahead of what its live stream wrote. */
+  prependSubagentRuns: (agentId: string, runs: SubagentHistoryData) => void;
+  /** Tasks a live stream is still writing, whose state is the stream's. */
+  isTaskLive: (agentId: string) => boolean;
+  /** The outcome a task's live stream closed with since the history was last
+   *  reset. The page and its carry may hold the task from before it. */
+  liveOutcome: (agentId: string) => SubagentTerminalStatus | undefined;
+}
+
 /**
  * Put an older page above the transcript. Everything on screen keeps its
  * place in the array relative to everything else, and the splice point for
@@ -273,16 +298,7 @@ function settleClosedTaskChips(
  */
 export function commitOlderHistoryPage(
   rt: HistoryRuntime,
-  deps: {
-    projectSubagentHistory: (byTaskId: Map<string, SubagentHistoryData>) => void;
-    /** Puts a task's runs ahead of what its live stream wrote. */
-    prependSubagentRuns: (agentId: string, runs: SubagentHistoryData) => void;
-    /** Tasks a live stream is still writing, whose state is the stream's. */
-    isTaskLive: (agentId: string) => boolean;
-    /** The outcome a task's live stream closed with since the history was last
-     *  reset. The page and its carry may hold the task from before it. */
-    liveOutcome: (agentId: string) => SubagentTerminalStatus | undefined;
-  },
+  deps: OlderPageCommitDeps,
   older: OlderHistoryPage,
 ): void {
   const steered = older.page.carry.steeredAgentIds;
@@ -296,12 +312,9 @@ export function commitOlderHistoryPage(
   if (input > 0 || output > 0) {
     // A count from the server already holds the page's calls. Without one the
     // totals are what the view has loaded, so the page's calls join them.
-    rt.setTokenUsage((prev) =>
-      prev && !prev.fromServer
-        ? { ...prev, totalInput: prev.totalInput + input, totalOutput: prev.totalOutput + output }
-        : prev,
-    );
+    rt.setTokenUsage((prev) => withPageTotals(prev, older.tokens));
   }
+  if (older.forkDivider) rt.setForkDivider(older.forkDivider);
   if (older.threadModels.length > 0) {
     // Older turns first, so the list stays in the order the thread used them.
     rt.setThreadModels((prev) => [...new Set([...older.threadModels, ...prev])]);

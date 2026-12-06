@@ -22,7 +22,8 @@
 import { openThreadMuxStream } from '../../utils/api';
 import { RECONNECT_BACKLOG_CAP_MS } from './lifecycle';
 import { taskIdFromAgentId } from '../../utils/agentId';
-import { parseSubagentModel, type TaskRunFacts } from '../subagents/taskRuns';
+import type { TaskRunFacts } from '../subagents/taskRuns';
+import { parseRunModel } from '../../utils/runModel';
 
 type SSEEventObj = Record<string, unknown>;
 
@@ -43,6 +44,9 @@ export interface ThreadMuxSink {
    * and no other run of the task is open. Fires only from server-side
    * closure, never from detach or socket loss. */
   onTaskRunClosed: (taskId: string, outcome: string | null) => void;
+  /** A main run of the thread reached terminal (run_end or ledger-row
+   * truth), from server-side closure only, whoever is reading its stream. */
+  onMainRunClosed?: (outcome: string | null) => void;
   /** The client's knowledge horizon is beyond the server's catch-up window
    * (e.g. a tab asleep past the since_age cap): stream catch-up can't be
    * trusted — reload the projection from history. */
@@ -150,10 +154,7 @@ export class ThreadStreamMux {
   // resends every one of those streams whole.
   private openTurnServed = false;
 
-  constructor(
-    private threadId: string,
-    private onDispose: () => void,
-  ) {}
+  constructor(private threadId: string) {}
 
   /** Register (or replace) the thread-level sink and keep the socket up.
    * The socket stays open while attached even with zero channels — the
@@ -177,6 +178,11 @@ export class ThreadStreamMux {
   detach(): void {
     this.sink = null;
     this.dispose();
+  }
+
+  /** Whether this mux is live for `threadId` (a detach or a 4xx disposes it). */
+  serves(threadId: string): boolean {
+    return !this.disposed && this.threadId === threadId;
   }
 
   /** Short task ids with an open (non-closed) run channel. */
@@ -236,7 +242,7 @@ export class ThreadStreamMux {
         }
         // A definitive HTTP rejection (bad request/permission/gone) can't
         // heal by retrying — dispose so a later attach starts fresh instead
-        // of leaving an inert registry entry. 401 stays retryable: a
+        // of reusing an inert mux. 401 stays retryable: a
         // backgrounded tab reconnects with an expired token before Supabase
         // refreshes it, and every retry re-reads the session.
         if (
@@ -267,7 +273,6 @@ export class ThreadStreamMux {
     this.disposed = true;
     this.controller?.abort();
     for (const chan of this.runs.values()) this.endReplay(chan);
-    this.onDispose();
   }
 
   /** A mux-initiated tear discards this connection's buffered lines —
@@ -359,7 +364,7 @@ export class ThreadStreamMux {
       // The run's first frame, so its model is filed before any content.
       const open = frame.payload as { launch_tool_call_id?: unknown; model?: unknown } | null;
       const launch = typeof open?.launch_tool_call_id === 'string' ? open.launch_tool_call_id : undefined;
-      const model = parseSubagentModel(open?.model);
+      const model = parseRunModel(open?.model);
       if (launch || model) {
         this.reportRun(chan, { ...(launch ? { launchToolCallId: launch } : {}), ...(model ? { model } : {}) });
       }
@@ -503,7 +508,15 @@ export class ThreadStreamMux {
         if (typeof data.outcome === 'string') chan.outcome = data.outcome;
         if (typeof data.finished === 'number') chan.finishedAt = data.finished;
         const taskId = taskIdFromLane(chan.lane);
-        if (!taskId) return;
+        if (!taskId) {
+          if (chan.lane !== 'main') return;
+          try {
+            this.sink?.onMainRunClosed?.(chan.outcome);
+          } catch (e) {
+            console.warn(`[mux:${this.threadId}] onMainRunClosed threw for ${runId}`, e);
+          }
+          return;
+        }
         // Every run's own finish, a predecessor's too: the close below
         // speaks for the task's latest run only.
         if (chan.finishedAt) this.reportRun(chan, { finishedAtMs: chan.finishedAt });
@@ -597,22 +610,47 @@ function runIdFromChanName(chan: unknown): string | null {
   return chan.slice(4) || null;
 }
 
-// ---- per-thread registry --------------------------------------------------
+// ---- the view's mux -------------------------------------------------------
 
-const muxByThread = new Map<string, ThreadStreamMux>();
+/**
+ * The mux a view of a thread delivers through. What a mux has delivered
+ * (closed channels, the open-turn drain) belongs to the projection it fed, so
+ * a projection rebuilt by a load, or another view's, needs a mux of its own.
+ */
+export class ThreadMuxSlot {
+  private mux: ThreadStreamMux | null = null;
+  private ended = false;
 
-export function getThreadMux(threadId: string): ThreadStreamMux {
-  let mux = muxByThread.get(threadId);
-  if (!mux) {
-    mux = new ThreadStreamMux(threadId, () => {
-      if (muxByThread.get(threadId) === mux) muxByThread.delete(threadId);
-    });
-    muxByThread.set(threadId, mux);
+  /** Register `sink` for `threadId`, starting a mux unless the held one serves it. */
+  attach(threadId: string, sink: ThreadMuxSink, snapshotAtMs?: number): void {
+    if (this.ended) return;
+    if (!this.mux?.serves(threadId)) {
+      this.release();
+      this.mux = new ThreadStreamMux(threadId);
+    }
+    this.mux.attach(sink, snapshotAtMs);
   }
-  return mux;
-}
 
-/** Existing mux for the thread, without creating one (for passive reads). */
-export function peekThreadMux(threadId: string): ThreadStreamMux | null {
-  return muxByThread.get(threadId) ?? null;
+  /** Short task ids with an open run channel on `threadId`'s mux. */
+  openTaskIds(threadId: string | null): Set<string> {
+    return threadId && this.mux?.serves(threadId) ? this.mux.openTaskIds() : new Set<string>();
+  }
+
+  /** Tear the held mux down without marking anything completed. */
+  release(): void {
+    this.mux?.detach();
+    this.mux = null;
+  }
+
+  /** The view mounted, or mounted again under StrictMode. */
+  mount(): void {
+    this.ended = false;
+  }
+
+  /** The view unmounted. Its turn reader runs on to the turn's end and
+   * attaches what it launches, which must open no socket nobody reads. */
+  unmount(): void {
+    this.ended = true;
+    this.release();
+  }
 }

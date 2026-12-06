@@ -32,7 +32,9 @@ _SCAN_ROOTS = (
     SRC / "server" / "services" / "history",
     SRC / "server" / "services" / "runs",
     SRC / "server" / "services" / "report_back",
+    SRC / "server" / "services" / "home_placement.py",
     SRC / "server" / "app" / "threads",
+    SRC / "llms" / "claude_code.py",  # QUEUE_EVENT_TYPE
 )
 
 CHECKPOINT_PROJECTED = {
@@ -52,10 +54,17 @@ CHECKPOINT_PROJECTED = {
     # frames of a run whose worker died)
     "workflow_lifecycle",  # ui-channel `workflow_run` snapshot upserted by
     # the workflow driver at terminal; frames re-emitted verbatim on replay
+    "claude_code_plan",  # a Claude Code reply billed to usage credits: the
+    # notice rides the reply's response_metadata stamp (PLAN_NOTICE_KEY)
+    "claude_code_queue",  # a wait of NOTED_WAIT_S or more is a ui record
+    # the step commits, which a stopped or failed run's replay_facts keep, as
+    # model_fallback's are
 }
 
 TABLE_SOURCED = {
     "user_message",  # conversation_queries
+    "turn_placement",  # a Home turn on its stand-in: the turn's
+    # conversation_queries.metadata.home_fallback, read back on user_message
     "provenance",  # provenance_records
     "credit_usage",  # conversation_usages
     "error",  # conversation_responses.errors + metadata (terminal event)
@@ -83,6 +92,8 @@ LIVE_ONLY = {
     "run_end",  # post-CAS terminal frame closing the run stream (I6)
     "replay_done",  # replay sentinel
     "history_page",  # paged replay header: oldest turn sent, older remain
+    "fork_divider",  # built at read time like history_page: where a fork's
+    # borrowed turns end and its own begin, with each source's current state
     "snapshot",  # read-time cursors for the runs replay could not project;
     # recomputed from ledger+Redis on every load, never replayed from a store
     "market_watch_update",  # transient stamp notice; the durable watchlist

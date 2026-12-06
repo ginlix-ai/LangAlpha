@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.server.services.shared_workspaces.turn import TurnIdentity
+
 from ptc_agent.config.agent import AgentConfig, LLMConfig
 from ptc_agent.config.core import (
     DaytonaConfig,
@@ -27,6 +29,7 @@ from ptc_agent.core.project_context import ProjectContext
 from fastapi import HTTPException
 
 from src.server.database.workspace_folders import WorkspaceFolderMoving
+from src.server.services.turn_runtime import TurnRoute
 
 
 HANDLER = "src.server.handlers.thread_maintenance"
@@ -117,13 +120,14 @@ def _stub_thread_agent():
     backend = None
 
     async def _stub(
-        thread_id, verb, config=None, checkpointer=None, user_id=None, held=None, role="analyst"
+        thread_id, verb, config=None, checkpointer=None, user_id=None, held=None, route=None,
     ):
         _stub.captured_config = config
         _stub.captured_checkpointer = checkpointer
         _stub.captured_user_id = user_id
-        _stub.captured_role = role
-        return ThreadAgent(thread_id, graph, state, messages, "ws-1", backend, PROJECT)
+        _stub.captured_role = route.role if route else "analyst"
+        _stub.captured_owner_id = route.owner_id if route else None
+        return ThreadAgent(thread_id, graph, state, messages, "ws-1", backend, PROJECT, recorded_as=user_id)
 
     _stub.captured_config = None
     _stub.captured_checkpointer = None
@@ -436,9 +440,11 @@ async def test_the_compact_resolves_as_the_threads_next_turn(base_config, thread
         thread_id="thread-1",
         enabled_subagents=None,
         workspace_id=workspace_id,
+        identity=TurnIdentity("user-1", "user-1", "user-1"),
         role=role,
     )
     assert stub_resolve.captured_role == role
+    assert stub_resolve.captured_owner_id == "user-1"
 
 
 @pytest.mark.asyncio
@@ -1220,7 +1226,7 @@ class TestSessionAcquireIdentity:
             ) as build,
             patch(f"{HANDLER}.turn_base_checkpoint_id", new=AsyncMock(return_value=None)),
             patch(
-                "src.server.database.user.get_user_profile_for_prompt",
+                "src.server.services.shared_workspaces.turn.get_user_profile_for_prompt",
                 new=AsyncMock(return_value={"name": "profile"}),
             ),
             patch(
@@ -1236,7 +1242,7 @@ class TestSessionAcquireIdentity:
                 checkpointer=MagicMock(),
                 user_id="user-1",
                 held=AsyncExitStack(),
-                role="chief_of_staff",
+                route=TurnRoute("ws-1", "chief_of_staff", "user-1"),
             )
 
         built = build.await_args.kwargs
@@ -1421,7 +1427,7 @@ async def _compact_claude_code_thread(base_config, held_model, *, compaction=Non
                                                       response_metadata={"claude_message_id": "msg_1"} if claude_replied else {})]
     deferral = {"uuid": "d1", "type": "attachment", "attachment": {"type": "hook_deferred_tool", "toolUseID": "t1"}}
     stub.state.values["claude_session"] = {"session_id": "sess", "entries": [deferral]}
-    stub.graph.turn.compact_between_turns = (
+    stub.graph.turn.return_value.compact_between_turns = (
         AsyncMock(side_effect=compaction) if isinstance(compaction, BaseException) or callable(compaction)
         else AsyncMock(return_value=compaction)
     )
@@ -1452,6 +1458,7 @@ async def test_a_claude_code_thread_is_compacted_by_claude_code(base_config, hel
         base_config, held_model, compaction=_claude_code_compaction()
     )
     ask.assert_not_awaited()
+    stub.graph.turn.assert_called_once_with({"configurable": {"thread_id": "thread-1"}})
     assert resolve.await_args.kwargs["fall_back"] is (held_model is None)
     assert {k: outcome[k] for k in ("original_message_count", "new_message_count", "summary_text", "source")} == {
         "original_message_count": 4, "new_message_count": 3, "summary_text": "the summary", "source": "provider",
@@ -1505,7 +1512,7 @@ async def test_a_claude_code_thread_whose_model_does_not_resolve_is_not_compacte
     stub, ask, _, outcome = await _compact_claude_code_thread(base_config, "claude-sonnet-5-5-code", resolve=resolve)
     assert outcome.status_code == 500
     ask.assert_not_awaited()
-    stub.graph.turn.compact_between_turns.assert_not_awaited()
+    stub.graph.turn.return_value.compact_between_turns.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1563,7 +1570,7 @@ async def test_a_thread_another_model_last_replied_on_is_not_compacted_by_claude
     )
     assert outcome.detail["type"] == "claude_code_compacts_itself"
     ask.assert_not_awaited()
-    stub.graph.turn.compact_between_turns.assert_not_awaited()
+    stub.graph.turn.return_value.compact_between_turns.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1872,7 +1879,7 @@ async def test_a_claude_code_thread_waiting_on_the_user_is_refused_before_the_cl
     )
     assert outcome.status_code == 409
     assert {k: outcome.detail[k] for k in ("code", "verb")} == {"code": "awaiting_input", "verb": "compact"}
-    stub.graph.turn.compact_between_turns.assert_not_awaited()
+    stub.graph.turn.return_value.compact_between_turns.assert_not_awaited()
     stub.graph.aupdate_state.assert_not_awaited()
 
 

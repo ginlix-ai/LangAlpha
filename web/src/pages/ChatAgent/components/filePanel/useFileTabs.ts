@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as z from 'zod/mini';
 import { INTERVALS } from '@/lib/bars/chartConstants';
 import { readTypedTicker } from '@/lib/marketUtils';
 import { userLocalStorage } from '@/lib/userStorage';
 import type { FileLocation } from '../../utils/fileLocation';
 import { isValidUuid } from '../../utils/uuid';
-import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, type ChartTabSpec, type PreviewSpec, type ToolTabSpec } from './types';
+import { freshStrips, tabsStorageKey, threadTabsStorageKey } from './freshStrips';
+import { drivePathKey } from '@/pages/Drive/drivePaths';
+import type { DriveLocation } from '@/lib/driveLinks';
+import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, type ChartTabSpec, type DriveTabSpec, type PreviewSpec, type ToolTabSpec } from './types';
 
 /**
  * What one tab shows. The empty tab is the panel's landing surface and its
@@ -23,10 +26,19 @@ import { PREVIEW_PORT_MAX, PREVIEW_PORT_MIN, type ChartTabSpec, type PreviewSpec
  * the transcript and are never stored: each carries an id and reads the live
  * record at render.
  *
- * Settings, memory, memo and status are each the one tab of their kind, and
- * carry nothing: the body is the store itself, or the live watch. The first
- * three are kept across reloads like a file; status depends on a watch that
- * may be over by then, so it is not.
+ * A Drive tab is a place in the person's Drive (a folder, the memo list, the
+ * trash, a file), opened from a link in the chat or the new tab's list, and
+ * browsed in place like a browser tab, each move a step back can undo. It is
+ * on loan like a file tab, in a slot of its own, and kept once the reader
+ * moves around in it or edits. A memo's record or changes, or a past version,
+ * is where the reader is in the file, not what it is, so a reload opens the
+ * file's document again.
+ *
+ * Settings, memory, memo, status and browser are each the one tab of their
+ * kind, and carry nothing: the body is the store itself, the live watch, or the
+ * computer's browser. All but status are kept across reloads like a file; status
+ * depends on a watch that may be over by then, so it is not. A browser tab that
+ * comes back only looks: it starts nothing.
  */
 type TabBody =
   | { kind: 'empty' }
@@ -43,6 +55,7 @@ type TabBody =
   | { kind: 'memory' }
   | { kind: 'memo' }
   | { kind: 'status' }
+  | { kind: 'browser' }
   | {
     kind: 'preview';
     /** The sandbox port the dev server listens on. Identifies the tab. */
@@ -55,6 +68,7 @@ type TabBody =
     command?: string;
   }
   | { kind: 'chart'; symbol: string; timeframe: string; workspaceId?: string }
+  | ({ kind: 'drive'; preview: boolean } & DriveTabSpec)
   | ({ kind: 'tool'; preview: boolean } & ToolTabSpec)
   | { kind: 'sources'; preview: boolean; messageId: string };
 
@@ -83,7 +97,7 @@ type EphemeralKind = (typeof EPHEMERAL_KINDS)[number];
 type PersistableTab = Exclude<FileTab, { kind: 'empty' | EphemeralKind }>;
 
 /** The kinds with one tab each, reopened by focusing it. */
-type SingletonKind = 'settings' | 'memory' | 'memo' | 'status';
+type SingletonKind = 'settings' | 'memory' | 'memo' | 'status' | 'browser';
 
 /** A tab the file tree can sit beside: the listing belongs to files and the empty tab, not to a chart, a tool result or an app. */
 export function isListingTab(tab: FileTab): boolean {
@@ -92,7 +106,12 @@ export function isListingTab(tab: FileTab): boolean {
 
 /** A tab that the next open of its kind may take over. */
 export function isOnLoan(tab: FileTab): tab is Extract<FileTab, { preview: boolean }> {
-  return (tab.kind === 'file' || tab.kind === 'tool' || tab.kind === 'sources') && tab.preview;
+  return (tab.kind === 'file' || tab.kind === 'drive' || tab.kind === 'tool' || tab.kind === 'sources') && tab.preview;
+}
+
+/** `tab` kept: a tab on loan taken off it, any other as it is. */
+function kept(tab: FileTab): FileTab {
+  return isOnLoan(tab) ? { ...tab, preview: false } : tab;
 }
 
 export interface OpenFileOptions {
@@ -111,6 +130,11 @@ interface TabsState {
    * thread's tabs would be written over the incoming thread's saved strip.
    */
   key: string | null;
+  /**
+   * The fresh chat's strip (`freshStrips`) this thread's strip was taken
+   * from, dropped from memory once this one is saved under the thread.
+   */
+  handedFrom?: string;
   /** Kept for the life of the mount, never stored: a reload is a fresh start. */
   history?: Readonly<Record<string, TabHistory>>;
 }
@@ -142,6 +166,19 @@ const persistedTabSchemas = {
   settings: z.object({ kind: z.literal('settings') }),
   memory: z.object({ kind: z.literal('memory') }),
   memo: z.object({ kind: z.literal('memo') }),
+  browser: z.object({ kind: z.literal('browser') }),
+  drive: z.object({
+    kind: z.literal('drive'),
+    loc: z.catch(z.object({
+      space: z.catch(z.optional(z.nullable(z.string())), undefined),
+      file: z.catch(z.optional(z.nullable(z.string())), undefined),
+      dir: z.catch(z.optional(z.nullable(z.string())), undefined),
+      memos: z.catch(z.optional(z.boolean()), undefined),
+      trash: z.catch(z.optional(z.boolean()), undefined),
+    }), {}),
+    entryId: z.catch(z.optional(z.string()), undefined),
+    preview: z.catch(z.boolean(), false),
+  }),
   preview: z.object({
     kind: z.literal('preview'),
     // Outside the served range the tab would restore as a permanent error
@@ -190,19 +227,7 @@ const persistedStateSchema = z.object({
   active: z.catch(z.int(), 0),
 });
 
-/**
- * The workspace's strip: what the panel last showed there, in any thread. It is
- * the seed a thread with no strip of its own starts from, so a new conversation
- * about the same files opens on them rather than on nothing.
- */
-export function tabsStorageKey(workspaceId: string): string {
-  return `filePanel.tabs.${workspaceId}`;
-}
-
-/** A thread's own strip, which wins over the workspace seed once it exists. */
-export function threadTabsStorageKey(workspaceId: string, threadId: string): string {
-  return `filePanel.tabs.${workspaceId}.t.${threadId}`;
-}
+export { tabsStorageKey, threadTabsStorageKey };
 
 let nextId = 0;
 const newId = () => `t${++nextId}`;
@@ -262,6 +287,10 @@ function revive(t: PersistedTab): FileTab {
 }
 
 function toPersisted({ id: _id, ...body }: PersistableTab): PersistedTab {
+  if (body.kind === 'drive') {
+    const { tab: _tab, version: _version, against: _against, ask: _ask, ...place } = body.loc;
+    return { ...body, loc: place };
+  }
   if (body.kind !== 'file') return body;
   const { location: _location, locationSeq: _seq, ...file } = body;
   return file;
@@ -280,23 +309,43 @@ function serialize({ tabs, activeId }: StripBody): string {
   return JSON.stringify({ tabs: named.map(toPersisted), active });
 }
 
-/** The seed is whatever strip was shown last, in whichever thread, so it is written with every strip. */
-function writeStrip(store: string, seedStore: string | null, json: string): void {
+/**
+ * Save a strip. One handed on from a chat's held strip leaves that copy in
+ * place, kept current, until its own reads back from storage, which refuses
+ * quietly: a reopen then still finds the latest strip.
+ */
+function saveStrip(store: string, strip: TabsState, fresh: boolean): void {
+  const json = serialize(strip);
+  const saved = writeStrip(store, json, fresh);
+  if (!strip.handedFrom) return;
+  // Once saved, the thread's copy is the strip, and a later refusal leaves it
+  // as any thread's is left.
+  if (saved) freshStrips.delete(strip.handedFrom);
+  else if (freshStrips.has(strip.handedFrom)) freshStrips.set(strip.handedFrom, json);
+}
+
+/** Whether the strip is now there to read back. */
+function writeStrip(store: string, json: string, fresh: boolean): boolean {
+  if (fresh) {
+    freshStrips.set(store, json);
+    return true;
+  }
   try {
     userLocalStorage.setItem(store, json);
-    if (seedStore && seedStore !== store) userLocalStorage.setItem(seedStore, json);
+    return userLocalStorage.getItem(store) === json;
   } catch { /* a full or blocked store is not worth failing a render over */ }
+  return false;
 }
 
 /**
  * The strip a key holds, or null when it holds nothing readable. A key that
  * parses to no tabs is a strip the reader emptied on purpose, and comes back
- * as the empty tab rather than as "absent", which would reseed it.
+ * as the empty tab rather than as "absent".
  */
-function readPersisted(key: string | null): StripBody | null {
+function readPersisted(key: string | null, fresh: boolean): StripBody | null {
   if (!key) return null;
   try {
-    const raw = userLocalStorage.getItem(key);
+    const raw = fresh ? freshStrips.get(key) : userLocalStorage.getItem(key);
     if (!raw) return null;
     const saved = persistedStateSchema.safeParse(JSON.parse(raw));
     if (!saved.success) return null;
@@ -338,29 +387,75 @@ function sameView(a: TabBody, b: TabBody): boolean {
     case 'file': return b.kind === 'file' && b.path === a.path;
     case 'preview': return b.kind === 'preview' && b.port === a.port;
     case 'chart': return b.kind === 'chart' && b.symbol === a.symbol;
+    case 'drive': return b.kind === 'drive' && drivePlaceKey(a.loc) === drivePlaceKey(b.loc);
     case 'tool': return b.kind === 'tool' && b.toolCallId === a.toolCallId;
     case 'sources': return b.kind === 'sources' && b.messageId === a.messageId;
     default: return b.kind === a.kind;
   }
 }
 
+/**
+ * One place in a Drive, its path matched as the server matches names, read
+ * as the page reads its address: the trash over all, else a file wherever it
+ * was opened from, else the memo list or a folder.
+ */
+function drivePlaceKey(loc: DriveLocation): string {
+  const where = loc.trash ? 'trash'
+    : loc.file ? `file:${drivePathKey(loc.file)}`
+    : loc.memos ? 'memos'
+    : `dir:${drivePathKey(loc.dir ?? '')}`;
+  return `${loc.space ?? ''}|${where}`;
+}
+
+/**
+ * Whether `loc` names a memo's view or a version, which an open moves the
+ * tab to. A comment asked for is on the document, so it names that view.
+ */
+function namesView(loc: DriveLocation): boolean {
+  return loc.tab != null || loc.version != null || loc.against != null || loc.ask != null;
+}
+
 /** Remake a tab as something else, with the step it left kept to come back to. */
 function navigateIn(state: TabsState, id: string, body: TabBody): TabsState {
   const tab = state.tabs.find((t) => t.id === id);
   const next = replaceIn(state, id, body);
-  if (!tab || sameView(tab, body)) return next;
+  if (!tab || sameStep(tab, body)) return next;
   const back = [...(state.history?.[id]?.back ?? []), bodyOf(tab)].slice(-MAX_HISTORY);
   return { ...next, history: { ...state.history, [id]: { back, forward: [] } } };
 }
 
-/** A step onto `b` from `a` would change nothing on screen; two empty tabs look alike. */
+/**
+ * A step onto `b` from `a` would change nothing on screen; two empty tabs
+ * look alike. A Drive file's view and the list beside it count too, since a
+ * memo's record, a past version or the memo list in place of the folder is
+ * a step on the page and so a step here.
+ */
 function sameStep(a: TabBody, b: TabBody): boolean {
+  if (a.kind === 'drive' && b.kind === 'drive') {
+    return sameView(a, b) && (a.loc.tab ?? null) === (b.loc.tab ?? null) && !!a.loc.memos === !!b.loc.memos
+      && (a.loc.version ?? null) === (b.loc.version ?? null) && (a.loc.against ?? null) === (b.loc.against ?? null);
+  }
   return a.kind === 'empty' ? b.kind === 'empty' : sameView(a, b);
 }
 
 /** Drops a step that shows what the one before it shows, which a step onto it would not change. */
 function collapseRepeats(steps: TabBody[]): TabBody[] {
   return steps.filter((step, at) => at === 0 || !sameStep(step, steps[at - 1]));
+}
+
+/**
+ * `next` with the history of `from`, a tab folded into `intoId`, joined onto
+ * that tab's: Back from the tab it folded into returns to where the reader
+ * moved away from, as it would have without the fold. The surviving tab's own
+ * steps stay on either side of that journey, since where it is now is where
+ * both left off. Where the two journeys meet they can repeat a step (both
+ * began on an empty tab). `step` is false for a fold no move of the reader's
+ * made, which adds no step of its own.
+ */
+function foldHistory(prev: TabsState, next: TabsState, from: FileTab, intoId: string, step = true): TabsState {
+  const kept = prev.history?.[intoId];
+  const back = collapseRepeats([...(kept?.back ?? []), ...(prev.history?.[from.id]?.back ?? []), ...(step ? [bodyOf(from)] : [])]).slice(-MAX_HISTORY);
+  return { ...next, history: { ...next.history, [intoId]: { back, forward: kept?.forward ?? [] } } };
 }
 
 /** Drops the steps that name a deleted file, so Back never lands on a read error. */
@@ -403,9 +498,13 @@ function stepIn(state: TabsState, id: string, dir: HistoryDirection): TabsState 
   const ahead = steps.slice(0, at);
   const behind = [...history[dir === 'back' ? 'forward' : 'back'], bodyOf(tab)].slice(-MAX_HISTORY);
   const fresh = newId();
+  // Kept is the tab's, not the step's: a step recorded while the tab was on
+  // loan comes back kept once the reader kept the tab, so the next link never
+  // takes what they were reading.
+  const step: FileTab = { ...steps[at], id: fresh };
   return {
     ...state,
-    tabs: state.tabs.map((t) => (t.id === id ? { ...steps[at], id: fresh } : t)),
+    tabs: state.tabs.map((t) => (t.id === id ? (isOnLoan(tab) ? step : kept(step)) : t)),
     activeId: state.activeId === id ? fresh : state.activeId,
     history: { ...rest, [fresh]: dir === 'back' ? { back: ahead, forward: behind } : { back: behind, forward: ahead } },
   };
@@ -453,7 +552,7 @@ function closeIn(state: TabsState, id: string): TabsState {
   const at = state.tabs.findIndex((t) => t.id === id);
   if (at < 0) return state;
   const tabs = state.tabs.filter((t) => t.id !== id);
-  if (!tabs.length) return { ...blankStrip(), key: state.key };
+  if (!tabs.length) return { ...blankStrip(), key: state.key, handedFrom: state.handedFrom };
   const activeId = id === state.activeId ? (tabs[at] ?? tabs[at - 1]).id : state.activeId;
   const { [id]: _closed, ...history } = state.history ?? {};
   return { ...state, tabs, activeId, history };
@@ -467,10 +566,12 @@ function closeIn(state: TabsState, id: string): TabsState {
  * request, not eight: the bodies live in the React Query cache, keyed by path,
  * and a tab is only a claim on one.
  *
- * A thread without a strip of its own inherits the workspace's: a new
- * conversation is usually about the files the last one left open. Until a
- * fresh chat has a thread id (its first message mints one) the strip is the
- * workspace's, and it carries over unchanged when the id arrives.
+ * A thread without a strip of its own starts empty. Inheriting the strip the
+ * workspace showed last put a file from an earlier conversation beside a new
+ * one about something else, which reads as the agent having opened it. A
+ * fresh chat keeps its strip in memory until its first message mints a thread
+ * id, and the strip carries over to that thread unchanged. Given `chat`, that
+ * strip is held under the chat, so it outlives this mount.
  *
  * `persist: false` keeps a strip in memory for the life of the mount: it reads
  * and writes nothing, including the last chart symbol. Its identity still
@@ -479,53 +580,69 @@ function closeIn(state: TabsState, id: string): TabsState {
  * second's id.
  *
  * `active: false` is a panel that is mounted but not on screen: it reads its
- * strip and keeps it, but writes nothing while hidden. The seed is the strip
- * shown last, and a hidden panel is not showing anything; a write from it
- * would put its tabs under the next conversation in place of the ones the
- * reader is looking at. It writes again once it is back on screen.
+ * strip and keeps it, but writes nothing while hidden. It writes again once it
+ * is back on screen.
  */
 export function useFileTabs(
   workspaceId: string,
   threadId?: string | null,
-  { persist = true, active: onScreen = true }: { persist?: boolean; active?: boolean } = {},
+  { persist = true, active: onScreen = true, chat }: { persist?: boolean; active?: boolean; chat?: string } = {},
 ) {
   // Which strip this is. No key for an adapter mount (a share has no workspace
   // of its own), so two shares cannot inherit each other's tab strip.
-  const seedKey = workspaceId ? tabsStorageKey(workspaceId) : null;
-  const key = workspaceId && threadId ? threadTabsStorageKey(workspaceId, threadId) : seedKey;
+  const freshKey = workspaceId ? tabsStorageKey(workspaceId, chat) : null;
+  const key = workspaceId && threadId ? threadTabsStorageKey(workspaceId, threadId) : freshKey;
 
-  // Where it is kept, which is nowhere unless it persists.
-  const seedStore = persist ? seedKey : null;
-  const store = persist ? key : null;
+  // Where it is kept: a thread's in storage, a fresh chat's in memory under
+  // the chat, and nowhere when it does not persist or has neither.
+  const fresh = !threadId;
+  const store = persist && (threadId || chat) ? key : null;
 
-  const [state, setState] = useState<TabsState>(() => ({
-    ...(readPersisted(store) ?? readPersisted(seedStore) ?? blankStrip()),
-    key,
-  }));
+  // A thread with nothing saved yet takes what its chat held before the
+  // thread existed: the panel may have been closed when the first message
+  // minted it, so no mount saw the switch below.
+  const held = (): TabsState | null => {
+    const strip = chat && store && !fresh ? readPersisted(freshKey, true) : null;
+    return strip && { ...strip, key, handedFrom: freshKey ?? undefined };
+  };
+  const [state, setState] = useState<TabsState>(() => {
+    const own = readPersisted(store, fresh);
+    return own ? { ...own, key } : held() ?? { ...blankStrip(), key };
+  });
 
   // A thread switch is a different strip, not a reordering of this one. A
-  // thread with nothing saved keeps what is on screen when the workspace is the
-  // same (that is the seed, and keeping it in memory keeps its locations too);
-  // a new workspace reads its own seed.
-  const lastKey = useRef(key);
-  const lastSeed = useRef(seedKey);
-  useEffect(() => {
-    if (lastKey.current === key) return;
-    const sameWorkspace = lastSeed.current === seedKey;
-    lastKey.current = key;
-    lastSeed.current = seedKey;
-    setState((prev) => ({
-      ...(readPersisted(store) ?? (sameWorkspace ? prev : (readPersisted(seedStore) ?? blankStrip()))),
-      key,
-    }));
-  }, [key, seedKey, store, seedStore]);
+  // thread with nothing saved takes what its chat held, as above, or starts
+  // empty. The thread a fresh chat in this workspace just became keeps what is
+  // on screen instead (and its locations with it); the chat keys the panel by
+  // instance, so the mount lives through that change. Switched during render, not in an effect: the
+  // panel's target opens its file in a layout effect of the same update (a
+  // link to another workspace's file moves the panel and opens the file at
+  // once), and a switch landing after it would replace that tab with the new
+  // workspace's empty strip.
+  const [shownKey, setShownKey] = useState(key);
+  if (shownKey !== key) {
+    const minted = shownKey === freshKey;
+    setShownKey(key);
+    setState((prev) => {
+      const own = readPersisted(store, fresh);
+      if (own) return { ...own, key };
+      // The strip on screen is the chat's held one, with its live locations.
+      // Without a chat it was held by no one, so there is no copy to retire.
+      if (minted) return { ...prev, key, handedFrom: chat ? shownKey ?? undefined : undefined };
+      return held() ?? { ...blankStrip(), key };
+    });
+  }
 
   // Written only once the strip on screen is the one this key names; the
   // render between a key change and the switch above still holds the old strip.
+  // A hidden panel saves one thing: a chat's held strip handed to the thread
+  // its first message minted after the reader moved on, since the chat can be
+  // dropped before it is shown again and the held copy goes with it.
   useEffect(() => {
-    if (!store || !onScreen || state.key !== key) return;
-    writeStrip(store, seedStore, serialize(state));
-  }, [state, key, store, seedStore, onScreen]);
+    const handing = !!state.handedFrom && freshStrips.has(state.handedFrom);
+    if (!store || (!onScreen && !handing) || state.key !== key) return;
+    saveStrip(store, state, fresh);
+  }, [state, key, store, onScreen, fresh]);
 
   /**
    * Close the last tab along with the panel. The emptied strip is written
@@ -534,11 +651,12 @@ export function useFileTabs(
    * because a host animating the panel out keeps this mount, and a reopen
    * inside that window gets it back.
    */
+  const { handedFrom } = state;
   const closeOut = useCallback(() => {
-    const blank = blankStrip();
+    const blank = { ...blankStrip(), handedFrom };
     setState((prev) => ({ ...blank, key: prev.key }));
-    if (store && onScreen) writeStrip(store, seedStore, serialize(blank));
-  }, [store, seedStore, onScreen]);
+    if (store && onScreen) saveStrip(store, { ...blank, key: store }, fresh);
+  }, [store, onScreen, fresh, handedFrom]);
 
   const activate = useCallback((id: string) => {
     setState((prev) => (prev.activeId === id ? prev : { ...prev, activeId: id }));
@@ -591,22 +709,22 @@ export function useFileTabs(
   }, []);
 
   /** A second open of a singleton kind comes back to the tab it already has. */
-  const openSingleton = useCallback((kind: SingletonKind) => {
-    setState((prev) => place(prev, (t) => t.kind === kind, () => ({ kind })));
+  /**
+   * `focus: false` is for what the agent starts, a watch or browsing, with the
+   * reader on something else: the tab joins the end of the strip and the reader
+   * stays on what they were reading.
+   */
+  const openSingleton = useCallback((kind: SingletonKind, { focus = true }: { focus?: boolean } = {}) => {
+    setState((prev) => {
+      if (focus) return place(prev, (t) => t.kind === kind, () => ({ kind }));
+      return prev.tabs.some((t) => t.kind === kind) ? prev : { ...prev, tabs: [...prev.tabs, { id: newId(), kind }] };
+    });
   }, []);
   const openSettings = useCallback(() => openSingleton('settings'), [openSingleton]);
   const openMemory = useCallback(() => openSingleton('memory'), [openSingleton]);
   const openMemo = useCallback(() => openSingleton('memo'), [openSingleton]);
-  /**
-   * `focus: false` is for a watch the agent started: the tab joins the end of
-   * the strip and the reader stays on what they were reading.
-   */
-  const openStatus = useCallback(({ focus = true }: { focus?: boolean } = {}) => {
-    if (focus) return openSingleton('status');
-    setState((prev) => (prev.tabs.some((t) => t.kind === 'status')
-      ? prev
-      : { ...prev, tabs: [...prev.tabs, { id: newId(), kind: 'status' }] }));
-  }, [openSingleton]);
+  const openStatus = useCallback((options?: { focus?: boolean }) => openSingleton('status', options), [openSingleton]);
+  const openBrowser = useCallback((options?: { focus?: boolean }) => openSingleton('browser', options), [openSingleton]);
 
   /**
    * One tab per port: a second open of a running app comes back to the tab it
@@ -662,14 +780,8 @@ export function useFileTabs(
           const { workspaceId: _dropped, ...rest } = t;
           return { ...rest, timeframe: tab.timeframe, ...(tab.workspaceId && { workspaceId: tab.workspaceId }) };
         });
-        // So is its history: Back from the tab it folded into returns to the
-        // ticker the reader moved away from, as it would have without the fold.
-        // The surviving tab's own steps stay on either side of that journey,
-        // since its current ticker is where both left off. Where the two
-        // journeys meet they can repeat a step (both began on an empty tab).
-        const kept = prev.history?.[other.id];
-        const back = collapseRepeats([...(kept?.back ?? []), ...(prev.history?.[id]?.back ?? []), bodyOf(tab)]).slice(-MAX_HISTORY);
-        return { ...folded, activeId: other.id, history: { ...folded.history, [other.id]: { back, forward: kept?.forward ?? [] } } };
+        // So is its history.
+        return { ...foldHistory(prev, folded, tab, other.id), activeId: other.id };
       }
       const { id: _id, ...chart } = tab;
       return navigateIn(prev, id, { ...chart, symbol: ticker });
@@ -689,6 +801,84 @@ export function useFileTabs(
     }), { loan: true }));
   }, []);
 
+  /**
+   * One tab per place in a Drive: a second open comes back to its tab, and a
+   * first lands on the loaned Drive tab unless pinned, as a file's does. A
+   * view the open names (a memo's record, a version) moves the tab there, a
+   * step Back undoes, as a move inside the tab is; one that names none leaves
+   * it where the reader was.
+   */
+  const openDrive = useCallback(({ loc, pin = false }: { loc: DriveLocation; pin?: boolean }) => {
+    const key = drivePlaceKey(loc);
+    const match = (t: FileTab) => t.kind === 'drive' && drivePlaceKey(t.loc) === key;
+    const make = (existing: FileTab | null): TabBody => {
+      const was = existing?.kind === 'drive' ? existing : null;
+      return {
+        kind: 'drive',
+        // An open names a path, so the tab learns the id of whatever is there.
+        loc: was && !namesView(loc) ? { ...loc, tab: was.loc.tab, version: was.loc.version, against: was.loc.against } : loc,
+        preview: was ? (pin ? false : was.preview) : !pin,
+      };
+    };
+    setState((prev) => {
+      const existing = prev.tabs.find(match);
+      return existing ? navigateIn(prev, existing.id, make(existing)) : place(prev, match, make, { loan: !pin });
+    });
+  }, []);
+
+  /**
+   * Move a Drive tab to another place, as a link in a browser tab does: a
+   * step back can undo, and the tab is kept from then on. `replace` corrects
+   * where the tab is instead (the file renamed under it, an address the file
+   * reads otherwise), adding no step and leaving it on loan. A place has one
+   * tab, so a move onto a place another tab shows folds the two, journeys
+   * and all.
+   */
+  const goDrive = useCallback((id: string, loc: DriveLocation, { replace = false }: { replace?: boolean } = {}) => {
+    setState((prev) => {
+      const tab = prev.tabs.find((t) => t.id === id);
+      if (tab?.kind !== 'drive') return prev;
+      const body: TabBody = {
+        kind: 'drive',
+        loc,
+        // The id names the file a correction keeps; a move elsewhere learns its own.
+        ...(replace && tab.entryId && { entryId: tab.entryId }),
+        preview: replace ? tab.preview : false,
+      };
+      const key = drivePlaceKey(loc);
+      const other = prev.tabs.find((t) => t.id !== id && t.kind === 'drive' && drivePlaceKey(t.loc) === key);
+      // The tab moved gives way to the one already there, as an open of the
+      // place comes back to it, taking it to the view named; a move the reader
+      // made keeps it. Only a loaned tab there gives way to a kept one instead.
+      if (other && !(isOnLoan(other) && !isOnLoan(tab))) {
+        // A correction says which file is at the place now, so the tab there
+        // takes that file's id; its own named the file that was.
+        // A move the reader made names its whole place, the document view
+        // included; a correction keeps the view the tab there shows unless it
+        // names one.
+        const folded = foldHistory(prev, patchIn(closeIn(prev, id), other.id, (t) => (t.kind !== 'drive' ? t : {
+          ...t,
+          ...((!replace || namesView(loc)) && { loc }),
+          ...(!replace && { preview: false }),
+          ...(replace && tab.entryId && { entryId: tab.entryId }),
+        })), tab, other.id, !replace);
+        return prev.activeId === id ? { ...folded, activeId: other.id } : folded;
+      }
+      // A correction can land after the reader moved to another tab (a trash
+      // that took a moment): it leaves the tab in front where it is, unless
+      // that is the loaned tab giving way, whose place this tab now shows.
+      const moved = replace ? { ...replaceIn(prev, id, body), activeId: prev.activeId } : navigateIn(prev, id, body);
+      if (!other) return moved;
+      const closed = closeIn(moved, other.id);
+      return prev.activeId === other.id ? { ...closed, activeId: id } : closed;
+    });
+  }, []);
+
+  /** Keeps the open file's id on its Drive tab, to find it again after a move. */
+  const trackDrive = useCallback((id: string, entryId: string) => {
+    setState((prev) => patchIn(prev, id, (t) => (t.kind === 'drive' && t.entryId !== entryId ? { ...t, entryId } : t)));
+  }, []);
+
   /** One tab per turn; a first open lands on the loaned sources tab. */
   const openSources = useCallback((messageId: string) => {
     setState((prev) => place(prev, (t) => t.kind === 'sources' && t.messageId === messageId, (existing) => ({
@@ -699,10 +889,12 @@ export function useFileTabs(
   }, []);
 
   const pinTab = useCallback((id: string) => {
-    patchTab(id, (t) => (isOnLoan(t) ? { ...t, preview: false } : t));
+    patchTab(id, kept);
   }, [patchTab]);
 
   const closeTab = useCallback((id: string) => setState((prev) => closeIn(prev, id)), []);
+  /** Several at once, each closed as `closeTab` would, so the one left in front is the neighbour of the last to go. */
+  const closeTabs = useCallback((ids: readonly string[]) => setState((prev) => ids.reduce(closeIn, prev)), []);
 
   /** What a step from this tab would show, or null where it has none to take. */
   const historyTarget = useCallback((id: string, dir: HistoryDirection): TabBody | null => {
@@ -743,6 +935,7 @@ export function useFileTabs(
     openFile,
     pinTab,
     closeTab,
+    closeTabs,
     closeOut,
     newTab,
     showListing,
@@ -750,11 +943,15 @@ export function useFileTabs(
     openMemory,
     openMemo,
     openStatus,
+    openBrowser,
     openPreview,
     openChart,
     retargetChart,
     openTool,
     openSources,
+    openDrive,
+    goDrive,
+    trackDrive,
     patchTab,
     clearLocation,
     historyTarget,
@@ -762,8 +959,8 @@ export function useFileTabs(
     forgetPaths,
   }), [
     state.tabs, activeTab, openPaths,
-    activate, openFile, pinTab, closeTab, closeOut, newTab, showListing, openSettings, openMemory, openMemo, openStatus,
-    openPreview, openChart, retargetChart, openTool, openSources, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
+    activate, openFile, pinTab, closeTab, closeTabs, closeOut, newTab, showListing, openSettings, openMemory, openMemo, openStatus, openBrowser,
+    openPreview, openChart, retargetChart, openTool, openSources, openDrive, goDrive, trackDrive, patchTab, clearLocation, historyTarget, stepHistory, forgetPaths,
   ]);
 }
 

@@ -5,6 +5,7 @@ import { SwapCell } from '@/components/ui/crossfade';
 import { motion } from '@/lib/framer';
 import { SPRING_FOLD } from '@/lib/motion';
 import { formatWorkedFor } from '@/lib/elapsed';
+import { writeRolling } from '@/lib/rollingDigits';
 import { announceAnchoredToggle } from '../../utils/anchoredToggle';
 import { TURN_END_DELAY, isFreshSend, playEntrance } from './transcriptMotion';
 import type { FoldState } from './types';
@@ -24,6 +25,9 @@ export interface TurnFoldProps {
   /** The message that opened the turn was sent from this view, so the row
    *  arrives with it (see `isFreshSend`). */
   sentHere?: boolean;
+  /** The thread held the turn before any work (a compaction ahead of its
+   *  first call), so the row arrives as the hold ends, not with the send. */
+  afterHold?: boolean;
   /** The turn, which `onToggle` is called with. */
   turnIndex: number;
   onToggle: (turnIndex: number) => void;
@@ -41,12 +45,13 @@ const ROW_STYLE: React.CSSProperties = {
   paddingTop: '5px',
   paddingBottom: '5px',
   marginBottom: '0.5rem',
-  borderBottom: '1px solid var(--color-border-muted)',
-  fontSize: '0.8125rem',
+  // Terminal's label size (its case and tracking, and the card's divider
+  // under it, are the row's classes).
+  fontSize: 'var(--cs-text-label, 0.8125rem)',
   color: 'var(--Labels-Tertiary)',
 };
 
-const CONTROL_STYLE: React.CSSProperties = { color: 'inherit', font: 'inherit' };
+const CONTROL_STYLE: React.CSSProperties = { color: 'inherit', font: 'inherit', textTransform: 'inherit' };
 
 /**
  * The header that stands in for a turn's process: a running clock while the
@@ -54,12 +59,13 @@ const CONTROL_STYLE: React.CSSProperties = { color: 'inherit', font: 'inherit' }
  * props, since the list re-renders on every streamed frame and a long thread
  * has a row for each of its settled turns.
  */
-export const TurnFold = memo(function TurnFold({ state, startedAt, completedAt, sentHere, turnIndex, onToggle }: TurnFoldProps): React.ReactElement {
+export const TurnFold = memo(function TurnFold({ state, startedAt, completedAt, sentHere, afterHold, turnIndex, onToggle }: TurnFoldProps): React.ReactElement {
   const { t } = useTranslation();
   const rowRef = useRef<HTMLDivElement>(null);
   // The row is in place from the send on, so nothing is ever inserted above a
-  // reply already typing. It fades in with the message that opened it.
-  const [enter] = useState(() => isFreshSend(sentHere === true, startedAt));
+  // reply already typing. It fades in with the message that opened it, or
+  // with the hold's end, which comes before any reply.
+  const [enter] = useState(() => (afterHold === true && state === 'live') || isFreshSend(sentHere === true, startedAt));
   useLayoutEffect(() => (enter && rowRef.current ? playEntrance(rowRef.current) : undefined), [enter]);
 
   const workedFor = completedAt === undefined
@@ -67,7 +73,7 @@ export const TurnFold = memo(function TurnFold({ state, startedAt, completedAt, 
     : t('chat.workedFor', { duration: formatWorkedFor(completedAt - startedAt, t) });
 
   return (
-    <div ref={rowRef} style={ROW_STYLE} data-turn-fold={state}>
+    <div ref={rowRef} className="rule-b [text-transform:var(--term-case)] tracking-[calc(0.08em*var(--term-track))]" style={ROW_STYLE} data-turn-fold={state}>
       <SwapCell
         swapKey={state === 'live' ? 'live' : 'settled'}
         layerClassName="inline-flex"
@@ -107,7 +113,7 @@ export const TurnFold = memo(function TurnFold({ state, startedAt, completedAt, 
  * clock through React state would add a commit per second to that, for one
  * word that no other part of the tree reads. The first write is a layout
  * effect, so the first painted frame already carries the text while render
- * stays free of the clock.
+ * stays free of the clock. Each tick rolls the digits that changed.
  */
 export function WorkingLabel({ startedAt }: { startedAt: number }): React.ReactElement {
   const { t } = useTranslation();
@@ -116,7 +122,7 @@ export function WorkingLabel({ startedAt }: { startedAt: number }): React.ReactE
   useLayoutEffect(() => {
     const write = () => {
       const el = ref.current;
-      if (el) el.textContent = t('chat.workingFor', { duration: formatWorkedFor(Date.now() - startedAt, t) });
+      if (el) writeRolling(el, t('chat.workingFor', { duration: formatWorkedFor(Date.now() - startedAt, t) }));
     };
     write();
     const id = setInterval(write, 1000);

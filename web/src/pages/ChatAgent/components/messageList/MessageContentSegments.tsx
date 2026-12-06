@@ -2,10 +2,12 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, memo
 import ActivityBlock from '../ActivityBlock';
 import type { ActivityItem } from './activityTypes';
 import { INLINE_ARTIFACT_MAP, openCardTarget } from '../charts/InlineArtifactCards';
+import { InlineChartLayerCard } from '../charts/InlineChartLayerCard';
 import { PILL_ROW_CLASS } from '../charts/pillArtifacts';
 import type { OpenFileHandler } from '../../utils/fileLocation';
 import UserQuestionCard from '../UserQuestionCard';
 import CreateWorkspaceCard from '../CreateWorkspaceCard';
+import { WorkspaceCreatedSlip } from './WorkspaceCreatedSlip';
 import StartQuestionCard from '../StartQuestionCard';
 import SecretaryConfirmCard from '../SecretaryConfirmCard';
 import CreditPauseCard from '../CreditPauseCard';
@@ -17,12 +19,13 @@ import AnalystHandoffRun, { type AnalystHandoffMember } from './AnalystHandoffRu
 import { ArtifactCommentReplyLines, type CommentReplyMember } from '../artifactComments/ArtifactCommentReplyLine';
 import { WORKFLOW_TASK_TYPE } from '../../session/subagents/workflowRunState';
 import { SubagentStopNotices } from '../SubagentStopNotice';
-import type { CreditPauseState, PendingToolCallChunk, PTCAgentProposalState, SubagentTaskRecord, ToolApprovalState } from '@/types/chat';
+import type { CreditPauseState, PendingToolCallChunk, PTCAgentProposalState, SubagentTaskRecord, ToolApprovalState, WidgetDraft } from '@/types/chat';
 import TextMessageContent from '../TextMessageContent';
 import { visibleParagraphPrefix } from '@/lib/paragraphGate';
 import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
-import InlineWidget from '../viewers/InlineWidget';
-import { NotificationDivider } from './NotificationDivider';
+import WidgetBlock from '../viewers/WidgetBlock';
+import type { HtmlWidgetData } from '../../hooks/utils/types';
+import { renderNotification } from './notices';
 import { normalizeSubagentText } from './normalizeSubagentText';
 import StructuredResultBlock from './StructuredResultBlock';
 import { parseStructuredResult } from '../../utils/structuredResult';
@@ -32,9 +35,9 @@ import { FoldPanel } from './FoldPanel';
 import { CardArrivals, type ArrivingCard } from './CardArrivals';
 import { useMotionSafe } from '@/lib/reducedMotion';
 import { useProseReport } from './proseTyping';
-import { projectContent, blockIsProcess, blockVisible, streamingTextBlockIndex, type ContentProjection } from './contentProjection';
+import { projectContent, blockIsProcess, blockVisible, replyStartKey, streamingTextBlockIndex, type ContentProjection } from './contentProjection';
 import { EMPTY_OBJ } from './types';
-import type { ContentSegmentRecord, FoldState, ToolCallProcessRecord } from './types';
+import type { ContentSegmentRecord, FoldState, SubagentInfo, ToolCallProcessRecord } from './types';
 import type {
   CreateWorkspaceRenderBlock,
   CreditPauseRenderBlock,
@@ -58,34 +61,44 @@ interface MessageContentSegmentsProps {
   contentProjection?: ContentProjection;
   reasoningProcesses: Record<string, Record<string, unknown>>;
   toolCallProcesses: Record<string, ToolCallProcessRecord>;
-  todoListProcesses: Record<string, Record<string, unknown>>;
   subagentTasks: Record<string, SubagentTaskRecord>;
   userQuestions?: Record<string, Record<string, unknown>>;
   workspaceProposals?: Record<string, Record<string, unknown>>;
   questionProposals?: Record<string, Record<string, unknown>>;
   pendingToolCallChunks?: Record<string, PendingToolCallChunk>;
+  /** Landed ShowWidget calls still drawing their preview (`AssistantMessage.widgetDrafts`). */
+  widgetDrafts?: Record<string, WidgetDraft>;
   isStreaming?: boolean;
   /** How much of the turn this bubble draws; `unfolded` is the full transcript. */
   fold?: FoldState;
-  /** The last visible bubble of its backend turn: the only one with an answer. */
+  /** The last visible bubble of its backend turn. */
   isTurnTail?: boolean;
+  /** The bubble closes a reply (`computeReplyEnds`), so a fold keeps its last
+   *  text: the turn's tail, or the last bubble before a steer. */
+  endsReply?: boolean;
   isSubagentView?: boolean;
   readOnly?: boolean;
+  /** A shared workspace's turn another member sent: its questions and
+   *  approvals are theirs to answer, so they draw without actions. */
+  othersPause?: boolean;
   ptcAgentProposals?: Record<string, PTCAgentProposalState>;
   secretaryActionProposals?: Record<string, Record<string, unknown>>;
   creditPauses?: Record<string, CreditPauseState>;
   toolApprovals?: Record<string, ToolApprovalState>;
-  htmlWidgetProcesses?: Record<string, Record<string, unknown>>;
+  htmlWidgetProcesses?: Record<string, HtmlWidgetData>;
   dispatcherContext?: { threadId: string; workspaceId: string } | null;
   /** The message these are, under which its prose reports its typing. */
   messageId?: string;
+  /** The thread that holds this turn's task runs when it is another thread's:
+   *  a turn a fork borrowed, whose task cards open there. */
+  taskThreadId?: string | null;
 }
 
 interface TextBlockProps {
   block: TextRenderBlock;
   isStreaming: boolean;
   isSubagentView: boolean;
-  /** The message's last prose block: where a turn-end landing puts the viewport top. */
+  /** Where a turn-end landing puts the viewport top (`replyStartKey`). */
   isReplyStart: boolean;
   onOpenFile?: OpenFileHandler;
   onRevealed?: (key: string, done: boolean) => void;
@@ -104,7 +117,7 @@ interface TextBlockProps {
  *  did. Nothing is held past the turn either: the hold only applies while the
  *  message streams, so a settle or an error releases it. */
 const HOLDS_FOR_PROSE = new Set<RenderBlock['type']>([
-  'activity', 'subagent_task', 'html_widget', 'compact_artifact', 'notification',
+  'activity', 'subagent_task', 'html_widget', 'compact_artifact', 'chart_layers', 'notification',
 ]);
 
 type RunKind = 'pill' | 'line' | 'subagent' | 'analyst';
@@ -159,11 +172,11 @@ function TextBlock({ block, isStreaming, isSubagentView, isReplyStart, onOpenFil
   return isReplyStart && rendersNow ? <div data-reply-start="">{textEl}</div> : textEl;
 }
 
-export const MessageContentSegments = memo(function MessageContentSegments({ segments, contentProjection, reasoningProcesses, toolCallProcesses, todoListProcesses: _todoListProcesses, subagentTasks, userQuestions = EMPTY_OBJ, workspaceProposals = EMPTY_OBJ, questionProposals = EMPTY_OBJ, pendingToolCallChunks = EMPTY_OBJ, isStreaming, fold = 'unfolded', isTurnTail = false, isSubagentView = false, readOnly = false, ptcAgentProposals = EMPTY_OBJ, secretaryActionProposals = EMPTY_OBJ, creditPauses = EMPTY_OBJ, toolApprovals = EMPTY_OBJ, htmlWidgetProcesses = EMPTY_OBJ, dispatcherContext, messageId }: MessageContentSegmentsProps): React.ReactElement {
+export const MessageContentSegments = memo(function MessageContentSegments({ segments, contentProjection, reasoningProcesses, toolCallProcesses, subagentTasks, userQuestions = EMPTY_OBJ, workspaceProposals = EMPTY_OBJ, questionProposals = EMPTY_OBJ, pendingToolCallChunks = EMPTY_OBJ, widgetDrafts = EMPTY_OBJ, isStreaming, fold = 'unfolded', isTurnTail = false, endsReply = isTurnTail, isSubagentView = false, readOnly = false, othersPause = false, ptcAgentProposals = EMPTY_OBJ, secretaryActionProposals = EMPTY_OBJ, creditPauses = EMPTY_OBJ, toolApprovals = EMPTY_OBJ, htmlWidgetProcesses = EMPTY_OBJ, dispatcherContext, messageId, taskThreadId = null }: MessageContentSegmentsProps): React.ReactElement {
   const { turnDisplay } = useTranscriptDisplay();
   const motionSafe = useMotionSafe();
   const {
-    onOpenSubagentTask, onOpenFile, onToolCallDetailClick, onOpenChart,
+    onOpenSubagentTask: openSubagentTask, onOpenFile, onToolCallDetailClick, onOpenChart,
     onAnswerQuestion, onSkipQuestion,
     onApproveCreateWorkspace, onRejectCreateWorkspace,
     onApproveStartQuestion, onRejectStartQuestion,
@@ -171,8 +184,14 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
     onApproveSecretaryAction, onRejectSecretaryAction,
     onResumeCreditPause,
     onApproveToolCall, onRejectToolCall,
-    onWidgetSendPrompt,
+    widgetPrompts,
   } = useMessageActions();
+  const onOpenSubagentTask = useMemo(
+    () => (openSubagentTask && taskThreadId
+      ? (info: SubagentInfo) => openSubagentTask(info, taskThreadId)
+      : openSubagentTask),
+    [openSubagentTask, taskThreadId],
+  );
 
   // Stable, because `ActivityBlock` is memoized and its other props survive a
   // render that only advanced the typewriter. A fresh closure here would hand
@@ -199,8 +218,15 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
 
   const projection = useMemo(() => {
     if (contentProjection && (contentProjection.nextExpiry === null || contentProjection.nextExpiry > now)) return contentProjection;
-    return projectContent({ segments, reasoningProcesses, toolCallProcesses, isStreaming, isSubagentView, pendingToolCallChunks, now, root }, contentProjection);
-  }, [contentProjection, segments, reasoningProcesses, toolCallProcesses, isStreaming, isSubagentView, pendingToolCallChunks, now, root]);
+    // Without the notices the list draws above the turn, as it was built.
+    const skip = contentProjection?.skipSegments ?? 0;
+    const next = projectContent({
+      segments: skip ? segments.slice(skip) : segments,
+      reasoningProcesses, toolCallProcesses, isStreaming, isSubagentView, pendingToolCallChunks, widgetDrafts, now, root,
+      cardedCharts: contentProjection?.cardedCharts,
+    }, contentProjection);
+    return (next.skipSegments ?? 0) === skip ? next : { ...next, skipSegments: skip };
+  }, [contentProjection, segments, reasoningProcesses, toolCallProcesses, isStreaming, isSubagentView, pendingToolCallChunks, widgetDrafts, now, root]);
   const { blocks: renderBlocks, preparingToolCall, nextExpiry } = projection;
 
   useEffect(() => {
@@ -260,6 +286,9 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
     }
   }
 
+  // Whether this viewer answers the turn's pauses: never on a read-only
+  // surface, nor on another member's turn, whose cards draw without actions.
+  const answers = !readOnly && !othersPause;
   const proposalOf = (block: PTCAgentRenderBlock): PTCAgentProposalState | undefined =>
     block.proposal ?? ptcAgentProposals[block.segment.proposalId!];
 
@@ -278,8 +307,9 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
     return null;
   };
 
-  const blockIsVisible = renderBlocks.map((block) => blockVisible(projection, block, fold, isTurnTail));
-  const blockFolds = renderBlocks.map((block) => fold !== 'unfolded' && blockIsProcess(projection, block, isTurnTail));
+  const blockIsVisible = renderBlocks.map((block) => blockVisible(projection, block, fold, endsReply));
+  const replyStart = replyStartKey(projection, fold, endsReply);
+  const blockFolds = renderBlocks.map((block) => fold !== 'unfolded' && blockIsProcess(projection, block, endsReply));
 
   // A lookup's card draws one box with the lookup card of its type above it:
   // a series of quotes or charts reads as one, but a search under a chart
@@ -389,11 +419,16 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
           );
         }
 
-        if (block.type === 'notification') {
-          const notifSeg = (block as NotificationRenderBlock).segment;
+        if (block.type === 'chart_layers') {
           return (
-            <NotificationDivider key={block.key} content={notifSeg.content} fallback={notifSeg.fallback} detail={notifSeg.detail} detailKind={notifSeg.detailKind} />
+            <div key={block.key}>
+              <InlineChartLayerCard card={block.card} />
+            </div>
           );
+        }
+
+        if (block.type === 'notification') {
+          return <React.Fragment key={block.key}>{renderNotification((block as NotificationRenderBlock).segment)}</React.Fragment>;
         }
 
         if (block.type === 'text') {
@@ -402,7 +437,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
               key={block.key}
               block={block as TextRenderBlock}
               isStreaming={blockIdx === streamingTextIdx}
-              isReplyStart={block.key === projection.lastTextKey}
+              isReplyStart={block.key === replyStart}
               isSubagentView={isSubagentView}
               onOpenFile={onOpenFile}
               onRevealed={onRevealed}
@@ -412,20 +447,17 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
         }
 
         if (block.type === 'html_widget') {
-          const widgetSeg = (block as HtmlWidgetRenderBlock).segment;
-          const widgetData = (htmlWidgetProcesses as Record<string, { html: string; title: string; data?: Record<string, string> }> | undefined)?.[widgetSeg.widgetId!];
-          if (!widgetData) return null;
+          const { widgetId, preview } = block as HtmlWidgetRenderBlock;
+          const widget = htmlWidgetProcesses[widgetId];
+          if (!widget && !preview) return null;
           return (
             // Keep the widget's own margins inside a stable transcript block.
             // Otherwise the list's gap overrides them until the preceding fold hides,
             // then restores them in one frame at the end of the animation.
+            // One element from the first streamed argument to the finished
+            // widget: the block keeps its key, so the preview hands over in place.
             <div key={block.key} className="flow-root">
-              <InlineWidget
-                html={widgetData.html}
-                title={widgetData.title}
-                onSendPrompt={onWidgetSendPrompt}
-                data={widgetData.data}
-              />
+              <WidgetBlock widget={widget} preview={preview} widgetId={widgetId} prompts={widgetPrompts} />
             </div>
           );
         }
@@ -459,22 +491,34 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
             <UserQuestionCard
               key={block.key}
               questionData={qd as any} // TODO: type properly, QuestionData not exported
-              onAnswer={readOnly ? undefined : (answer: string) => onAnswerQuestion!(answer, (block as UserQuestionRenderBlock).segment.questionId!, qd.interruptId as string)}
-              onSkip={readOnly ? undefined : () => onSkipQuestion!((block as UserQuestionRenderBlock).segment.questionId!, qd.interruptId as string)}
+              onAnswer={answers ? (answer: string) => onAnswerQuestion!(answer, (block as UserQuestionRenderBlock).segment.questionId!, qd.interruptId as string) : undefined}
+              onSkip={answers ? () => onSkipQuestion!((block as UserQuestionRenderBlock).segment.questionId!, qd.interruptId as string) : undefined}
             />
           );
         }
 
         if (block.type === 'create_workspace') {
           if (readOnly) return null;
-          const wd = (block as CreateWorkspaceRenderBlock).proposal ?? workspaceProposals[(block as CreateWorkspaceRenderBlock).segment.proposalId!];
+          const made = (block as CreateWorkspaceRenderBlock).proposal;
+          // Made without a card in the chat: the workspace, on a line of its own.
+          if (made && made.workspace_name) {
+            return (
+              <WorkspaceCreatedSlip
+                key={block.key}
+                name={String(made.workspace_name ?? '')}
+                workspaceId={typeof made.workspace_id === 'string' ? made.workspace_id : undefined}
+                description={typeof made.workspace_description === 'string' ? made.workspace_description : undefined}
+              />
+            );
+          }
+          const wd = made ?? workspaceProposals[(block as CreateWorkspaceRenderBlock).segment.proposalId!];
           if (!wd) return null;
           return (
             <CreateWorkspaceCard
               key={block.key}
               proposalData={wd as any} // TODO: type properly, ProposalData not exported
-              onApprove={onApproveCreateWorkspace ? () => onApproveCreateWorkspace(wd) : undefined}
-              onReject={onRejectCreateWorkspace ? () => onRejectCreateWorkspace(wd) : undefined}
+              onApprove={answers && onApproveCreateWorkspace ? () => onApproveCreateWorkspace(wd) : undefined}
+              onReject={answers && onRejectCreateWorkspace ? () => onRejectCreateWorkspace(wd) : undefined}
             />
           );
         }
@@ -487,8 +531,8 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
             <StartQuestionCard
               key={block.key}
               proposalData={sqd as any} // TODO: type properly, ProposalData not exported
-              onApprove={onApproveStartQuestion ? () => onApproveStartQuestion(sqd) : undefined}
-              onReject={onRejectStartQuestion ? () => onRejectStartQuestion(sqd) : undefined}
+              onApprove={answers && onApproveStartQuestion ? () => onApproveStartQuestion(sqd) : undefined}
+              onReject={answers && onRejectStartQuestion ? () => onRejectStartQuestion(sqd) : undefined}
             />
           );
         }
@@ -501,8 +545,8 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
             <SecretaryConfirmCard
               key={block.key}
               proposalData={sad as any}
-              onApprove={onApproveSecretaryAction ? () => onApproveSecretaryAction(sad) : undefined}
-              onReject={onRejectSecretaryAction ? () => onRejectSecretaryAction(sad) : undefined}
+              onApprove={answers && onApproveSecretaryAction ? () => onApproveSecretaryAction(sad) : undefined}
+              onReject={answers && onRejectSecretaryAction ? () => onRejectSecretaryAction(sad) : undefined}
             />
           );
         }
@@ -520,7 +564,7 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
             <CreditPauseCard
               key={block.key}
               pauseData={cpd}
-              onResume={!readOnly && onResumeCreditPause ? () => onResumeCreditPause(pauseId, cpd.interruptId) : undefined}
+              onResume={answers && onResumeCreditPause ? () => onResumeCreditPause(pauseId, cpd.interruptId) : undefined}
             />
           );
         }
@@ -552,8 +596,8 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
               data={ta}
               resultPending={resultPending}
               resultLost={resultLost}
-              onApprove={!readOnly && onApproveToolCall && interruptId ? () => onApproveToolCall(approvalId, interruptId, position, attemptId) : undefined}
-              onReject={!readOnly && onRejectToolCall && interruptId ? (message?: string) => onRejectToolCall(approvalId, interruptId, position, message, attemptId) : undefined}
+              onApprove={answers && onApproveToolCall && interruptId ? () => onApproveToolCall(approvalId, interruptId, position, attemptId) : undefined}
+              onReject={answers && onRejectToolCall && interruptId ? (message?: string) => onRejectToolCall(approvalId, interruptId, position, message, attemptId) : undefined}
             />
           );
         }
@@ -620,8 +664,8 @@ export const MessageContentSegments = memo(function MessageContentSegments({ seg
                 <AnalystHandoffRun
                   key={firstKey}
                   members={members}
-                  onApprove={onApprovePTCAgent}
-                  onReject={onRejectPTCAgent}
+                  onApprove={answers ? onApprovePTCAgent : undefined}
+                  onReject={answers ? onRejectPTCAgent : undefined}
                   dispatcherContext={dispatcherContext}
                 />
               );

@@ -12,26 +12,30 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
 from fastapi import HTTPException
 
+from src.server.contracts.status import is_restart_interrupted, restart_resume_expired
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
-from src.server.database.api_keys import is_byok_active
-from src.server.database.oauth_tokens import has_any_oauth_token
 from src.server.database.runs import lifecycle as tl_db
 from src.server.dependencies.usage_limits import enforce_credit_limit
 from src.server.models.chat import ChatMessage, ChatRequest, ThreadOrigin
 from src.server.services import automation_delivery
-from src.server.services.automation_settlement import (
-    Outcome,
-    clean_error_text,
-    settle,
+from src.server.services.automation_computer_wait import (
+    late_note,
+    park_for_computer,
+    stopped_meanwhile,
 )
+from src.server.services.automation_outcomes import LIMITS, Outcome, clean_error_text
+from src.server.services.automation_settlement import plan_message, settle
+from src.server.database.runs.hook_jobs import AUTOMATION_HANDOFF_HOOK, automation_handoff_job
+from src.server.services.runs import restart_drain
 from src.server.services.runs.admission import BUSY_STATES
+from src.server.services.shared_workspaces.turn import TurnIdentity, carried_recorded_as
 from src.server.services.thread_lifecycle_feed import publish_automation_wait
 from src.server.services.turn_runtime import TurnRoute, turn_route
 from src.server.services.webhook_client import WebhookClient
@@ -53,13 +57,72 @@ ABANDONED_AFTER_SECONDS = 5 * 60
 # 429s that are our capacity rather than the user's usage limit.
 _OUR_429_TYPES = frozenset({"burst_limit", "service_unavailable"})
 
-# Automations a firing may still run under after a wait. Any other status,
-# unless the firing started under it (a manual run of a paused automation),
-# means it was paused, disabled or finished meanwhile.
-_RUNNABLE = frozenset({"active", "executing"})
-
 # ``_look_again``'s answer while the thread is still busy.
 _STILL_WAITING = object()
+
+async def hand_off(
+    automation: Dict[str, Any],
+    execution_id: str,
+    thread_id: str,
+    *,
+    from_status: str,
+) -> None:
+    """Leave a firing this draining process has not started a turn for to the
+    next process: back to ``pending``, with a job that starts it there."""
+    job = automation_handoff_job(
+        execution_id=execution_id,
+        automation_id=str(automation["automation_id"]),
+        user_id=automation["user_id"],
+    )
+    handed = await exec_db.hand_off_execution(
+        execution_id, from_statuses=(from_status,), thread_id=thread_id, job=job
+    )
+    logger.info(
+        f"[AUTOMATION_EXEC] Draining, {'handed' if handed else 'could not hand'} "
+        f"the firing to the next process: execution_id={execution_id}"
+    )
+
+
+async def start_handed_off(job: Dict[str, Any]) -> None:
+    """The ``automation_handoff`` job: start the firing a draining process
+    handed over, which runs on the thread its row records. A process that is
+    itself draining hands the job back. One older than the sweep's margin is
+    left to the sweep, which settles it as lost: a firing that late is not
+    the one the user expects."""
+    from src.server.services.automation_scheduler import AutomationScheduler
+
+    if restart_drain.draining():
+        raise RuntimeError("draining; the next process starts it")
+    if datetime.now(timezone.utc) - job["created_at"] > timedelta(
+        seconds=ABANDONED_AFTER_SECONDS
+    ):
+        logger.warning(
+            f"[AUTOMATION_EXEC] Leaving a stale hand-off to the sweep: "
+            f"execution_id={job['payload']['execution_id']}"
+        )
+        return
+    payload = job["payload"]
+    automation = await auto_db.get_automation(payload["automation_id"], payload["user_id"])
+    if automation is None:
+        return
+    if checked := payload.get("checked_computer_id"):
+        # A hand-off from a build that kept the checked computer in the job
+        # rather than on the row: onto the row, where the start reads it.
+        await exec_db.transition_execution(
+            payload["execution_id"], from_statuses=("pending",), to="pending",
+            checked_computer_id=checked,
+        )
+    AutomationScheduler.get_instance().dispatch(
+        automation,
+        payload["execution_id"],
+        name=f"handed_exec_{payload['automation_id'][:8]}",
+    )
+
+
+def register_outbox_executors() -> None:
+    from src.server.services.hook_outbox import register_hook_executor
+
+    register_hook_executor(AUTOMATION_HANDOFF_HOOK, start_handed_off)
 
 
 @dataclass
@@ -73,6 +136,9 @@ class _Firing:
     """
 
     automation: Dict[str, Any]
+    # The computer a computer token's run now was checked to run on; its
+    # turn's START refuses any other (``admission.refuse_moved_off``).
+    checked_computer_id: Optional[str] = None
     route: Optional[TurnRoute] = None
     thread_id: Optional[str] = None
     run_id: Optional[str] = None
@@ -86,6 +152,9 @@ class _Firing:
     # The starts made, and the entries the last one was made for.
     delivery_starts: int = 0
     delivery_entries: Optional[list[str]] = None
+    # What the run tells its agent about starting late, once a wait for its
+    # computer held it past when it was due; None when it is on time.
+    late: Optional[str] = None
 
     @property
     def held(self) -> bool:
@@ -107,14 +176,21 @@ class _Firing:
 
 
 async def _thread_busy(thread_id: str) -> bool:
-    """A turn is live on the thread, or a compact or offload is rewriting it.
+    """A turn is live on the thread, a turn a restart stopped waits for its
+    resume (``report_back.restart``), or a compact or offload is rewriting
+    it.
 
-    Both are read where every worker sees them: the run ledger and the
+    All are read where every worker sees them: the run ledger and the
     mutation registry's advertised op.
     """
     from src.server.services.thread_mutation import ThreadMutationRunner
 
     if await tl_db.get_active_run(thread_id) is not None:
+        return True
+    latest = await tl_db.get_latest_attempt(thread_id)
+    if is_restart_interrupted(latest) and not restart_resume_expired(
+        latest["cancel_requested_at"]
+    ):
         return True
     return await ThreadMutationRunner.get_instance().is_mutating(thread_id)
 
@@ -216,19 +292,33 @@ def _limit_message(e: BaseException) -> Optional[str]:
     return e.detail.get("message") or DEFAULT_STOP_MESSAGE
 
 
+def _computer_unreachable(e: BaseException) -> bool:
+    """The turn's computer did not answer its connect: a machine of the
+    user's own asleep, offline or disconnected, which the firing is skipped
+    for, not failed. One that answered and refused is the automation's, and
+    the tunnel gateway down is ours (``unreachable_code``)."""
+    from ptc_agent.core.sandbox.unreachable import unreachable_code
+
+    return unreachable_code(e) is not None
+
+
 def _our_failure(e: BaseException) -> bool:
     """An outage of ours rather than the automation's failure.
 
     The credit gate's 503 is its fail-closed answer when the quota service
     gives no verdict, a burst or unavailable 429 is our capacity, an
-    unavailable writer guard is the checkpoint store, and a workspace moving
-    to another computer is its owner's doing, not the automation's. A usage
-    limit is not here either: it is ``_limit_message``'s, and never a strike.
+    unavailable writer guard is the checkpoint store, the tunnel gateway not
+    answering is the service's own, and a workspace moving to another
+    computer is its owner's doing, not the automation's. A usage limit is not
+    here either: it is ``_limit_message``'s, and never a strike.
     """
+    from ptc_agent.core.sandbox.unreachable import unanswered_code
     from src.server.database.workspace import WorkspaceMovingError
     from src.server.services.writer_guard import WriterGuardUnavailable
 
     if isinstance(e, (WriterGuardUnavailable, WorkspaceMovingError)):
+        return True
+    if unanswered_code(e) == "gateway_unreachable":
         return True
     if not isinstance(e, HTTPException):
         return False
@@ -239,18 +329,41 @@ def _our_failure(e: BaseException) -> bool:
     )
 
 
+async def _failure_outcome(e: BaseException, user_id: str) -> tuple[Outcome, Optional[str]]:
+    """How a firing that failed before its run took it over settles, and the
+    error it records: the account suspended, the computer not answering, a
+    Claude plan or usage limit (none a strike), an outage of ours, or the
+    automation's own failure."""
+    # Lazy: the Claude Code services import the automation tools.
+    from src.server.services.account import AccountSuspended
+    from src.server.services.llm.claude_code import plan_detail
+
+    if isinstance(e, AccountSuspended):
+        return Outcome.SUSPENDED, str(e)
+    if _computer_unreachable(e):
+        return Outcome.UNREACHABLE, None
+    if (plan := plan_detail(e)) is not None:
+        message = await plan_message(plan, user_id)
+        return Outcome.PLAN_LIMITED, message or clean_error_text(str(plan.get("message")))
+    if (limit := _limit_message(e)) is not None:
+        return Outcome.LIMITED, limit
+    error = f"{type(e).__name__}: {clean_error_text(str(e))}"
+    return (Outcome.FAILED_OURS if _our_failure(e) else Outcome.FAILED), error
+
+
 async def _credentials(user_id: str) -> tuple[bool, bool]:
     """``(has_byok, has_cred)``, read at the turn that uses them.
 
     has_cred is what the credit gate reports: an OAuth turn pays its own
     vendor bill just as a BYOK one does. The workflow's is_byok is a
     different question, whether to attempt the BYOK ladder, so it keys off
-    has_byok alone, or an OAuth-only user gets a futile BYOK prefetch.
+    has_byok alone, or an OAuth-only user gets a futile BYOK prefetch. Own
+    access the user's policy denies reads as absent.
     """
-    has_byok, has_oauth = await asyncio.gather(
-        is_byok_active(user_id), has_any_oauth_token(user_id)
-    )
-    return has_byok, has_byok or has_oauth
+    from src.server.services.account import own_access
+
+    own = await own_access(user_id)
+    return own.api_keys, own.any
 
 
 def _pinned_thread(automation: Dict[str, Any]) -> Optional[str]:
@@ -263,11 +376,13 @@ def _pinned_thread(automation: Dict[str, Any]) -> Optional[str]:
 
 @dataclass(frozen=True)
 class _Place:
-    """Where a firing runs: the workspace row its turn names, and the pinned
-    thread it continues (None starts one)."""
+    """Where a firing runs: the workspace row its turn names, the pinned
+    thread it continues (None starts one), and the pin it read, which a new
+    thread replaces only if no one has changed it since."""
 
     workspace: Dict[str, Any]
     thread_id: Optional[str]
+    pin: Optional[str] = None
 
 
 async def _turn_place(automation: Dict[str, Any]) -> _Place:
@@ -277,16 +392,36 @@ async def _turn_place(automation: Dict[str, Any]) -> _Place:
     pin in the automation's workspace, and the fold that moves a thread to
     Home moves its automations with it, so a pin found anywhere else is one
     this run cannot use: it starts a new thread instead, which 'continue'
-    pins. A pinned thread that is gone is made again where the automation
-    lives.
+    pins.
+
+    A pin with no thread row is one whose first turn has not run yet:
+    deleting a thread clears every pin to it in the same statement, since
+    the deleted thread's checkpoints stay and a row made again under its id
+    would run on the deleted conversation. The pin this firing read may
+    predate such a delete, so it is read again: gone means the thread was
+    deleted and a new one starts, and a pin another firing put there since
+    is the thread to continue.
     """
     workspace = await _stored_workspace(automation)
     thread_id = _pinned_thread(automation)
+    pin = str(automation["conversation_thread_id"]) if automation.get("conversation_thread_id") else None
     if thread_id is not None:
         from src.server.database.conversation import get_thread_auth_meta
 
         meta = await get_thread_auth_meta(thread_id)
-        if meta is not None and (
+        if meta is None:
+            held = await auto_db.read_thread_pin(
+                str(automation["automation_id"]), automation["user_id"],
+                workspace_id=str(workspace["workspace_id"]),
+            )
+            if held != thread_id:
+                logger.info(
+                    f"[AUTOMATION_EXEC] The pinned thread was unpinned since it was "
+                    f"read: automation_id={automation.get('automation_id')} "
+                    f"thread_id={thread_id} now={held}"
+                )
+            thread_id = pin = held
+        elif (
             str(meta["workspace_id"]) != str(workspace["workspace_id"])
             or str(meta["user_id"]) != str(automation["user_id"])
         ):
@@ -296,7 +431,34 @@ async def _turn_place(automation: Dict[str, Any]) -> _Place:
                 f"automation_id={automation.get('automation_id')} thread_id={thread_id}"
             )
             thread_id = None
-    return _Place(workspace, thread_id)
+    return _Place(workspace, thread_id, pin)
+
+
+async def _handed_thread_holds(
+    automation: Dict[str, Any], thread_id: str, place: _Place
+) -> bool:
+    """Whether a firing handed on with its thread still runs there. A
+    'continue' firing's thread with no row is one deleted while the firing
+    waited, unless the automation still pins it (its first turn has not
+    run), as ``_turn_place`` reads a pin, and one in another workspace or
+    account is not its to continue; the firing then resolves its thread
+    anew."""
+    if automation.get("thread_strategy") != "continue":
+        return True
+    from src.server.database.conversation import get_thread_auth_meta
+
+    meta = await get_thread_auth_meta(thread_id)
+    if meta is not None:
+        # As _turn_place: only a thread in the automation's workspace and
+        # account is continued.
+        return str(meta["workspace_id"]) == str(place.workspace["workspace_id"]) and str(
+            meta["user_id"]
+        ) == str(automation["user_id"])
+    held = await auto_db.read_thread_pin(
+        str(automation["automation_id"]), automation["user_id"],
+        workspace_id=str(place.workspace["workspace_id"]),
+    )
+    return held == thread_id
 
 
 async def _stored_workspace(automation: Dict[str, Any]) -> Dict[str, Any]:
@@ -369,7 +531,6 @@ class AutomationExecutor:
                 conversation_thread_id=thread_id,
                 workspace_id=workspace_id,
                 current_status="completed",
-                thread_index=None,
                 title=f"{name} — {run_date}"[:255],
                 metadata={
                     "origin": {
@@ -386,15 +547,24 @@ class AutomationExecutor:
         self, automation: Dict[str, Any], place: _Place, workspace_id: str
     ) -> str:
         """The pinned thread ``place`` continues, else a new titled one, which
-        'continue' pins in place of any pin the run left behind."""
+        'continue' pins in place of the pin ``place`` read. A firing that
+        overlaps another doing the same takes the thread the other pinned, so
+        the two never run side by side on threads of their own; one that finds
+        the automation moved since it resolved ``place`` pins nothing and runs
+        on its own thread there. A pin published before its row is made reads
+        to the next firing as a thread whose first turn has not run, which it
+        continues."""
         if place.thread_id is not None:
             return place.thread_id
         thread_id = str(uuid4())
         if automation.get("thread_strategy") == "continue":
-            await auto_db.update_automation(
+            pinned = await auto_db.replace_automation_thread(
                 str(automation["automation_id"]), automation["user_id"],
-                conversation_thread_id=thread_id,
+                workspace_id=str(place.workspace["workspace_id"]),
+                expected=place.pin, thread_id=thread_id,
             )
+            if pinned is not None and pinned != thread_id:
+                return pinned
         await self._precreate_titled_thread(automation, thread_id, workspace_id)
         return thread_id
 
@@ -422,6 +592,7 @@ class AutomationExecutor:
             to="waiting",
             conversation_thread_id=thread_id,
             started_at=datetime.now(timezone.utc),
+            wait_reason="thread_busy",
         ):
             return None
         logger.info(
@@ -455,7 +626,14 @@ class AutomationExecutor:
                     )
                 except asyncio.TimeoutError:
                     continue
-                await self._skip_interrupted(automation, execution_id)
+                # The server is stopping: one draining for a restart hands the
+                # firing on, still in line for the thread.
+                if restart_drain.draining():
+                    await hand_off(
+                        automation, execution_id, thread_id, from_status="waiting"
+                    )
+                else:
+                    await self._skip_interrupted(automation, execution_id)
                 return None
         except asyncio.CancelledError:
             await self._skip_interrupted(automation, execution_id)
@@ -497,10 +675,7 @@ class AutomationExecutor:
             return None
         if not await _thread_busy(thread_id):
             fresh = await auto_db.get_automation(automation_id, automation["user_id"])
-            if fresh is None or (
-                fresh["status"] not in _RUNNABLE
-                and fresh["status"] != automation["status"]
-            ):
+            if stopped_meanwhile(fresh, automation["status"]):
                 await settle(
                     automation, execution_id, Outcome.SKIPPED, skip_reason="user"
                 )
@@ -706,13 +881,23 @@ class AutomationExecutor:
         while True:
             automation = firing.automation
             user_id = automation["user_id"]
+            recorded_as = carried_recorded_as(automation)
             instruction = automation["instruction"]
             additional_context = automation.get("additional_context")
             run_metadata = {
                 "automation_execution_id": execution_id,
                 "automation_id": str(automation["automation_id"]),
             }
+            if name := (automation.get("name") or "").strip():
+                # What the run's start and settle notices call it
+                # (``services/notices``).
+                run_metadata["automation_name"] = name
             extra_configurable = None
+            if firing.late:
+                additional_context = [
+                    *(additional_context or []),
+                    {"type": "directive", "content": firing.late},
+                ]
             if firing.held:
                 additional_context = [
                     *(additional_context or []),
@@ -734,6 +919,7 @@ class AutomationExecutor:
                     id=str(automation["automation_id"]),
                     name=(automation.get("name") or "").strip() or None,
                 ),
+                checked_computer_id=firing.checked_computer_id,
             )
             # Generate run_id locally: automations don't pass through the
             # HTTP handler that normally creates it. Per-turn keying for
@@ -747,6 +933,7 @@ class AutomationExecutor:
                 user_input=instruction,
                 user_id=user_id,
                 route=firing.route,
+                identity=await TurnIdentity.of(user_id, firing.route.owner_id, carried=recorded_as),
                 is_byok=has_byok,
                 from_server=True,
                 steerable=False,
@@ -786,24 +973,30 @@ class AutomationExecutor:
             if fresh is None:
                 return False
             firing.automation = fresh
+            from src.server.services.account import read_standing
+
+            (await read_standing(user_id)).refuse_if_suspended()
+            # Where a Home turn runs is read again: the wait may outlast the
+            # placement the route was bound with (Home back, or gone).
+            firing.route = await firing.route.placed(user_id)
             # Before the credit gate, so a refusal there ends the run with
             # the delivery the automation now has.
             await self._start_delivery(execution_id, firing)
             has_byok, has_cred = await _credentials(user_id)
-            await enforce_credit_limit(user_id, byok=has_cred)
+            await enforce_credit_limit(recorded_as, byok=has_cred)
 
-    async def execute(
-        self,
-        automation: Dict[str, Any],
-        execution_id: str,
-    ) -> None:
+    async def execute(self, automation: Dict[str, Any], execution_id: str) -> None:
         """Run one firing of ``automation`` until it settles or its run does.
 
         It starts only from ``pending``: the sweep may have settled it while
         it sat in line. Once its turn reached the run ledger, the run's
         finalize settles it. Every other exit goes through ``settle`` here,
         which refuses when a skip or the sweep ended the firing first; the
-        firing then stays as they recorded it.
+        firing then stays as they recorded it. A firing a draining process
+        handed over (``hand_off``) runs on the thread it had there, and one
+        parked for its computer (``park_for_computer``) starts here again
+        once the sweep releases it. Every start holds the turn to the computer
+        the row's ``checked_computer_id`` names.
         """
         automation_id = str(automation["automation_id"])
         user_id = automation["user_id"]
@@ -812,17 +1005,26 @@ class AutomationExecutor:
             f"[AUTOMATION_EXEC] Starting execution: "
             f"automation_id={automation_id} execution_id={execution_id}"
         )
-        if not await exec_db.transition_execution(
+        started = await exec_db.transition_execution(
             execution_id,
             from_statuses=("pending",),
             to="running",
             started_at=datetime.now(timezone.utc),
-        ):
+        )
+        if not started:
             logger.warning(
                 f"[AUTOMATION_EXEC] Not starting: execution_id={execution_id} "
                 f"was settled before it began"
             )
             return
+        handed_thread = started.get("conversation_thread_id")
+        # Read before the heartbeat starts: only the ``finally`` below stops it.
+        checked = started.get("checked_computer_id")
+        firing = _Firing(
+            automation=automation,
+            checked_computer_id=str(checked) if checked else None,
+            late=await late_note(automation, started),
+        )
 
         _trigger = automation.get("trigger_type") or "unknown"
         _exec_span = _otel_tracer.start_span(
@@ -836,10 +1038,13 @@ class AutomationExecutor:
             _keep_alive(execution_id),
             name=f"automation_heartbeat_{execution_id[:8]}",
         )
-
-        firing = _Firing(automation=automation)
         wait_deadline = time.monotonic() + _WAIT_CAP_SECONDS
         try:
+            # First, so a suspended account's firing starts no delivery.
+            from src.server.services.account import read_standing
+
+            (await read_standing(user_id)).refuse_if_suspended()
+
             # ─── Wait out a running turn ──────────────────────────
             # A run on a pinned thread is a turn of its own, so it waits for
             # the reader's turn to end rather than steering into it. It waits
@@ -856,17 +1061,37 @@ class AutomationExecutor:
                 # as it now stands, its workspace and thread included.
                 firing.automation = fresh
 
-            # ─── Credential check + credit gate ───────────────────
-            has_byok, has_cred = await _credentials(user_id)
-            await enforce_credit_limit(user_id, byok=has_cred)
-
-            # ─── Resolve workspace + thread ───────────────────────
+            # ─── Wait for the computer ────────────────────────────
+            # Also before the credit gate: the wait can last the night. A
+            # firing parked here starts over once the computer is back, so
+            # its wait for a busy thread is counted from the computer's
+            # return, not spent by the night.
             place = await _turn_place(firing.automation)
             route = turn_route(user_id, place.workspace)
-            await route.bind(user_id, place.workspace)
+            if await park_for_computer(firing.automation, execution_id, route.workspace_id):
+                _exec_span.set_attribute("status", "waiting_for_computer")
+                return
+
+            # ─── Credential check + credit gate ───────────────────
+            # Again past the wait, which a suspension may have landed in.
+            (await read_standing(user_id)).refuse_if_suspended()
+            has_byok, has_cred = await _credentials(user_id)
+            await enforce_credit_limit(carried_recorded_as(automation), byok=has_cred)
+
+            # ─── Resolve workspace + thread ───────────────────────
+            route = await route.bind(user_id, place.workspace)
             firing.route = route
-            firing.thread_id = await self._resolve_thread(
-                firing.automation, place, firing.workspace_id
+            if handed_thread and not await _handed_thread_holds(
+                firing.automation, str(handed_thread), place
+            ):
+                handed_thread = None
+                # The placement may name the same thread, read before it
+                # was deleted.
+                place = await _turn_place(firing.automation)
+            firing.thread_id = (
+                str(handed_thread)
+                if handed_thread
+                else await self._resolve_thread(firing.automation, place, firing.workspace_id)
             )
             # The thread exists from here on, so record it on the run now: a
             # live run can then be opened and watched while it streams, not
@@ -906,32 +1131,26 @@ class AutomationExecutor:
                 )
             _exec_span.set_attribute("status", "handed_to_run")
 
+        except restart_drain.Draining:
+            await hand_off(
+                firing.automation, execution_id, firing.thread_id, from_status="running"
+            )
+            _exec_span.set_attribute("status", "handed_off")
         except Exception as e:
             _exec_span.record_exception(e)
             if await self._left_to_run(execution_id, e, firing):
                 _exec_span.set_attribute("status", "handed_to_run")
                 return
-            limit_message = _limit_message(e)
-            if limit_message is not None:
-                outcome, error_msg = Outcome.LIMITED, limit_message
-                logger.warning(
-                    f"[AUTOMATION_EXEC] A usage limit refused the firing, no "
-                    f"strike: execution_id={execution_id} error={error_msg}"
-                )
-            else:
-                ours = _our_failure(e)
-                outcome = Outcome.FAILED_OURS if ours else Outcome.FAILED
-                error_msg = f"{type(e).__name__}: {clean_error_text(str(e))}"
-                logger.error(
-                    f"[AUTOMATION_EXEC] Execution failed: "
-                    f"execution_id={execution_id} error={error_msg}"
-                )
-                if ours:
-                    logger.warning(
-                        f"[AUTOMATION_EXEC] Not counting a strike against "
-                        f"automation_id={automation_id}: the failure was ours"
-                    )
-            await self._start_delivery_unstarted(execution_id, firing)
+            outcome, error_msg = await _failure_outcome(e, user_id)
+            failed = outcome in (Outcome.FAILED, Outcome.FAILED_OURS)
+            log = logger.error if failed else logger.warning
+            log(
+                f"[AUTOMATION_EXEC] The firing ended {outcome}: "
+                f"automation_id={automation_id} execution_id={execution_id} "
+                f"error={error_msg if error_msg is not None else type(e).__name__}"
+            )
+            if outcome is not Outcome.SUSPENDED:
+                await self._start_delivery_unstarted(execution_id, firing)
             settled = await settle(
                 firing.automation, execution_id, outcome,
                 thread_id=firing.thread_id, workspace_id=firing.workspace_id,
@@ -940,7 +1159,9 @@ class AutomationExecutor:
             _exec_span.set_attribute(
                 "status",
                 "settled_elsewhere" if not settled
-                else "limited" if outcome is Outcome.LIMITED else "failure",
+                else "limited" if outcome in LIMITS
+                else "suspended" if outcome is Outcome.SUSPENDED
+                else "failure",
             )
         except asyncio.CancelledError:
             # The server is stopping. A cancel inside a wait already skipped

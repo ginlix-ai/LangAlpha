@@ -12,6 +12,8 @@ var cursorShown = '';
 
 /** @param {unknown} on */
 function setMode(on) {
+  // Told while the mode is still on, so the viewer's "Add a part" lets go.
+  if (!on) setAdding(false, false);
   mode = !!on;
   var style = document.getElementById(MODE_STYLE_ID);
   if (mode && !style) {
@@ -55,8 +57,8 @@ function showCursor(name) {
 // found.
 /** @param {number} x @param {number} y */
 function hoverAt(x, y) {
-  var glyph = glyphAt(x, y);
-  showCursor(glyph ? 'text' : 'crosshair');
+  var glyph = adding() ? null : glyphAt(x, y);
+  showCursor(adding() ? 'copy' : glyph ? 'text' : 'crosshair');
   hoverText = glyph ? { word: wordAt(glyph, x), y: y } : null;
 }
 
@@ -93,9 +95,24 @@ function holdHover(el) {
 var presses = 0;
 var tapping = false;
 
-function press() {
+// A press that adds to the draft (`quiet`) is numbered as any other, so a
+// drag's swallowed click stays paired with its own press, but the viewer
+// does not hear it: it must not close the box the part is joining. Its
+// click adds too, whatever keys are down by then (`addingPress`): the
+// viewer has either heard the press or not, and the click must agree.
+var addingPress = -1;
+// The last press the viewer said opens nothing (`page:declined`).
+var declinedPress = -1;
+
+listen('page:declined', function (data) {
+  if (typeof data.press === 'number') declinedPress = data.press;
+});
+
+/** @param {boolean} [quiet] */
+function press(quiet) {
   presses++;
-  send({ type: 'page:press', press: presses });
+  if (quiet) addingPress = presses;
+  else send({ type: 'page:press', press: presses });
 }
 
 // ---- Drags in comment mode: an area, or words ----
@@ -239,9 +256,18 @@ function reportArea(was) {
   var area = dragArea();
   var release = { clientX: clamp(was.cx, 0, window.innerWidth), clientY: clamp(was.cy, 0, window.innerHeight) };
   var found = areaElements(area);
+  if (was.extend) {
+    // The drag was the asked-for tap: its click is swallowed, so it is let go here.
+    setAdding(modHeld, false);
+    if (found.els.length) sendParts(joined(draftParts(), found.els), release);
+    return;
+  }
   var made = found.els.length > 1 ? areaAnchor(found.els, release) : null;
   if (made) {
     sendSpot({ type: 'page:area', press: was.press, anchor: made.anchor, rect: made.rect });
+    // One too large to list is no list of parts, and one the viewer declined
+    // is not the draft's: a Cmd-click starts from the draft's own.
+    if (listsEvery(made.anchor) && was.press !== declinedPress) keepParts(made.els, made.anchor.elements);
     return;
   }
   var el = found.els.length === 1 ? found.els[0] : null;
@@ -269,15 +295,16 @@ function releaseHeld(continuation) {
   held = null;
   window.clearTimeout(heldTimer);
   if (!h || continuation) return;
-  press();
+  press(h.extend);
   endDrag();
   textPress = null;
   if (mode && !refused(h.target)) {
-    var glyph = glyphAt(h.cx, h.cy);
+    // A press adding parts takes elements, so on glyphs too it draws an area.
+    var glyph = h.extend ? null : glyphAt(h.cx, h.cy);
     drag = {
       id: h.id, press: presses, on: false, moved: false, text: !!glyph, glyph: glyph,
       x: h.cx + window.scrollX, y: h.cy + window.scrollY,
-      cx: h.cx, cy: h.cy,
+      cx: h.cx, cy: h.cy, extend: h.extend,
     };
     // Words pressed on begin a selection of their own, never a drag of the
     // words selected before, and the mark of words not yet answered for
@@ -293,13 +320,17 @@ function releaseHeld(continuation) {
 // Registered before the guards below, which stop everything after them.
 window.addEventListener('pointerdown', function (event) {
   pointerDown = true;
-  if (event.button !== 0) return;
+  // A Ctrl-press on a Mac opens the context menu, which keeps its release.
+  if (event.button !== 0 || (ADD_ON_META && event.ctrlKey)) return;
   if (event.pointerType === 'touch') {
     tapping = true;
     return;
   }
   releaseHeld(false);
-  held = { id: event.pointerId, target: event.target, cx: event.clientX, cy: event.clientY };
+  // Cmd pressed while the focus was outside the frame reaches it only on
+  // the events it carries.
+  if (mode) readModifier(event);
+  held = { id: event.pointerId, target: event.target, cx: event.clientX, cy: event.clientY, extend: extending(event) };
   heldTimer = window.setTimeout(function () { releaseHeld(false); }, 0);
 }, true);
 window.addEventListener('mousedown', function (event) {
@@ -311,6 +342,11 @@ window.addEventListener('mousedown', function (event) {
 }, true);
 window.addEventListener('pointermove', function (event) {
   if (!drag || event.pointerId !== drag.id || drag.dropped) return;
+  // Its release went elsewhere (a menu, another window): the drag is over.
+  if (event.pointerType === 'mouse' && !(event.buttons & 1)) {
+    endDrag();
+    return;
+  }
   drag.cx = event.clientX;
   drag.cy = event.clientY;
   if (drag.selecting) return;
@@ -341,6 +377,7 @@ function hoverNow() {
 /** @param {PointerEvent} event */
 function hoverSoon(event) {
   pointer = { x: event.clientX, y: event.clientY };
+  readModifier(event);
   if (!hoverFrame) hoverFrame = window.requestAnimationFrame(hoverNow);
 }
 
@@ -351,7 +388,7 @@ window.addEventListener('pointerup', function (event) {
   pointerDown = false;
   if (tapping) {
     tapping = false;
-    press();
+    press(mode && extendNext);
   }
   if (drag && event.pointerId === drag.id) {
     // The area before the clear, so the viewer's outline goes straight
@@ -366,10 +403,10 @@ window.addEventListener('pointerup', function (event) {
         endDrag();
       }
     } else if (drag.selecting || drag.dropped) {
-      // Words selected: their comment opens, its pin where the pointer let go.
+      // Words selected: their comment opens.
       swallowed = drag.press;
       var was = /** @type {BridgeDrag} */ (endDrag());
-      if (was.selecting) composeText(selectedRange(), was.press, event, false);
+      if (was.selecting) composeText(selectedRange(), was.press, false);
       // Called off: Chrome keeps the press's selection under the hold, and
       // shows it again once the hold lifts, after this release.
       else window.setTimeout(clearNativeSelection, 0);
@@ -423,8 +460,16 @@ window.addEventListener('click', function (event) {
   if (event.detail > 0 && swallowed && swallowed === presses) return;
   // The later clicks of a multi-click pick nothing: the first one did.
   if (event.detail > 1) return;
+  if (event.button !== 0) return;
+  // A click a key made has no press: its own keys say.
+  if (event.detail > 0 ? addingPress === presses : extending(event)) {
+    var part = commentable(event.target);
+    setAdding(modHeld, false);
+    if (part) togglePart(part, event);
+    return;
+  }
   // A double click that selected words is a selection, reported as one.
-  if (event.button !== 0 || selectedRange()) return;
+  if (selectedRange()) return;
   if (event.detail > 0 && textPress && textPress.press === presses && clickText(event)) return;
   var el = commentable(event.target);
   if (!el) return;
@@ -437,13 +482,13 @@ window.addEventListener('click', function (event) {
 }, true);
 
 // A click on glyphs, by TEXT_CLICK: whether it made a text comment's
-// words, its pin where it was clicked, rather than picking the element.
+// words, rather than picking the element.
 /** @param {MouseEvent} event */
 function clickText(event) {
   if (TEXT_CLICK !== 'word') return false;
   var glyph = glyphAt(event.clientX, event.clientY) || (textPress && textPress.glyph);
   var word = glyph && glyph.node.isConnected ? wordAt(glyph, event.clientX) : null;
-  return !!word && composeText(word, presses, event, true);
+  return !!word && composeText(word, presses, true);
 }
 
 window.addEventListener('pointerover', function (event) {
@@ -451,13 +496,18 @@ window.addEventListener('pointerover', function (event) {
   if (!mode || event.pointerType === 'touch' || pressing()) return;
   // Glyphs first, so a move onto words never flashes the element's outline.
   pointer = { x: event.clientX, y: event.clientY };
+  // Not read for the add key: Chrome also sends this when what is under a
+  // still pointer changes, as the box fading over it, and off a Mac with no
+  // keys held. A real move's pointermove reads it.
   hoverAt(pointer.x, pointer.y);
-  var el = commentable(event.target);
+  var under = commentable(event.target);
+  var el = pickable(under);
   if (el === hovered) {
     reportHover();
     return;
   }
-  if (el && hovered && el.contains(hovered)) {
+  // A part standing in for what is under the pointer shows at once.
+  if (el === under && el && hovered && el.contains(hovered)) {
     holdHover(el);
     if (hoverText) reportHover();
     return;
@@ -554,15 +604,20 @@ listen('page:comment-mode', function (data) {
 listen('page:anchors', function (data) {
   var items = Object.prototype.toString.call(data.items) === '[object Array]' ? data.items : [];
   tracked = [];
+  var drafting = false;
   for (var i = 0; i < items.length && tracked.length < MAX_ANCHORS; i++) {
     var item = items[i];
     if (item && typeof item.id === 'string' && item.anchor && typeof item.anchor === 'object') {
       var marked = item.mark === true;
-      tracked.push({ id: item.id, anchor: item.anchor, hit: null, mark: marked });
+      var isDraft = item.draft === true;
+      drafting = drafting || isDraft;
+      tracked.push({ id: item.id, anchor: item.anchor, hit: null, mark: marked, draft: isDraft });
       // The viewer has opened the words' box, whose anchor marks them now.
       if (marked) pendingMark = null;
     }
   }
+  // No comment is being written: there are no parts to add to.
+  if (!drafting) draftGone();
   stale = true;
   lastPositions = '';
   watch();
@@ -570,6 +625,13 @@ listen('page:anchors', function (data) {
   // The viewer may first speak after the document settled, when the
   // page:settled it was sent went nowhere.
   if (settledSaid) send({ type: 'page:settled' });
+});
+
+listen('page:outlined', function (data) {
+  var id = typeof data.id === 'string' ? data.id : null;
+  if (id === outlined) return;
+  outlined = id;
+  if (tracked.length) reportPositions();
 });
 
 // A comment's spot, by its id; a section by its fragment is core.js's.

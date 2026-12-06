@@ -4,16 +4,19 @@ import asyncio
 import json
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Dict, Mapping, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from ptc_agent.core.mcp_composite import builtin_registry_of
 from ptc_agent.core.mcp_registry import get_global_registry
+from ptc_agent.core.sandbox.browser_runtime.protocol import Choices
 from ptc_agent.core.sandbox.providers import provider_class
 from ptc_agent.core.sandbox.runtime import SandboxProvider
 from ptc_agent.core.session import Session
+from src.server.services import browser_settings
+from src.server.services.livefs.drive_mount import DriveRuns
 from src.server.services.livefs.tracker import MountTracker
 
 if TYPE_CHECKING:
@@ -38,11 +41,13 @@ This is a starter template. Replace these comments with real content
 as you work. The system prompt has full guidelines on what to maintain.
 -->
 
-## Thread Index
+## Purpose
 
-## Key Findings
+## Reusable
 
-## File Index
+## Open
+
+## Deliverables
 """
 
 
@@ -75,6 +80,16 @@ class WorkspaceNotFound(ValueError):
         )
 
 
+def row_facts(row: Mapping[str, Any]) -> Dict[str, Any]:
+    """What a binding takes from the computer's row for the machine's sync to
+    hand on: its owner's browser settings and the tool table it was last seen
+    current at."""
+    return {
+        "browser": browser_settings.read(row),
+        "toolset_version": row.get("toolset_version"),
+    }
+
+
 @dataclass(frozen=True)
 class ComputerBinding:
     """Which machine a project is on, and how to reach that machine's backend.
@@ -89,7 +104,11 @@ class ComputerBinding:
     machine row has to supply it. files_epoch names the last arrival of the
     project's files on this machine, a move or a settled restore offer, None if
     none has come. files_backup is the machine's switch for routine backups,
-    off only where its owner chose."""
+    off only where its owner chose. browser is what its owner chose for its
+    browser, None where the binding was made without the row, which hands
+    nothing. toolset_version is the tool table its sandbox was last seen
+    current at, None until one was, or where the binding was made without
+    the row."""
 
     workspace_id: str
     computer_id: str
@@ -102,6 +121,17 @@ class ComputerBinding:
     provider_config: Optional[Dict[str, Any]] = None
     files_epoch: Optional[str] = None
     files_backup: bool = True
+    #: The machine's owner, whose policy decides whether work runs on it.
+    user_id: Optional[str] = None
+    browser: Optional[Choices] = None
+    #: The folder layout the machine's last sync reported; None until one has.
+    layout_version: Optional[int] = None
+    toolset_version: Optional[str] = None
+
+    def with_row(self, row: Mapping[str, Any]) -> "ComputerBinding":
+        """This binding with what *row*, a fresher read of the computer, says
+        of the facts its machine is handed after a sync."""
+        return replace(self, **row_facts(row))
 
     @property
     def provider_identity(self) -> Tuple[str, str]:
@@ -170,6 +200,9 @@ class WorkspaceToolView:
     # whose tools no snapshot or grant lets bind still has the settings the
     # rule describes.
     trading_rule: Optional["TradingRule"] = None
+    #: The organization's connector list this view was resolved from
+    #: (``ResolvedMCP.org_digest``); "" when it lists none.
+    org_digest: str = ""
     built_at: float = field(default_factory=time.monotonic)
 
     @classmethod
@@ -273,8 +306,24 @@ class MachineState:
     # WorkspaceToolView. Execution context, dropped with the session.
     tool_views: OrderedDict[str, WorkspaceToolView] = field(default_factory=OrderedDict)
     livefs: MountTracker = field(default_factory=MountTracker)
+    # The Drive mount's converge in flight on this worker.
+    drive: DriveRuns = field(default_factory=DriveRuns)
     # The background restore and transcript sync of the sandbox in the slot.
     bring_up: Optional["BringUp"] = None
+    # The asset catch-ups still running for each workspace, in the order they
+    # were handed over, each run after the one before; see _catch_up.py.
+    # Cancelled with the session.
+    catch_ups: Dict[str, List[asyncio.Task]] = field(default_factory=dict)
+    # Workspaces whose asset sync this worker took on and has not seen
+    # finish, which the next acquire that syncs runs again: the session's
+    # stamps (tool view version, skills signature) say nothing of a sync cut
+    # short. Each under the token of the latest sync taken on for it, which
+    # only that sync's end settles: an earlier one may have started before
+    # what the later one was taken on for.
+    sync_owed: Dict[str, object] = field(default_factory=dict)
+    # A catch-up here ran into its deadline, so acquires sync on their own
+    # path, with no deadline, for the rest of the session.
+    catch_up_cut: bool = False
 
     def forget_session(self) -> None:
         """Drop everything the session owned, keeping the lock its caller may hold.
@@ -293,6 +342,24 @@ class MachineState:
         self.livefs.forget()
         if self.bring_up is not None:
             self.cancel_bring_up(self.bring_up.sandbox_id)
+        # A catch-up that found its sandbox gone clears the session itself,
+        # and must run on to open its gate.
+        if self.catch_ups:
+            current = asyncio.current_task()
+            for task in self.running_catch_ups():
+                if task is not current:
+                    task.cancel()
+            self.catch_ups.clear()
+        self.sync_owed.clear()
+        self.catch_up_cut = False
+
+    def running_catch_ups(self) -> List[asyncio.Task]:
+        return [
+            task
+            for queue in self.catch_ups.values()
+            for task in queue
+            if not task.done()
+        ]
 
     def cancel_bring_up(self, sandbox_id: Optional[str]) -> None:
         """Stop the bring-up running against ``sandbox_id``, before that sandbox goes.

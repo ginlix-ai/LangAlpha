@@ -260,18 +260,18 @@ describe('which window a page lands in', () => {
   // install that never once reached the app, and every later launch would open
   // the app origin unauthenticated instead of platform sign-in.
   test('a completed load of the app is what retires onboarding', () => {
-    const { main, policy, store } = loadShell({ edition: 'saas' })
+    const { pageFacts, policy, store } = loadShell({ edition: 'saas' })
     assert.equal(store.get('reachedApp'), false)
     policy.classifyNavigation(APP, { isMainWindow: false })
     assert.equal(store.get('reachedApp'), false)
-    main.noteAppReached(APP, 200)
+    pageFacts.noteAppReached(APP, 200)
     assert.equal(store.get('reachedApp'), true)
   })
 
   test('a load of anything else does not', () => {
-    const { main, store } = loadShell({ edition: 'saas' })
-    main.noteAppReached('https://platform.example.com/login', 200)
-    main.noteAppReached('https://evil.example.com/dashboard', 200)
+    const { pageFacts, store } = loadShell({ edition: 'saas' })
+    pageFacts.noteAppReached('https://platform.example.com/login', 200)
+    pageFacts.noteAppReached('https://evil.example.com/dashboard', 200)
     assert.equal(store.get('reachedApp'), false)
   })
 
@@ -282,15 +282,15 @@ describe('which window a page lands in', () => {
   // never signed in, and nothing in the app could undo it.
   test('a load the server refused is not an arrival', () => {
     for (const status of [500, 502, 503, 404, 401, 0]) {
-      const { main, store } = loadShell({ edition: 'saas' })
-      main.noteAppReached(APP, status)
+      const { pageFacts, store } = loadShell({ edition: 'saas' })
+      pageFacts.noteAppReached(APP, status)
       assert.equal(store.get('reachedApp'), false, `status ${status} retired onboarding`)
     }
     // The whole 2xx/3xx range still counts, including the redirect the app
     // origin answers a signed-in user with.
     for (const status of [200, 204, 302]) {
-      const { main, store } = loadShell({ edition: 'saas' })
-      main.noteAppReached(APP, status)
+      const { pageFacts, store } = loadShell({ edition: 'saas' })
+      pageFacts.noteAppReached(APP, status)
       assert.equal(store.get('reachedApp'), true, `status ${status} was not an arrival`)
     }
   })
@@ -426,10 +426,10 @@ describe('what a finished load is allowed to conclude', () => {
   }
 
   test('a 502 from the origin does not revoke the flag', async () => {
-    const { main, store } = loadShell({ edition: 'oss', serverUrl: APP })
+    const { pageFacts, store } = loadShell({ edition: 'oss', serverUrl: APP })
     store.set('appChrome', true)
     const win = loadedWindow(`${APP}/dashboard`)
-    main.watchLoads(win)
+    pageFacts.watchLoads(win)
 
     await finish(win, `${APP}/dashboard`, 502)
 
@@ -443,7 +443,7 @@ describe('what a finished load is allowed to conclude', () => {
   // the dashboard and then the welcome flow before the load event fires. The
   // document the server answered for is still the one that finished.
   test('an app that moves its own URL while it boots has still been reached', async () => {
-    const { main, store } = loadShell({ edition: 'saas' })
+    const { pageFacts, store } = loadShell({ edition: 'saas' })
     const SAAS_APP = 'https://app.example.com'
     let at = `${SAAS_APP}/`
     const win = {
@@ -453,7 +453,7 @@ describe('what a finished load is allowed to conclude', () => {
         executeJavaScript: async () => true,
       }),
     }
-    main.watchLoads(win)
+    pageFacts.watchLoads(win)
 
     win.webContents.emit('did-navigate', {}, `${SAAS_APP}/`, 200)
     for (const moved of ['/dashboard', '/welcome']) {
@@ -469,10 +469,10 @@ describe('what a finished load is allowed to conclude', () => {
   // A frame inside the page moving its own address is not the page doing it,
   // and must not lend the page's status to a URL the page never had.
   test('a subframe moving its address does not answer for the page', async () => {
-    const { main, store } = loadShell({ edition: 'oss', serverUrl: APP })
+    const { pageFacts, store } = loadShell({ edition: 'oss', serverUrl: APP })
     store.set('appChrome', true)
     const win = loadedWindow(`${APP}/chart#range=1y`)
-    main.watchLoads(win)
+    pageFacts.watchLoads(win)
 
     win.webContents.emit('did-navigate', {}, `${APP}/dashboard`, 200)
     win.webContents.emit('did-navigate-in-page', {}, `${APP}/chart#range=1y`, false)
@@ -487,7 +487,7 @@ describe('what a finished load is allowed to conclude', () => {
   // already on, and reports it with `did-fail-load` instead of `did-navigate`.
   // The 200 still paired with that URL belonged to the page the reload replaced.
   test('the error page of a reload that failed does not revoke the flag', async () => {
-    const { main, store } = loadShell({ edition: 'oss', serverUrl: APP })
+    const { pageFacts, store } = loadShell({ edition: 'oss', serverUrl: APP })
     store.set('appChrome', true)
     let at = `${APP}/`
     let declares = true
@@ -498,7 +498,7 @@ describe('what a finished load is allowed to conclude', () => {
         executeJavaScript: async () => declares,
       }),
     }
-    main.watchLoads(win)
+    pageFacts.watchLoads(win)
 
     win.webContents.emit('did-navigate', {}, at, 200)
     at = `${APP}/dashboard`
@@ -528,7 +528,7 @@ describe('what a finished load is allowed to conclude', () => {
   // `did-navigate` has landed.
   test("a load cut short by the next one does not take that one's status", async () => {
     const CONSOLE = 'https://console.example.org'
-    const { main, store } = loadShell({ edition: 'saas', platformOrigin: CONSOLE })
+    const { pageFacts, store } = loadShell({ edition: 'saas', platformOrigin: CONSOLE })
     const at = 'https://app.example.com/'
     const win = {
       isDestroyed: () => false,
@@ -537,7 +537,7 @@ describe('what a finished load is allowed to conclude', () => {
         executeJavaScript: async () => true,
       }),
     }
-    main.watchLoads(win)
+    pageFacts.watchLoads(win)
 
     win.webContents.emit('did-navigate', {}, `${CONSOLE}/onboarding`, 200)
     win.webContents.emit('did-navigate', {}, at, 200)
@@ -551,10 +551,10 @@ describe('what a finished load is allowed to conclude', () => {
   // A frame failing inside a served page is the frame's business: the page
   // around it still finished, and still answers.
   test('a frame that fails inside a served page does not hide that it was served', async () => {
-    const { main, store } = loadShell({ edition: 'oss', serverUrl: APP })
+    const { pageFacts, store } = loadShell({ edition: 'oss', serverUrl: APP })
     store.set('appChrome', true)
     const win = loadedWindow(`${APP}/dashboard`)
-    main.watchLoads(win)
+    pageFacts.watchLoads(win)
 
     win.webContents.emit('did-navigate', {}, `${APP}/dashboard`, 200)
     win.webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'https://widgets.example/embed', false)
@@ -565,10 +565,10 @@ describe('what a finished load is allowed to conclude', () => {
   })
 
   test('a status belonging to another navigation does not answer for this one', async () => {
-    const { main, store } = loadShell({ edition: 'oss', serverUrl: APP })
+    const { pageFacts, store } = loadShell({ edition: 'oss', serverUrl: APP })
     store.set('appChrome', true)
     const win = loadedWindow(`${APP}/dashboard`)
-    main.watchLoads(win)
+    pageFacts.watchLoads(win)
 
     // The shape the outage screen makes: it aborts the load that failed and
     // navigates the window to its own page, so the last status seen is its own.
@@ -578,10 +578,10 @@ describe('what a finished load is allowed to conclude', () => {
   })
 
   test('a page the origin really served, declaring nothing, does revoke it', async () => {
-    const { main, store } = loadShell({ edition: 'oss', serverUrl: APP })
+    const { pageFacts, store } = loadShell({ edition: 'oss', serverUrl: APP })
     store.set('appChrome', true)
     const win = loadedWindow(`${APP}/dashboard`)
-    main.watchLoads(win)
+    pageFacts.watchLoads(win)
 
     await finish(win, `${APP}/dashboard`, 200)
 
@@ -593,9 +593,9 @@ describe('what a finished load is allowed to conclude', () => {
 
 describe('adopting a server', () => {
   test('a scheme that is not a browser scheme is refused', () => {
-    const { main, store } = loadShell({ edition: 'oss' })
+    const { backend, store } = loadShell({ edition: 'oss' })
     for (const bad of ['file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,x', 'not a url']) {
-      assert.equal(main.adoptServer(bad).ok, false, bad)
+      assert.equal(backend.useServer(bad).ok, false, bad)
     }
     // `new URL('file:///x').origin` is the STRING "null", which is truthy: it
     // stores fine, `entryUrl` then reads the picker as answered, and
@@ -605,9 +605,9 @@ describe('adopting a server', () => {
   })
 
   test('an address carrying credentials is refused, not silently stripped', () => {
-    const { main, store } = loadShell({ edition: 'oss' })
+    const { backend, store } = loadShell({ edition: 'oss' })
     for (const bad of ['http://deploy:hunter2@a.example:8080', 'http://token@a.example:8080']) {
-      const result = main.adoptServer(bad)
+      const result = backend.useServer(bad)
       assert.equal(result.ok, false, bad)
       // The path guard cannot catch these: the pathname of `https://u:p@host`
       // is '/'. And `parsed.origin` drops the userinfo, so accepting would store
@@ -619,8 +619,8 @@ describe('adopting a server', () => {
   })
 
   test('pointing somewhere new forgets what the last server declared', () => {
-    const { main, store } = loadShell({ edition: 'oss' })
-    assert.equal(main.adoptServer('http://a.example:8080').ok, true)
+    const { backend, store } = loadShell({ edition: 'oss' })
+    assert.equal(backend.useServer('http://a.example:8080').ok, true)
     // What a modern server that ships the declaration would have taught it.
     store.set('appChrome', true)
     store.set('platformChrome', true)
@@ -629,16 +629,16 @@ describe('adopting a server', () => {
     // deliberately not recorded as a "no" — so without the reset the stale
     // `true` survived and the next launch opened frameless against a page that
     // reserves nothing: window buttons over its header, and nothing draggable.
-    assert.equal(main.adoptServer('http://b.example:8080').ok, true)
+    assert.equal(backend.useServer('http://b.example:8080').ok, true)
     assert.equal(store.get('appChrome'), false)
     assert.equal(store.get('platformChrome'), false)
   })
 
   test('re-adopting the same server keeps what it already taught', () => {
-    const { main, store } = loadShell({ edition: 'oss' })
-    main.adoptServer('http://a.example:8080')
+    const { backend, store } = loadShell({ edition: 'oss' })
+    backend.useServer('http://a.example:8080')
     store.set('appChrome', true)
-    main.adoptServer('http://a.example:8080/')
+    backend.useServer('http://a.example:8080/')
     assert.equal(store.get('appChrome'), true, 'the same origin re-learned nothing')
   })
 })
@@ -1848,7 +1848,7 @@ describe('captive portal detection', () => {
 // what matters is the value the page receives.
 describe('the bridge says what the shell can do', () => {
   test('a frozen list naming integration-login when the edition can finish it', () => {
-    const bridge = loadPreload(['--langalpha-console-returns=1']).langalphaDesktop
+    const bridge = loadPreload({ consoleReturns: true }).langalphaDesktop
     assert.ok(Array.isArray(bridge.capabilities))
     assert.ok(Object.isFrozen(bridge.capabilities))
     assert.ok(bridge.capabilities.includes('integration-login'))
@@ -1858,26 +1858,26 @@ describe('the bridge says what the shell can do', () => {
   // The install link is finished on the same console as the login link, so an
   // edition that can finish one can finish the other, and says both or neither.
   test('integration-install listed exactly when integration-login is', () => {
-    const on = loadPreload(['--langalpha-console-returns=1']).langalphaDesktop.capabilities
+    const on = loadPreload({ consoleReturns: true }).langalphaDesktop.capabilities
     assert.ok(on.includes('integration-install'))
     assert.ok(on.includes('integration-login'))
-    for (const value of ['', '0', 'true']) {
-      const off = loadPreload([`--langalpha-console-returns=${value}`]).langalphaDesktop.capabilities
-      assert.equal(off.includes('integration-install'), false, `switch '${value}'`)
-      assert.equal(off.includes('integration-login'), false, `switch '${value}'`)
+    for (const value of [false, undefined, 'true', 1]) {
+      const off = loadPreload({ consoleReturns: value }).langalphaDesktop.capabilities
+      assert.equal(off.includes('integration-install'), false, `consoleReturns ${value}`)
+      assert.equal(off.includes('integration-login'), false, `consoleReturns ${value}`)
     }
   })
 
   // A console page is opened on the same console as both integration returns,
   // so the one switch says all three or none.
   test('console-return listed exactly when the switch is on, alongside the integration returns', () => {
-    const on = loadPreload(['--langalpha-console-returns=1']).langalphaDesktop.capabilities
+    const on = loadPreload({ consoleReturns: true }).langalphaDesktop.capabilities
     assert.deepEqual([...on], ['integration-login', 'integration-install', 'console-return'])
     assert.ok(Object.isFrozen(on))
-    for (const value of ['', '0', 'true']) {
-      const off = loadPreload([`--langalpha-console-returns=${value}`]).langalphaDesktop.capabilities
-      assert.equal(off.includes('console-return'), false, `switch '${value}'`)
-      assert.ok(Object.isFrozen(off), `switch '${value}'`)
+    for (const value of [false, undefined, 'true', 1]) {
+      const off = loadPreload({ consoleReturns: value }).langalphaDesktop.capabilities
+      assert.equal(off.includes('console-return'), false, `consoleReturns ${value}`)
+      assert.ok(Object.isFrozen(off), `consoleReturns ${value}`)
     }
   })
 
@@ -1887,16 +1887,15 @@ describe('the bridge says what the shell can do', () => {
     assert.ok(Object.isFrozen(bridge.capabilities))
   })
 
-  test('each edition\'s windows carry the switch that matches its console', () => {
-    const argsOf = (opts) => {
-      const { main } = loadShell(opts)
+  test('each edition\'s windows answer with the console returns that match its console', () => {
+    const factsOf = (opts) => {
+      const { main, pageFacts } = loadShell(opts)
       main.openLaunchWindows()
-      return windows[0].options.webPreferences.additionalArguments
+      return pageFacts.windowFactsOf(windows[0].webContents)
     }
-    assert.ok(argsOf({ edition: 'oss', serverUrl: 'http://localhost:5173' })
-      .includes('--langalpha-console-returns='))
+    assert.equal(factsOf({ edition: 'oss', serverUrl: 'http://localhost:5173' }).consoleReturns, false)
     cleanup()
-    assert.ok(argsOf({ edition: 'saas' }).includes('--langalpha-console-returns=1'))
+    assert.equal(factsOf({ edition: 'saas' }).consoleReturns, true)
   })
 
   // Nothing auth-related is exposed to the page, and a capability is a word
@@ -1906,8 +1905,12 @@ describe('the bridge says what the shell can do', () => {
     const bridge = loadPreload().langalphaDesktop
     const callable = Object.keys(bridge).filter((k) => typeof bridge[k] === 'function').sort()
     assert.deepEqual(callable, [
-      'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'disableRemoteControl', 'enableRemoteControl',
-      'getRemoteControl', 'openExternal', 'savePdf', 'setTheme',
+      'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
+      'enableRemoteControl', 'getBrowserPage', 'getDesktopSettings', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
+      'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserPage', 'onBrowserTouched',
+      'onDesktopSettings', 'onMenuCommand',
+      'onNotificationAction', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
+      'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setMenuCommands', 'setTheme', 'setTrayItems', 'showBrowser',
     ])
   })
 
@@ -2032,6 +2035,9 @@ describe('the two editions can sit on one machine', () => {
     test(`the running ${edition} app agrees with what was packaged`, () => {
       const { config, deeplink, remoteControl } = loadShell({ edition })
       assert.equal(config.appName, IDENTITY[edition].appName)
+      // Windows files notifications under the AppUserModelID main sets from
+      // this, and shows none unless it is the installer's shortcut id.
+      assert.equal(config.appId, IDENTITY[edition].appId)
       assert.equal(config.scheme, IDENTITY[edition].scheme)
       assert.equal(config.helperLabel, IDENTITY[edition].helperLabel)
       assert.equal(remoteControl.SERVICE_NAME, `${IDENTITY[edition].helperLabel}.plist`)
@@ -2169,8 +2175,8 @@ describe('the two editions can sit on one machine', () => {
 })
 
 // The window-chrome contract is four string literals spread across three files
-// and two processes, and every consumer only ever READS its half: main writes
-// an argv switch preload parses, and main queries a meta tag index.html ships.
+// and two processes, and every consumer only ever READS its half: main answers
+// a channel preload asks, and main queries a meta tag index.html ships.
 // Rename either on one side and nothing fails — not tsc, not the web suite, not
 // the tests above, not the packaged build. The strip simply stops being
 // reserved and the macOS window loses its drag region. This branch already
@@ -2179,19 +2185,66 @@ describe('the two editions can sit on one machine', () => {
 describe('the window-chrome contract holds across the two processes', () => {
   const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
 
-  test('the switch main writes is the one preload parses', () => {
+  test('the channel main answers is the one preload asks', () => {
     const main = read('src/main.js')
+    const facts = read('src/pageFacts.js')
     const preload = read('src/preload.js')
-    assert.match(main, /`--langalpha-window-chrome=\$\{chromeHidden \? 'hidden' : 'native'\}`/)
-    assert.match(preload, /const prefix = `--langalpha-\$\{name\}=`/)
-    assert.match(preload, /flag\('window-chrome'\) === 'hidden'/)
+    assert.match(main, /ipcMain\.on\('shell:window-facts'/)
+    assert.match(preload, /ipcRenderer\.sendSync\('shell:window-facts'\)/)
+    assert.match(facts, /windowChrome: chromeHidden \? 'hidden' : 'native'/)
+    assert.match(preload, /facts\.windowChrome === 'hidden'/)
   })
 
-  test('the meta main queries is the one the web build ships', () => {
-    const main = read('src/main.js')
+  // The regression this exists for: switches on the renderer's command line
+  // belong to the process, and a page that landed in a process launched without
+  // them read version 0.0.0 and `native` in a window whose titlebar was hidden,
+  // so the app drew its logo under the window buttons and lost its drag region.
+  // Nothing about the window may travel that way again.
+  test('no window puts anything on its renderer\'s command line', () => {
+    const { main } = loadShell({ edition: 'saas' })
+    main.openLaunchWindows()
+    for (const win of windows) {
+      assert.equal(win.options.webPreferences.additionalArguments, undefined)
+    }
+    // Code lines only: the preload's own comment says why it no longer reads it.
+    assert.doesNotMatch(read('src/preload.js'), /^(?!\s*\/\/).*process\.argv/m)
+  })
+
+  test('each window answers for itself: the main window as it was built, the console window framed', () => {
+    const shell = loadShell({ edition: 'saas' })
+    shell.store.set('appChrome', true)
+    shell.store.set('platformChrome', false)
+    shell.main.openLaunchWindows()
+    const [console_] = windows
+    assert.ok(isAccount(console_))
+    navigateFrom(console_, 'https://app.example.com/')
+    const [, app] = windows
+    const hidden = process.platform === 'darwin'
+    assert.equal(app.options.titleBarStyle, hidden ? 'hiddenInset' : 'default')
+    const appFacts = shell.pageFacts.windowFactsOf(app.webContents)
+    assert.equal(appFacts.windowChrome, hidden ? 'hidden' : 'native', 'the page was told a frame its window does not have')
+    assert.equal(appFacts.version, '0.0.0-test')
+    assert.equal(shell.pageFacts.windowFactsOf(console_.webContents).windowChrome, 'native')
+    assert.equal(shell.pageFacts.windowFactsOf({}), null, 'a WebContents the shell never made got an answer')
+  })
+
+  test('the preload hands the page what main answered, and a framed old shell when it answered nothing', () => {
+    const told = loadPreload({ version: '1.2.3', windowChrome: 'hidden', scheme: 'langalpha', consoleReturns: true })
+    assert.equal(told.langalphaDesktop.version, '1.2.3')
+    assert.equal(told.langalphaDesktop.windowChrome, 'hidden')
+    assert.equal(told.langalphaDesktop.scheme, 'langalpha')
+    const silent = loadPreload(null).langalphaDesktop
+    assert.equal(silent.version, '0.0.0')
+    assert.equal(silent.windowChrome, 'native')
+    assert.equal(silent.scheme, '')
+    assert.deepEqual(silent.capabilities, [])
+  })
+
+  test('the meta the shell queries is the one the web build ships', () => {
+    const facts = read('src/pageFacts.js')
     const indexHtml = read('../web/index.html')
-    assert.match(main, /meta\[name="langalpha-window-chrome"\]/)
-    assert.match(main, /el\.content === 'reserves'/)
+    assert.match(facts, /meta\[name="langalpha-window-chrome"\]/)
+    assert.match(facts, /el\.content === 'reserves'/)
     assert.match(indexHtml, /<meta name="langalpha-window-chrome" content="reserves"/)
   })
 
@@ -2525,16 +2578,16 @@ describe('the committed package is unsigned and un-notarized', () => {
   test('both switches are committed in the off position', () => {
     const yml = read('electron-builder.yml')
     assert.match(yml, /^ {2}identity: null$/m, 'signing is not disabled by default')
-    // The one that is easy to lose: electron-builder signs whenever a
-    // certificate is present but submits to Apple only when told, so a config
-    // without this line ships a signed build Gatekeeper still refuses.
-    assert.match(yml, /^ {2}notarize: false$/m, 'notarization is not stated at all')
+    assert.match(yml, /^afterSign: null$/m, 'notarization is not stated at all')
+    // electron-builder's own notarizer fails the whole build on one dropped
+    // request in a half-hour wait; scripts/notarize.mjs retries it instead.
+    assert.match(yml, /^ {2}notarize: false$/m, "electron-builder's own notarizer is not off")
   })
 
   test('build.mjs targets exactly those two lines', () => {
     const build = read('scripts/build.mjs')
     assert.ok(build.includes('/^ {2}identity: null\\r?$/m'), 'the identity marker moved')
-    assert.ok(build.includes('/^ {2}notarize: false\\r?$/m'), 'the notarize marker moved')
+    assert.ok(build.includes('/^afterSign: null\\r?$/m'), 'the afterSign marker moved')
   })
 
   // Not a switch build.mjs flips: unlike the two above, this one is committed on.
@@ -2550,8 +2603,42 @@ describe('the committed package is unsigned and un-notarized', () => {
   // actually download is the one that is refused.
   test('the disk image is submitted and stapled', () => {
     const build = read('scripts/build.mjs')
-    assert.ok(build.includes("'notarytool', 'submit'"), 'disk images are never submitted')
-    assert.ok(build.includes("'stapler', 'staple'"), 'disk images are never stapled')
+    assert.match(build, /await notarize\(dmg\)\s+await staple\(dmg\)/, 'disk images are never submitted and stapled')
     assert.ok(build.includes("context:primary-signature"), 'the DMG is assessed with the wrong Gatekeeper context')
+  })
+})
+
+describe('the server address the setup page connects to', () => {
+  const { probeWebApp } = require('../src/probe')
+
+  function answering(contentType) {
+    const real = electronStub.net.request
+    electronStub.net.request = () => {
+      const emitter = new EventEmitter()
+      emitter.end = () => setImmediate(() => emitter.emit('response', {
+        statusCode: 404, headers: { 'content-type': [contentType] }, resume() {},
+      }))
+      emitter.abort = () => {}
+      return emitter
+    }
+    return () => { electronStub.net.request = real }
+  }
+
+  test('an API that answers in JSON is refused, with the address to use instead', async () => {
+    const restore = answering('application/json')
+    try {
+      const result = await probeWebApp('http://localhost:8000')
+      assert.equal(result.ok, false)
+      assert.match(result.error, /not a web page.*http:\/\/localhost:5173/)
+    } finally { restore() }
+  })
+
+  test('any page is accepted, whatever its status', async () => {
+    const restore = answering('text/html; charset=utf-8')
+    try {
+      const result = await probeWebApp('http://localhost:5173')
+      assert.equal(result.ok, true)
+      assert.equal(result.status, 404)
+    } finally { restore() }
   })
 })

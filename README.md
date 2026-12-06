@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://langalpha.ai"><strong>Try LangAlpha ↗</strong></a> ·
+  <a href="https://docs.langalpha.ai"><strong>Docs ↗</strong></a> ·
   <a href="#get-started"><strong>Get started</strong></a> ·
   <a href="#agentic-trading"><strong>Agentic trading</strong></a> ·
   <a href="#harness-design"><strong>Harness design</strong></a> ·
@@ -25,6 +26,7 @@
   <img src="https://img.shields.io/badge/license-Apache%202.0-green?style=flat-square" alt="License: Apache 2.0" />
   <img src="https://img.shields.io/badge/python-3.13+-blue?style=flat-square" alt="Python 3.13+" />
   <a href="https://github.com/langchain-ai/langchain"><img src="https://img.shields.io/badge/LangChain-1c3c3c?style=flat-square&logo=langchain&logoColor=white" alt="LangChain" /></a>
+  <a href="https://docs.langalpha.ai"><img src="https://img.shields.io/badge/docs-docs.langalpha.ai-1c3c3c?style=flat-square" alt="Documentation" /></a>
   <a href="https://github.com/ginlix-ai/langalpha/releases"><img src="https://img.shields.io/badge/desktop-macOS%20%7C%20Windows%20%7C%20Linux-555?style=flat-square" alt="Desktop app" /></a>
 </p>
 
@@ -172,15 +174,20 @@ When you connect one, you choose what it may do, from read-only to paper trading
 
 **Hosted (beta).** Sign up at [LangAlpha.ai](https://langalpha.ai) to start free or trial with one of our plans. Market data, cloud sandboxes, brokerage connections and channels are set up for you. Plans and features may change during the beta.
 
-**Self-host.** All you need is Docker:
+**Self-host with the desktop app.** Install the [open-source desktop app](https://github.com/ginlix-ai/langalpha/releases) for macOS or Linux and choose **Run on this computer**. It carries its own server and database, so there is nothing else to run. On Windows, the app connects to a server you run.
+
+**Self-host from source.** To change the code or run it on a server, all you need is Docker:
 
 ```bash
 git clone https://github.com/ginlix-ai/langalpha.git && cd langalpha
-make config   # wizard: model, data sources, sandbox, web search
 make up       # Postgres, Redis, backend and web app
 ```
 
-Open [http://localhost:5173](http://localhost:5173). The API listens on port 8000, with interactive docs at `/docs`.
+Open [http://localhost:5173](http://localhost:5173). The API listens on port 8000, with interactive docs at `/docs`. For a step by step walkthrough, see the [self-hosting quickstart](https://docs.langalpha.ai/get-started/self-hosting-quickstart/).
+
+**Read the docs.** [What is LangAlpha](https://docs.langalpha.ai/get-started/what-is-langalpha/) tours the product, and the [CLI reference](https://docs.langalpha.ai/cli/overview/) covers `langalpha` (`la` for short) for terminals and scripts.
+
+Either way, the first run asks where your agent runs, what to install and which keys to add: your model provider, and optionally market data and web search. You can change all of it later in **Settings**. `make config` remains for configuring from a terminal.
 
 **How self-host differs.** Agents, workspaces, automations, skills and governed orders run the same. The rest differs:
 
@@ -205,9 +212,9 @@ Open [http://localhost:5173](http://localhost:5173). The API listens on port 800
 | `DAYTONA_API_KEY` | Cloud sandboxes from [Daytona](https://www.daytona.io/). Without it, sandboxes run in local Docker. Each resource tier builds its own snapshot on first use, or run `make daytona-snapshots` to prebuild them |
 | `E2B_API_KEY` | Cloud sandboxes from [E2B](https://e2b.dev/), used when no Daytona key is set. Stopping pauses the sandbox and it resumes in about a second. Each resource tier builds its own template on first use, or run `make e2b-templates` to prebuild them. Set `E2B_DOMAIN` (or `E2B_API_URL` and `E2B_SANDBOX_URL`) for a self-hosted E2B, and `sandbox.e2b.max_timeout` in `agent_config.yaml` to your plan's longest run (Hobby 3600 s, the default; Pro 86400 s). Archive is Daytona only. Platform secrets need `E2B_SECRET_NAMESPACE` and a `header` on each catalog entry |
 | `sandbox.offered_providers: ["ssh"]` in `agent_config.yaml`, with `BYOK_ENCRYPTION_KEY` and `PREVIEW_PROXY_BASE_URL` | Computers on your own Linux machines and Macs. Each user authorizes one client key on a VPS, cloud VM, server or Mac (with Remote Login on) and adds it by address or with a one-line command run there; the agent works there as the login user, in a folder of its own, with a Python runtime it installs under `~/.langalpha` on the first start, downloaded from GitHub and PyPI. The server connects only to public addresses unless `sandbox.ssh.allow_private_addresses` is on, which a machine on your own network, or the one running LangAlpha, needs. By default no key this server holds is sent to the machine, so the built-in data tools that need one (FMP) answer `client_unavailable` there, and the keyless ones (Yahoo Finance) work as anywhere. On a deployment you alone use, `sandbox.ssh.trusted_host: true` sends the machines the same keys as any other computer |
-| `features.claude_code_runtime.enabled: true` in `config.yaml`, with `BYOK_ENCRYPTION_KEY` set | Claude threads on your own Claude plan through Claude Code (preview). The backend needs the `claude-code` extra, which the Docker images leave out by default: run `uv sync --extra claude-code` on your host, or build the images with `INSTALL_CLAUDE_CODE=true` (set it in `.env` for `make up`; it adds about 400 MB to the backend image). Restart the backend, then open Settings → Model access → Connect a subscription → Claude Code and add a setup token: sign in with Claude there, or paste a token you made with `claude setup-token` on any machine. Choosing to add your first token turns Claude Code on for your account. That token is a separate credential made for LangAlpha, stored encrypted for your account: the runtime never reads, refreshes or writes your own Claude Code sign-in. Until a token is saved, the Claude Code models point you to Model access |
+| `BYOK_ENCRYPTION_KEY` and the `claude-code` extra | Claude threads on your own Claude plan through Claude Code, on by default (`features.claude_code_runtime.enabled: false` in `config.yaml` turns it off). The backend needs the `claude-code` extra, which the Docker images leave out by default: run `uv sync --extra claude-code` on your host, or build the images with `INSTALL_CLAUDE_CODE=true` (set it in `.env` for `make up`; it adds about 400 MB to the backend image). Restart the backend, then open Settings → Model access → Connect a subscription → Claude Code and add a setup token: sign in with Claude there, or paste a token you made with `claude setup-token` on any machine. That token is a separate credential made for LangAlpha, stored encrypted for your account: the runtime never reads, refreshes or writes your own Claude Code sign-in. Until a token is saved, the Claude Code models point you to Model access |
 | `R2_*`, `S3_*` or `OSS_*`, with `storage.provider` | Object storage on Cloudflare R2, AWS S3, Alibaba OSS or MinIO. Holds workspace file snapshots, memos, attachments, skill archives, large transcripts and chat widget data, and serves downloads over signed links. Without a bucket these bytes stay in Postgres and chart image capture is off |
-| `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `PARALLEL_API_KEY`, `BOCHA_API_KEY` | Web search. The engine is chosen by `search_api` in `agent_config.yaml` (default `tavily`) or per user in Settings |
+| `TAVILY_API_KEY`, `SERPER_API_KEY`, `EXA_API_KEY`, `PARALLEL_API_KEY`, `BOCHA_API_KEY`, `DEEPSEEK_API_KEY` | Web search. The engine is chosen by `search_api` in `agent_config.yaml` (default `tavily`) or per user in Settings |
 | `FIRECRAWL_API_KEY` | Upgraded web fetch and site crawling. The built-in crawler needs no key |
 | `X_BEARER_TOKEN` | X post search and thread lookup. Add it as a vault secret on the Plugins page |
 | `LANGSMITH_API_KEY`, `OTEL_EXPORTER_OTLP_ENDPOINT` | Tracing and metrics |
@@ -264,7 +271,7 @@ The sources span three kinds of data:
 
 LangAlpha's own data servers are made to be digested by code: every market-data tool returns the same envelope (`symbol`, `currency`, `timezone`, `count`, `data`, `source`), time series run oldest first, and failures come back as typed error codes, so agent code indexes the result instead of parsing prose.
 
-Providers fall back per market: the real-time feed on LangAlpha.ai for US data, FMP for fundamentals and macro, and Yahoo Finance as the free floor. Web search supports Tavily, Serper, Exa, Parallel and Bocha, and web fetch uses a built-in crawler with optional Firecrawl delegation behind per-provider circuit breakers.
+Providers fall back per market: the real-time feed on LangAlpha.ai for US data, FMP for fundamentals and macro, and Yahoo Finance as the free floor. Web search supports Tavily, Serper, Exa, Parallel, Bocha and DeepSeek, and web fetch uses a built-in crawler with optional delegation to Firecrawl or DeepSeek behind per-provider circuit breakers.
 
 Beyond data, the agent works with these tools:
 

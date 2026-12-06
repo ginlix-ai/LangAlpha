@@ -17,9 +17,10 @@ export function resolveScrollViewport(root: HTMLElement | null): HTMLElement | n
   );
 }
 
-/** The growing content node inside the fixed-height viewport: the viewport itself never changes size as content lands, so this is what a ResizeObserver must watch. */
+/** The growing content node inside the fixed-height viewport: the viewport itself never changes size as content lands, so this is what a ResizeObserver must watch. A surface marks it `data-transcript-content`, since a placeholder drawn at the transcript's width (the older-history skeleton) can precede it in the DOM. */
 export function resolveScrollContent(viewport: HTMLElement): HTMLElement {
   return (
+    viewport.querySelector<HTMLElement>('[data-transcript-content]') ??
     viewport.querySelector<HTMLElement>('.max-w-3xl') ??
     (viewport.firstElementChild as HTMLElement | null) ??
     viewport
@@ -44,6 +45,12 @@ export function anchorTop(c: HTMLElement, id: string, part?: AnchorPart, delta?:
   const el = (part === 'reply' && msg.querySelector<HTMLElement>('[data-reply-start]')) || msg;
   const gap = delta == null ? ANCHOR_OFFSET_PX : -delta;
   return Math.max(0, c.scrollTop + el.getBoundingClientRect().top - c.getBoundingClientRect().top - gap);
+}
+
+/** The last element under `c` that matches, in document order. */
+export function lastMatch(c: HTMLElement, selector: string): HTMLElement | null {
+  const all = c.querySelectorAll<HTMLElement>(selector);
+  return all.length ? all[all.length - 1] : null;
 }
 
 /** The floating composer's height, which the transcript keeps clear under its

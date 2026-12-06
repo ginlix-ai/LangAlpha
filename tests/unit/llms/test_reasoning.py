@@ -411,7 +411,7 @@ class TestValidateSurface:
             })
 
     def test_a_two_rung_switch_is_still_fine(self):
-        """The shape `minimax-m3` actually ships: off, and on."""
+        """An on/off switch: two rungs, each its own patch."""
         validate_surface("m", {
             "efforts": ["none", "high"],
             "on": {"parameters.thinking.type": "adaptive"},

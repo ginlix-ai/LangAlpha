@@ -6,7 +6,7 @@ that use the ptc-agent library for code execution in Daytona sandboxes.
 """
 
 import copy
-from typing import Annotated, Any, Dict, List, Literal, Mapping, Optional, Union
+from typing import Annotated, Any, Callable, Dict, List, Literal, Mapping, Optional, Union, get_args
 
 from pydantic import (
     AfterValidator,
@@ -17,6 +17,8 @@ from pydantic import (
 )
 
 from src.server.models.additional_context import AdditionalContext
+from src.server.models.chart_view import ChartViews
+from src.server.models.chart_layer import PublishedLayer
 from src.server.models.command import FailureReason
 from src.server.utils.pg_sanitize import uuid_text
 
@@ -30,6 +32,10 @@ ArtifactCommentId = Annotated[str, AfterValidator(uuid_text)]
 # Comments one chat send may carry.
 MAX_ARTIFACT_COMMENTS_PER_SEND = 50
 
+#: The layout the web app was in when the user sent a turn: ``phone`` below a
+#: 768 px viewport width, ``desktop`` at or above.
+Device = Literal["phone", "desktop"]
+
 
 class ShownComment(BaseModel):
     """One comment as a reader is shown it in place of the message."""
@@ -37,7 +43,13 @@ class ShownComment(BaseModel):
     comment_id: str
     artifact_id: str
     workspace_id: str
+    #: A file's path, a chart's id, or a Drive file's path in its space.
     path: str
+    #: Rows written before charts had comments hold files.
+    kind: Literal["file", "chart", "drive"] = "file"
+    #: A Drive file's entry, which names it wherever it moves. Left out for
+    #: any other, so a file's or a chart's chip reads as it always has.
+    entry_id: Optional[str] = Field(default=None, exclude_if=lambda v: v is None)
     title: Optional[str] = None
     number: int
     #: The owner's words this send carried, clipped.
@@ -50,6 +62,11 @@ class ShownComment(BaseModel):
     quote: Optional[str] = None
 
 
+#: What the agent's guidance for a send of comments says beyond how to answer
+#: any, which ``ptc_agent/agent/middleware/comment_guidance.py`` words.
+GuidancePart = Literal["computer", "pictures", "chart"]
+
+
 class ShownSend(BaseModel):
     """What a reader is shown for a message carrying file comments: the note
     the owner typed and a chip per comment. It rides the query row, a steer's
@@ -58,6 +75,9 @@ class ShownSend(BaseModel):
     note: str
     reading: Literal["chat", "file"]
     comments: List[ShownComment]
+    #: Not shown: the parts of the agent's guidance this send needs, which a
+    #: runtime-context row states once while in view.
+    guidance: List[GuidancePart] = Field(default_factory=list)
 
 # Roles the chat path can VALIDLY persist into the ``messages`` channel. The
 # chat path writes ``{"role", "content"}`` dicts straight in; under DeltaChannel
@@ -164,7 +184,9 @@ def rejection_feedback(message: Optional[str]) -> str:
     return message.removeprefix(REJECTED_WITH_FEEDBACK).strip()
 
 
-def serialize_hitl_response_map(hitl_response: Mapping[str, Any]) -> Dict[str, dict]:
+def serialize_hitl_response_map(
+    hitl_response: Mapping[str, Any], *, escape: Optional[Callable[[str], str]] = None
+) -> Dict[str, dict]:
     """Convert validated HITLResponse models into plain dicts for LangGraph resume.
 
     LangChain's HumanInTheLoopMiddleware expects `resume` payloads to be
@@ -173,6 +195,9 @@ def serialize_hitl_response_map(hitl_response: Mapping[str, Any]) -> Dict[str, d
 
     For rejection decisions, this function also formats the message to clearly
     indicate that the user rejected the plan and includes their feedback.
+    ``escape`` is applied to each decision's message first: in a shared
+    workspace the answer reaches the model in a tool result, past the step
+    that escapes a tag a member typed, so it is escaped here.
     """
 
     serialized: Dict[str, dict] = {}
@@ -190,6 +215,14 @@ def serialize_hitl_response_map(hitl_response: Mapping[str, Any]) -> Dict[str, d
                 "Unsupported HITL response type: "
                 f"interrupt_id={interrupt_id} type={type(response)!r}"
             )
+
+        if escape is not None:
+            for decision in [
+                *(response_dict.get("decisions") or []),
+                *(response_dict.get("order_decisions") or {}).values(),
+            ]:
+                if isinstance(decision, dict) and isinstance(decision.get("message"), str):
+                    decision["message"] = escape(decision["message"])
 
         # Format rejection messages to be clear and include feedback
         if "decisions" in response_dict:
@@ -384,7 +417,8 @@ class CommandReport(BaseModel):
     non-zero exit), ``lost`` (its computer stopped under it), ``vanished``
     (no exit recorded while its computer ran) or ``after_turn_limit``
     (stopped an hour after its turn ended, which the caption calls stopped
-    early).
+    early). ``chart_layers`` are the chart layers it published, drawn as
+    the chart-layer card an inline call's result gets.
     """
 
     kind: Literal["command_report"]
@@ -394,6 +428,7 @@ class CommandReport(BaseModel):
     status: Literal["completed", "failed", "stopped"]
     failure_reason: Optional[FailureReason] = None
     tool_call_id: Optional[str] = None
+    chart_layers: Optional[List[PublishedLayer]] = None
 
 
 # What a report-back turn announces, kept on its query row for display only.
@@ -521,13 +556,18 @@ class ChatRequest(BaseModel):
         default=None,
         description="Additional context to be included. Supports: skills (skill instructions)",
     )
+    chart_views: ChartViews = Field(
+        default=None,
+        description="The charts on screen as the message is sent, for the turn's chart "
+        "snapshots; never shown to the model.",
+    )
 
     # LLM selection (optional)
     llm_model: Optional[str] = Field(
         default=None,
         description=(
             "Model name from models.json or the user's own models (e.g., "
-            "'minimax-m3', 'claude-sonnet-4-5'). Omitted, the turn runs the "
+            "'minimax-m4', 'claude-sonnet-5-5'). Omitted, the turn runs the "
             "thread's llm_model, else the account default, else the deployment "
             "default. A named model is stored on the thread once the turn is "
             "admitted, so later turns keep it."
@@ -709,6 +749,14 @@ class ChatRequest(BaseModel):
         description="Burst-guard slot held for this request. Server-stamped.",
     )
 
+    # Server-stamped: the computer a computer's token's turn was checked to
+    # run on (``cli_approval.admit_turn``); its START refuses the run when
+    # the workspace has moved off it since.
+    checked_computer_id: Optional[str] = Field(
+        default=None,
+        description="The computer this turn was checked to run on. Server-stamped.",
+    )
+
     # External thread identity (for channel integrations like Telegram, Slack)
     external_thread_id: Optional[str] = Field(
         default=None,
@@ -729,6 +777,14 @@ class ChatRequest(BaseModel):
         description="Surface the chat originated from. Examples: 'web', "
         "'market_view:AAPL', 'market_view:002851.SZ', 'telegram', 'slack', "
         "'discord', 'feishu'. Absent for system-initiated threads (see origin).",
+    )
+    # Accepted from any client without gating: it only shapes the wording of
+    # the turn's surface paragraph.
+    device: Optional[Device] = Field(
+        default=None,
+        description="The layout the web app was in when the user sent the "
+        "turn: 'phone' below a 768 px viewport width, 'desktop' at or above. "
+        "The reply is shaped for that device first.",
     )
     # The client that draws a surface owns what that surface accepts, so the
     # rules for it are text on the request rather than a branch in langalpha.
@@ -786,6 +842,14 @@ class ChatRequest(BaseModel):
             )
         return self
 
+    @field_validator("device", mode="before")
+    @classmethod
+    def _known_device_or_none(cls, v: Any) -> Any:
+        """A layout this server does not know (an older or newer client's) is
+        no device rather than a 422: it only shapes wording, and refusing it
+        would refuse the whole send."""
+        return v if v in get_args(Device) else None
+
     @field_validator("surface_rules")
     @classmethod
     def _normalize_surface_rules(cls, v: Optional[str]) -> Optional[str]:
@@ -798,6 +862,16 @@ class ChatRequest(BaseModel):
         if v is None:
             return None
         return v.strip() or None
+
+    def message_text(self) -> str:
+        """The words of the message the turn sends: the last message's text,
+        or its first text part; empty for a turn that sends none."""
+        if not self.messages:
+            return ""
+        content = self.messages[-1].content
+        if isinstance(content, str):
+            return content
+        return next((item.text for item in content if getattr(item, "text", None)), "")
 
 
 # =============================================================================

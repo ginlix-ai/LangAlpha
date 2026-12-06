@@ -1,8 +1,8 @@
-import React, { useState, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
+import React, { Suspense, lazy, useState, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { DragStartEvent, DragEndEvent, Modifier } from '@dnd-kit/core';
 import { ChevronsDown } from 'lucide-react';
-import { ScrollArea } from '../../../components/ui/scroll-area';
 import { useWorkspaceActions } from './workspaceActions';
 import { isEffectivelyPinned } from '../hooks/useNavigationData';
 import type { NavWorkspace } from '../hooks/useNavigationData';
@@ -21,9 +21,22 @@ import { WorkspaceTreeRow, WorkspaceDragChip } from './NavigationRows';
 import type { ThreadsData } from './NavigationRows';
 import { useArchiveThreadConfirm } from './threadArchiveAction';
 import { useThreadDeleteConfirm } from './threadDeleteAction';
-import ShareThreadDialog, { type ShareThreadTarget } from './ShareThreadDialog';
-import { NavTreeContext, useNavTreeKit } from './navTreeKit';
+import type { ShareThreadTarget } from './ShareThreadDialog';
+import { NavTreeContext, useNavTreeKit, type DragGate } from './navTreeKit';
+import { isThreadRemoved } from '@/lib/deletedThreads';
+import { useAccount } from '@/hooks/useAccount';
+import type { SharedWorkspaceEntry } from '@/types/sharedWorkspaces';
+import type { SharedNavRow } from './sharedNavRows';
+import { withCopy } from '@/i18n';
+import { MountOnceOpen } from '@/components/MountOnceOpen';
+import { useLoadMoreFocus } from './loadMoreFocus';
 import './NavigationPanel.css';
+
+// Lazy: the tree is on every page, and the panel opens only from a shared row's menu.
+const MembersDialog = lazy(() => import('@/components/sharedWorkspaces/MembersDialog').then((m) => ({ default: m.MembersDialog })));
+// Lazy for the same reason: it opens only from a thread's menu, and its panel
+// brings the share-link and artifact code with it.
+const ShareThreadDialog = lazy(withCopy(() => import('./ShareThreadDialog'), ['filePanel']));
 
 interface NavigationPanelProps {
   /** Whether this panel's host ChatView is the visible one. Up to 5 ChatViews
@@ -63,6 +76,48 @@ interface NavigationPanelProps {
   onDeleteThread?: (wsId: string, threadId: string) => Promise<unknown>;
   /** Right-aligned controls (pin, minimize) rendered in a header row above the list. */
   headerActions?: React.ReactNode;
+  /** The organization's workspaces the person is in, drawn as a second group
+   *  after their own; absent with shared workspaces off or none to show. */
+  sharedWorkspaces?: SharedWorkspaceEntry[];
+}
+
+/**
+ * The shared group: its "Shared · <organization>" header, then each shared
+ * workspace as a section of the same tree. Who the viewer is there is read
+ * here, so the person's own group reads nothing new.
+ */
+function SharedGroup({ entries, onOpenPeople, renderSection }: {
+  entries: SharedWorkspaceEntry[];
+  onOpenPeople: (workspaceId: string) => void;
+  renderSection: (ws: NavWorkspace, dragDisabled: DragGate, shared: SharedNavRow) => React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { organizationLabel: organization } = useAccount();
+  // Identity-stable per entry, so a memoized row re-renders only when its own
+  // standing does.
+  const rows = useMemo(() => entries.map((entry) => ({
+    ws: entry.workspace as NavWorkspace,
+    shared: {
+      canManage: entry.shared.can_manage,
+      hasUnread: !!entry.has_unread,
+      onOpenPeople,
+    } satisfies SharedNavRow,
+  })), [entries, onOpenPeople]);
+  return (
+    // Spaced as the person's own group is under its header: the tree's 8px
+    // above and below each list.
+    <div role="group" className="mt-2" aria-label={t('sharedWorkspace.sectionLabel', { organization })} data-testid="sidebar-shared-workspaces">
+      <div className="sidebar-section-header">
+        <button type="button" className="sidebar-section-title truncate" onClick={() => navigate('/chat')}>
+          {t('sharedWorkspace.kicker', { organization })}
+        </button>
+      </div>
+      <div className="pt-2">
+        {rows.map(({ ws, shared }) => renderSection(ws, true, shared))}
+      </div>
+    </div>
+  );
 }
 
 // Cap on how many extra thread pages the active-thread auto-reveal will fetch
@@ -108,6 +163,7 @@ function NavigationPanel({
   onRenameThread,
   onDeleteThread,
   headerActions,
+  sharedWorkspaces,
 }: NavigationPanelProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -136,12 +192,17 @@ function NavigationPanel({
   // the same reason.
   const { requestDelete, dialog: deleteDialog } = useThreadDeleteConfirm();
   const handleDeleteThread = useCallback((wsId: string, threadId: string, title: string) => {
-    requestDelete(title, async () => { await onDeleteThread?.(wsId, threadId); });
+    requestDelete(threadId, title, async () => { await onDeleteThread?.(wsId, threadId); });
   }, [requestDelete, onDeleteThread]);
   const [shareTarget, setShareTarget] = useState<ShareThreadTarget | null>(null);
   const handleShareThread = useCallback((wsId: string, threadId: string) => {
     setShareTarget({ workspaceId: wsId, threadId });
   }, []);
+  // A shared workspace's people panel, opened from its row's menu.
+  // Closing keeps the workspace, so the dialog leaves with its own content.
+  const [people, setPeople] = useState<{ workspaceId: string; open: boolean } | null>(null);
+  const openPeople = useCallback((workspaceId: string) => setPeople({ workspaceId, open: true }), []);
+  const peopleEntry = sharedWorkspaces?.find((e) => e.workspace.workspace_id === people?.workspaceId);
   // Id of the workspace currently being dragged — drives the DragOverlay chip.
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   // Subscribe to the shared expansion store (navExpansionStore). One panel mounts
@@ -188,7 +249,10 @@ function NavigationPanel({
   // first page of recents), which would leave it highlighted-but-hidden. Page in
   // successive batches until it surfaces so the open folder always holds the
   // current thread — re-runs as each page lands, walking the tail. Bounded by
-  // MAX_REVEAL_PAGES.
+  // MAX_REVEAL_PAGES. A thread known archived or deleted is in no page:
+  // archiving the open thread drops its row before the navigation off it
+  // lands, and a navigation is a transition that each landed page defers
+  // again, so paging for it walked the whole tail.
   const revealAttemptRef = useRef<{ key: string; pages: number }>({ key: '', pages: 0 });
   React.useEffect(() => {
     // Only the visible ChatView's panel pages threads. Up to 5 panels stay
@@ -198,12 +262,14 @@ function NavigationPanel({
     if (!onLoadMoreThreads || !currentWorkspaceId) return;
     if (!currentThreadId || currentThreadId === '__default__') return;
     if (!expandedWorkspaces.has(currentWorkspaceId)) return;
-    const currentWs = workspaces.find((ws) => ws.workspace_id === currentWorkspaceId);
-    if (!currentWs) return;
+    const listed = workspaces.some((ws) => ws.workspace_id === currentWorkspaceId)
+      || !!sharedWorkspaces?.some((e) => e.workspace.workspace_id === currentWorkspaceId);
+    if (!listed) return;
     const data = workspaceThreads[currentWorkspaceId];
     if (!data || data.loading) return;
     const loaded = data.threads || [];
     if (loaded.some((thr) => thr.thread_id === currentThreadId)) return; // already visible
+    if (isThreadRemoved(currentThreadId)) return; // archived or deleted: no page holds it
     if (typeof data.total !== 'number' || loaded.length >= data.total) return; // nothing more to page
 
     const key = `${currentWorkspaceId}:${currentThreadId}`;
@@ -211,7 +277,7 @@ function NavigationPanel({
     if (revealAttemptRef.current.pages >= MAX_REVEAL_PAGES) return; // give up — leave "Show more" for manual paging
     revealAttemptRef.current.pages += 1;
     onLoadMoreThreads(currentWorkspaceId);
-  }, [isActive, currentWorkspaceId, currentThreadId, workspaces, workspaceThreads, onLoadMoreThreads]);
+  }, [isActive, currentWorkspaceId, currentThreadId, workspaces, sharedWorkspaces, workspaceThreads, onLoadMoreThreads]);
 
   const toggleWorkspace = useCallback((wsId: string) => {
     // Capture pre-toggle state: only an *expand* should lazy-load threads.
@@ -350,6 +416,49 @@ function NavigationPanel({
   // Identity matters here: a fresh id array is a new sortable context value,
   // and every row's useSortable re-renders on it, memo or not.
   const sortableIds = useMemo(() => workspaces.map((ws) => ws.workspace_id), [workspaces]);
+  // Load all leaves the moment it is pressed, and the workspaces it lists may
+  // still be on their way, so focus lands as soon as the row goes: on the
+  // first workspace it revealed, or on the last one, which any that arrive
+  // later follow.
+  const pressLoadAll = useLoadMoreFocus(sortableIds, !!hasMore, (list, id) =>
+    list.querySelector(id ? `[data-ws-id="${id}"]` : '[data-nav-key="load-all"]'));
+
+  // One workspace section, the person's own or a shared one: a shared row is
+  // never dragged and offers no pin, and decides the rest itself.
+  const renderSection = (ws: NavWorkspace, dragDisabled: DragGate, shared?: SharedNavRow) => {
+    const wsId = ws.workspace_id;
+    return (
+      <WorkspaceTreeRow
+        key={wsId}
+        ws={ws}
+        isExpanded={expandedWorkspaces.has(wsId)}
+        isCurrent={wsId === currentWorkspaceId}
+        isMobile={isMobile}
+        dragDisabled={dragDisabled}
+        threadsData={workspaceThreads[wsId]}
+        currentThreadId={currentThreadId}
+        expandedThreadIds={expandedThreadIds}
+        agents={agents}
+        activeAgentId={activeAgentId}
+        wsActions={rowActions}
+        rename={renamingWsId === wsId ? activeRename : inactiveRename}
+        onToggleWorkspace={toggleWorkspace}
+        onToggleThread={toggleThread}
+        onNavigateThread={onNavigateThread}
+        onSelectAgent={onSelectAgent}
+        onRemoveAgent={onRemoveAgent}
+        onLoadMoreThreads={onLoadMoreThreads}
+        onPinWorkspace={shared ? undefined : onPinWorkspace}
+        onNewThread={onNewThread}
+        onPinThread={onPinThread}
+        onArchiveThread={onArchiveThread ? handleArchiveThread : undefined}
+        onRenameThread={onRenameThread}
+        onShareThread={handleShareThread}
+        onDeleteThread={onDeleteThread ? handleDeleteThread : undefined}
+        shared={shared}
+      />
+    );
+  };
 
   return (
     <div
@@ -361,7 +470,10 @@ function NavigationPanel({
           {headerActions}
         </div>
       )}
-      <ScrollArea className="flex-1">
+      {/* No scrollbar: the app's styled one is a classic bar that takes its lane
+          out of the rows, narrowing every title the moment a section expands
+          past the panel. The row cut off at the bottom says there is more. */}
+      <div className="flex-1 overflow-y-auto scrollbar-none">
         <div className="py-2">
           <NavTreeContext value={navTree}>
           <TreeRoot
@@ -387,58 +499,48 @@ function NavigationPanel({
               : crossBlock
                 ? { draggable: false, droppable: true }
                 : false;
-
-            return (
-              <WorkspaceTreeRow
-                key={wsId}
-                ws={ws}
-                isExpanded={expandedWorkspaces.has(wsId)}
-                isCurrent={wsId === currentWorkspaceId}
-                isMobile={isMobile}
-                dragDisabled={dragDisabled}
-                threadsData={workspaceThreads[wsId]}
-                currentThreadId={currentThreadId}
-                expandedThreadIds={expandedThreadIds}
-                agents={agents}
-                activeAgentId={activeAgentId}
-                wsActions={rowActions}
-                rename={renamingWsId === wsId ? activeRename : inactiveRename}
-                onToggleWorkspace={toggleWorkspace}
-                onToggleThread={toggleThread}
-                onNavigateThread={onNavigateThread}
-                onSelectAgent={onSelectAgent}
-                onRemoveAgent={onRemoveAgent}
-                onLoadMoreThreads={onLoadMoreThreads}
-                onPinWorkspace={onPinWorkspace}
-                onNewThread={onNewThread}
-                onPinThread={onPinThread}
-                onArchiveThread={onArchiveThread ? handleArchiveThread : undefined}
-                onRenameThread={onRenameThread}
-                onShareThread={handleShareThread}
-                onDeleteThread={onDeleteThread ? handleDeleteThread : undefined}
-              />
-            );
+            return renderSection(ws, dragDisabled);
           })}
-          </TreeRoot>
-          </NavTreeContext>
           {hasMore && (
-            <div
+            <button
+              type="button"
+              data-nav-key="load-all"
               className="nav-panel-row"
               style={{ paddingLeft: 10, justifyContent: 'center' }}
-              onClick={onLoadMore}
+              onClick={(e) => {
+                pressLoadAll(e.currentTarget.parentElement);
+                onLoadMore?.();
+              }}
             >
               <ChevronsDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
               <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 {t('nav.loadAll')}
               </span>
-            </div>
+            </button>
           )}
+          {!!sharedWorkspaces?.length && (
+            <SharedGroup entries={sharedWorkspaces} onOpenPeople={openPeople} renderSection={renderSection} />
+          )}
+          </TreeRoot>
+          </NavTreeContext>
         </div>
-      </ScrollArea>
+      </div>
       {wsActions.dialogs}
       {archiveDialog}
       {deleteDialog}
-      <ShareThreadDialog target={shareTarget} onClose={() => setShareTarget(null)} />
+      <MountOnceOpen open={!!shareTarget}>
+        <ShareThreadDialog target={shareTarget} onClose={() => setShareTarget(null)} />
+      </MountOnceOpen>
+      {peopleEntry && (
+        <Suspense fallback={null}>
+          <MembersDialog
+            workspaceId={peopleEntry.workspace.workspace_id}
+            workspaceName={peopleEntry.workspace.name}
+            open={!!people?.open}
+            onClose={() => setPeople((p) => p && { ...p, open: false })}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -43,7 +43,7 @@ import hashlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from langchain.agents.middleware.types import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import ToolMessage
@@ -59,8 +59,17 @@ from ptc_agent.agent.middleware.runtime_context.durable import (
     rows_in_view,
 )
 from ptc_agent.agent.middleware.runtime_context.state import STATE_BASELINE, state_get
-from ptc_agent.agent.middleware.runtime_context.surface import Surface, parse_surface
+# BUILT_IN_SURFACES is also read from here by callers outside this package.
+from ptc_agent.agent.middleware.runtime_context.surface import (
+    BUILT_IN_SURFACES,
+    Surface,
+    parse_surface,
+)
 from ptc_agent.agent.middleware.runtime_context.templates import render_template
+from ptc_agent.agent.middleware.runtime_context.turn_context import ForkNotice, HomeAway
+
+if TYPE_CHECKING:
+    from src.server.models.chat import Device
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +81,11 @@ TURN_ROW_KIND = "turn_opened"
 #: the same way.
 SUBAGENTS_ROW_KIND = "subagents_switched"
 
+#: Row kind of the notice that the file mount stopped serving or serves again
+#: (``middleware/file_mount_notice.py``), which ``update_row.md.j2`` hardcodes
+#: the same way.
+FILE_MOUNT_ROW_KIND = "file_mount"
+
 #: Row kind of the scratchpad notes reminder (``compaction/notes.py``), which
 #: ``update_row.md.j2`` hardcodes the same way.
 NOTES_DUE_ROW_KIND = "notes_due"
@@ -79,6 +93,20 @@ NOTES_DUE_ROW_KIND = "notes_due"
 #: Row kind of the scratchpad notes check-in (``compaction/notes.py``), which
 #: ``update_row.md.j2`` hardcodes the same way.
 NOTES_CHECK_IN_ROW_KIND = "notes_check_in"
+
+#: Row kind of the plan check-in (``middleware/plan.py``), which
+#: ``update_row.md.j2`` hardcodes the same way.
+PLAN_CHECK_IN_ROW_KIND = "plan_check_in"
+
+#: Row kind of the ask, once per request, to show a plan for work that has
+#: run a while without one (``middleware/plan.py``), which
+#: ``update_row.md.j2`` hardcodes the same way.
+PLAN_NUDGE_ROW_KIND = "plan_nudge"
+
+#: Row kind of the ask, after a final answer, to mark the plan steps the turn
+#: finished (``middleware/plan_close_out.py``), which ``update_row.md.j2``
+#: hardcodes the same way.
+PLAN_CLOSE_OUT_ROW_KIND = "plan_close_out"
 
 #: Row kind of the ask to bring the notes up to date before a summary that
 #: keeps no turn mid-turn (``compaction/notes.py``), which
@@ -102,10 +130,21 @@ TIME_UP_WITHDRAWN_ROW_KIND = "turn_time_up_withdrawn"
 #: ``update_row.md.j2`` hardcodes the same way.
 MARKET_WATCH_ROW_KIND = "market_watch"
 
+#: The stamp ``schema_version`` from which a stamp is history. One written
+#: before went out for a single call, so no model's reasoning or measured
+#: usage holds it: the carrier leaves it out rather than put it back in front
+#: of everything written after it.
+MARKET_WATCH_KEPT_SINCE = 3
+
 #: Row kind of the user's cancel of wakeups the agent set
 #: (``middleware/wakeups.py``), which ``update_row.md.j2`` hardcodes the same
 #: way.
 WAKEUP_CANCELLED_ROW_KIND = "wakeup_cancelled"
+
+#: Row kind of how to answer the comments a send carries
+#: (``middleware/comment_guidance.py``), which ``update_row.md.j2`` hardcodes
+#: the same way.
+COMMENT_GUIDANCE_ROW_KIND = "comment_guidance"
 
 #: Rows that speak for no block, so a rebuild neither folds them in nor
 #: retires them, but a summary carries them: nobody states them again, the
@@ -117,20 +156,26 @@ NOTICE_ROW_KINDS = frozenset({WAKEUP_CANCELLED_ROW_KIND, LAST_STEP_ROW_KIND})
 #: once a compaction takes them from view (the notes reminder before the next
 #: summary, the check-in after the next run of tool calls, the ask before a
 #: mid-turn rebuild at the next one, the time-up ask on the next call, the
-#: live prices on the next fetch), so a rebuild does not
-#: count them and a summary does not carry them. The withdrawal of a time-up ask answers only that ask, which a
+#: live prices on the next fetch, the mount found down on the next call, the
+#: comment guidance at the next send of comments), so a rebuild does not count
+#: them and a summary does not carry them. The withdrawal of a time-up ask answers only that ask, which a
 #: summary does not carry either, so it has nothing to answer once both are
 #: out of view.
 NON_CHANGE_ROW_KINDS = frozenset(
     {
         TURN_ROW_KIND,
         SUBAGENTS_ROW_KIND,
+        FILE_MOUNT_ROW_KIND,
         NOTES_DUE_ROW_KIND,
         NOTES_CHECK_IN_ROW_KIND,
+        PLAN_CHECK_IN_ROW_KIND,
+        PLAN_NUDGE_ROW_KIND,
+        PLAN_CLOSE_OUT_ROW_KIND,
         REBUILD_NOTES_ROW_KIND,
         TIME_UP_ROW_KIND,
         TIME_UP_WITHDRAWN_ROW_KIND,
         MARKET_WATCH_ROW_KIND,
+        COMMENT_GUIDANCE_ROW_KIND,
     }
 )
 
@@ -163,8 +208,8 @@ ATTENDED_KEY = "attended"
 #: The key of a turn that arrived with no rules after one that stated some: the
 #: return to the default shape is itself a rule, stated once.
 DEFAULT_KEY = "default"
-# The surfaces `surface_rules.md.j2` carries a line for itself.
-BUILT_IN_SURFACES = frozenset({"web", "market_view"})
+#: A subagent's key: it has no surface, so its key stands alone.
+SUBAGENT_KEY = "subagent"
 
 TURN_SCHEMA_VERSION = 1
 
@@ -257,6 +302,8 @@ class TurnContextMiddleware(AgentMiddleware):
             thread's first turn, which drops the gap line and states the
             market unconditionally.
         platform: Surface this turn arrived on (web, slack, market_view, ...).
+        device: The layout the web app was in when the user sent the turn
+            (``phone`` or ``desktop``); None from every other client.
         origin: Who started the thread (agent, automation, system).
         origin_agent: Which agent, for an ``agent`` origin.
         surface_rules: Delivery rules the posting client wrote for its own
@@ -269,6 +316,13 @@ class TurnContextMiddleware(AgentMiddleware):
             when it is low enough that the agent should work around it.
         disk_known: Whether a current reading stands behind ``disk_free_mb``
             being None, as opposed to no reading at all.
+        home_away: For a Home turn in Home's stand-in on a cloud computer,
+            where it runs and why.
+        home_back: For a Home turn on Home's own computer, what came back from
+            the stand-in; stated after a row that said Home was away, and once
+            more, naming the folder, after one that said the copy was not done.
+        forked: On a forked thread's first turn, what the fork carried;
+            stated on that turn's row.
         is_subagent: Whether this stack belongs to a subagent.
     """
 
@@ -280,12 +334,16 @@ class TurnContextMiddleware(AgentMiddleware):
         preferred_market: str | None = None,
         last_turn_at: datetime | None = None,
         platform: str | None = None,
+        device: Device | None = None,
         origin: str | None = None,
         origin_agent: str | None = None,
         surface_rules: str | None = None,
         inherits_rules: bool = False,
         disk_free_mb: int | None = None,
         disk_known: bool = False,
+        home_away: HomeAway | None = None,
+        home_back: dict[str, Any] | None = None,
+        forked: ForkNotice | None = None,
         is_subagent: bool = False,
     ) -> None:
         super().__init__()
@@ -294,12 +352,16 @@ class TurnContextMiddleware(AgentMiddleware):
         self._preferred_market = preferred_market
         self._last_turn_at = last_turn_at
         self._platform = platform
+        self._device = device
         self._origin = origin
         self._origin_agent = origin_agent
         self._surface_rules = surface_rules
         self._inherits_rules = inherits_rules
         self._disk_free_mb = disk_free_mb
         self._disk_known = disk_known
+        self._home_away = home_away
+        self._home_back = home_back
+        self._forked = None if is_subagent else forked
         self._is_subagent = is_subagent
         # Set once the turn-open hook has run on this instance; see
         # ``abefore_model``.
@@ -313,15 +375,11 @@ class TurnContextMiddleware(AgentMiddleware):
         self._opened = True
         try:
             now = self._now or datetime.now(tz=UTC)
-            surface = parse_surface(self._platform)
+            surface = parse_surface(self._platform).sent_from(self._device)
             market = self._market(state)
             zone = self._zone(state)
             key = rules_key(
-                surface.name,
-                self._origin,
-                self._is_subagent,
-                self._surface_rules,
-                symbol=surface.symbol,
+                surface, self._origin, self._is_subagent, self._surface_rules
             )
             last = _last_rules_key(state)
             if resumed or self._inherits_rules:
@@ -335,9 +393,10 @@ class TurnContextMiddleware(AgentMiddleware):
                 # turn an automation's handoff waits for either.
                 key = last
             # An automation's thread can take a manual follow-up. The last
-            # rules the model can read then say nobody is waiting, and a turn
-            # with no rules of its own would leave that standing, so the
-            # handoff is stated as this turn's rule and keyed so it is said once.
+            # rules the model can read then say the user may not be watching,
+            # and a turn with no rules of its own would leave that standing, so
+            # the handoff is stated as this turn's rule and keyed so it is said
+            # once.
             # Only a turn with no origin is a person's: an agent or system
             # origin changes the key and restates the surface, without the line.
             handoff = (
@@ -345,23 +404,32 @@ class TurnContextMiddleware(AgentMiddleware):
                 and self._origin is None
                 and not self._is_subagent
             )
-            if handoff and key is None:
-                key = ATTENDED_KEY
-            # A turn with no rules of its own (the web app sends no surface
-            # for a plain turn; a channel may send its name and drop its
-            # text) after a turn that stated some would leave that paragraph
+            # A turn with no rules of its own (the mobile app sends no
+            # surface; a channel may send its name and drop its text) after a turn that stated some would leave that paragraph
             # as the last rule in view, so the return to the default shape is
             # stated as this turn's rule, keyed so that it too is said once.
-            # The handoff row already left the model on that shape, so it is
-            # not a rule to take back.
+            # Two paragraphs can stand: a surface's, and an automation's,
+            # which a person's turn takes back with the handoff instead.
+            standing = _standing_surface(state)
             reset = (
                 not _states_rules(key)
                 and key != last
-                and _states_rules(last)
-                and not handoff
+                and (standing is not None or (_is_automation_key(last) and not handoff))
             )
-            if key is None and (reset or last == DEFAULT_KEY):
-                key = DEFAULT_KEY
+            # A built-in surface's paragraph, its own line or a caller's
+            # rules for it, replaces a channel's without saying so, and the
+            # channel's told the model to reply with send_message, so the
+            # paragraph says the earlier rules no longer apply.
+            leaves_channel = (
+                standing is not None
+                and standing.digest is not None
+                and surface.name in BUILT_IN_SURFACES
+            )
+            if key is None:
+                if reset or last == DEFAULT_KEY:
+                    key = DEFAULT_KEY
+                elif handoff:
+                    key = ATTENDED_KEY
             rules = (
                 ""
                 if key is None or key == last
@@ -372,6 +440,7 @@ class TurnContextMiddleware(AgentMiddleware):
                     self._surface_rules,
                     handoff=handoff,
                     reset=reset,
+                    leaves_channel=leaves_channel,
                 )
             )
             provenance: dict[str, Any] = {
@@ -402,6 +471,22 @@ class TurnContextMiddleware(AgentMiddleware):
                 elif self._disk_known:
                     provenance["disk_low"] = False
                     disk_recovered = _last_disk_low(state)
+            # Where a Home turn runs is a fact of this turn, stated while it is
+            # in the stand-in and taken back once, on the first turn home again.
+            # A copy still running then is recorded as "pending", so the turn
+            # that first finds it done names the folder it filled.
+            home_back = None
+            if not self._is_subagent:
+                if self._home_away is not None:
+                    provenance["home_away"] = True
+                elif self._home_back is not None:
+                    pending = bool(self._home_back.get("pending"))
+                    provenance["home_away"] = "pending" if pending else False
+                    last = last_stated(state, TURN_ROW_KIND, "home_away", False)
+                    if last is True:
+                        home_back = self._home_back
+                    elif last == "pending" and not pending and self._home_back.get("folder"):
+                        home_back = {**self._home_back, "settled": True}
             row = DurableUpdate(
                 kind=TURN_ROW_KIND,
                 schema_version=TURN_SCHEMA_VERSION,
@@ -413,6 +498,8 @@ class TurnContextMiddleware(AgentMiddleware):
                     market,
                     _last_turn_market(state),
                     disk_recovered=disk_recovered,
+                    home_back=home_back,
+                    forked=self._forked,
                 ),
                 provenance=provenance,
                 created_at=now,
@@ -537,6 +624,8 @@ class TurnContextMiddleware(AgentMiddleware):
         last_market: LastSession | None,
         *,
         disk_recovered: bool = False,
+        home_back: dict[str, Any] | None = None,
+        forked: ForkNotice | None = None,
     ) -> str:
         from ptc_agent.agent.prompts import format_current_time
 
@@ -560,6 +649,9 @@ class TurnContextMiddleware(AgentMiddleware):
             "surface_rules": surface_rules,
             "disk_free_mb": self._disk_free_mb,
             "disk_recovered": disk_recovered,
+            "home_away": None if self._is_subagent else self._home_away,
+            "home_back": home_back,
+            "forked": forked,
         }
         return render_template("envelope/turn.md.j2", **fields)
 
@@ -651,41 +743,115 @@ def started_by(origin: str | None, agent: str | None) -> str | None:
 # -- the delivery rules -----------------------------------------------------
 
 
+class RulesKey(NamedTuple):
+    """A rules key taken apart, so its readers read fields rather than split
+    the string; ``str()`` writes it back byte for byte.
+
+    The grammar is ``<head>[+automation]``, or one of the keys that stand
+    alone (``subagent``, ``default``, ``attended``). The head is
+    ``<surface>[:<symbol>][@<device>]`` for a built-in line or a bare surface,
+    and ``[<surface>]#<digest>`` for caller text, which replaces the line and
+    so carries neither symbol nor device. A key of ``automation`` alone is an
+    automation on no surface. Every key since the first build parses: a key
+    from before the device has no ``@``.
+    """
+
+    surface: str | None = None
+    symbol: str | None = None
+    device: Device | None = None
+    digest: str | None = None
+    automation: bool = False
+    #: A key that stands alone (``subagent``, ``default``, ``attended``).
+    alone: str | None = None
+
+    @classmethod
+    def parse(cls, key: str) -> RulesKey:
+        if key in (SUBAGENT_KEY, DEFAULT_KEY, ATTENDED_KEY):
+            return cls(alone=key)
+        parts = key.split("+")
+        automation = parts[-1] == "automation"
+        head = parts[0]
+        if head == "automation":
+            return cls(automation=automation)
+        if "#" in head:
+            surface, _, digest = head.partition("#")
+            return cls(surface=surface or None, digest=digest, automation=automation)
+        head, _, device = head.partition("@")
+        surface, _, symbol = head.partition(":")
+        return cls(
+            surface=surface or None,
+            symbol=symbol or None,
+            device=device or None,
+            automation=automation,
+        )
+
+    def __str__(self) -> str:
+        if self.alone is not None:
+            return self.alone
+        if self.digest is not None:
+            head = f"{self.surface or ''}#{self.digest}"
+        else:
+            head = self.surface or ""
+            if head and self.symbol:
+                head = f"{head}:{self.symbol}"
+            if head and self.device:
+                head = f"{head}@{self.device}"
+        return "+".join(part for part in (head, "automation" if self.automation else "") if part)
+
+    @property
+    def names_surface(self) -> bool:
+        """Whether the key names a surface: not one that stands alone, nor an
+        automation's on no surface."""
+        return self.alone is None and (self.surface is not None or self.digest is not None)
+
+    @property
+    def states_surface(self) -> bool:
+        """Whether the key's surface states a paragraph: caller text (the
+        digest) or a built-in line. A bare surface only names itself on the
+        run line."""
+        return self.digest is not None or self.surface in BUILT_IN_SURFACES
+
+
 def rules_key(
-    surface: str | None,
+    surface: Surface,
     origin: str | None,
     is_subagent: bool,
     surface_rules: str | None = None,
-    *,
-    symbol: str | None = None,
 ) -> str | None:
     """One comparable token for the delivery rules this turn needs.
 
     A subagent has no surface, so its key stands alone. Everything else is the
     surface, its symbol when it has one (the market_view paragraph names the
-    chart the user has open, so a change of chart is a change of rules), and
-    whether an automation started the thread, because those are the inputs the
-    rules paragraph reads. Caller-supplied rules add a digest of the text: the
-    gateway may reword them without changing surface, and the turn after it
-    does is the one that has to restate them.
+    chart the user has open, so a change of chart is a change of rules), the
+    device on a surface whose line reads it (``web@phone``: the web line sizes
+    the reply for the layout the user sent from, so moving between phone and
+    desktop restates it once), and whether an automation started the thread,
+    because those are the inputs the rules paragraph reads. Caller-supplied
+    rules add a digest of the text: the gateway may reword them without
+    changing surface, and the turn after it does is the one that has to
+    restate them. They replace the built-in line, so the device drops out.
     """
     if is_subagent:
-        return "subagent"
+        return SUBAGENT_KEY
     caller = (surface_rules or "").strip()
-    head = f"{surface}:{symbol}" if surface and symbol else surface
+    automation = origin == "automation"
     if caller:
         digest = hashlib.sha256(caller.encode("utf-8")).hexdigest()[:12]
-        head = f"{surface or ''}#{digest}"
-    parts = [
-        part
-        for part in (head, "automation" if origin == "automation" else None)
-        if part
-    ]
-    return "+".join(parts) or None
+        key = RulesKey(surface.name, digest=digest, automation=automation)
+    else:
+        key = RulesKey(
+            surface.name, surface.symbol, surface.device, automation=automation
+        )
+    return str(key) or None
+
+
+def _parsed(key: str | None) -> RulesKey | None:
+    return RulesKey.parse(key) if key is not None else None
 
 
 def _is_automation_key(key: str | None) -> bool:
-    return key is not None and key.split("+")[-1] == "automation"
+    parsed = _parsed(key)
+    return parsed is not None and parsed.automation
 
 
 def _states_rules(key: str | None) -> bool:
@@ -697,12 +863,37 @@ def _states_rules(key: str | None) -> bool:
     surface at all, so a turn that moves between the two has nothing to take
     back; a turn that moves onto either from a stated rule does.
     """
-    if key is None or key in (DEFAULT_KEY, ATTENDED_KEY):
+    parsed = _parsed(key)
+    if parsed is None or parsed.alone in (DEFAULT_KEY, ATTENDED_KEY):
         return False
-    if key == "subagent" or _is_automation_key(key):
-        return True
-    head = key.split("+")[0]
-    return "#" in head or head.split(":")[0] in BUILT_IN_SURFACES
+    return parsed.alone == SUBAGENT_KEY or parsed.automation or parsed.states_surface
+
+
+def _standing_surface(state: Any) -> RulesKey | None:
+    """The key whose surface paragraph is still the last word on the surface
+    among the rows in view, or None.
+
+    The last key alone does not say: an automation's paragraph, and the
+    handoff that takes it back, say nothing about the surface, so a channel's
+    paragraph from before them stays in force behind them. That holds for an
+    automation on a bare surface too, which states no surface rules and so
+    never resets. A return to the default, or a person's bare surface, leaves
+    none standing.
+    """
+    for row in reversed(rows_in_view(state)):
+        raw = row.provenance.get("rules_key") if row.kind == TURN_ROW_KIND else None
+        if not isinstance(raw, str):
+            continue
+        key = RulesKey.parse(raw)
+        if key.alone == DEFAULT_KEY:
+            return None
+        if not key.names_surface:
+            continue
+        if key.states_surface:
+            return key
+        if not key.automation:
+            return None
+    return None
 
 
 def render_surface_rules(
@@ -713,16 +904,19 @@ def render_surface_rules(
     *,
     handoff: bool = False,
     reset: bool = False,
+    leaves_channel: bool = False,
 ) -> str:
     return render_template(
         "envelope/surface_rules.md.j2",
         surface=surface.name,
         symbol=surface.symbol,
+        device=surface.device,
         origin=origin,
         is_subagent=is_subagent,
         surface_rules=surface_rules,
         handoff=handoff,
         reset=reset,
+        leaves_channel=leaves_channel,
     )
 
 

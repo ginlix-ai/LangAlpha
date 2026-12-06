@@ -3,19 +3,24 @@
 import hashlib
 import importlib.util
 import json
+import os
 import posixpath
 import secrets
 import shlex
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import structlog
 
 from ptc_agent.core.paths import SandboxLayout
 
+from .browser_runtime import protocol as browser_protocol
 from .livefs_runtime import protocol as livefs_protocol
+
+if TYPE_CHECKING:
+    from .runtime import SandboxProvider
 
 logger = structlog.get_logger(__name__)
 
@@ -34,6 +39,9 @@ _MCP_SHARED_RUNTIME_FILES: tuple[str, ...] = (
     "_dates.py",
     "_envelope.py",
     "_extract.py",
+    "_ownership.py",
+    "_ownership_direct.py",
+    "_ownership_tools.py",
     "_schemas.py",
     "_yf_common.py",
 )
@@ -48,7 +56,22 @@ _MCP_SHARED_RUNTIME_FILES: tuple[str, ...] = (
 _SANDBOX_INTERNAL_PACKAGES: dict[str, str] = {
     "data_client": "src.data_client",
     "market_protocol": "market_protocol",
+    # The chart layer library agent code imports. Its render page
+    # (``chartkit/render/``, built from web/ by ``pnpm build:chart-render``)
+    # ships with it; a checkout that never built it gets snapshots that say
+    # they are unavailable.
+    "chartkit": "chartkit",
+    # The EDGAR engine the fundamentals server's ownership tools read through
+    # when no LangAlpha Data is configured (13F portfolios, Form 144 notices).
+    "edgar_engine": "edgar_engine",
 }
+
+
+#: The chart render page the image built, kept outside ``libs/chartkit`` so the
+#: dev stack's source mount cannot hide it. Used only when the chartkit being
+#: shipped has no render page of its own (a checkout that never ran
+#: ``pnpm build:chart-render``); a host build, when present, wins.
+_CHART_RENDER_FALLBACK = os.environ.get("CHARTKIT_RENDER_DIR", "")
 
 
 def _internal_package_dir(module: str) -> Path | None:
@@ -81,6 +104,13 @@ _LIVEFS_SOURCE_DIR = Path(__file__).with_name("livefs_runtime")
 #: submitted source.
 TURN_CWD_SANDBOX_NAME = "sitecustomize.py"
 _TURN_CWD_SOURCE = Path(__file__).with_name("turn_cwd_sitecustomize.py")
+#: The browser's runtime, shipped the same way, and its wrapper, which goes on
+#: every command's PATH as ``agent-browser`` and runs it.
+_BROWSER_SOURCE_DIR = Path(__file__).with_name("browser_runtime")
+#: The toolset's runtime and its table of units, shipped the same way under
+#: the folder's own name, and copied into every built image. The browser's
+#: protocol reads the engine's pins from the table beside it.
+TOOLSET_SOURCE_DIR = Path(__file__).with_name("toolset_runtime")
 #: Where the `la` CLI's shim ships, relative to ``_internal/src/``; its
 #: bundle (built by `cli/`, absent until it is) sits beside the directory.
 _CLI_BIN = PurePosixPath(SandboxLayout.CLI_BIN_DIR).relative_to(
@@ -240,8 +270,17 @@ def _hash_dict(d: dict[str, str]) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+def package_files(folder: Path) -> list[Path]:
+    """A runtime package's modules and data files, sorted.
+
+    Flat and by suffix, so a host's bytecode and anything run beside the
+    package (the browser's wrapper) are left to whoever ships them.
+    """
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix in (".py", ".json"))
+
+
 def _internal_package_uploads(
-    src_dir: Path, *, livefs: bool = True
+    src_dir: Path, provider: "type[SandboxProvider] | None" = None
 ) -> list[tuple[Path, Path, int | None]]:
     """``(local_path, path relative to src/, mode)`` for every internal-package
     file; ``mode`` is what the file is set to once uploaded, None for the
@@ -249,9 +288,12 @@ def _internal_package_uploads(
 
     Walks ``_SANDBOX_INTERNAL_PACKAGES`` with ``rglob("*")`` — every regular
     file except ``__pycache__`` ships, so data seeds can never silently drop
-    out of the sync. Empty when ``src/__init__.py`` is missing. ``livefs``
-    False leaves out the file mount's daemon, for a computer that never mounts.
+    out of the sync. Empty when ``src/__init__.py`` is missing. A *provider*
+    whose computers never mount leaves out the file mount's daemon. Read off
+    the class, so the upload and the manifest that gates it cannot be handed
+    different sets.
     """
+    livefs = provider is None or provider.mounts_livefs
     src_init = src_dir / "__init__.py"
     if not src_init.exists():
         return []
@@ -268,6 +310,13 @@ def _internal_package_uploads(
         ))
     for livefs_file in sorted(_LIVEFS_SOURCE_DIR.glob("*.py")) if livefs else ():
         files.append((livefs_file, Path(LIVEFS_SANDBOX_PACKAGE) / livefs_file.name, None))
+    # The engine's config file ships beside the modules: the wrapper points the
+    # engine at it, and an engine handed a config path that is not there fails.
+    for browser_file in package_files(_BROWSER_SOURCE_DIR):
+        files.append((browser_file, Path(browser_protocol.PACKAGE_NAME) / browser_file.name, None))
+    files.append((_BROWSER_SOURCE_DIR / "agent-browser", Path(_CLI_BIN, "agent-browser"), 0o755))
+    for toolset_file in package_files(TOOLSET_SOURCE_DIR):
+        files.append((toolset_file, Path(TOOLSET_SOURCE_DIR.name) / toolset_file.name, None))
     cli_bundle = src_dir.parent / "cli" / "dist" / "la.mjs"
     if cli_bundle.is_file():
         files.append((cli_bundle, Path(_CLI_BIN.parent, "la.mjs"), None))
@@ -289,15 +338,21 @@ def _internal_package_uploads(
             if not file_path.is_file() or "__pycache__" in file_path.parts:
                 continue
             files.append((file_path, Path(pkg) / file_path.relative_to(pkg_dir), None))
+        if pkg == "chartkit" and not (pkg_dir / "render" / "chart-render.html").is_file():
+            fallback = Path(_CHART_RENDER_FALLBACK) if _CHART_RENDER_FALLBACK else None
+            if fallback is not None and (fallback / "chart-render.html").is_file():
+                for file_path in sorted(fallback.rglob("*")):
+                    if file_path.is_file():
+                        files.append((file_path, Path(pkg, "render") / file_path.relative_to(fallback), None))
     return files
 
 
 def _internal_package_files(
-    src_dir: Path, *, livefs: bool = True
+    src_dir: Path, provider: "type[SandboxProvider] | None" = None
 ) -> list[tuple[Path, Path]]:
     """``(local_path, path relative to src/)`` for every file
     ``_internal_package_uploads`` ships."""
-    return [(local, rel) for local, rel, _ in _internal_package_uploads(src_dir, livefs=livefs)]
+    return [(local, rel) for local, rel, _ in _internal_package_uploads(src_dir, provider)]
 
 
 def _resolve_local_path(local_path: str, config_dir: Path | None) -> str | None:

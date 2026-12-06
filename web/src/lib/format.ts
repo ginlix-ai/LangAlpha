@@ -43,6 +43,9 @@ export function createDateFormatter(
   return (d, locale) => format(locale).format(d);
 }
 
+/** Orders names as people read them in `locale`: `file2` before `file10`, case and accents aside. */
+export const nameCollator = perLocale((locale) => new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }));
+
 // Option sets shared by several components.
 export const shortMonthDay = createDateFormatter({ month: 'short', day: 'numeric' });
 export const clockTime = createDateFormatter({ hour: 'numeric', minute: '2-digit' });
@@ -67,11 +70,12 @@ export function formatTimestamp(ts: string | null | undefined, locale: string): 
 }
 
 const listFormat = perLocale((locale) => new Intl.ListFormat(locale, { type: 'conjunction' }));
-const unitListFormat = perLocale((locale) => new Intl.ListFormat(locale, { type: 'unit' }));
+// Not `type: 'unit'`, which Chinese joins with no separator at all.
+const bareListFormat = perLocale((locale) => new Intl.ListFormat(locale, { type: 'conjunction', style: 'narrow' }));
 
 /** Names listed with no conjunction, as the locale says "A, B, C". */
 export function formatUnitList(items: readonly string[], locale: string): string {
-  return unitListFormat(locale).format(items);
+  return bareListFormat(locale).format(items);
 }
 
 /** Names joined as the locale says "A, B and C". A Chinese conjunction is a
@@ -133,6 +137,8 @@ export const compactNumber = createFormatter({ notation: 'compact', maximumFract
 export const grouped = createFormatter({ maximumFractionDigits: 3 });
 export const grouped2 = createFormatter({ minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const integer = createFormatter({ maximumFractionDigits: 0 });
+// A share as a whole percent, from a ratio: `0.284 → "28%"`.
+export const percent = createFormatter({ style: 'percent', maximumFractionDigits: 0 });
 
 // The quote-strip variants. Two fixed decimals so a column of figures keeps
 // its width from one tick to the next; grouping off because a stock price
@@ -179,6 +185,18 @@ export function formatCalendarDayRange(from: string, to: string, locale: string)
   if (!a || !b) return [from, to].filter(Boolean).join(' – ');
   // Older engines throw on a reversed range rather than printing it.
   return a <= b ? calendarDayRange(locale).formatRange(a, b) : calendarDayRange(locale).formatRange(b, a);
+}
+
+// A chart's wall clock: seconds that write the exchange's local time as if it
+// were UTC (an intraday bar's time), so printed in UTC to keep the clock.
+const wallClockRange = perLocale((locale) => new Intl.DateTimeFormat(locale, {
+  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC',
+}));
+
+/** "Mar 31, 10:30 AM – 3:00 PM" for two wall-clock times in chart seconds. */
+export function formatWallClockRange(fromSecs: number, toSecs: number, locale: string): string {
+  const [a, b] = fromSecs <= toSecs ? [fromSecs, toSecs] : [toSecs, fromSecs];
+  return wallClockRange(locale).formatRange(new Date(a * 1000), new Date(b * 1000));
 }
 
 const byteAmount = createFormatter({ maximumFractionDigits: 1 });
@@ -256,10 +274,29 @@ const monthDayClockTime = createDateFormatter({ month: 'short', day: 'numeric', 
 const fullMonthDayClockTime = createDateFormatter({ year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 export const fullDateTime = createDateFormatter({ dateStyle: 'full', timeStyle: 'long' });
 
-function localDayStart(ms: number): number {
+/** Midnight of the local day `ms` falls on: two times share a day when these match. */
+export function localDayStart(ms: number): number {
   const d = new Date(ms);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
+}
+
+const dayOfMonth = createDateFormatter({ day: 'numeric' });
+const yearMonthDay = createDateFormatter({ year: 'numeric', month: 'short', day: 'numeric' });
+
+/**
+ * The two ends of a span of days, the second as short as the first leaves
+ * it: "Nov 26" and "27" in one month, "Nov 30" and "Dec 2" across months,
+ * with years across years. Null when both fall on one local day. The caller
+ * joins them in its own words ("{{from}} to {{to}}").
+ */
+export function dayRangeEnds(fromMs: number, toMs: number, locale: string): { from: string; to: string } | null {
+  if (localDayStart(fromMs) === localDayStart(toMs)) return null;
+  const a = new Date(fromMs);
+  const b = new Date(toMs);
+  if (a.getFullYear() !== b.getFullYear()) return { from: yearMonthDay(a, locale), to: yearMonthDay(b, locale) };
+  if (a.getMonth() !== b.getMonth()) return { from: shortMonthDay(a, locale), to: shortMonthDay(b, locale) };
+  return { from: shortMonthDay(a, locale), to: dayOfMonth(b, locale) };
 }
 
 /** A chat message's time against `now`: the clock alone today ("8:43 PM"),
@@ -273,4 +310,26 @@ export function chatTime(ms: number, locale: string, now: number): string {
   return new Date(ms).getFullYear() === new Date(now).getFullYear()
     ? monthDayClockTime(ms, locale)
     : fullMonthDayClockTime(ms, locale);
+}
+
+const usdWhole = createFormatter({ style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+const usdCents = createFormatter({ style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const usdSmall = new Map<number, (n: number, locale: string) => string>();
+
+/** A list price in USD per 1M tokens: whole dollars where it has no cents
+ *  ("$2"), cents where it has them or is under a dollar ("$0.30", "$1.25").
+ *  Under a dime, cents would misstate it ("$0.075" as "$0.08") or zero it, so
+ *  it takes up to three decimals and always one significant digit. */
+export function formatTokenPrice(value: number, locale: string): string {
+  if (value > 0 && value < 0.1) {
+    const digits = Math.min(20, Math.max(3, Math.ceil(-Math.log10(value))));
+    let format = usdSmall.get(digits);
+    if (!format) {
+      format = createFormatter({ style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: digits });
+      usdSmall.set(digits, format);
+    }
+    return format(value, locale);
+  }
+  return (value < 1 || !Number.isInteger(value) ? usdCents : usdWhole)(value, locale);
 }

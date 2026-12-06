@@ -49,6 +49,13 @@ def normalize_uuid(value: object) -> str | None:
         return None
 
 
+def like_escape(value: str) -> str:
+    """``value`` matching literally inside a ``LIKE`` pattern: its ``\\``,
+    ``%`` and ``_`` escaped under ``\\``, which is LIKE's default escape
+    (spell ``ESCAPE '\\'`` anyway, so the reading never depends on it)."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def uuid_text(value: str) -> str:
     """``normalize_uuid`` as a model field's validator: a value that is not a
     UUID is the client's 422 rather than the insert's 500."""
@@ -58,14 +65,14 @@ def uuid_text(value: str) -> str:
     return normalized
 
 
-def _drop_non_finite(value: Any) -> Any:
+def drop_non_finite(value: Any) -> Any:
     """Recursively replace non-finite floats (NaN/Inf) with None."""
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, dict):
-        return {k: _drop_non_finite(v) for k, v in value.items()}
+        return {k: drop_non_finite(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_drop_non_finite(v) for v in value]
+        return [drop_non_finite(v) for v in value]
     return value
 
 
@@ -74,7 +81,7 @@ def finite_json_dumps(value: Any, **kwargs: Any) -> str:
 
     Fast path: single dumps with allow_nan=False; only on the non-finite
     ValueError does it pay one tree walk to null out non-finite floats. Other
-    ValueErrors (circular reference) re-raise — _drop_non_finite would recurse
+    ValueErrors (circular reference) re-raise — drop_non_finite would recurse
     forever on them.
     """
     try:
@@ -82,7 +89,7 @@ def finite_json_dumps(value: Any, **kwargs: Any) -> str:
     except ValueError as e:
         if "Out of range float" not in str(e):
             raise
-        return json.dumps(_drop_non_finite(value), allow_nan=False, **kwargs)
+        return json.dumps(drop_non_finite(value), allow_nan=False, **kwargs)
 
 
 def _safe_dumps(value: Any) -> str:
@@ -131,6 +138,13 @@ async def safe_jsonb_array(items: list[Any]) -> Jsonb:
 
 def _as_is(data: bytes) -> bytes:
     return data
+
+
+def encoded_jsonb(value: Any) -> Jsonb:
+    """``SafeJson``'s encoding done now rather than at bind time, so a caller
+    can do it off the event loop (``asyncio.to_thread``) for a value large
+    enough to stall it."""
+    return Jsonb(_safe_dumps(value).encode(), dumps=_as_is)
 
 
 class SafeJson(Json):

@@ -1,14 +1,15 @@
-"""Task-tool action routing: init / update / resume for background subagents.
+"""Task-tool action routing: init / update / resume / stop for background subagents.
 
 ``handle_task_action`` is the dispatcher behind
-``BackgroundSubagentMiddleware.awrap_tool_call``; the three per-action
-handlers share the writer spawn pipeline in ``_spawn_writer``.
+``BackgroundSubagentMiddleware.awrap_tool_call``; init and resume share the
+writer spawn pipeline in ``_spawn_writer``.
 """
 
+import asyncio
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 import structlog
 from langchain_core.messages import ToolMessage
@@ -19,6 +20,8 @@ from ptc_agent.agent.middleware.background_subagent.context import (
     current_background_agent_id,
     current_background_tool_call_id,
     hand_off_steer_resume,
+    steer_resume_busy,
+    steer_resume_final,
 )
 from ptc_agent.agent.middleware.background_subagent.registry import (
     BackgroundTask,
@@ -26,9 +29,12 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
 )
 from ptc_agent.agent.middleware.background_subagent.task import (
     WORKFLOW_SUBAGENT_TYPE,
+    TaskAction,
     bare_task_id,
+    missing_task_argument,
+    resume_call,
+    task_not_found,
 )
-from ptc_agent.agent.middleware.background_subagent.outcomes import is_credit_stop
 from ptc_agent.agent.middleware.background_subagent.spawn import (
     SpawnSetupError,
     SpawnStoppedError,
@@ -37,6 +43,9 @@ from ptc_agent.agent.middleware.background_subagent.spawn import (
     spawn_task_writer,
     stopped_launch_artifact,
 )
+from ptc_agent.config.agent import TaskAsk, TaskModel, TaskModelRefused
+from src.llms.model_identity import client_effort
+from src.llms.reasoning import DELEGATED_LEVELS, effort_shortfall
 
 if TYPE_CHECKING:
     from ptc_agent.agent.middleware.background_subagent.middleware import (
@@ -67,22 +76,38 @@ async def handle_task_action(
     request: ToolCallRequest,
     handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
 ) -> ToolMessage | Command:
-    """Route an intercepted Task tool call by its ``action`` argument.
+    """Route an intercepted Task tool call by its ``action`` argument, once
+    the arguments that action requires are there (``missing_task_argument``).
 
     1. ``action="update"`` + ``task_id`` → send a follow-up into the running task
     2. ``action="resume"`` + ``task_id`` → reset a completed or stopped task and respawn it
-    3. ``action="init"`` (default) → new task spawn
+    3. ``action="stop"`` + ``task_id`` → stop the running task, leaving it resumable
+    4. ``action="init"`` (default) → new task spawn
     """
     tool_call = request.tool_call
     tool_call_id = tool_call.get("id", "unknown")
     if not tool_call_id or tool_call_id == "unknown":
         raise RuntimeError("Tool call ID is required for background tasks")
     args = tool_call.get("args", {})
-    description = args.get("description", "unknown task")
-    prompt = args.get("prompt", "")
     action = args.get("action", "init")
+    if action not in get_args(TaskAction):
+        # Malformed: the Task tool's own schema refuses it in place.
+        return await handler(request)
+    if missing := missing_task_argument(action, args.get("description"), args.get("prompt")):
+        return _refusal(missing, tool_call_id)
+    description = args.get("description") or ""
+    prompt = args.get("prompt") or ""
     target_task_id = bare_task_id(args.get("task_id"))
     subagent_type = args.get("subagent_type")
+    model = args.get("model")
+    if model is not None and not isinstance(model, str):
+        # Malformed: the Task tool's own schema refuses it in place.
+        return await handler(request)
+    effort = args.get("effort")
+    if effort is not None and effort not in DELEGATED_LEVELS:
+        # Malformed: the Task tool's own schema refuses it in place.
+        return await handler(request)
+    ask = TaskAsk(model.strip() or None if model else None, effort)
 
     # Extract parent_thread_id for hydration fallback
     parent_thread_id = (
@@ -103,7 +128,24 @@ async def handle_task_action(
         "run_id"
     ) or runtime_config.get("run_id")
 
+    if action == "stop":
+        return await _handle_stop(
+            mw,
+            target_task_id=target_task_id,
+            parent_thread_id=parent_thread_id,
+            tool_call_id=tool_call_id,
+        )
     if action == "update":
+        if ask:
+            return ToolMessage(
+                content=(
+                    "Error: model and effort apply to init and resume; a running "
+                    "task keeps both."
+                ),
+                tool_call_id=tool_call_id,
+                name="Task",
+                status="error",
+            )
         return await _handle_update(
             mw,
             target_task_id=target_task_id,
@@ -124,6 +166,7 @@ async def handle_task_action(
             description=description,
             prompt=prompt,
             args=args,
+            ask=ask,
             parent_thread_id=parent_thread_id,
             tool_call_id=tool_call_id,
             current_run_id=current_run_id,
@@ -141,9 +184,51 @@ async def handle_task_action(
         subagent_type=subagent_type,
         description=description,
         prompt=prompt,
+        ask=ask,
         tool_call_id=tool_call_id,
         current_run_id=current_run_id,
     )
+
+
+async def _resolve_model(
+    mw: "BackgroundSubagentMiddleware", ask: TaskAsk, subagent_type: str
+) -> TaskModel | TaskModelRefused | None:
+    """What ``ask`` runs one task of ``subagent_type`` on, gated as the
+    turn's own model was (``TaskModelResolver.resolve``)."""
+    if mw.task_models is None:
+        return TaskModelRefused(
+            "Error: a task cannot be given a model or effort of its own here. "
+            "Leave model and effort out.",
+            "a task cannot be given a model or effort of its own here",
+        )
+    try:
+        return await mw.task_models.resolve(ask, subagent_type)
+    except Exception:
+        logger.warning(
+            "task model resolution failed", model=ask.model, effort=ask.effort, exc_info=True
+        )
+        return TaskModelRefused(
+            f"Error: {ask.model or 'its model'} could not be checked just now. Try "
+            "again, or leave model and effort out.",
+            "it could not be checked just now",
+        )
+
+
+async def _last_ask(mw: "BackgroundSubagentMiddleware", task: BackgroundTask) -> TaskAsk:
+    """What a resume naming nothing runs the task on: what its last run was
+    asked for, read off the ledger, since another worker may have resumed it
+    on something else since; with no ledger, the one this process kept. A
+    failed read raises: the subagent's own in its place would be recorded on
+    the new run, and every later resume would follow it."""
+    ledger = mw.registry.run_ledger
+    if ledger is None:
+        return task.ask or TaskAsk()
+    row = await ledger.get_latest_run(task.task_id)
+    return TaskAsk.from_facts((row or {}).get("replay_facts") or {})
+
+
+def _refusal(content: str, tool_call_id: str) -> ToolMessage:
+    return ToolMessage(content=content, tool_call_id=tool_call_id, name="Task", status="error")
 
 
 def _settle_resume_failure(task: BackgroundTask, exc: Exception) -> None:
@@ -381,6 +466,77 @@ async def _handle_update(
     )
 
 
+_STOP_WAIT_S = 10.0
+"""How long a stop waits for this worker's own writer of the task to end."""
+
+
+async def _handle_stop(
+    mw: "BackgroundSubagentMiddleware",
+    *,
+    target_task_id: str | None,
+    parent_thread_id: str,
+    tool_call_id: str,
+) -> ToolMessage:
+    """STOP: the user's stop of a task of this thread, settled as the agent's
+    through the run ledger's port (@@@@stop_task_for_agent@@@@), so it reaches a
+    writer on any worker."""
+    resolved = await mw._resolve_or_error(
+        target_task_id, parent_thread_id, tool_call_id, action_name="stop"
+    )
+    if isinstance(resolved, ToolMessage):
+        return resolved
+    task = resolved
+    if task.terminal_status == "never_started":
+        return _refusal(
+            f"Error: {task.display_id} never started ({task.error}), so there is "
+            f"nothing to stop.",
+            tool_call_id,
+        )
+    cannot_stop = f"Error: could not stop {task.display_id} just now. Try again."
+    ledger = mw.registry.run_ledger
+    if ledger is None:
+        return _refusal(cannot_stop, tool_call_id)
+    # This worker's own writer ends the run, so it is the one thing to wait
+    # on here; any other writer is waited on through the ledger.
+    writer = task.asyncio_task if task.asyncio_task and not task.asyncio_task.done() else None
+    try:
+        outcome = await ledger.stop_task_for_agent(task.task_id, wait=writer is None)
+    except Exception:
+        logger.warning("task stop failed", task_id=task.task_id, exc_info=True)
+        return _refusal(cannot_stop, tool_call_id)
+    if outcome == "stopping" and writer is not None:
+        await asyncio.wait({writer}, timeout=_STOP_WAIT_S)
+        if writer.done():
+            outcome = "stopped"
+    if outcome == "not_found":
+        return _refusal(task_not_found(task.task_id), tool_call_id)
+    if outcome in ("already_stopped", "already_finished"):
+        ended = "was already stopped" if outcome == "already_stopped" else "already finished"
+        return _refusal(
+            f"Error: {task.display_id} {ended}, so there is nothing to stop. "
+            f'TaskOutput(task_id="{task.task_id}") has what it left.',
+            tool_call_id,
+        )
+    logger.info("Stopped task for the agent", task_id=task.task_id, outcome=outcome)
+    resume = (
+        ""
+        if task.subagent_type == WORKFLOW_SUBAGENT_TYPE
+        else f" Its prior work is preserved: {resume_call(task.task_id)} continues "
+        f"it with new instructions."
+    )
+    return ToolMessage(
+        content=(
+            f"Stopped **{task.display_id}**."
+            if outcome == "stopped"
+            else f"Stopping **{task.display_id}**; it is still winding down."
+        )
+        + " It does not report back."
+        + resume,
+        tool_call_id=tool_call_id,
+        name="Task",
+    )
+
+
 async def _handle_resume(
     mw: "BackgroundSubagentMiddleware",
     request: ToolCallRequest,
@@ -394,8 +550,14 @@ async def _handle_resume(
     parent_thread_id: str,
     tool_call_id: str,
     current_run_id: str | None,
+    ask: TaskAsk,
 ) -> ToolMessage:
-    """RESUME: reset a completed task and respawn it in the background."""
+    """RESUME: reset a completed task and respawn it in the background.
+
+    The run goes on what ``ask`` names, else what the task last ran on,
+    resolved again here: a model the user could run then may be off their
+    plan or out of keys now.
+    """
     resolved = await mw._resolve_or_error(
         target_task_id,
         parent_thread_id,
@@ -405,18 +567,6 @@ async def _handle_resume(
     if isinstance(resolved, ToolMessage):
         return resolved
     task = resolved
-
-    # A credit stop spells itself as a cancel everywhere else on purpose, but
-    # it is the one kind of stop whose checkpoint is meant to be re-entered:
-    # the resume reminder lists exactly these tasks and tells the model to
-    # resume them.
-    if task.cancelled and not is_credit_stop(task.result):
-        return ToolMessage(
-            content=f"Error: Task-{target_task_id} was cancelled and cannot be resumed.",
-            tool_call_id=tool_call_id,
-            name="Task",
-            status="error",
-        )
 
     # Never-started tasks are refused here rather than retried through the
     # resume pipeline: there is no checkpoint to continue from, and a resume
@@ -505,6 +655,31 @@ async def _handle_resume(
         )
     mw._resume_claims.add(task.task_id)
     try:
+        # Before the fence, so a refused model holds nothing once the claim
+        # drops on the way out.
+        try:
+            runs = ask if ask.complete else ask.over(await _last_ask(mw, task))
+        except Exception:
+            logger.warning("latest run read failed", task_id=task.task_id, exc_info=True)
+            return _refusal(
+                f"Error: the model {task.display_id} last ran on could not be checked "
+                "just now. Try again.",
+                tool_call_id,
+            )
+        override = await _resolve_model(mw, runs, task.subagent_type) if runs else None
+        if isinstance(override, TaskModelRefused):
+            # A model carried over is one the agent never named on this call.
+            carried = runs.model if ask.model is None else None
+            return _refusal(
+                override.message
+                if carried is None
+                else (
+                    f"Error: {task.display_id} ran on {carried}, which is not available now "
+                    f"({override.reason}). Resume it with model set to another from "
+                    "`la models list`."
+                ),
+                tool_call_id,
+            )
         if mw.namespace_owner is not None:
             # Not live in THIS process: the namespace lock is the
             # cluster-wide arbiter. Contended = a writer on another
@@ -533,7 +708,7 @@ async def _handle_resume(
             )
 
         logger.info(
-            "Resuming completed task in background",
+            "Resuming task in background",
             task_id=target_task_id,
             display_id=task.display_id,
             checkpoint_ns=task.task_id,
@@ -543,6 +718,8 @@ async def _handle_resume(
         # BEFORE the v1 reset destroys the prior round's streams — a
         # rejected resume must leave them intact.
         resume_run_id = current_run_id or mw.registry.current_run_id
+        task.runs_on = override
+        task.ask = runs
         try:
             admitted = await mw.admit_task_run(
                 task,
@@ -559,8 +736,13 @@ async def _handle_resume(
         except TaskRunRefused as refusal:
             # No settle: the task keeps the result of its last run and stays
             # resumable, so this refusal costs the model only a retry.
+            if refusal.busy:
+                steer_resume_busy(task.task_id)
+            elif refusal.final:
+                steer_resume_final(task.task_id)
             return ToolMessage(
-                content=f"Error: could not start {task.display_id} — {refusal.reason}.",
+                content=refusal.reason if refusal.whole
+                else f"Error: could not start {task.display_id} — {refusal.reason}.",
                 tool_call_id=tool_call_id,
                 name="Task",
                 status="error",
@@ -625,6 +807,7 @@ async def _handle_resume(
     pseudo_result = (
         f"Resumed **{task.display_id}** in background with new instructions.\n"
         f"- Type: {task.subagent_type}\n"
+        f"{_model_line(override)}"
         f"- New task: {short_description}\n"
         f"- Status: Running (resumed with full previous context)\n\n"
         f"You will be notified when it finishes."
@@ -642,9 +825,27 @@ async def _handle_resume(
                 "description": description,
                 "prompt": prompt,
                 "type": task.subagent_type,
+                **_model_artifact(override),
             }
         },
     )
+
+
+def _model_line(override: TaskModel | None) -> str:
+    """The reply's model line, with the level the run sends when its Task
+    named one and a note where that is not the level named."""
+    if override is None:
+        return ""
+    if override.effort is None:
+        return f"- Model: {override.display_name}\n"
+    runs_at = client_effort(override.client)
+    line = f"- Model: {override.display_name}" + (f", effort {runs_at}\n" if runs_at else "\n")
+    note = effort_shortfall(override.display_name, override.effort, runs_at)
+    return line + (f"- Note: {note}\n" if note else "")
+
+
+def _model_artifact(override: TaskModel | None) -> dict[str, str]:
+    return {"model": override.name} if override is not None else {}
 
 
 async def _handle_init(
@@ -657,10 +858,16 @@ async def _handle_init(
     prompt: str,
     tool_call_id: str,
     current_run_id: str | None,
+    ask: TaskAsk,
 ) -> ToolMessage:
     """INIT (default): register, admit, and spawn a new background task."""
     if subagent_type is None:
         subagent_type = "general-purpose"
+
+    # Before the task exists, so a refused model leaves nothing registered.
+    override = await _resolve_model(mw, ask, subagent_type) if ask else None
+    if isinstance(override, TaskModelRefused):
+        return _refusal(override.message, tool_call_id)
 
     # Register the task first to get the task_id. A checkpoint
     # re-execution of an already-spawned call raises TaskWriterLive
@@ -714,8 +921,12 @@ async def _handle_init(
         display_id=task.display_id,
         subagent_type=subagent_type,
         description=description[:100],
+        model_override=ask.model,
+        effort_override=ask.effort,
     )
 
+    task.runs_on = override
+    task.ask = ask
     try:
         admitted = await mw.admit_task_run(
             task,
@@ -729,7 +940,8 @@ async def _handle_init(
         # collector claims it and no scanner retries it.
         task.mark_never_started(refusal.settle_reason)
         return ToolMessage(
-            content=f"Error: could not start {task.display_id} — {refusal.reason}.",
+            content=refusal.reason if refusal.whole
+            else f"Error: could not start {task.display_id} — {refusal.reason}.",
             tool_call_id=tool_call_id,
             name="Task",
             status="error",
@@ -757,6 +969,7 @@ async def _handle_init(
     pseudo_result = (
         f"Background subagent deployed: **{task.display_id}**\n"
         f"- Type: {subagent_type}\n"
+        f"{_model_line(override)}"
         f"- Task: {short_description}\n"
         f"- Status: Running in background\n\n"
         f"You will be notified when it finishes."
@@ -774,6 +987,7 @@ async def _handle_init(
                 "description": description,
                 "prompt": prompt,
                 "type": subagent_type,
+                **_model_artifact(override),
             }
         },
     )

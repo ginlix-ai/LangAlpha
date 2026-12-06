@@ -27,7 +27,8 @@ from pydantic import BaseModel
 from src.llms.claude_code import FEATURE, is_token_text, rows_available
 from src.server.services.oauth_signin import OAuthRefusal, PendingSignIn, exchange_failure
 from src.server.models.claude_code import CodeBody, TokenBody
-from src.server.services import claude_oauth
+from src.server.services import activity, claude_oauth
+from src.server.services.activity import Action
 from src.server.services.features import user_feature_enabled
 from src.utils.cache.redis_cache import get_cache_client
 
@@ -66,11 +67,16 @@ class TokenHome[Status: BaseModel](Protocol):
     ``remove_s`` what a removal spends.
     """
 
+    user_id: str
     lock: str
     sign_in: PendingSignIn
     who: str
     place_s: int
     remove_s: int
+
+    def warm(self) -> None:
+        """Start, without waiting, anything a sign-in's check will need, as
+        the user starts the sign-in."""
 
     async def ready(self, *, install: bool = True) -> None:
         """Anything the change needs before its hold: reaching a machine, and
@@ -123,14 +129,18 @@ def turns_running() -> OAuthRefusal:
 
 
 @asynccontextmanager
-async def changing(lock: str, *, hold_s: int, wait_s: float = 0, required: bool = True) -> AsyncIterator[Held]:
+async def changing(
+    lock: str, *, hold_s: int, wait_s: float = 0, required: bool = True,
+    unavailable: str = "Connecting an account is unavailable right now. Try again shortly.",
+) -> AsyncIterator[Held]:
     """One change to a token at a time, held for ``hold_s``, what the change
     spends at most, and ``MARGIN_S`` more; yields whether the hold still
     stands, which a change asks before each write.
 
     The hold is waited for up to ``wait_s``. One not taken by then refuses
     the change, unless it is not ``required``: a change that must happen
-    whatever runs beside it goes on without the hold.
+    whatever runs beside it goes on without the hold. Without Redis to hold
+    it, a required change is refused saying ``unavailable``.
     """
     cache = get_cache_client()
     holder = uuid.uuid4().hex
@@ -143,10 +153,7 @@ async def changing(lock: str, *, hold_s: int, wait_s: float = 0, required: bool 
         raise busy()
     if required and acquired is None:
         # Redis did not answer: without the hold a removal could land mid-save.
-        raise OAuthRefusal(
-            503, "redis_unavailable", "Connecting an account is unavailable right now. Try again shortly.",
-            retryable=True,
-        )
+        raise OAuthRefusal(503, "redis_unavailable", unavailable, retryable=True)
     try:
         yield partial(holds, lock, holder)
     finally:
@@ -228,13 +235,24 @@ async def _save[S: BaseModel](
 ) -> S:
     async with home.placed(token, held=held, retryable=retryable) as launcher:
         await require_works(launcher, rejected=rejected, retryable=retryable)
-    return await home.keep(token, held=held, email=email, expires_at=expires_at, token_uuid=token_uuid)
+    kept = await home.keep(token, held=held, email=email, expires_at=expires_at, token_uuid=token_uuid)
+    _record(home, Action.MODEL_SIGN_IN_CONNECTED)
+    return kept
+
+
+def _record(home: TokenHome[BaseModel], action: Action) -> None:
+    computer_id = getattr(home, "computer_id", None)
+    activity.record(
+        home.user_id, action, resource=("computer", computer_id) if computer_id else None,
+        detail={"provider": "claude-code", "on_computer": computer_id is not None},
+    )
 
 
 async def start_sign_in(home: TokenHome[BaseModel]) -> dict:
     """Start a sign-in as ``claude setup-token`` does; the page Claude shows
     after it gives the code ``finish_sign_in`` takes."""
     started = await home.sign_in.start(claude_oauth.authorize_setup_token)
+    home.warm()
     logger.info(f"[claude_code] sign-in started for {home.who}")
     return started
 
@@ -273,3 +291,4 @@ async def remove(home: TokenHome[BaseModel]) -> None:
     await home.ready(install=False)
     async with changing(home.lock, hold_s=home.remove_s) as held:
         await home.remove(held=held)
+    _record(home, Action.MODEL_SIGN_IN_DISCONNECTED)

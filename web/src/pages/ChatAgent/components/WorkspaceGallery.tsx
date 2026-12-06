@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { SwapCell } from '@/components/ui/crossfade';
+import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 import { useLastShape } from '@/lib/lastShape';
 import { useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -32,34 +33,26 @@ import { Kicker } from './workspaceGallery/Kicker';
 import {
   ALL_COMPUTERS,
   ComputerControl,
-  GALLERY_SORTS,
   GalleryToolbar,
   type ComputerControlProps,
-  type GallerySort,
 } from './workspaceGallery/GalleryToolbar';
 import { ChiefOfStaffCard } from './workspaceGallery/ChiefOfStaffCard';
+import { GALLERY_SORT_KEY, readGallerySort, type GallerySort } from './workspaceGallery/gallerySort';
 import { CardGrid } from './workspaceGallery/CardGrid';
 import { GALLERY_COLUMN, GALLERY_FRAME, GALLERY_GRID, GALLERY_PAGE } from './workspaceGallery/layout';
 import { useGalleryReorder } from './workspaceGallery/useGalleryReorder';
+import { SharedSection } from './workspaceGallery/SharedSection';
+import { SharedGoneNotice } from '@/components/sharedWorkspaces/SharedGoneNotice';
 import { WorkspaceCard, WorkspaceCardSkeleton } from './workspaceGallery/WorkspaceCard';
 import type { WorkspaceRecord } from './workspaceGallery/types';
-
-/**
- * The order the user last picked, a per-browser convenience. Nothing stored,
- * or a value this build does not know, reads as Recent; blocked storage just
- * forgets on reload.
- */
-const SORT_KEY = 'workspaceGallery.sort';
+import './workspaceGallery/WorkspaceCard.css';
+import { PaletteSearchButton } from '@/components/nav/PaletteSearchButton';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 
 /** Placeholder cards while the list is read, before this device has seen it:
  *  two rows at a laptop's width. After that, as many as it last held. */
 const SKELETON_CARDS = 6;
 const MAX_SKELETON_CARDS = 12;
-
-const readSort = (): GallerySort => {
-  const stored = safeLocalStorage.getItem(SORT_KEY);
-  return GALLERY_SORTS.find((sort) => sort === stored) ?? 'activity';
-};
 
 /**
  * WorkspaceGallery Component
@@ -75,6 +68,7 @@ interface WorkspaceGalleryProps {
 
 function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalleryProps) {
   const { t } = useTranslation();
+  usePageTabTitle(t('workspace.workspaces'));
   const label = useWorkspaceLabel();
   const queryClient = useQueryClient();
   const now = useNow();
@@ -84,7 +78,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
   // Most recent first until the user picks another order, and then theirs on
   // every visit: each card says when it was last used, the time Recent sorts
   // on. Custom is the order the cards are dragged into.
-  const [sortBy, setSortBy] = useState<GallerySort>(readSort);
+  const [sortBy, setSortBy] = useState<GallerySort>(readGallerySort);
   // Rename is the gallery's own dialog (the tree renames inline); duplicate,
   // move and delete come from useWorkspaceActions below. Spec is the machine's
   // and lives in the Computers dialog.
@@ -155,7 +149,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
   /** Switch the order and remember it for the next visit. */
   const pickSort = (sort: GallerySort) => {
     setSortBy(sort);
-    safeLocalStorage.setItem(SORT_KEY, sort);
+    safeLocalStorage.setItem(GALLERY_SORT_KEY, sort);
   };
 
   /**
@@ -268,6 +262,13 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
     return (
       <div className="h-full flex flex-col">
         <div className="chrome-drag-strip" aria-hidden="true" />
+        {/* The header's first row, where the hidden sidebar's toggle sits,
+            since this view replaces the header that holds it. */}
+        <div className={`shrink-0 ${GALLERY_FRAME}`}>
+          <div className={`flex items-center empty:hidden ${GALLERY_COLUMN}`} style={{ paddingTop: 'calc(var(--page-top) - 4px)', minHeight: 36 }}>
+            <SidebarReveal />
+          </div>
+        </div>
         <div className="flex-1 min-h-0 flex items-center justify-center">
           <div className="flex flex-col items-center gap-4 max-w-md text-center px-4">
             <p className="text-sm" style={{ color: 'var(--color-loss)' }}>
@@ -361,9 +362,12 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
             style={{ paddingTop: 'calc(var(--page-top) - 4px)' }}
           >
             <div className="flex w-full items-center justify-between gap-4" style={{ minHeight: 36 }}>
-              <h1 className="text-2xl font-semibold title-font" style={{ color: 'var(--color-text-primary)' }}>
-                {t('workspace.workspaces')}
-              </h1>
+              <div className="flex items-center gap-3 min-w-0">
+                <SidebarReveal />
+                <h1 className="title-font text-[length:var(--cs-text-title,1.5rem)] leading-8 font-semibold tracking-[var(--cs-title-track,-0.01em)]" style={{ color: 'var(--color-text-primary)' }}>
+                  {t('workspace.workspaces')}
+                </h1>
+              </div>
               <GalleryActions onNewWorkspace={() => setIsModalOpen(true)} />
             </div>
           </header>
@@ -372,12 +376,17 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
             {/* Below a laptop's width the labeled action does not fit beside
                 the title, so it takes the row beneath it. */}
             <div className="flex flex-col gap-3 mb-4 md:hidden">
-              <h1 className="text-xl font-semibold title-font" style={{ color: 'var(--color-text-primary)' }}>
-                {t('workspace.workspaces')}
-              </h1>
+              <div className="flex items-center justify-between gap-3">
+                <h1 className="title-font text-[length:var(--cs-text-title,1.25rem)] leading-7 font-semibold tracking-[var(--cs-title-track,-0.01em)]" style={{ color: 'var(--color-text-primary)' }}>
+                  {t('workspace.workspaces')}
+                </h1>
+                {/* -mr-2: the icon, not the button's pad, lines up with the column's edge. */}
+                <PaletteSearchButton className="-my-1 -mr-2" />
+              </div>
               <GalleryActions stacked onNewWorkspace={() => setIsModalOpen(true)} />
             </div>
 
+            <SharedGoneNotice className="mb-4" />
             {alertComputer && (
               <div className="pb-4 enter-fade-up">
                 <DiskWarning computer={alertComputer} />
@@ -415,7 +424,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
             toolbar's gap gives up, so the first row is not clipped. */}
         <div
           ref={scrollRef}
-          className={`pt-1 pb-8 md:flex-1 md:min-h-0 md:overflow-y-auto ${GALLERY_FRAME}`}
+          className={`workspace-grid pt-1 pb-8 md:flex-1 md:min-h-0 md:overflow-y-auto ${GALLERY_FRAME}`}
           data-testid="workspace-grid"
         >
           <div className={GALLERY_COLUMN}>
@@ -450,6 +459,7 @@ function WorkspaceGallery({ onWorkspaceSelect, prefetchThreads }: WorkspaceGalle
                 )}
               </SwapCell>
             </div>
+            <SharedSection now={now} query={searchQuery} onWorkspaceSelect={onWorkspaceSelect} />
           </div>
         </div>
       </div>

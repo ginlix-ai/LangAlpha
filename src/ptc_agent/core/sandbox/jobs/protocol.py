@@ -39,7 +39,12 @@ from typing import TYPE_CHECKING, Literal
 
 import structlog
 
-from ptc_agent.core.sandbox.providers._proc_sh import EXEC_MARK, PROC_SH, ps_start_sh
+from ptc_agent.core.sandbox.providers._proc_sh import (
+    EXEC_MARK,
+    HOLD_AWAKE_SH,
+    PROC_SH,
+    ps_start_sh,
+)
 from ptc_agent.core.sandbox.runtime import ExecResult
 
 if TYPE_CHECKING:
@@ -77,6 +82,16 @@ _PRUNE_AT_DIRS = 32
 RAISED_FILE = "raised"
 # The most of it a reply carries: a module name is far shorter.
 _RAISED_READ_MAX = 4 * 1024
+#: A file in the job's state directory that sandbox code hands the server
+#: records through, one JSON line each, for the server to act on when the job
+#: ends (chart layers, ``chartkit``'s ``Chart.publish``, are the one kind so
+#: far). It rides the end's reply in a section of its own, so it reaches the
+#: server on every provider through the exec alone.
+OUTBOX_FILE = "outbox"
+#: The most of it a reply carries. Agent code writes the file, so a runaway
+#: loop must not fill the reply; past this the reply says how large it was and
+#: the caller reports the records cut off.
+OUTBOX_READ_MAX = 4 * 1024 * 1024
 # Free space under this, in KiB, where a launch could not write reads as a
 # full disk.
 _DISK_FULL_KIB = 1024
@@ -110,6 +125,21 @@ class JobState:
 
 
 @dataclass(frozen=True)
+class Outbox:
+    """What a job wrote to its outbox (``OUTBOX_FILE``): one raw JSON line
+    each, not yet validated, since agent code wrote them, and whether the file
+    ran past the read cap, cutting off the records after it. Empty when the
+    job wrote nothing; a run that crashed after writing still carries what it
+    wrote."""
+
+    lines: tuple[str, ...] = ()
+    truncated: bool = False
+
+    def __bool__(self) -> bool:
+        return bool(self.lines) or self.truncated
+
+
+@dataclass(frozen=True)
 class StoppedJob:
     """What a stop found."""
 
@@ -118,6 +148,9 @@ class StoppedJob:
     # ended on its own, and a wait reports it as ended.
     had_ended: bool
     mcp_trace: list[dict]
+    # Its outbox, read by the stop (``outbox``): a job stopped at its call's
+    # deadline keeps what it published.
+    outbox: Outbox = Outbox()
 
 
 @dataclass(frozen=True)
@@ -145,6 +178,7 @@ class WaitReply:
     raised: str | None = None
     # A launch that could not write: whether the disk it writes to is full.
     disk_full: bool = False
+    outbox: Outbox = Outbox()
 
 
 @dataclass(frozen=True)
@@ -205,7 +239,8 @@ _STATUS_SH = (
 # ``jw DIR SECONDS [NEW]`` waits while the job runs, at most SECONDS. The first
 # checks come quickly, so a command of a few milliseconds is not held to a
 # polling interval; after them it checks ten times a second and reads the
-# clock once a second.
+# clock once a second. A wait given ``LET`` also stops once that file exists
+# (``release_script``).
 _WAIT_SH = (
     'jw() { js "$1" "$3"; [ "$s" = running ] && [ "$2" -gt 0 ] || return 0; '
     "local end k t; end=$(( $(date +%s) + $2 )); "
@@ -213,18 +248,35 @@ _WAIT_SH = (
     'js "$1" "$3"; [ "$s" = running ] || return 0; done; '
     "k=0; while :; do sleep 0.1; "
     'js "$1" "$3"; [ "$s" = running ] || return 0; '
+    '[ -z "$LET" ] || [ ! -e "$LET" ] || return 0; '
     "k=$((k+1)); [ $k -lt 10 ] && continue; k=0; "
     '[ "$(date +%s)" -lt $end ] || return 0; done; }\n'
 )
 
-# ``jr DIR LOG TRACE [NEW]`` reports the job. One that ended prints its output
-# and a small trace with it, and its ``raised`` record (``RAISED_FILE``) when
-# it wrote one, and is reaped unless its output was cut, in which case the log
-# is what the agent reads and the state stays with it. Reaping moves the log
-# and trace into the job's directory: out of the agent's way at once, and
-# still there for a retried call to report again.
-_REPORT_SH = (
-    'jr() { js "$1" "$4"; local o t z y; '
+# ``jo DIR`` prints the job's outbox (``OUTBOX_FILE``): its size, then up to
+# the read cap.
+_OUTBOX_SH = (
+    f'jo() {{ local c=0; [ ! -s "$1/{OUTBOX_FILE}" ] || c=$(wc -c < "$1/{OUTBOX_FILE}"); '
+    'c=$((c+0)); printf "\\n%s O %s\\n" "$N" "$c"; '
+    f'[ $c = 0 ] || head -c {OUTBOX_READ_MAX} "$1/{OUTBOX_FILE}"; }}\n'
+)
+
+# ``jr DIR LOG TRACE [NEW]`` reports the job (``jx``, under a lock). One that ended prints its output
+# and a small trace with it, its ``raised`` record (``RAISED_FILE``) when it
+# wrote one, and its outbox (``jo``) when it wrote to it, and is reaped unless
+# its output was cut, in which case the log is what the agent reads and the
+# state stays with it. Reaping moves the log and trace into the job's
+# directory: out of the agent's way at once, and still there for a retried
+# call to report again, as the outbox, which never leaves it, is.
+_REPORT_SH = _OUTBOX_SH + (
+    # One report at a time: a wait given up can still be reporting as the
+    # read that released it starts, and a reap between one's size and its
+    # tail would hand the other an empty log. A lock left by a killed shell
+    # is broken after five seconds.
+    'jr() { local i=0; while [ -d "$1" ] && ! mkdir "$1/rd" 2>/dev/null; do '
+    'i=$((i+1)); [ $i -lt 50 ] || { rmdir "$1/rd" 2>/dev/null; i=0; }; sleep 0.1; done; '
+    'jx "$@"; rmdir "$1/rd" 2>/dev/null; return 0; }\n'
+    'jx() { js "$1" "$4"; local o t z y; '
     "case $s in done|vanished|reaped) ;; "
     '*) printf "\\n%s H %s %s - -\\n" "$N" "$s" "${e:--}"; return 0;; esac; '
     'o=$2; t=$3; if [ $s = reaped ]; then o=$1/log; t=$1/trace; fi; '
@@ -234,6 +286,7 @@ _REPORT_SH = (
     'printf "\\n%s T\\n" "$N"; '
     f'[ $y = 0 ] || [ $y -gt {_TRACE_INLINE_MAX} ] || cat "$t"; '
     f'[ ! -s "$1/raised" ] || {{ printf "\\n%s R\\n" "$N"; tail -c {_RAISED_READ_MAX} "$1/raised"; }}; '
+    f'[ ! -s "$1/{OUTBOX_FILE}" ] || jo "$1"; '
     f"[ $s = reaped ] || [ $z -gt {OUTPUT_INLINE_MAX} ] || "
     f'{{ echo "${{e:-{_VANISHED_MARK}}}" > "$1/reaped"; mv -f "$o" "$1/log"; '
     f'[ $y -gt {_TRACE_INLINE_MAX} ] || [ ! -e "$t" ] || mv -f "$t" "$1/trace"; }}; }}\n'
@@ -286,7 +339,8 @@ _PRUNE_SH = _LEFT_SH + (
 # own ``exit`` still reaches the exit write, with no arguments and none of the
 # wrapper's variables. Both records are written in place, one short write
 # each: a reader takes an empty pid record for a job still launching, and an
-# exit code still being written for one still running.
+# exit code still being written for one still running. On a Mac the job holds
+# the machine awake while it runs (``HOLD_AWAKE_SH``).
 _WRAPPER_SH = (
     "__la_j=$1 __la_l=$2 __la_c=$3; "
     'if { read -r __la_s < "/proc/$$/stat"; } 2>/dev/null; then '
@@ -294,7 +348,8 @@ _WRAPPER_SH = (
     "else __la_s=$(" + ps_start_sh("$$") + "); fi; "
     'echo "$$ $__la_s" > "$__la_j/pid" || exit 1; '
     '[ ! -e "$__la_j/stop" ] || exit 1; '
-    f'export {EXEC_MARK}="$$-$__la_s"; '
+    + HOLD_AWAKE_SH
+    + f'export {EXEC_MARK}="$$-$__la_s"; '
     '( exec >> "$__la_l" 2>&1; set --; unset __la_j __la_l __la_s; '
     'eval "unset __la_c; $__la_c" ); '
     'echo $? > "$__la_j/exit"'
@@ -429,7 +484,11 @@ def launch_script(
         f"{_PRUNE_SH}{_paths_sh(ref)}"
         f'[ -d "$JD" ] && {have}: || mkdir -p "$JD" {" ".join(dirs)}\n'
         f"{files}"
-        f'if mkdir "$J"; then echo {stamp} > "$J/at"; '
+        # The launch that creates ``at`` started the job: a uutils mkdir
+        # reports success for a folder another launch made at the same moment.
+        # Its stamp is written after, so a write that fails (a full disk)
+        # still starts the job, as it did before.
+        f'if mkdir "$J" && (set -C && : > "$J/at"); then echo {stamp} > "$J/at"; '
         'printf "%s\\n%s\\n" "$L" "$T" > "$J/files"; : > "$L"\n'
         "if command -v setsid >/dev/null 2>&1; then "
         f"{_start_sh(spec, 'setsid ')}\n"
@@ -442,11 +501,49 @@ def launch_script(
     )
 
 
-def wait_script(ref: JobRef, wait_s: int, nonce: str) -> str:
-    """Wait up to ``wait_s`` more for a job already launched, then report it."""
+def wait_script(
+    ref: JobRef, wait_s: int, nonce: str, *, releasing: str | None = None
+) -> str:
+    """Wait up to ``wait_s`` more for a job already launched, then report it.
+
+    A wait released (``release_script``) ends without a report: the report
+    reaps a job that ended, moving its log into its state, and a released
+    wait's exec was given up by the call that ran it, so nobody would read
+    the output it took. ``releasing`` releases that earlier wait first, so a
+    call that gave one up reads the job in the same exec."""
+    released = f"{_let(releasing)}\n" if releasing else ""
     return (
         f"{_PREAMBLE}N={nonce}\n{_STATUS_SH}{_WAIT_SH}{_REPORT_SH}{_paths_sh(ref)}"
-        f'{_WAITED_SH}jw "$J" {int(wait_s)}; jr "$J" "$L" "$T"\n'
+        f'{released}LET="$J/let.$N"\n{_WAITED_SH}jw "$J" {int(wait_s)}\n'
+        '[ ! -e "$LET" ] || { rm -f -- "$LET"; exit 0; }\n'
+        'jr "$J" "$L" "$T"\n'
+    )
+
+
+def release_script(ref: JobRef, wait_nonce: str) -> str:
+    """Release the wait run with ``wait_nonce``, whose exec its call gave up.
+
+    A provider's exec cut from the server's side can leave its shell
+    running, and that wait would go on to reap the job if it ended. Safe to
+    run after that wait is gone: the file is then left to the job's prune.
+    """
+    return f"{_PREAMBLE}{_paths_sh(ref)}{_let(wait_nonce)}\n"
+
+
+def _let(wait_nonce: str) -> str:
+    return f'[ ! -d "$J" ] || : > "$J/let.{wait_nonce}"'
+
+
+def watch_script(ref: JobRef, wait_s: int, nonce: str) -> str:
+    """Wait up to ``wait_s`` more for a job, then report only its status.
+
+    For a caller that follows a job to its end without taking its output:
+    nothing is reaped, so the log stays where the agent was told it is, and
+    an exec given up leaves nothing to release."""
+    return (
+        f"{_PREAMBLE}N={nonce}\n{_STATUS_SH}{_WAIT_SH}{_paths_sh(ref)}"
+        f'{_WAITED_SH}jw "$J" {int(wait_s)}; js "$J"\n'
+        'printf "\\n%s H %s %s - -\\n" "$N" "$s" "${e:--}"\n'
     )
 
 
@@ -466,20 +563,24 @@ def states_script(refs: Sequence[JobRef], tail_bytes: int, nonce: str) -> str:
 
 
 def stop_script(
-    ref: JobRef, nonce: str, *, discard: bool = False, trace: bool = False
+    ref: JobRef, nonce: str, *, discard: bool = False, trace: bool = False, outbox: bool = False
 ) -> str:
     """Mark the job stopped, then end its process group; report whether it
     ran, and the exit code it had written before the stop (``r`` once reaped).
 
     The mark goes first, so a wrapper that has not recorded itself yet finds
     it and never starts the command, and a launch still in flight finds the
-    id taken. The group is signalled only while it is proven the job's
-    (``psig``). ``trace`` prints the trace once the group is ended, as
-    ``trace_script`` does, and before ``discard`` removes it; without
-    ``discard`` it leaves the file, so the script stays safe to run twice.
+    id taken or starts a wrapper that finds the mark. The group is signalled
+    only while it is proven the job's (``psig``). ``trace`` prints the trace
+    once the group is ended, as ``trace_script`` does, and before ``discard``
+    removes it; without ``discard`` it leaves the file, so the script stays
+    safe to run twice.
+    ``outbox`` prints the job's outbox once the group is ended, as the end's
+    report does.
     """
     discard_sh = 'rm -f -- "$L" "$T"\n' if discard else ""
     trace_sh = f"{_TRACE_SH}\n" if trace else ""
+    outbox_sh = f'{_OUTBOX_SH}[ ! -s "$J/{OUTBOX_FILE}" ] || jo "$J"\n' if outbox else ""
     return (
         f"{_PREAMBLE}N={nonce}\n{PROC_SH}{_paths_sh(ref)}"
         'mkdir -p "$JD"; mkdir "$J"; : > "$J/stop"; r=0; e=\n'
@@ -489,14 +590,22 @@ def stop_script(
         f'  if psig TERM "$p" "$t"; then r=1; pgrace {_STOP_GRACE_TENTHS} "$p"; fi;; esac; fi\n'
         'printf "\\n%s X %s %s\\n" "$N" "$r" "${e:--}"\n'
         f"{trace_sh}"
+        f"{outbox_sh}"
         f"{discard_sh}"
     )
 
 
-def trace_script(ref: JobRef, nonce: str, *, delete: bool = True) -> str:
-    """Print the job's trace, then delete it unless ``delete`` is False."""
-    rm = '; rm -f -- "$T"' if delete else ""
-    return f"{_PREAMBLE}N={nonce}; T={_q(ref.trace_path)}\n{_TRACE_SH}{rm}\n"
+def trace_script(ref: JobRef, nonce: str) -> str:
+    """Print the job's trace, then delete it."""
+    return f"{_PREAMBLE}N={nonce}; T={_q(ref.trace_path)}\n{_TRACE_SH}; rm -f -- \"$T\"\n"
+
+
+def end_read_script(ref: JobRef, nonce: str, *, trace: bool) -> str:
+    """Print an ended job's trace (when ``trace``) and its outbox in one exec,
+    for a caller that followed the job without a wait. Both files stay for
+    ``discard_script``."""
+    trace_sh = f"T={_q(ref.trace_path)}\n{_TRACE_SH}\n" if trace else ""
+    return f"{_PREAMBLE}N={nonce}\n{_OUTBOX_SH}{trace_sh}jo {_q(ref.state_dir)}\n"
 
 
 def end_jobs_script(
@@ -636,7 +745,25 @@ def parse_wait_reply(result: ExecResult, nonce: str) -> WaitReply:
         output=output,
         trace_text=next((body for f, body in sections if f == ["T"]), ""),
         raised=next((body for f, body in sections if f == ["R"]), None),
+        outbox=_outbox_section(sections),
     )
+
+
+def _outbox_section(sections: Sequence[Section]) -> Outbox:
+    """The outbox an ``O <size>`` section carries; empty when the reply has
+    none. A cut file's last line is partial, so it is dropped rather than
+    reported as a malformed record; the lines are left unparsed, since what
+    they hold is the caller's to judge. Split on newlines alone: a record's
+    text may carry other line separators inside its strings."""
+    found = next(((f, body) for f, body in sections if f[:1] == ["O"] and len(f) > 1), None)
+    if found is None:
+        return Outbox()
+    fields, text = found
+    cut = (_int(fields[1]) or 0) > OUTBOX_READ_MAX
+    if cut:
+        text = text.rpartition("\n")[0]
+    lines = tuple(line for line in (raw.strip() for raw in text.split("\n")) if line)
+    return Outbox(lines, cut)
 
 
 def parse_states_reply(result: ExecResult, nonce: str) -> dict[str, JobState]:
@@ -663,7 +790,26 @@ def parse_stop_reply(result: ExecResult, nonce: str, command_id: str) -> Stopped
         (_trace(f, body, command_id) for f, body in sections if f[:1] == ["T"] and len(f) > 1),
         [],
     )
-    return StoppedJob(was_running=fields[1] == "1", had_ended=fields[2] != "-", mcp_trace=trace)
+    return StoppedJob(
+        was_running=fields[1] == "1",
+        had_ended=fields[2] != "-",
+        mcp_trace=trace,
+        outbox=_outbox_section(sections),
+    )
+
+
+def parse_end_read_reply(
+    result: ExecResult, nonce: str, command_id: str, *, trace: bool
+) -> tuple[list[dict] | None, Outbox]:
+    """``end_read_script``'s trace (None when not asked for) and outbox. The
+    outbox section comes last, so a reply that has it has the trace too."""
+    _, _, sections = _reply(result, nonce, "O", "Job end read", size=2)
+    mcp_trace = (
+        next((_trace(f, body, command_id) for f, body in sections if f[:1] == ["T"] and len(f) > 1), [])
+        if trace
+        else None
+    )
+    return mcp_trace, _outbox_section(sections)
 
 
 def parse_trace_reply(result: ExecResult, nonce: str, command_id: str) -> list[dict]:

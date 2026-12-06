@@ -3,6 +3,7 @@ import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
 
 import { cn } from "@/lib/utils"
 import { closeAutoFocus } from "@/lib/inputModality"
+import { useOverlayRef } from "@/lib/overlayLayer"
 
 const DropdownMenu = DropdownMenuPrimitive.Root
 
@@ -11,6 +12,7 @@ const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
 
 function DropdownMenuContent({
+  ref,
   className,
   sideOffset = 4,
   collisionPadding = 8,
@@ -20,9 +22,12 @@ function DropdownMenuContent({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
   container?: HTMLElement | null
 }) {
+  const overlay = useOverlayRef(ref)
   return (
     <DropdownMenuPrimitive.Portal container={container ?? undefined}>
       <DropdownMenuPrimitive.Content
+        ref={overlay}
+        data-slot="menu"
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         onCloseAutoFocus={closeAutoFocus(onCloseAutoFocus)}
@@ -48,7 +53,7 @@ export const ITEM_HIGHLIGHT = "data-highlighted:bg-accent/15"
 
 // Every shape of item shares this box, so a checkbox row lines up with the
 // plain rows around it.
-export const ITEM_BOX = "relative flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-sm transition-colors data-disabled:pointer-events-none data-disabled:opacity-50"
+export const ITEM_BOX = "relative flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2.5 row-inset text-sm transition-colors data-disabled:pointer-events-none data-disabled:opacity-50"
 
 export const DESTRUCTIVE_ITEM = "text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
 
@@ -68,6 +73,7 @@ function DropdownMenuItem({
 }) {
   return (
     <DropdownMenuPrimitive.Item
+      data-slot="menu-item"
       className={cn(ITEM_BOX, itemVariants[variant], className)}
       {...props}
     />
@@ -111,6 +117,7 @@ function DropdownMenuLabel({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Label>) {
   return (
     <DropdownMenuPrimitive.Label
+      data-slot="menu-label"
       className={cn("px-2.5 py-1.5 text-sm font-medium", className)}
       {...props}
     />
@@ -123,7 +130,8 @@ function DropdownMenuSeparator({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Separator>) {
   return (
     <DropdownMenuPrimitive.Separator
-      className={cn("-mx-1 my-1 h-px bg-border", className)}
+      data-slot="menu-separator"
+      className={cn("-mx-1 my-1 h-px bg-[var(--color-shell-divider,hsl(var(--border)))]", className)}
       {...props}
     />
   )
@@ -139,7 +147,7 @@ function DropdownMenuSubTrigger({
   return (
     <DropdownMenuPrimitive.SubTrigger
       className={cn(
-        "flex cursor-default select-none items-center gap-2 rounded-sm px-2.5 py-1.5 text-sm data-[state=open]:bg-accent/15",
+        "flex cursor-default select-none items-center gap-2 rounded-sm px-2.5 row-inset text-sm data-[state=open]:bg-accent/15",
         ITEM_HIGHLIGHT,
         className
       )}
@@ -155,14 +163,17 @@ function DropdownMenuSubTrigger({
 // the submenu 5px on top of the panel. Clear that, then add the same 4px gap
 // DropdownMenuContent leaves against its own trigger.
 function DropdownMenuSubContent({
+  ref,
   className,
   sideOffset = 9,
   collisionPadding = 8,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+  const overlay = useOverlayRef(ref)
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.SubContent
+        ref={overlay}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(

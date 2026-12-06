@@ -10,6 +10,7 @@ import { act, waitFor } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { renderHookWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
+import { runAuthResets } from '@/lib/authResets';
 import type { ClaudeCodeCustody, ClaudeCodeStatus } from '@/api/model';
 
 vi.mock('@/api/client', () => ({ api: { get: vi.fn(), put: vi.fn() } }));
@@ -17,7 +18,7 @@ import { api } from '@/api/client';
 import { useClaudeCodeCustody } from '../useClaudeCodeCustody';
 
 const OWN_ONLY: ClaudeCodeStatus = { enabled: true, state: 'off', email: null, expires_at: null, saved: false };
-const LOCAL: ClaudeCodeCustody = { mode: 'local', api_key_saved: false, offered: ['api_key', 'stored'], blocked: false, runs_on: null, refusal: null, disclosure: '2026-11-v1' };
+const LOCAL: ClaudeCodeCustody = { mode: 'local', offered: ['stored'], blocked: false, runs_on: null, refusal: null };
 const notFound = () => Object.assign(new Error('Request failed with status code 404'), { response: { status: 404, data: {} } });
 
 /** The server's answers by route; \`custody\` a thunk so a 404 can be thrown. */
@@ -62,6 +63,33 @@ describe('useClaudeCodeCustody', () => {
     await waitFor(() => expect(result.current.custody).toEqual(stored));
   });
 
+  it('reads a status that could not be read as unread, not as no choice, and reads it again on retry', async () => {
+    (api.get as Mock).mockImplementation(async (url: string) => { throw new Error(url); });
+    const { result } = run();
+    await waitFor(() => expect(result.current.unread).toBe(true));
+    expect(result.current.custody).toBeNull();
+    expect(calls('/api/v1/claude-code/custody')).toBe(0);
+    serve(OWN_ONLY, async () => LOCAL);
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.custody).toEqual(LOCAL));
+    expect(result.current.unread).toBe(false);
+  });
+
+  it('keeps a choice answered after the account changed out of the answer, and rejects it', async () => {
+    serve(OWN_ONLY, async () => LOCAL);
+    let answer!: (v: unknown) => void;
+    (api.put as Mock).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const { result } = run();
+    await waitFor(() => expect(result.current.custody).toEqual(LOCAL));
+    let outcome: Promise<unknown> = Promise.resolve();
+    act(() => { outcome = result.current.choose({ mode: 'stored', disclosure: '2026-11-v1' }).then(() => 'kept', () => 'dropped'); });
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    runAuthResets();
+    await act(async () => { answer({ data: { ...LOCAL, mode: 'stored' } }); });
+    expect(await outcome).toBe('dropped');
+    expect(result.current.custody).toEqual(LOCAL);
+  });
+
   it('reads nothing while Claude Code is off for the user', async () => {
     serve({ ...OWN_ONLY, enabled: false }, async () => LOCAL);
     const { result } = run();
@@ -73,12 +101,12 @@ describe('useClaudeCodeCustody', () => {
 
   it('takes a choice made as the answer, and reads the status again', async () => {
     serve(OWN_ONLY, async () => LOCAL);
-    (api.put as Mock).mockResolvedValue({ data: { ...LOCAL, mode: 'api_key', api_key_saved: true } });
+    (api.put as Mock).mockResolvedValue({ data: { ...LOCAL, mode: 'stored' } });
     const { result } = run();
     await waitFor(() => expect(result.current.custody).toEqual(LOCAL));
-    await act(async () => { await result.current.choose({ mode: 'api_key' }); });
-    expect(api.put).toHaveBeenCalledWith('/api/v1/claude-code/custody', { mode: 'api_key' });
-    await waitFor(() => expect(result.current.custody).toEqual({ ...LOCAL, mode: 'api_key', api_key_saved: true }));
+    await act(async () => { await result.current.choose({ mode: 'stored' }); });
+    expect(api.put).toHaveBeenCalledWith('/api/v1/claude-code/custody', { mode: 'stored' });
+    await waitFor(() => expect(result.current.custody).toEqual({ ...LOCAL, mode: 'stored' }));
     expect(calls('/api/v1/claude-code/custody')).toBe(1);
     await waitFor(() => expect(calls('/api/v1/claude-code/status')).toBe(2));
   });
@@ -98,7 +126,7 @@ describe('useClaudeCodeCustody', () => {
     (api.put as Mock).mockRejectedValue(Object.assign(new Error('409'), { response: { status: 409, data: { error: { code: 'unavailable' } } } }));
     const { result } = run();
     await waitFor(() => expect(result.current.custody).toEqual(LOCAL));
-    custody = { ...LOCAL, offered: ['api_key'] };
+    custody = { ...LOCAL, offered: [] };
     await act(async () => { await result.current.choose({ mode: 'stored', disclosure: '2026-11-v1' }).catch(() => {}); });
     await waitFor(() => expect(result.current.custody).toEqual(custody));
   });
@@ -111,15 +139,5 @@ describe('useClaudeCodeCustody', () => {
     await waitFor(() => expect(calls('/api/v1/claude-code/status')).toBe(1));
     await act(async () => { await result.current.choose({ mode: 'local' }).catch(() => {}); });
     await waitFor(() => expect(calls('/api/v1/claude-code/status')).toBe(2));
-  });
-
-  it('reads the choice again once a key is saved or removed', async () => {
-    let saved = false;
-    serve(OWN_ONLY, async () => ({ ...LOCAL, mode: 'api_key', api_key_saved: saved }));
-    const { result, queryClient } = run();
-    await waitFor(() => expect(result.current.custody).toMatchObject({ mode: 'api_key', api_key_saved: false }));
-    saved = true;
-    await act(async () => { await queryClient.invalidateQueries({ queryKey: queryKeys.user.apiKeys() }); });
-    await waitFor(() => expect(result.current.custody).toMatchObject({ mode: 'api_key', api_key_saved: true }));
   });
 });

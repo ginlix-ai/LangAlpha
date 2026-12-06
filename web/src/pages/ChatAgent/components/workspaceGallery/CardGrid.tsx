@@ -16,7 +16,7 @@
  * the rest: a card is never dropped across the line between them.
  */
 import { useCallback, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { useTranslation } from 'react-i18next';
 import {
   DndContext,
@@ -174,12 +174,11 @@ export function CardGrid({ workspaces, canDrag, saving, refreshing, onMove, labe
       </SortableContext>
       {/* On <body>: the overlay is fixed, and a transformed ancestor would
           carry it off the pointer. */}
-      {createPortal(
+      <OverlayPortal>
         <DragOverlay zIndex={60}>
           {active ? renderCard(active, ids.indexOf(active.workspace_id), { state: 'lifted', dragging: true, held: false }) : null}
-        </DragOverlay>,
-        document.body,
-      )}
+        </DragOverlay>
+      </OverlayPortal>
     </DndContext>
   );
 }

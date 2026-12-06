@@ -3,6 +3,7 @@ definition, and a frozen baseline after it holding what is theirs."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -54,14 +55,14 @@ def _context(*, memory_index: str | None = None, scratchpad: str | None = FOLDER
     )
 
 
-def _compile(context=None, profile=PROFILE, sandbox=None, **fields):
+def _compile(context=None, profile=PROFILE, sandbox=None, drive=False, **fields):
     fields.setdefault("tools", ["execute_code", "filesystem", "bash"])
     defn = SubagentDefinition(
         name="helper", description="d", role_prompt="Do the task.", **fields
     )
     tool_sets = {name: [SimpleNamespace(name=name)] for name in ("execute_code", "filesystem", "bash", "web_search")}
     return SubagentCompiler(
-        sandbox=sandbox, tool_sets=tool_sets, user_profile=profile, context=context
+        sandbox=sandbox, tool_sets=tool_sets, user_profile=profile, context=context, drive=drive
     ).compile(defn)
 
 
@@ -164,7 +165,111 @@ class TestBaseline:
         assert "- [Style](style.md) terse" in text
         assert ("cannot be opened" not in text) is opens
 
+    @pytest.mark.parametrize(
+        ("tools", "shown"),
+        [
+            (["execute_code", "bash"], False),
+            (["bash"], False),
+            (["execute_code"], False),
+            (["filesystem"], True),
+            (["execute_code", "filesystem", "bash"], True),
+        ],
+    )
+    def test_the_drive_is_stated_only_to_a_subagent_with_the_file_tools(self, tools, shown):
+        # Its section says to Read, Write, Edit, Glob and Grep it, and the
+        # Drive is not on the file mount, so a mount up does not stand in.
+        sandbox = SimpleNamespace(livefs=object())
+        on = _compile(_context(), sandbox=sandbox, tools=tools, drive=True)
+        off = _compile(_context(), sandbox=sandbox, tools=tools, drive=False)
+        assert ("<drive_system>" in on["system_prompt"]) is shown
+        assert "<drive_system>" not in off["system_prompt"]
+
+    def test_no_render_carries_a_drive_block(self):
+        # The agent looks in the Drive when a task needs it; nothing hands it
+        # a map, so neither the main agent nor a subagent has one to read.
+        from ptc_agent.agent.middleware.runtime_context.baseline import BLOCK_KINDS
+        from ptc_agent.agent.prompts import init_loader
+
+        main = init_loader().get_system_prompt(drive_enabled=True)
+        with _in_task():
+            compiled = _compile(_context(), sandbox=SimpleNamespace(livefs=object()), drive=True)
+            text = baseline_text(compiled)
+        assert "<drive_system>" in main and "<drive " not in main
+        assert "<drive_system>" in compiled["system_prompt"]
+        assert "<drive " not in compiled["system_prompt"] and "<drive " not in text
+        assert "drive" not in BLOCK_KINDS
+
+    def test_the_memos_ride_the_drive_section_on_the_main_agent_alone(self):
+        # One section, never both: with the Drive on, the memos are its bullet.
+        from ptc_agent.agent.prompts import init_loader
+
+        memo_bullet = "- Documents the user uploaded as their own reference"
+        loader = init_loader()
+        on = loader.get_system_prompt(drive_enabled=True, memo_enabled=True)
+        off = loader.get_system_prompt(drive_enabled=False, memo_enabled=True)
+        no_memo = loader.get_system_prompt(drive_enabled=True, memo_enabled=False)
+        sub = _compile(_context(), sandbox=SimpleNamespace(livefs=object()), drive=True)
+        assert memo_bullet in on and "<memo_system>" not in on
+        assert "<memo_system>" in off and memo_bullet not in off
+        assert memo_bullet not in no_memo and "<memo_system>" not in no_memo
+        assert "<drive_system>" in sub["system_prompt"]
+        assert memo_bullet not in sub["system_prompt"]
+
     def test_memory_switched_off_reads_no_index(self):
         with _in_task():
             text = baseline_text(_compile(_context(memory_index="- [Style](style.md)"), memory=False))
         assert "<memory" not in text
+
+
+class _Config:
+    """A turn config whose only resolved client is the one a test pins."""
+
+    llm = None
+
+    def __init__(self, client=None) -> None:
+        self._client = client
+
+    def client_for_role(self, role, *, fallback_to_main=False):
+        return self._client
+
+    def prompt_guidance_for_role(self, role):
+        return "detailed"
+
+    def feature_enabled(self, key):
+        return False
+
+
+class TestTheModel:
+    """A subagent states the model it runs, which is not always the turn's."""
+
+    def _text(self, *, client=None, turn="Claude Opus 5.5, reasoning effort high", **fields):
+        context = replace(_context(), model=turn)
+        defn = SubagentDefinition(
+            name="helper", description="d", role_prompt="Do the task.",
+            tools=["execute_code"], **fields,
+        )
+        compiler = SubagentCompiler(
+            tool_sets={"execute_code": [SimpleNamespace(name="execute_code")]},
+            user_profile=PROFILE, context=context, config=_Config(client),
+        )
+        with _in_task():
+            return baseline_text(compiler.compile(defn))
+
+    def test_inheriting_the_turn_s_model_states_the_turn_s(self):
+        text = self._text()
+        assert "<model>\nYou run on Claude Opus 5.5, reasoning effort high.\n</model>" in text
+        # It cannot pick its model, so it is not told who does.
+        assert "la models list" not in text
+
+    def test_its_own_client_states_the_model_that_client_calls(self):
+        client = SimpleNamespace(
+            metadata={"manifest_model": "my-own-model", "reasoning_effort": "low"}
+        )
+        text = self._text(client=client)
+        assert "You run on my-own-model, reasoning effort low." in text
+        assert "Claude Opus 5.5" not in text
+
+    def test_a_pinned_name_with_no_client_states_that_name(self):
+        text = self._text(model="my-own-model")
+        assert "You run on my-own-model." in text
+        assert "Claude Opus 5.5" not in text

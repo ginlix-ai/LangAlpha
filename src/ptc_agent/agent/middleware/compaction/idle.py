@@ -17,16 +17,17 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from src.config.features import is_feature_enabled_system
 from src.llms.cache_markers import written_ttl_seconds
+from src.llms.model_identity import is_claude
 from src.llms.provider_compaction import native_kind
 
 from ptc_agent.agent.middleware.compaction.between_turns import IdleSkipped
-from ptc_agent.agent.middleware.compaction.measure import is_claude
 from ptc_agent.agent.middleware.compaction.rebuild import IDLE_TTL_SECONDS, RebuildPlan, TurnStartRebuilds, cache_ttl
 from ptc_agent.agent.middleware.compaction.types import IdleClock
 from ptc_agent.agent.middleware.model_resilience import FALLBACK_KEY
 
-#: The deployment switch (``src.config.features``), off by default: off, no
-#: answer is stamped or leaves a clock, and nothing arms or fires.
+#: The feature (``src.config.features``), which each user opts in to. Off for
+#: the deployment, nothing arms or fires; off for a user, their answers are
+#: not stamped and leave no clock (``TurnStartRebuilds.idle_compaction``).
 FEATURE = "idle_compaction"
 
 
@@ -54,10 +55,7 @@ def request_started_at(message: Any) -> float | None:
 def stamping(
     handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
 ) -> Callable[[ModelRequest], Awaitable[ModelResponse]]:
-    """``handler``, stamping each answer with when its request started, with
-    the feature on."""
-    if not enabled():
-        return handler
+    """``handler``, stamping each answer with when its request started."""
 
     async def call(request: ModelRequest) -> ModelResponse:
         started = time.time()

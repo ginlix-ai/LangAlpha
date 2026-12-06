@@ -4,9 +4,21 @@ Pydantic models for infrastructure configuration.
 These models define the schema for config.yaml (infrastructure settings).
 """
 
+from datetime import date
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator, model_validator
+
+#: Provider names a release renamed, each to its current name. Refused, never read,
+#: so a config or ruleset naming one fails the boot.
+RENAMED_PROVIDERS: dict[str, str] = {"ginlix-data": "langalpha-data"}
+
+
+def current_provider_name(name: str | None) -> str | None:
+    """*name*, refused when a release renamed it."""
+    if name in RENAMED_PROVIDERS:
+        raise ValueError(f"provider {name!r} was renamed to {RENAMED_PROVIDERS[name]!r}: use the new name")
+    return name
 
 
 class BackgroundExecutionConfig(BaseModel):
@@ -45,9 +57,6 @@ class BackgroundExecutionConfig(BaseModel):
     )
     subagent_collector_timeout: float = Field(
         default=120, description="Initial subagent collector timeout in seconds"
-    )
-    subagent_orphan_collector_timeout: float = Field(
-        default=600, description="Orphan subagent collector idle timeout in seconds"
     )
 
     # Streaming & queue settings
@@ -164,13 +173,9 @@ class RedisTTLConfig(BaseModel):
 class RedisSWRConfig(BaseModel):
     """Stale-While-Revalidate configuration for Redis cache."""
 
-    enabled: bool = Field(default=True, description="Enable SWR for cache reads")
     soft_ttl_ratio: float = Field(
         default=0.6,
         description="Refresh when remaining TTL < this ratio of original",
-    )
-    warm_after_invalidation: bool = Field(
-        default=True, description="Pre-populate cache after invalidation"
     )
 
 
@@ -207,9 +212,6 @@ class RedisConfig(BaseModel):
         default=5, description="Redis socket connect timeout in seconds"
     )
     ttl: RedisTTLConfig = Field(default_factory=RedisTTLConfig)
-    cache_invalidate_on_write: bool = Field(
-        default=True, description="Invalidate cache on writes"
-    )
     swr: RedisSWRConfig = Field(default_factory=RedisSWRConfig)
 
 
@@ -226,6 +228,8 @@ class MarketDataProviderConfig(BaseModel):
     intraday_markets: Optional[List[str]] = None
     daily_markets: Optional[List[str]] = None
     snapshot_markets: Optional[List[str]] = None
+
+    _current_name = field_validator("name")(current_provider_name)
 
 
 class MarketDataConfig(BaseModel):
@@ -251,6 +255,8 @@ class NewsPollFeedConfig(BaseModel):
 
     provider: str | None = Field(default=None)
     limit: int = Field(default=50, ge=1, le=100)
+
+    _current_provider = field_validator("provider")(current_provider_name)
 
 
 class NewsPollConfig(BaseModel):
@@ -311,6 +317,26 @@ class McpDescriptionsConfig(BaseModel):
     interval_seconds: int = Field(default=20, ge=5)
 
 
+class ThreadSearchConfig(BaseModel):
+    """The sweep that keeps conversation search's index whole.
+
+    A turn is indexed as it settles, in the process that ran it; each pass
+    finds the recently settled turns that trigger missed (a worker lost, a
+    deploy) and retries the answers whose read failed, and the deployment
+    walks every thread, the backfill for turns that settled before search
+    existed, then again each day. One worker sweeps at a time. Each batch
+    takes ``batch_threads`` threads; the walk goes in slices of a few
+    seconds' work, each resting at least as long as it took and never less
+    than ``pause_seconds``, so a backfill never holds the database or the
+    checkpoint reader for long. Off, turns are still indexed as they settle.
+    """
+
+    enabled: bool = Field(default=True)
+    interval_seconds: int = Field(default=120, ge=10)
+    batch_threads: int = Field(default=10, ge=1, le=200)
+    pause_seconds: float = Field(default=0.5, ge=0)
+
+
 class FeatureFlagOverride(BaseModel):
     """Deployment override for a code-declared feature (src/config/features.py).
 
@@ -321,15 +347,91 @@ class FeatureFlagOverride(BaseModel):
     enabled: Optional[bool] = Field(
         default=None, description="Kill switch: false turns the feature off for everyone"
     )
-    gate: Optional[Literal["none", "opt_in", "opt_out", "plan"]] = Field(
+    gate: Optional[Literal["none", "opt_in", "opt_out", "plan", "grant"]] = Field(
         default=None,
         description=(
             "Access model while enabled: everyone / user opt-in / user opt-out "
-            "/ platform plan tier"
+            "/ platform plan tier / granted to the user"
         ),
     )
     min_tier: Optional[int] = Field(
         default=None, description="Plan gate only: minimum platform access tier"
+    )
+
+
+class ModelsPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    allowed: Optional[List[StrictStr]] = Field(
+        default=None, description="The models a turn may run; null allows any"
+    )
+
+
+class OwnModelAccessPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    api_keys: StrictBool = Field(
+        default=True,
+        description="The user's own provider API keys, custom models and custom providers",
+    )
+    subscriptions: StrictBool = Field(
+        default=True,
+        description="The user's own model sign-ins and a connected Claude Code subscription",
+    )
+
+
+class OrgLibraryPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    publish: StrictBool = Field(
+        default=True,
+        description="Publishing the user's threads, files and skills to their organization's library",
+    )
+
+
+class SharedWorkspacesPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    create: StrictBool = Field(
+        default=True,
+        description="Creating a workspace shared with others in the user's organization",
+    )
+
+
+class PolicyLayer(BaseModel):
+    """Restrictions on what users may do, one layer of the effective policy.
+
+    The deployment's (``policy:`` in config.yaml) and an organization's share
+    this schema. Closed and strictly typed at every level: a key or a value
+    this version cannot enforce must fail loudly, never read as no restriction.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    models: ModelsPolicy = Field(default_factory=ModelsPolicy)
+    own_model_access: OwnModelAccessPolicy = Field(default_factory=OwnModelAccessPolicy)
+    public_links: StrictBool = Field(
+        default=True,
+        description="Links to the user's threads and files that open without signing in as them",
+    )
+    trading: StrictBool = Field(
+        default=True,
+        description="The agent placing, changing or cancelling a live order for the user",
+    )
+    own_machines: StrictBool = Field(
+        default=True,
+        description="The user's work running on a machine the user brings (an SSH computer)",
+    )
+    user_connectors: StrictBool = Field(
+        default=True,
+        description=(
+            "MCP servers the user adds themselves, from a plugin or an import "
+            "included; a brokerage is governed by trading instead"
+        ),
+    )
+    org_library: OrgLibraryPolicy = Field(default_factory=OrgLibraryPolicy)
+    shared_workspaces: SharedWorkspacesPolicy = Field(
+        default_factory=SharedWorkspacesPolicy
     )
 
 
@@ -350,22 +452,31 @@ class MarketWatchConfig(BaseModel):
 
 class ClaudeCodeConfig(BaseModel):
     """Claude Code on cloud computers (the runtime's own switch is the
-    ``claude_code_runtime`` feature). The CLI of a turn on a cloud computer
-    runs in the backend worker that owns the turn."""
+    ``claude_code_runtime`` feature). With ``sandbox_placement`` the CLI of a
+    turn on a cloud computer runs inside that computer's own sandbox, and only
+    on Medium computers or larger (``hosted.SANDBOX_MIN_TIER``)."""
 
-    hosted_api_key: bool = Field(
-        default=False,
-        description="Run Claude Code turns on cloud computers on the user's own Anthropic API key",
-    )
     stored_custody: bool = Field(
         default=False,
         description="Run Claude Code turns on cloud computers on a setup token the user lets the server store",
     )
-    worker_cli_slots: int = Field(
-        default=8, ge=1, description="Claude Code CLIs one worker runs at once for cloud computers"
+    sandbox_placement: bool = Field(
+        default=False,
+        description="Run a cloud computer's Claude Code CLI inside the computer's own sandbox, not in the worker",
     )
     hosted_turns_per_user: int = Field(
         default=3, ge=1, description="Claude Code turns one user runs at once on cloud computers"
+    )
+    cli_memory_mb: int = Field(
+        default=800,
+        ge=256,
+        description="Memory each Claude Code CLI on a cloud computer is counted at: its size's memory over this "
+        "is how many it runs at once",
+    )
+    claude_oauth_ends_on: Optional[date] = Field(
+        default=None,
+        description="The day the Claude sign-in (claude-oauth) stops working on this deployment; set, the app "
+        "marks it legacy and asks the users signed in with it to move to Claude Code",
     )
 
 
@@ -482,6 +593,118 @@ class WorkflowOrchestrationConfig(BaseModel):
         return self
 
 
+class SharedWorkspacesConfig(BaseModel):
+    """Limits on shared workspaces (the on/off flag lives in the features
+    registry)."""
+
+    max_per_organization: int = Field(
+        default=20,
+        ge=0,
+        description=(
+            "Live shared workspaces one organization may hold; each has a "
+            "computer of its own that counts against no member's limit"
+        ),
+    )
+
+
+class DriveHistoryConfig(BaseModel):
+    """What an ordinary Drive file keeps of its history: the copy from before
+    its last save, for a while, as a one-step undo. A memo keeps every
+    version, whatever its size."""
+
+    max_bytes: int | None = Field(
+        default=100 * 1024 * 1024,
+        ge=1,
+        description=(
+            "A replaced copy this size or larger is not kept as an undo copy; "
+            "null keeps every size"
+        ),
+    )
+    undo_days: int = Field(
+        default=7,
+        ge=1,
+        description=(
+            "Days the copy from before a file's last save is kept. The agent's "
+            "instructions, its Drive doc page and the CLI state the defaults, "
+            "7 days and 100 MB"
+        ),
+    )
+    replaced_grace_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=(
+            "Seconds the bytes of a copy that is not kept stay readable by "
+            "their digest, for a reader already holding them, before they are freed"
+        ),
+    )
+
+
+class DriveConfig(BaseModel):
+    """Limits on the Drive (the on/off flag lives in the features registry)."""
+
+    history: DriveHistoryConfig = Field(default_factory=DriveHistoryConfig)
+
+    max_file_bytes: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Largest file the Drive keeps; unset, a file may be as large as the "
+            "space's allowance when object storage takes uploads in parts"
+        ),
+    )
+    max_request_bytes: int = Field(
+        default=50 * 1024 * 1024,
+        ge=1,
+        description=(
+            "Largest file one request carries whole in a worker's memory: a "
+            "plain save, the file mount's save and the agent's own save"
+        ),
+    )
+    max_file_bytes_in_database: int = Field(
+        default=10 * 1024 * 1024,
+        ge=1,
+        description=(
+            "Largest binary file when no object storage is configured, since "
+            "the database then holds its bytes"
+        ),
+    )
+    max_space_bytes: int = Field(
+        default=5 * 1024 * 1024 * 1024,
+        ge=0,
+        description=(
+            "Bytes one space's live files may keep with object storage, their "
+            "old versions included; the trash is not counted. A personal "
+            "space whose owner the deployment's account service gives an "
+            "allowance takes that instead"
+        ),
+    )
+    max_space_bytes_in_database: int = Field(
+        default=512 * 1024 * 1024,
+        ge=0,
+        description=(
+            "Bytes one space's live files may keep when no object storage is "
+            "configured, whatever allowance the account service gives, since "
+            "the database then holds them"
+        ),
+    )
+    max_entries: int = Field(
+        default=100_000,
+        ge=1,
+        description="Files and folders one space may hold, the trash included",
+    )
+    trash_days: int = Field(
+        default=14, ge=1, description="Days a trashed entry is kept before it is purged"
+    )
+    trash_max_ratio: float = Field(
+        default=1.0,
+        ge=0,
+        description=(
+            "Bytes the trash alone may keep, as a multiple of the space's "
+            "allowance; past it the oldest trashed items are purged early"
+        ),
+    )
+
+
 class PromptConfig(BaseModel):
     """Deployment-wide prompt settings."""
 
@@ -494,6 +717,34 @@ class PromptConfig(BaseModel):
             "profile for the running model first, then the account-wide value."
         ),
     )
+
+
+class CliApprovalsConfig(BaseModel):
+    """How long what a computer's ``la`` asks the user to approve waits.
+
+    A request holds open for ``hold_seconds`` for the answer, under the
+    edge's limit on one request, and the CLI asks again until the request
+    expires."""
+
+    hold_seconds: float = Field(
+        default=50.0, gt=0, le=90, description="How long one request waits for the user's answer"
+    )
+    pending_minutes: int = Field(
+        default=30, ge=1, description="How long a request waits for an answer before it expires"
+    )
+    approved_minutes: int = Field(
+        default=5, ge=1, description="How long an approval waits for its command to use it"
+    )
+    max_pending: int = Field(
+        default=5, ge=1, description="Requests one user may have waiting at once"
+    )
+
+    @model_validator(mode="after")
+    def _a_hold_ends_before_its_request(self) -> "CliApprovalsConfig":
+        # A request that expired mid-hold would be asked again under a new id.
+        if self.hold_seconds >= self.pending_minutes * 60:
+            raise ValueError("hold_seconds must be shorter than pending_minutes")
+        return self
 
 
 class InfrastructureConfig(BaseModel):
@@ -527,11 +778,21 @@ class InfrastructureConfig(BaseModel):
     )
     market_watch: MarketWatchConfig = Field(default_factory=MarketWatchConfig)
     claude_code: ClaudeCodeConfig = Field(default_factory=ClaudeCodeConfig)
+    cli_approvals: CliApprovalsConfig = Field(default_factory=CliApprovalsConfig)
 
     # User-facing product features (deployment overrides of the code catalog
     # in src/config/features.py). Distinct from the infra toggles above, which
     # are operator-only and never exposed to users.
     features: Dict[str, FeatureFlagOverride] = Field(default_factory=dict)
+
+    # What every user of this deployment is restricted to; an organization's
+    # policy can only narrow it (src/server/services/policy.py).
+    policy: Optional[PolicyLayer] = None
+
+    shared_workspaces: SharedWorkspacesConfig = Field(
+        default_factory=SharedWorkspacesConfig
+    )
+    drive: DriveConfig = Field(default_factory=DriveConfig)
 
     # SSE Event Logging
     sse_event_log_enabled: bool = Field(default=True, description="Enable SSE event logging")
@@ -575,3 +836,5 @@ class InfrastructureConfig(BaseModel):
     order_reconcile: OrderReconcileConfig = Field(
         default_factory=OrderReconcileConfig
     )
+    # Conversation search index sweep
+    thread_search: ThreadSearchConfig = Field(default_factory=ThreadSearchConfig)

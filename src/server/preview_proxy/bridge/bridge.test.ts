@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // that file lists them. It runs on web's Vitest from this directory
 // (`make test-bridge`), so the web package never reads outside web/.
 const part = (name: string) => readFileSync(resolve(__dirname, `${name}.js`), 'utf8');
-const quoted = (source: string) => [...source.matchAll(/"([\w-]+)"/g)].map((name) => name[1]);
+const quoted = (source: string) => [...source.matchAll(/"([\w.-]+)"/g)].map((name) => name[1]);
 const { PARTS, NESTED_PARTS } = (() => {
   const python = readFileSync(resolve(__dirname, '../page_bridge.py'), 'utf8');
   const view = /^_VIEW_PARTS = \(([^)]*)\)/m.exec(python);
@@ -331,20 +331,30 @@ interface LayoutOptions {
   highlights?: Map<string, { ranges: Range[] }>;
   /** A browser without Intl.Segmenter. */
   noSegmenter?: boolean;
+  /** `navigator.platform`: a Mac's adds parts with Cmd, any other's with Ctrl. */
+  platform?: string;
+  /** `navigator.userAgentData.platform`, which wins over `platform` when present. */
+  hintPlatform?: string;
 }
 
 // A page in comment mode laid out by hand: an element with `data-box="x y w
 // h"` is drawn there, and one without spans the elements inside it, as a
 // container does. jsdom lays nothing out, and an area is all geometry.
-function laidOutPage(body: string, { glyphs = false, source = BRIDGE, highlights, noSegmenter = false }: LayoutOptions = {}) {
+function laidOutPage(body: string, { glyphs = false, source = BRIDGE, highlights, noSegmenter = false, platform = 'MacIntel', hintPlatform }: LayoutOptions = {}) {
   const sent: Record<string, unknown>[] = [];
   const viewer = { postMessage: (message: unknown) => sent.push(JSON.parse(JSON.stringify(message))) };
+  // How far the page is scrolled down: every box drawn that much higher.
+  let scrolled = 0;
   const { window: w } = new JSDOM(`<!doctype html><html><head><script>${source}</script></head><body>${body}</body></html>`, {
     url: 'https://page-x.example.com/v/3/index.html',
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     beforeParse(win) {
       Object.defineProperty(win, 'parent', { value: viewer, configurable: true });
+      Object.defineProperty(win.navigator, 'platform', { value: platform, configurable: true });
+      // jsdom has no font set; a page's own fires `loadingdone` as its web fonts arrive.
+      Object.defineProperty(win.document, 'fonts', { value: new win.EventTarget(), configurable: true });
+      if (hintPlatform) Object.defineProperty(win.navigator, 'userAgentData', { value: { platform: hintPlatform }, configurable: true });
       type Box = { x: number; y: number; left: number; top: number; right: number; bottom: number; width: number; height: number; toJSON: () => object };
       const make = (left: number, top: number, right: number, bottom: number): Box => ({
         x: left, y: top, left, top, right, bottom, width: right - left, height: bottom - top, toJSON: () => ({}),
@@ -353,7 +363,7 @@ function laidOutPage(body: string, { glyphs = false, source = BRIDGE, highlights
         const spec = el.getAttribute('data-box');
         if (spec) {
           const [x, y, width, height] = spec.split(' ').map(Number);
-          return make(x, y, x + width, y + height);
+          return make(x, y - scrolled, x + width, y - scrolled + height);
         }
         let box: Box | null = null;
         for (const child of Array.from(el.children)) {
@@ -386,7 +396,7 @@ function laidOutPage(body: string, { glyphs = false, source = BRIDGE, highlights
           const spec = t.parentElement?.getAttribute('data-box');
           if (!spec) return null;
           const [x, y, , h] = spec.split(' ').map(Number);
-          return { x, y, h };
+          return { x, y: y - scrolled, h };
         };
         const textRects = (range: Range): Box[] => {
           const doc = range.startContainer.ownerDocument!;
@@ -474,11 +484,13 @@ function laidOutPage(body: string, { glyphs = false, source = BRIDGE, highlights
    * to the pointer as it goes, unless the press was cancelled or the page
    * made text unselectable.
    */
-  const drag = (from: [number, number], to: [number, number], { escape = false } = {}) => {
+  type Keys = { escape?: boolean; meta?: boolean; metaAtClick?: boolean };
+  const drag = (from: [number, number], to: [number, number], { escape = false, meta = false, metaAtClick = meta }: Keys = {}) => {
     sent.length = 0;
     const at = w.document.elementFromPoint(...from) ?? w.document.body;
-    const event = (type: string, [x, y]: [number, number]) =>
-      new w.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, detail: 1 });
+    const event = (type: string, [x, y]: [number, number]) => new w.MouseEvent(type, {
+      bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, detail: 1, metaKey: type === 'click' ? metaAtClick : meta,
+    });
     at.dispatchEvent(event('pointerdown', from));
     const down = event('mousedown', from);
     at.dispatchEvent(down);
@@ -497,22 +509,22 @@ function laidOutPage(body: string, { glyphs = false, source = BRIDGE, highlights
     at.dispatchEvent(event('pointerup', to));
     at.dispatchEvent(event('click', to));
     const area = sent.find((m) => m.type === 'page:area') as
-      | { press: number; anchor: { label?: string; count: number; point?: unknown; elements: { path?: string; label?: string; quote?: string }[]; rect: Record<string, number> } }
+      | { press: number; extend?: boolean; anchor: { label?: string; count: number; point?: unknown; elements: { path?: string; label?: string; quote?: string }[]; rect: Record<string, number> } }
       | undefined;
-    const picks = sent.filter((m) => m.type === 'page:pick') as { press?: number; anchor: { path?: string; label?: string; point?: unknown } }[];
+    const picks = sent.filter((m) => m.type === 'page:pick') as { press?: number; extend?: boolean; anchor: { path?: string; label?: string; point?: unknown } }[];
     const words = sent.filter((m) => m.type === 'page:selection' && m.compose) as {
       press?: number; rect: Record<string, number>; anchor: { quote: string; label?: string; path?: string; prefix?: string; suffix?: string; point?: unknown };
     }[];
     return { area, picks, words, sent: [...sent], prevented: down.defaultPrevented };
   };
 
-  /** A click that does not move, at a point. */
-  const click = (point: [number, number]) => drag(point, point);
+  /** A click that does not move, at a point; `meta` holds Cmd down, until the click itself with `metaAtClick`. */
+  const click = (point: [number, number], { meta = false, metaAtClick = meta }: Keys = {}) => drag(point, point, { meta, metaAtClick });
 
   /** The pointer moved to a point, onto whatever is there, and the hover a frame later. */
-  const hover = async (point: [number, number]) => {
+  const hover = async (point: [number, number], { meta = false } = {}) => {
     const at = w.document.elementFromPoint(...point) ?? w.document.body;
-    const event = (type: string) => new w.MouseEvent(type, { bubbles: true, clientX: point[0], clientY: point[1] });
+    const event = (type: string) => new w.MouseEvent(type, { bubbles: true, clientX: point[0], clientY: point[1], metaKey: meta });
     at.dispatchEvent(event('pointerover'));
     at.dispatchEvent(event('pointermove'));
     await new Promise((done) => setTimeout(done, 50));
@@ -520,7 +532,12 @@ function laidOutPage(body: string, { glyphs = false, source = BRIDGE, highlights
     const rule = (w.document.getElementById('__page_comment_mode__') as HTMLStyleElement).sheet!.cssRules[0] as CSSStyleRule;
     return { ...last, cursor: rule.style.getPropertyValue('cursor') };
   };
-  return { w, sent, send, drag, click, hover };
+  /** The page scrolled to `y`, its boxes moved up with it; the scroll is heard as a browser's is. */
+  const scrollTo = (y: number) => {
+    scrolled = y;
+    w.document.dispatchEvent(new w.Event('scroll'));
+  };
+  return { w, sent, send, drag, click, hover, scrollTo };
 }
 
 // Four tiles in a row, 100 x 80 with a 10 px gap: a caption, a value and a
@@ -609,12 +626,16 @@ describe('the page bridge takes an area dragged around several elements', () => 
     expect(area?.anchor.point).toEqual({ x: 0, y: 0 });
   });
 
-  it('lists eight elements and counts the rest', () => {
+  it('lists every element it covers, and counts the rest past the API\'s limit', () => {
     const many = Array.from({ length: 11 }, (_, i) => `<p data-box="10 ${10 + i * 20} 100 16">Line ${i + 1}</p>`).join('');
     const { area } = laidOutPage(`<div id="list">${many}</div>`).drag([4, 4], [120, 208]);
     expect(area?.anchor.count).toBe(10);
-    expect(area?.anchor.elements).toHaveLength(8);
+    expect(area?.anchor.elements.map((e) => e.label)).toEqual(Array.from({ length: 10 }, (_, i) => `Line ${i + 1}`));
     expect(area?.anchor.label).toBe('Line 1, Line 2, Line 3, Line 4, Line 5, Line 6, Line 7, Line 8, Line 9, Line 10');
+    const lines = Array.from({ length: 71 }, (_, i) => `<p data-box="10 ${10 + i * 10} 100 8">Line ${i + 1}</p>`).join('');
+    const huge = laidOutPage(`<div id="list">${lines}</div>`).drag([4, 4], [120, 708]).area;
+    expect(huge?.anchor.count).toBe(70);
+    expect(huge?.anchor.elements).toHaveLength(64);
   });
 
   it('reports nothing for a drag called off with Esc, and swallows the click after it', () => {
@@ -644,11 +665,338 @@ describe('the page bridge takes an area dragged around several elements', () => 
       { path: '#grid > div:nth-of-type(2)', quote: 'Gross margin 72.4%' },
       { path: '#grid > div:nth-of-type(3)', quote: 'Operating income $28.4B' },
     ];
-    expect(positions({ kind: 'area', elements, count: 2 })).toEqual({ x: 120, y: 10, width: 210, height: 80 });
+    expect(positions({ kind: 'area', elements, count: 2 })).toMatchObject({ x: 120, y: 10, width: 210, height: 80 });
     // A tile gone: the area stands where the rest still do.
     w.document.querySelector('#grid > div:nth-of-type(3)')!.remove();
-    expect(positions({ kind: 'area', elements, count: 2 })).toEqual({ x: 120, y: 10, width: 100, height: 80 });
+    expect(positions({ kind: 'area', elements, count: 2 })).toMatchObject({ x: 120, y: 10, width: 100, height: 80 });
     expect(positions({ kind: 'area', elements: [{ path: '#nowhere', quote: 'Nothing like it' }], count: 2 })).toBeNull();
+  });
+});
+
+describe('the page bridge picks several parts for one comment', () => {
+  const TILE = (i: number): [number, number] => [12 + i * 110, 12];
+  const path = (i: number) => `#grid > div:nth-of-type(${i + 1})`;
+  type Anchor = Record<string, unknown>;
+
+  /** A page with the viewer writing a comment on what `pick` sent, as the layer marks its draft. */
+  function drafting(body = ROW) {
+    const pg = laidOutPage(body);
+    const draft = (anchor: Anchor) => pg.send({ type: 'page:anchors', items: [{ id: '__draft__', anchor, draft: true }] });
+    return { ...pg, draft };
+  }
+
+  it('adds a Cmd-clicked tile to the comment being written, with no press that would close its box', () => {
+    const { click, draft } = drafting();
+    const first = click(TILE(0)).picks[0];
+    draft(first.anchor);
+    const { area, picks, sent } = click(TILE(1), { meta: true });
+    expect(sent.some((m) => m.type === 'page:press')).toBe(false);
+    expect(picks).toEqual([]);
+    expect(area?.extend).toBe(true);
+    // Every part listed, as many as it counts: the box lists each with a way out.
+    expect(area?.anchor.count).toBe(2);
+    expect(area?.anchor.elements.map((e) => e.path)).toEqual([path(0), path(1)]);
+    expect(area?.press).toBeUndefined();
+  });
+
+  it('takes a Cmd-clicked part back out, and keeps the last one', () => {
+    const { click, draft } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    draft(click(TILE(2), { meta: true }).area!.anchor);
+    const out = click(TILE(0), { meta: true });
+    expect(out.area).toBeUndefined();
+    expect(out.picks).toHaveLength(1);
+    expect(out.picks[0]).toMatchObject({ extend: true, anchor: { path: path(2) } });
+    draft(out.picks[0].anchor);
+    const last = click(TILE(2), { meta: true });
+    expect(last.picks).toEqual([]);
+    expect(last.area).toBeUndefined();
+  });
+
+  it('adds what a Cmd-drag holds to the parts, in document order', () => {
+    const { click, drag, draft } = drafting();
+    draft(click(TILE(3)).picks[0].anchor);
+    const { area } = drag([116, 4], [336, 96], { meta: true });
+    expect(area?.extend).toBe(true);
+    expect(area?.anchor.elements.map((e) => e.path)).toEqual([path(1), path(2), path(3)]);
+    expect(area?.anchor.count).toBe(3);
+  });
+
+  it('takes a part out by a Cmd-click anywhere on it, and outlines the whole part while Cmd is held', async () => {
+    const { click, draft, hover } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    draft(click(TILE(1), { meta: true }).area!.anchor);
+    // On the value line inside tile 0, x 18 to 102 at y 36 to 60.
+    expect((await hover([30, 48])).label).toBe('$46.7B');
+    expect((await hover([31, 48], { meta: true })).rect).toMatchObject({ x: 10, y: 10, width: 100, height: 80 });
+    const { picks, area } = click([30, 48], { meta: true });
+    expect(area).toBeUndefined();
+    expect(picks[0]).toMatchObject({ extend: true, anchor: { path: path(1) } });
+  });
+
+  it('narrows the last part to what a Cmd-click inside it is on, since the last part cannot go', () => {
+    const { click, draft } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    const { picks, area } = click([30, 48], { meta: true });
+    expect(area).toBeUndefined();
+    expect(picks[0]).toMatchObject({ extend: true, anchor: { path: `${path(0)} > div:nth-of-type(2)` } });
+  });
+
+  it('starts the parts afresh from a Cmd-click with no comment being written, opening the box there', () => {
+    const { click } = drafting();
+    const { picks } = click(TILE(1), { meta: true });
+    expect(picks).toHaveLength(1);
+    expect(picks[0]).toMatchObject({ extend: true, anchor: { path: path(1) } });
+  });
+
+  it('drops the part a chip names', () => {
+    const { click, draft, send, sent } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    draft(click(TILE(1), { meta: true }).area!.anchor);
+    const three = click(TILE(2), { meta: true }).area!;
+    draft(three.anchor);
+    sent.length = 0;
+    send({ type: 'page:drop-part', part: three.anchor.elements[1] });
+    const left = sent.find((m) => m.type === 'page:area') as { extend: boolean; anchor: { elements: { path: string }[]; count: number } };
+    expect(left.extend).toBe(true);
+    expect(left.anchor.elements.map((e) => e.path)).toEqual([path(0), path(2)]);
+    expect(left.anchor.count).toBe(2);
+    // A second press on the box's old list, before it catches up, takes nothing more out.
+    sent.length = 0;
+    send({ type: 'page:drop-part', part: three.anchor.elements[1] });
+    expect(sent.some((m) => m.type === 'page:area' || m.type === 'page:pick')).toBe(false);
+  });
+
+  it('drops the part a chip names, on a list the page changed to as many parts since', () => {
+    const { click, draft, send, sent } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    click(TILE(1), { meta: true });
+    const shown = click(TILE(2), { meta: true }).area!;
+    draft(shown.anchor);
+    // Before the box hears of it, tile 0 goes out and tile 3 comes in: three parts again.
+    click(TILE(0), { meta: true });
+    click(TILE(3), { meta: true });
+    sent.length = 0;
+    send({ type: 'page:drop-part', part: shown.anchor.elements[1] });
+    const left = sent.find((m) => m.type === 'page:area') as { anchor: { elements: { path: string }[] } };
+    expect(left.anchor.elements.map((e) => e.path)).toEqual([path(2), path(3)]);
+  });
+
+  it('keeps the pin on one of the parts once one is taken out, never on the one taken out or between them', () => {
+    const { click, draft, send, sent } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    draft(click(TILE(2), { meta: true }).area!.anchor);
+    draft(click(TILE(3), { meta: true }).area!.anchor);
+    // Tiles 0 and 3 left, spanning x 10 to 440: the pin goes to tile 0's
+    // top-right corner, not under the click on tile 2.
+    const at = (anchor: { point?: unknown }) => {
+      const p = anchor.point as { x: number; y: number };
+      return { x: 10 + p.x * 430, y: 10 + p.y * 80 };
+    };
+    const out = click(TILE(2), { meta: true }).area!;
+    expect(out.anchor.elements.map((e) => e.path)).toEqual([path(0), path(3)]);
+    expect(at(out.anchor).x).toBeCloseTo(110, 0);
+    expect(at(out.anchor).y).toBeCloseTo(10, 0);
+    // The same for a chip's way out, which has no click at all.
+    const back = click(TILE(1), { meta: true }).area!;
+    draft(back.anchor);
+    sent.length = 0;
+    send({ type: 'page:drop-part', part: back.anchor.elements[1] });
+    const left = sent.find((m) => m.type === 'page:area') as { anchor: { point?: { x: number; y: number } } };
+    expect(at(left.anchor).x).toBeCloseTo(110, 0);
+  });
+
+  it('keeps a part added a moment ago when the next Cmd-click comes before the viewer echoes the draft', () => {
+    const { click, draft } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    click(TILE(1), { meta: true });
+    const { area } = click(TILE(2), { meta: true });
+    expect(area?.anchor.elements.map((e) => e.path)).toEqual([path(0), path(1), path(2)]);
+  });
+
+  it('tells the viewer the asked-for tap was taken, even one that adds nothing', () => {
+    const { click, draft, send, sent } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    sent.length = 0;
+    send({ type: 'page:extend-next', on: true });
+    expect(sent.filter((m) => m.type === 'page:adding')).toMatchObject([{ next: true }]);
+    // A tap on the only part: the last part stays, so nothing is sent but the box's button lets go.
+    const tapped = click(TILE(0));
+    expect(tapped.picks).toEqual([]);
+    expect(tapped.sent.filter((m) => m.type === 'page:adding')).toMatchObject([{ next: false }]);
+  });
+
+  it('lets the asked-for tap go once a drag has added with it', () => {
+    const { click, drag, draft, send } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    send({ type: 'page:extend-next', on: true });
+    const dragged = drag([116, 4], [336, 96]);
+    expect(dragged.area?.extend).toBe(true);
+    expect(dragged.sent.filter((m) => m.type === 'page:adding')).toMatchObject([{ next: false }]);
+    draft(dragged.area!.anchor);
+    expect(click(TILE(3)).picks[0].extend).toBeFalsy();
+  });
+
+  it('adds by what the press was, not by the keys still down at its click', () => {
+    const { click, draft } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    // Cmd let go before the click: the viewer never heard the press, so the click adds.
+    const early = click(TILE(1), { meta: true, metaAtClick: false });
+    expect(early.area?.extend).toBe(true);
+    draft(early.area!.anchor);
+    // Cmd pressed only by the click: the viewer heard a plain press, so the click picks afresh.
+    const late = click(TILE(2), { meta: false, metaAtClick: true });
+    expect(late.sent.some((m) => m.type === 'page:press')).toBe(true);
+    expect(late.picks[0]).toMatchObject({ anchor: { path: path(2) } });
+    expect(late.picks[0].extend).toBeFalsy();
+  });
+
+  it('adds a Cmd-click to the parts a plain drag listed, and starts afresh after one too large to list', () => {
+    const many = Array.from({ length: 11 }, (_, i) => `<p data-box="10 ${10 + i * 20} 100 16">Line ${i + 1}</p>`).join('');
+    const { drag, click, draft } = drafting(`<div id="list">${many}</div>`);
+    draft(drag([4, 4], [120, 208]).area!.anchor);
+    const added = click([50, 218], { meta: true }).area!;
+    expect(added.extend).toBe(true);
+    expect(added.anchor.count).toBe(11);
+    expect(added.anchor.elements.map((e) => e.label)).toEqual(Array.from({ length: 11 }, (_, i) => `Line ${i + 1}`));
+    const lines = Array.from({ length: 71 }, (_, i) => `<p data-box="10 ${10 + i * 10} 100 8">Line ${i + 1}</p>`).join('');
+    const huge = drafting(`<div id="list">${lines}</div>`);
+    huge.draft(huge.drag([4, 4], [120, 708]).area!.anchor);
+    expect(huge.click([50, 714], { meta: true }).picks[0]).toMatchObject({ extend: true, anchor: { label: 'Line 71' } });
+  });
+
+  it('keeps no parts from a drag the viewer declined, so a Cmd-click grows the draft it has', () => {
+    const lines = Array.from({ length: 6 }, (_, i) => `<p data-box="10 ${10 + i * 20} 100 16">Line ${i + 1}</p>`).join('');
+    const { drag, click, draft, send } = drafting(`<div id="list">${lines}</div>`);
+    const first = drag([4, 4], [120, 48]).area!;
+    draft(first.anchor);
+    // The next press only asks before the written draft goes.
+    send({ type: 'page:declined', press: first.press + 1 });
+    expect(drag([4, 66], [120, 128]).area!.anchor.count).toBe(3);
+    const added = click([50, 58], { meta: true }).area!;
+    expect(added).toMatchObject({ extend: true });
+    expect(added.anchor.elements.map((e) => e.label)).toEqual(['Line 1', 'Line 2', 'Line 3']);
+  });
+
+  it('keeps the parts of a drag the viewer let an empty box give way to, so a Cmd-click grows the new draft', () => {
+    const lines = Array.from({ length: 6 }, (_, i) => `<p data-box="10 ${10 + i * 20} 100 16">Line ${i + 1}</p>`).join('');
+    const { drag, click, draft } = drafting(`<div id="list">${lines}</div>`);
+    draft(drag([4, 4], [120, 48]).area!.anchor);
+    // The box over Lines 1 to 2 had no words: the viewer declined nothing and
+    // opened the next drag's box, on Lines 4 to 6.
+    const next = drag([4, 66], [120, 128]).area!;
+    expect(next.anchor.elements.map((e) => e.label)).toEqual(['Line 4', 'Line 5', 'Line 6']);
+    draft(next.anchor);
+    const added = click([50, 58], { meta: true }).area!;
+    expect(added).toMatchObject({ extend: true });
+    expect(added.anchor.elements.map((e) => e.label).sort()).toEqual(['Line 3', 'Line 4', 'Line 5', 'Line 6']);
+  });
+
+  describe('keeps the parts it still has for a draft whose page lost one', () => {
+    const listed = { kind: 'area', count: 3, elements: [{ path: path(0) }, { path: '#gone' }, { path: path(2) }] };
+
+    it('drops the part a chip names', () => {
+      const { draft, send, sent } = drafting();
+      draft(listed);
+      sent.length = 0;
+      send({ type: 'page:drop-part', part: { path: path(2) } });
+      const left = sent.find((m) => m.type === 'page:pick') as { extend: boolean; anchor: { path: string } };
+      expect(left).toMatchObject({ extend: true, anchor: { path: path(0) } });
+    });
+
+    it('drops the chip of the part it lost, keeping the two still there', () => {
+      const { draft, send, sent } = drafting();
+      draft({ kind: 'area', count: 2, elements: [{ path: '#gone' }, { path: path(2) }] });
+      sent.length = 0;
+      send({ type: 'page:drop-part', part: { path: '#gone' } });
+      expect(sent.find((m) => m.type === 'page:pick')).toMatchObject({ extend: true, anchor: { path: path(2) } });
+      const three = drafting();
+      three.draft(listed);
+      three.send({ type: 'page:drop-part', part: { path: '#gone' } });
+      const left = three.sent.find((m) => m.type === 'page:area') as { anchor: { elements: { path: string }[] } };
+      expect(left.anchor.elements.map((e) => e.path)).toEqual([path(0), path(2)]);
+    });
+
+    it('adds a Cmd-click to what is still there rather than starting afresh', () => {
+      const { click, draft } = drafting();
+      draft(listed);
+      const added = click(TILE(3), { meta: true }).area!;
+      expect(added.anchor.elements.map((e) => e.path)).toEqual([path(0), path(2), path(3)]);
+    });
+  });
+
+  it('takes the next click as a part once the box asks, for a screen with no modifier, and only that click', () => {
+    const { click, draft, send } = drafting();
+    draft(click(TILE(0)).picks[0].anchor);
+    send({ type: 'page:extend-next', on: true });
+    const added = click(TILE(1));
+    expect(added.sent.some((m) => m.type === 'page:press')).toBe(false);
+    expect(added.area?.anchor.count).toBe(2);
+    draft(added.area!.anchor);
+    const next = click(TILE(2));
+    expect(next.sent.some((m) => m.type === 'page:press')).toBe(true);
+    expect(next.picks[0].extend).toBeFalsy();
+  });
+
+  it('reports where each part shows for the draft and the outlined comment listing every part, and for no other', () => {
+    const { send, sent } = drafting();
+    const elements = [{ path: path(0) }, { path: path(2) }];
+    const rects = [{ x: 10, y: 10, width: 100, height: 80 }, { x: 230, y: 10, width: 100, height: 80 }];
+    const parts = () => {
+      const last = sent.filter((m) => m.type === 'page:positions').pop() as { items: { id: string; parts?: unknown[] }[] };
+      return Object.fromEntries(last.items.map((item) => [item.id, item.parts ?? null]));
+    };
+    send({ type: 'page:anchors', items: [
+      { id: 'c1', anchor: { kind: 'area', elements, count: 2 } },
+      { id: 'c2', anchor: { kind: 'area', elements, count: 2 } },
+      { id: '__draft__', anchor: { kind: 'area', elements, count: 2 }, draft: true },
+    ] });
+    expect(parts()).toEqual({ c1: null, c2: null, __draft__: rects });
+    send({ type: 'page:outlined', id: 'c2' });
+    expect(parts()).toEqual({ c1: null, c2: rects, __draft__: rects });
+    // An area too large to list is outlined whole.
+    send({ type: 'page:anchors', items: [{ id: 'c2', anchor: { kind: 'area', elements, count: 70 } }] });
+    expect(parts()).toEqual({ c2: null });
+  });
+
+  it('offers the element, not the word, while Cmd is held over glyphs', async () => {
+    const { hover } = laidOutPage(ROW, { glyphs: true });
+    expect((await hover([20, 44])).word).toBe(true);
+    const held = await hover([20, 44], { meta: true });
+    expect(held.word).toBeFalsy();
+    expect(held.cursor).toBe('copy');
+  });
+
+  it('tells the viewer when Cmd goes down and up, which keys pressed in the page never reach', () => {
+    const { w, sent } = laidOutPage(ROW);
+    const key = (type: string) => w.dispatchEvent(new w.KeyboardEvent(type, { key: 'Meta', bubbles: true }));
+    sent.length = 0;
+    key('keydown');
+    key('keydown');
+    key('keyup');
+    expect(sent.filter((m) => m.type === 'page:adding')).toMatchObject([{ held: true, next: false }, { held: false, next: false }]);
+  });
+
+  it('keeps the add key held through a pointerover that reports no keys, as Chrome sends off a Mac when the box fades', () => {
+    const { w, sent } = laidOutPage(ROW, { platform: 'Win32' });
+    sent.length = 0;
+    w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Control', bubbles: true }));
+    const tile = w.document.querySelector('.tile')!;
+    tile.dispatchEvent(new w.PointerEvent('pointerover', { bubbles: true, clientX: 20, clientY: 44, pointerType: 'mouse' }));
+    expect(sent.filter((m) => m.type === 'page:adding')).toMatchObject([{ held: true }]);
+  });
+
+  it('holds the add key as Ctrl off a Mac and Cmd on one, never both', () => {
+    const holds = (platform: string, key: string, hintPlatform?: string) => {
+      const { w, sent } = laidOutPage(ROW, { platform, hintPlatform });
+      sent.length = 0;
+      w.dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true }));
+      return sent.some((m) => m.type === 'page:adding');
+    };
+    expect([holds('Win32', 'Control'), holds('Win32', 'Meta')]).toEqual([true, false]);
+    expect([holds('MacIntel', 'Meta'), holds('MacIntel', 'Control')]).toEqual([true, false]);
+    // The client hints win over navigator.platform, as the app reads them.
+    expect([holds('MacIntel', 'Control', 'Windows'), holds('MacIntel', 'Meta', 'Windows')]).toEqual([true, false]);
   });
 });
 
@@ -658,6 +1006,82 @@ const SENTENCE = 'Revenue by market platform as presented in the filing';
 const SECTION = `<h2 data-box="10 100 300 20">Segment revenue</h2><p id="p" data-box="10 130 600 16">${SENTENCE}</p>`;
 /** A point on the left of a character of the sentence, where the caret goes before it. */
 const inSentence = (i: number): [number, number] => [10 + i * CHAR + 1, 138];
+
+describe('the page bridge keeps pins across a scroll', () => {
+  const ANCHORS = [
+    { id: 'words', anchor: { kind: 'text', quote: 'market platform', path: '#p', prefix: 'Revenue by ', suffix: ' as presented' } },
+    { id: 'heading', anchor: { kind: 'element', path: 'body > h2:nth-of-type(1)', quote: 'Segment revenue' } },
+  ];
+  type Pins = ({ x: number; y: number } | undefined)[];
+  // Past the 200 ms in which a change to the page has its anchors found again once more.
+  const settle = () => new Promise((done) => setTimeout(done, 300));
+
+  /** A page with a comment on words and one on a heading, scrolled to `y`, and a count of the line boxes it measures. */
+  function scrolledPage(y: number) {
+    const page = laidOutPage(SECTION, { glyphs: true });
+    const measure = page.w.Range.prototype.getClientRects;
+    let measured = 0;
+    page.w.Range.prototype.getClientRects = function (this: Range) {
+      measured += 1;
+      return measure.call(this);
+    };
+    page.scrollTo(y);
+    page.send({ type: 'page:anchors', items: ANCHORS });
+    const pins = (): Pins => {
+      const last = page.sent.filter((m) => m.type === 'page:positions').pop() as { items: { rect: { pin?: { x: number; y: number } } | null }[] };
+      return last.items.map((item) => item.rect?.pin);
+    };
+    /** Scrolled to `to`, what the next frame reports and how many line boxes it measured. */
+    const scroll = async (to: number) => {
+      measured = 0;
+      page.scrollTo(to);
+      await new Promise((done) => setTimeout(done, 50));
+      return { pins: pins(), measured };
+    };
+    return { ...page, pins, scroll, measured: () => measured };
+  }
+
+  it('measures no text for spots that only scrolled, and moves each pin by exactly the scroll', async () => {
+    const page = scrolledPage(0);
+    await settle();
+    const first = page.pins();
+    expect(first.every(Boolean)).toBe(true);
+    const after = await page.scroll(40);
+    expect(after.measured).toBe(0);
+    expect(after.pins).toEqual(first.map((pin) => ({ x: pin!.x, y: pin!.y - 40 })));
+    expect(after.pins).toEqual(scrolledPage(40).pins());
+  });
+
+  it('measures again once a change to the page has its anchors found again', async () => {
+    const page = scrolledPage(0);
+    await page.scroll(40);
+    await settle();
+    page.w.document.getElementById('p')!.setAttribute('data-seen', '1');
+    const after = await page.scroll(40);
+    expect(after.measured).toBeGreaterThan(0);
+    expect(after.pins).toEqual(scrolledPage(40).pins());
+  });
+
+  it('measures again once a font has loaded, which lays the text out again in place', async () => {
+    const page = scrolledPage(0);
+    await page.scroll(40);
+    await settle();
+    const before = page.measured();
+    page.w.document.fonts.dispatchEvent(new page.w.Event('loadingdone'));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(page.measured()).toBeGreaterThan(before);
+    expect(page.pins()).toEqual(scrolledPage(40).pins());
+  });
+
+  it('places a pin the view\'s top edge holds down as a fresh look would', async () => {
+    const page = scrolledPage(0);
+    await settle();
+    // The words' line starts at the view's top: centred on it, their pin would reach above the edge.
+    const held = await page.scroll(130);
+    expect(held.pins).toEqual(scrolledPage(130).pins());
+    expect(held.pins[0]!.y).toBeGreaterThanOrEqual(22);
+  });
+});
 
 describe('the page bridge selects words in comment mode', () => {
   it('makes a press on glyphs that drags a selection of the words, opened at once, not an area', () => {
@@ -674,12 +1098,41 @@ describe('the page bridge selects words in comment mode', () => {
     expect(picks).toEqual([]);
     expect(words).toHaveLength(1);
     expect(words[0].press).toBe(1);
-    // Whole words, named by the section they are in, the pin where the drag was let go.
+    // Whole words, named by the section they are in.
     expect(words[0].anchor).toMatchObject({ quote: 'market platform as presented', label: 'Segment revenue', path: '#p' });
     expect(words[0].anchor.prefix?.endsWith('Revenue by')).toBe(true);
     expect(words[0].anchor.suffix?.startsWith('in the filing')).toBe(true);
-    const grown = { left: 10 + SENTENCE.indexOf('market') * CHAR, right: 10 + (SENTENCE.indexOf('presented') + 9) * CHAR };
-    expect(words[0].anchor.point).toEqual({ x: Math.round(((inSentence(to)[0] - grown.left) / (grown.right - grown.left)) * 1000) / 1000, y: 0.5 });
+    // Their pin goes past the line's end, said with the words, and no point is kept for it.
+    expect(words[0].anchor).not.toHaveProperty('point');
+    expect((words[0].rect as { pin?: unknown }).pin).toEqual({ x: 10 + SENTENCE.length * CHAR + 10, y: expect.any(Number) });
+  });
+
+  it('says where the pin on selected words goes as the page later reports it, so it does not move', () => {
+    const { drag, sent, send } = laidOutPage(SECTION, { glyphs: true });
+    const { words } = drag(inSentence(SENTENCE.indexOf('market') + 2), inSentence(SENTENCE.indexOf('resented')));
+    const picked = words[0];
+    send({ type: 'page:anchors', items: [{ id: '__draft__', anchor: picked.anchor, draft: true, mark: true }] });
+    const last = sent.filter((m) => m.type === 'page:positions').pop() as { items: { rect: { pin?: unknown } | null }[] };
+    expect(last.items[0].rect?.pin).toEqual((picked.rect as { pin?: unknown }).pin);
+  });
+
+  it('stands the pin on words clear past the line\'s last letter, so the open pin\'s rings do not touch it', () => {
+    const { sent, send } = laidOutPage(SECTION, { glyphs: true });
+    send({ type: 'page:anchors', items: [{ id: 'c1', anchor: { kind: 'text', quote: 'market platform', path: '#p', prefix: 'Revenue by ', suffix: ' as presented' } }] });
+    const last = sent.filter((m) => m.type === 'page:positions').pop() as { items: { rect: { pin?: { x: number; y: number } } | null }[] };
+    const lineEnd = 10 + SENTENCE.length * CHAR;
+    // The open pin's outer ring reaches 4.5 px past its edge; about 6 px clear of the ink beyond it.
+    expect(last.items[0].rect?.pin?.x).toBe(lineEnd + 10);
+  });
+
+  it.each([
+    ['a final sigma', 'ΟΔΟΣ'],
+    ['a dotted capital I', 'İstanbul'],
+  ])('finds again words with %s, which fold one letter at a time as the text does', (_, quote) => {
+    const { sent, send } = laidOutPage('<p id="q" data-box="10 130 600 16">The road, or ΟΔΟΣ, runs to İstanbul.</p>', { glyphs: true });
+    send({ type: 'page:anchors', items: [{ id: 'c1', anchor: { kind: 'text', quote } }] });
+    const last = sent.filter((m) => m.type === 'page:positions').pop() as { items: { rect: unknown }[] };
+    expect(last.items[0].rect).not.toBeNull();
   });
 
   it('draws an area from a press off glyphs, as before', () => {
@@ -695,13 +1148,23 @@ describe('the page bridge selects words in comment mode', () => {
     expect(on.picks).toEqual([]);
     expect(on.words).toHaveLength(1);
     expect(on.words[0].press).toBe(1);
-    // A sign belongs to the number beside it; the pin stands where the click was.
+    // A sign belongs to the number beside it.
     expect(on.words[0].anchor).toMatchObject({ quote: '$46.7B', label: 'Revenue', path: '#grid > div:nth-of-type(1) > div:nth-of-type(2)' });
-    expect(on.words[0].anchor.point).toEqual({ x: Math.round((14 / 36) * 1000) / 1000, y: 0.5 });
+    expect(on.words[0].anchor).not.toHaveProperty('point');
     // In the value's box, right of its glyphs.
     const off = click([80, 48]);
     expect(off.words).toEqual([]);
     expect(off.picks.map((p) => [p.press, p.anchor.path])).toEqual([[2, '#grid > div:nth-of-type(1) > div:nth-of-type(2)']]);
+  });
+
+  it('names words in a list item by the heading over the list, not by the list\'s first item', () => {
+    const list = '<h2 data-box="10 100 300 20">Risks</h2><ul data-box="10 130 600 48">'
+      + '<li data-box="10 130 600 16">First item</li><li data-box="10 146 600 16">Second item</li>'
+      + '<li id="t" data-box="10 162 600 16">Third item here</li></ul>';
+    const { click } = laidOutPage(list, { glyphs: true });
+    const on = click([10 + CHAR + 1, 170]);
+    expect(on.words).toHaveLength(1);
+    expect(on.words[0].anchor).toMatchObject({ quote: 'Third', label: 'Risks', path: '#t' });
   });
 
   it('picks the element a click on glyphs is on once the switch says element', () => {
@@ -726,6 +1189,27 @@ describe('the page bridge selects words in comment mode', () => {
     expect(second.words.map((m) => [m.press, m.anchor.quote])).toEqual([[2, 'presented']]);
     // A click on no element and no glyphs: a press, and nothing picked.
     expect(third.sent.map((m) => m.type)).toEqual(['page:press']);
+  });
+
+  it('drops the words it holds selected at a press on other words, which the viewer leaves to it', () => {
+    // A page that cannot mark words keeps them selected while their box is
+    // open. An empty box gives way to the next press, and the viewer sends no
+    // clear after it, which would land on the words being selected now.
+    const { w, drag, sent } = laidOutPage(SECTION + ROW, { glyphs: true });
+    const first = drag(inSentence(2), inSentence(12));
+    expect(first.words).toHaveLength(1);
+    expect(w.getSelection()!.isCollapsed).toBe(false);
+    sent.length = 0;
+    const at = w.document.getElementById('p')!;
+    const [x, y] = inSentence(30);
+    at.dispatchEvent(new w.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, detail: 1 }));
+    at.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, detail: 1 }));
+    expect(w.getSelection()!.rangeCount).toBe(0);
+    at.dispatchEvent(new w.MouseEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, detail: 1 }));
+    at.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, detail: 1 }));
+    // The press's own words, paired with it as the first were with theirs.
+    const words = sent.filter((m) => m.type === 'page:selection' && m.compose) as { press?: number; anchor: { quote: string } }[];
+    expect(words.map((m) => [m.press, m.anchor.quote])).toEqual([[2, 'presented']]);
   });
 
   it('lets go of a selection called off with Esc, and opens nothing at the release', () => {
@@ -813,6 +1297,7 @@ describe('the page bridge spaces a label where the page draws a gap', () => {
 });
 
 describe('the page bridge marks the words a comment is being written on', () => {
+  const LEAVING = '__page_comment_leaving__';
   const marked = (highlights: Map<string, { ranges: Range[] }>) =>
     [...highlights.values()].flatMap((h) => h.ranges.map((r) => r.toString()));
 
@@ -826,18 +1311,21 @@ describe('the page bridge marks the words a comment is being written on', () => 
     expect(w.getSelection()!.toString()).toBe('');
     send({ type: 'page:anchors', items: [{ id: '__draft__', anchor: words[0].anchor, mark: true }] });
     expect(marked(highlights)).toEqual(['market platform as presented']);
-    // The draft gone: so is the mark.
+    // The draft gone: its words fade out with its box, then the mark is gone.
     send({ type: 'page:anchors', items: [] });
-    expect(marked(highlights)).toEqual([]);
+    expect([...highlights.keys()]).toEqual([LEAVING]);
+    expect(marked(highlights)).toEqual(['market platform as presented']);
+    await vi.waitFor(() => expect(marked(highlights)).toEqual([]), { timeout: 2000 });
   });
 
-  it('drops the mark of words the viewer opened nothing on', () => {
+  it('drops the mark of words the viewer opened nothing on', async () => {
     const highlights = new Map<string, { ranges: Range[] }>();
     const { click, send } = laidOutPage(SECTION + ROW, { glyphs: true, highlights });
     click([32, 48]);
     expect(marked(highlights)).toEqual(['$46.7B']);
     send({ type: 'page:clear-selection' });
-    expect(marked(highlights)).toEqual([]);
+    expect([...highlights.keys()]).toEqual([LEAVING]);
+    await vi.waitFor(() => expect(marked(highlights)).toEqual([]), { timeout: 2000 });
   });
 
   it('keeps the selection instead where the browser cannot mark words', () => {
@@ -1169,6 +1657,87 @@ describe('the page bridge moves to a renewed grant', () => {
     page.from(page.viewer, { type: 'page:address', src: `${GRANT}same/elsewhere.html` });
     expect(page.w.location.href).toBe(at('same'));
   });
+});
+
+// jsdom lays nothing out and cannot scroll, so the window scrolls as far as
+// `max` says the document reaches, and fires its scroll event a task later,
+// as a browser does.
+function scrollable(state: { y: number; max: number }) {
+  return (win: PageWindow) => {
+    Object.defineProperty(win, 'scrollX', { configurable: true, get: () => 0 });
+    Object.defineProperty(win, 'scrollY', { configurable: true, get: () => state.y });
+    win.scrollTo = ((to: ScrollToOptions | number, y?: number) => {
+      const top = typeof to === 'number' ? (y ?? 0) : (to.top ?? 0);
+      const next = Math.max(0, Math.min(top, state.max));
+      if (next === state.y) return;
+      state.y = next;
+      win.setTimeout(() => win.document.dispatchEvent(new win.Event('scroll')), 0);
+    }) as typeof win.scrollTo;
+  };
+}
+
+describe("the page bridge keeps the reader's place", () => {
+  const VERSION = 'https://api.example.com/api/v1/artifacts/g/tok/v/3/index.html';
+  const stops = (page: ReturnType<typeof served>) =>
+    page.of('page:scroll').filter((m) => m.moving === false).map((m) => m.y);
+  const grow = (page: ReturnType<typeof served>, state: { max: number }, max: number) => {
+    state.max = max;
+    page.w.document.body.append(page.w.document.createElement('section'));
+  };
+  const tick = () => new Promise((done) => setTimeout(done, 20));
+
+  it('says where the document stands once loaded, and where each scroll stopped', async () => {
+    const state = { y: 0, max: 2000 };
+    const page = served(VERSION, '', scrollable(state));
+    page.speak();
+    await vi.waitFor(() => expect(stops(page)).toEqual([0]));
+
+    state.y = 480;
+    page.w.document.dispatchEvent(new page.w.Event('scroll'));
+    await vi.waitFor(() => expect(stops(page)).toEqual([0, 480]));
+  });
+
+  it('puts the reader back as the document grows far enough, the ask naming the viewer', async () => {
+    const state = { y: 0, max: 0 };
+    const page = served(VERSION, '', scrollable(state));
+    // The restore is the viewer's first word: the reports it unlocks follow.
+    page.from(page.viewer, { type: 'page:restore-scroll', x: 0, y: 900 });
+    grow(page, state, 300);
+    await vi.waitFor(() => expect(state.y).toBe(300));
+    grow(page, state, 2000);
+    await vi.waitFor(() => expect(state.y).toBe(900));
+    await vi.waitFor(() => expect(stops(page)).toContain(900));
+  });
+
+  it('stops for good once the reader acts', async () => {
+    const state = { y: 0, max: 300 };
+    const page = served(VERSION, '', scrollable(state));
+    page.from(page.viewer, { type: 'page:restore-scroll', x: 0, y: 900 });
+    await vi.waitFor(() => expect(state.y).toBe(300));
+    page.w.dispatchEvent(new page.w.Event('wheel'));
+    grow(page, state, 2000);
+    await tick();
+    expect(state.y).toBe(300);
+  });
+
+  it('keeps trying a moment after the page settled, then leaves the page alone', async () => {
+    const state = { y: 0, max: 300 };
+    const page = served(VERSION, '', scrollable(state));
+    page.speak();
+    await vi.waitFor(() => expect(page.of('page:settled')).toHaveLength(1), { timeout: 10_000 });
+    // A settled page still gets data over the bridge, which nothing counts.
+    page.from(page.viewer, { type: 'page:restore-scroll', x: 0, y: 900 });
+    expect(state.y).toBe(300);
+    grow(page, state, 2000);
+    await vi.waitFor(() => expect(state.y).toBe(900));
+
+    await new Promise((done) => setTimeout(done, 2_100));
+    // The page moving itself is no longer undone.
+    state.y = 100;
+    grow(page, state, 3000);
+    await tick();
+    expect(state.y).toBe(100);
+  }, 15_000);
 });
 
 describe('the page bridge finds what a comment was stored on', () => {

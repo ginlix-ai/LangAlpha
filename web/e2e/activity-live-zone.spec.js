@@ -5,23 +5,19 @@
  * call lands while the live zone is still collapsing. The zone must end up
  * as tall as the one row it now holds, not the three it held before.
  */
-import { configureSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
+import { configureSSE, releaseSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
 import { sseEvents, defaultResponses } from './helpers/mockResponses.js';
 import { TH, chatViewOverrides, openThread, replayNothing, send } from './helpers/chatScenario.js';
 import { sampleFrames, stopSampling } from './helpers/frameProbe.js';
-import { ROW_FOLD, MIN_LIVE_EXPOSURE_MS } from '../src/pages/ChatAgent/components/messageList/liveZoneTiming.ts';
+import { MIN_LIVE_EXPOSURE_MS } from '../src/pages/ChatAgent/components/messageList/liveZoneTiming.ts';
 
-// A completed row stays live for MIN_LIVE_EXPOSURE_MS after its call was
-// created, then folds on ROW_FOLD, a spring with about a fifth of the height
-// left three time constants (1 / sqrt(stiffness)) in, so a call landing then
-// lands late inside the collapse. Late, because the fold can only run behind
-// its clock (a busy first frame stamps the calls late), never ahead. The clock starts
-// at the first event, and the four events before the delay each cost a gap,
-// so the delay is measured from the first event, not from the last result.
-// The tool must not be an inline-artifact tool (those skip the exposure
-// window).
-const EVENT_GAP_MS = 30;
-const LAND_MID_COLLAPSE_MS = MIN_LIVE_EXPOSURE_MS + Math.round((3 / Math.sqrt(ROW_FOLD.stiffness)) * 1000) - 4 * EVENT_GAP_MS;
+// A completed row stays live for MIN_LIVE_EXPOSURE_MS after the page saw its
+// call, then folds. The fourth call waits at a gate the test opens once the
+// page shows the fold under way, so it lands inside the collapse by the page's
+// clock. Timed from the stream's first write, it came before the fold whenever
+// the page read the first events late, since the margin was the collapse's
+// first 190ms. The tool must not be an inline-artifact tool (those skip the
+// exposure window).
 
 test.describe('activity live zone', () => {
   test.beforeEach(async () => {
@@ -29,7 +25,7 @@ test.describe('activity live zone', () => {
   });
 
   test('sizes to its rows after a call lands mid-fold', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
 
     const batch = ['toolu_a1', 'toolu_a2', 'toolu_a3'];
     await configureSSE({
@@ -40,8 +36,8 @@ test.describe('activity live zone', () => {
         sseEvents.finishToolCalls(),
         sseEvents.toolCallResult('toolu_a1', '0'),
         sseEvents.toolCallResult('toolu_a2', '1'),
-        { ...sseEvents.toolCallResult('toolu_a3', '2'), delayAfter: LAND_MID_COLLAPSE_MS },
-        sseEvents.toolCalls([{ name: 'bash', args: { command: 'echo 3' }, id: 'toolu_b' }]),
+        sseEvents.toolCallResult('toolu_a3', '2'),
+        { ...sseEvents.toolCalls([{ name: 'bash', args: { command: 'echo 3' }, id: 'toolu_b' }]), holdUntil: 'folding' },
         // Hold the fourth call in progress so it stays a live row while measured.
         { ...sseEvents.finishToolCalls(), delayAfter: 3000 },
         sseEvents.toolCallResult('toolu_b', '3'),
@@ -49,7 +45,7 @@ test.describe('activity live zone', () => {
         sseEvents.finishStop(),
         sseEvents.creditUsage(),
       ],
-      delay: EVENT_GAP_MS,
+      delay: 30,
     });
 
     await page.goto(`/chat/t/${TH}`);
@@ -66,6 +62,15 @@ test.describe('activity live zone', () => {
       return { active: document.querySelectorAll('[data-testid="activity-live-zone"] .titem.running').length };
     }, null, { timeout: 15000 }).then((h) => h.jsonValue());
     expect(atFold.active, 'the fourth call went live before the first three folded').toBe(0);
+    await releaseSSE('folding');
+    // Read on the frame the fourth call shows: rows still leaving the zone
+    // mean it landed mid-fold, the case that regressed.
+    const landed = await page.waitForFunction(() => {
+      const zone = document.querySelector('[data-testid="activity-live-zone"]');
+      if (!zone?.querySelector('.titem.running')) return null;
+      return { rows: zone.children.length };
+    }, null, { timeout: 15000, polling: 'raf' }).then((h) => h.jsonValue());
+    expect(landed.rows, 'the fourth call landed after the fold had ended').toBeGreaterThan(1);
 
     const zone = page.getByTestId('activity-live-zone');
     await expect(zone.locator('.titem.running')).toHaveCount(1, { timeout: 15000 });
@@ -84,7 +89,7 @@ test.describe('activity live zone', () => {
     const prefs = defaultResponses['GET /users/me/preferences'];
     await mockAPI(page, {
       ...chatViewOverrides(),
-      'GET /users/me/preferences': { ...prefs, other_preference: { ...prefs.other_preference, turn_display: 'verbose' } },
+      'GET /users/me/preferences': { ...prefs, other_preference: { ...prefs.other_preference, turn_display: 'verbose', tool_call_layout: 'rows' } },
     });
     await replayNothing();
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
@@ -134,7 +139,7 @@ test.describe('activity live zone', () => {
   });
 
   test('keeps the indicator through a model call that ends mid-turn', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     // A call that finishes with a content-free stop clears the bubble's
     // per-call flag, and the turn still has a tool round and a reply to go.
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
@@ -159,7 +164,7 @@ test.describe('activity live zone', () => {
   });
 
   test('fades the indicator out while the answer types, and back in for a pause', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       ...Array.from({ length: 20 }, () => sseEvents.messageChunk('Still writing. ')),
       { ...sseEvents.messageChunk('Then a pause. '), delayAfter: 2500 },
@@ -180,6 +185,42 @@ test.describe('activity live zone', () => {
     await expect(spinner).toHaveCSS('opacity', '0');
     await expect(spinner).toHaveCount(0, { timeout: 10000 });
   });
+
+  // A running step carries a live glyph of its own, so the indicator under it
+  // made two marks at once. It is the turn's sign of life only when nothing
+  // else is: before the first step, between two, and in a pause of the reply.
+  for (const layout of ['status', 'rows']) {
+    test(`rests the indicator while a step runs, and brings it back between steps (${layout})`, async ({ page }) => {
+      await openThread(page, { layout });
+      await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
+        { ...sseEvents.toolCalls([{ name: 'Grep', args: { pattern: 'margin', path: 'data' }, id: 'g1' }]), holdUntil: 'first' },
+        sseEvents.finishToolCalls(),
+        { ...sseEvents.toolCallResult('g1', 'data/a.csv:1'), holdUntil: 'landed' },
+        { ...sseEvents.toolCalls([{ name: 'WebFetch', args: { url: 'https://one.example.com' }, id: 'w1' }]), holdUntil: 'second' },
+        sseEvents.finishToolCalls(),
+        sseEvents.toolCallResult('w1', 'Fetched'),
+        sseEvents.messageChunk('The margin held.'),
+        sseEvents.finishStop(),
+        sseEvents.creditUsage(),
+      ], delay: 30 });
+      await send(page, 'Check margins');
+      const mark = page.getByTestId('streaming-indicator');
+      await expect(mark).toHaveCSS('opacity', '1');
+      const rowHeight = async () => (await mark.boundingBox()).height;
+      const height = await rowHeight();
+      await releaseSSE('first');
+      await expect(page.getByText('margin', { exact: false }).first()).toBeVisible();
+      await expect(mark).toHaveCSS('opacity', '0');
+      // Faded, not gone: its row holds, so nothing under the step moves.
+      expect(await rowHeight()).toBe(height);
+      await releaseSSE('landed');
+      await expect(mark).toHaveCSS('opacity', '1', { timeout: 3000 });
+      await releaseSSE('second');
+      await expect(mark).toHaveCSS('opacity', '0');
+      await expect(page.getByText('The margin held.')).toBeVisible({ timeout: 10000 });
+      await expect(mark).toHaveCount(0, { timeout: 10000 });
+    });
+  }
 
   for (const turnDisplay of ['lean', 'verbose']) {
     test(`respects ${turnDisplay} reasoning in a live subagent transcript`, async ({ page }) => {
@@ -219,7 +260,7 @@ test.describe('activity live zone', () => {
   }
 
   test('brings the main transcript back from a subagent tab as it left it', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     // A first turn with nothing to fold: it keeps its row only because it ran here.
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.messageChunk('Hello there.'),
@@ -272,7 +313,7 @@ test.describe('activity live zone', () => {
   });
 
   test('folds a turn with a retained widget without a final downward step', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.toolCalls([{ name: 'show_widget', args: { title: 'Sample table' }, id: 'toolu_widget' }]),
       sseEvents.finishToolCalls(),
@@ -323,7 +364,7 @@ test.describe('activity live zone', () => {
   });
 
   test('tracks a reasoning disclosure without a second trailing height animation', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.messageChunk('start', 'reasoning_signal'),
       sseEvents.messageChunk('**Checking evidence**\n\n' + 'Compare each source and verify the result.\n\n'.repeat(12), 'reasoning'),
@@ -369,7 +410,7 @@ test.describe('activity live zone', () => {
 
 
   test('grows a lookup card out of its row without moving what is under it', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     const quote = { type: 'quote', quotes: ['NVDA', 'AMD', 'AVGO', 'TSM'].map((symbol, i) => ({ symbol, name: `${symbol} Holdings`, price: 100 + i })) };
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.toolCalls([{ name: 'get_quote', args: { symbol: 'NVDA,AMD,AVGO,TSM' }, id: 'quote1' }]),
@@ -419,7 +460,7 @@ test.describe('activity live zone', () => {
   for (const width of [1280, 390]) {
     test(`spaces live cards, reasoning, batched fetches and the waiting indicator at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 1400 });
-      await openThread(page);
+      await openThread(page, { layout: 'rows' });
       const quote = { type: 'quote', quotes: [{ symbol: 'AMD', name: 'Advanced Micro Devices', price: 615.52 }] };
       const call = (id) => sseEvents.toolCalls([{ name: 'get_quote', args: { symbol: 'AMD' }, id }]);
       await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
@@ -467,6 +508,117 @@ test.describe('activity live zone', () => {
 
   }
 
+
+  // The count the reader opens or closes folds as one panel. Each row moving
+  // on its own opened every box at once with nothing in it and brought the
+  // content in after, a hole as tall as the list, and closing emptied the
+  // rows before anything under them moved. The step in flight is on screen
+  // open or shut: on the status line it changes rows with the toggle, and a
+  // row that faded out as another faded in left it off the screen while what
+  // was under the block went the wrong way.
+  for (const layout of ['rows', 'status']) {
+    test(`opens and closes the count as one panel, in the ${layout} layout`, async ({ page }) => {
+      await openThread(page, { layout });
+      const events = [];
+      for (let i = 0; i < 5; i++) {
+        events.push(sseEvents.toolCalls([{ name: 'Grep', args: { pattern: `term${i}`, path: 'data' }, id: `g${i}` }]));
+        events.push({ ...sseEvents.finishToolCalls(), delayAfter: 150 });
+        events.push({ ...sseEvents.toolCallResult(`g${i}`, 'data/a.csv:1'), delayAfter: 100 });
+      }
+      events.push(sseEvents.toolCalls([{ name: 'WebFetch', args: { url: 'https://one.example.com' }, id: 'w1' }]));
+      events.push(sseEvents.finishToolCalls());
+      // In flight through both toggles.
+      events.push({ ...sseEvents.toolCallResult('w1', 'Fetched'), holdUntil: 'toggled' });
+      events.push(sseEvents.messageChunk('The margin held.'), sseEvents.finishStop(), sseEvents.creditUsage());
+      await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events, delay: 30 });
+      await send(page, 'Check margins');
+      const zone = page.locator('[data-testid="activity-live-zone"]');
+      await expect(zone).toContainText('one.example.com', { timeout: 15000 });
+      // Every finished step has left the zone for the count.
+      await expect.poll(() => zone.locator(':scope > *').count(), { timeout: 10000 }).toBe(1);
+      await page.waitForTimeout(600);
+      await sampleFrames(page, () => {
+        const zone = document.querySelector('[data-testid="activity-live-zone"]');
+        const mark = document.querySelector('[data-testid="streaming-indicator"]');
+        // Every row drawing the step in flight, the line's or its own: the
+        // one showing most, and where its text is.
+        const [step] = [...(zone?.children ?? [])].filter((row) => row.textContent.includes('one.example.com')).map((row) => {
+          const text = [...row.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent.includes('one.example.com'));
+          return {
+            shown: row.getBoundingClientRect().height > 12
+              ? Number(getComputedStyle(row).opacity) * Number(getComputedStyle(row.firstElementChild).opacity) : 0,
+            top: text?.getBoundingClientRect().top ?? 0,
+          };
+        }).sort((a, b) => b.shown - a.shown);
+        return {
+          phase: window.__phase ?? 'closed',
+          markTop: mark ? mark.getBoundingClientRect().top : null,
+          stepShown: step?.shown ?? 0,
+          stepAboveMark: mark && step ? mark.getBoundingClientRect().top - step.top : null,
+          // The finished steps' rows: how open each box is and how much of
+          // its content shows (the box's opacity times its content's).
+          rows: [...(zone?.children ?? [])].filter((row) => !row.textContent.includes('one.example.com')).map((row) => ({
+            h: row.getBoundingClientRect().height,
+            shown: Number(getComputedStyle(row).opacity) * Number(getComputedStyle(row.firstElementChild).opacity),
+          })),
+        };
+      });
+      const summary = page.locator('[id^="activity-summary-"]');
+      for (const phase of ['opening', 'closing', 'reopening']) {
+        await page.evaluate((name) => { window.__phase = name; }, phase);
+        await summary.click();
+        await page.waitForTimeout(1200);
+      }
+      // Shut and opened again before the close has landed: the rows the
+      // close was sending away are still in the list, and come back.
+      await page.evaluate(() => { window.__phase = 'flicked'; });
+      await summary.click();
+      await page.waitForTimeout(100);
+      await summary.click();
+      await page.waitForTimeout(1200);
+      const samples = await stopSampling(page);
+      await releaseSSE('toggled');
+
+      const flicked = samples.filter((s) => s.phase === 'flicked' && s.markTop !== null);
+      expect(Math.min(...flicked.map((s) => s.stepShown)), 'flicked: the step left the screen').toBeGreaterThan(0.99);
+      expect(flicked.at(-1).rows.filter((row) => row.h > 33 && row.shown > 0.99).length, 'flicked: the count did not end open').toBe(5);
+
+      for (const phase of ['opening', 'closing']) {
+        const frames = samples.filter((s) => s.phase === phase && s.markTop !== null);
+        const marks = frames.map((s) => s.markTop);
+        const [from, to] = [marks[0], marks.at(-1)];
+        expect(Math.abs(to - from), `${phase}: the count did not toggle`).toBeGreaterThan(120);
+        // One glide: what is under the block never goes back or past its end.
+        const back = Math.sign(from - to);
+        for (let i = 1; i < marks.length; i++) {
+          expect((marks[i] - marks[i - 1]) * back, `${phase}: what is under the block went back`).toBeLessThan(0.5);
+        }
+        // The step in flight never leaves the screen, and rides the panel's
+        // edge with what is under the block: it is never set down elsewhere.
+        expect(Math.min(...frames.map((s) => s.stepShown)), `${phase}: the step left the screen`).toBeGreaterThan(0.99);
+        const gaps = frames.map((s) => s.stepAboveMark);
+        expect(Math.max(...gaps) - Math.min(...gaps), `${phase}: the step left the edge`).toBeLessThan(6);
+        const moving = frames.filter((s) => s.rows.some((row) => row.h > 0.5 && row.h < 33));
+        // However few frames a busy runner draws of it.
+        expect(moving.length, `${phase}: frames mid-fold`).toBeGreaterThan(2);
+        for (const frame of moving) {
+          // The edge is in one row at a time: the rows over it are open and
+          // the ones under it shut.
+          const edge = frame.rows.findIndex((row) => row.h < 33);
+          expect(frame.rows.slice(edge + 1).every((row) => row.h < 0.5), `${phase}: two rows moved at once`).toBe(true);
+        }
+        // No box stands open with nothing in it. Opening, the content shows
+        // from the first frame; closing, it dims with what is left of the
+        // panel, so only the last of it is faint.
+        const open = (frame) => frame.rows.reduce((total, row) => total + row.h, 0);
+        const full = Math.max(...frames.map(open));
+        for (const frame of frames) {
+          const faint = frame.rows.filter((row) => row.shown < (phase === 'opening' ? 0.99 : 0.3)).reduce((total, row) => total + row.h, 0);
+          expect(faint, `${phase}: open rows with nothing in them`).toBeLessThan(phase === 'opening' ? 0.5 : full * 0.35);
+        }
+      }
+    });
+  }
 });
 
 // ---- tool rows and preparing calls ----
@@ -484,7 +636,7 @@ test.describe('tool rows', () => {
   });
 
   test('draws no preparing row for a tool the transcript hides', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     const todos = JSON.stringify({ todos: [{ content: 'Read inputs', status: 'in_progress' }] });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.toolCalls([{ name: 'Grep', args: { pattern: 'margin', path: 'data' }, id: 'g1' }]),
@@ -514,7 +666,7 @@ test.describe('tool rows', () => {
   });
 
   test('gives each parallel call its own row from its first chunk to its result', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       // A sentence first, so the pair streams into a block already drawn; a
       // turn that opens on its call is the case after this one.
@@ -559,7 +711,7 @@ test.describe('tool rows', () => {
 
   for (const layout of ['rows', 'status']) {
     test(`draws a call that opens the turn from its first chunk (${layout})`, async ({ page }) => {
-      await openThread(page, { layout: layout === 'status' ? 'status' : undefined });
+      await openThread(page, { layout });
       await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
         // No text and no thought ahead of it: the call is the bubble's first content.
         { ...toolChunks([{ index: 0, name: 'WebFetch', id: 'w1' }]), delayAfter: 600 },
@@ -611,7 +763,7 @@ test.describe('tool rows', () => {
   }
 
   test('grows the summary with the inset that opens under it', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.toolCalls([{ name: 'Grep', args: { pattern: 'margin', path: 'data' }, id: 'g1' }]),
       sseEvents.finishToolCalls(),
@@ -657,7 +809,7 @@ test.describe('tool rows', () => {
   });
 
   test('ellipsizes the summary while its width changes', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.toolCalls([{ name: 'Grep', args: { pattern: 'margin', path: 'data' }, id: 'g1' }]),
       sseEvents.finishToolCalls(),
@@ -695,7 +847,7 @@ test.describe('tool rows', () => {
   });
 
   test('closes a diff in one measured tween, not its opening spring', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.toolCalls([{ name: 'Edit', args: { file_path: 'results/report.md', old_string: 'Margin was flat.\nNo drift.', new_string: 'Margin drifted down.\nAbout 180 bp over four quarters.\nMix explains most of it.' }, id: 'e1' }]),
       sseEvents.finishToolCalls(),
@@ -729,7 +881,7 @@ test.describe('tool rows', () => {
   });
 
   test('settles a tool row in one motion', async ({ page }) => {
-    await openThread(page);
+    await openThread(page, { layout: 'rows' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.toolCalls([{ name: 'WebFetch', args: { url: 'https://one.example.com' }, id: 'w1' }]),
       // Lands and fails well inside its exposure window, so the row is still

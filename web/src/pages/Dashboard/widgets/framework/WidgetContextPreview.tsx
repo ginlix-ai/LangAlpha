@@ -137,7 +137,7 @@ function renderStructuredValue(v: unknown, depth: number, locale: string, emptyL
 function StructuredDataFallback({ data }: { data: unknown }) {
   const locale = useLocale();
   const { t } = useTranslation();
-  return <div className="text-sm">{renderStructuredValue(data, 0, locale, t('dashboard.widgets.contextPreview.empty'))}</div>;
+  return <div className="text-sm">{renderStructuredValue(data, 0, locale, t('dashboard:widgets.contextPreview.empty'))}</div>;
 }
 
 /**
@@ -168,8 +168,8 @@ export function WidgetContextPreview({
       <DialogContent
         className="max-w-2xl"
         style={{
-          backgroundColor: 'var(--color-bg-elevated)',
-          borderColor: 'var(--color-border-default)',
+          backgroundColor: 'var(--color-shell-float, var(--color-bg-elevated))',
+          borderColor: 'var(--color-shell-edge, var(--color-border-default))',
         }}
       >
         <DialogHeader>
@@ -197,7 +197,7 @@ export function WidgetContextPreview({
             <StructuredDataFallback data={snapshot.data} />
           ) : (
             <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t('dashboard.widgets.contextPreview.noContent')}
+              {t('dashboard:widgets.contextPreview.noContent')}
             </p>
           )}
         </div>

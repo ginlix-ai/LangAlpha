@@ -6,9 +6,10 @@
  * regression letting the agent mutate memos doesn't render as "Read memo".
  */
 import { describe, it, expect } from 'vitest';
-import { Clock, Contact, Send, User, Wrench } from 'lucide-react';
+import { Clock, Contact, HardDrive, Send, User, Wrench } from 'lucide-react';
 import {
   categorizeTool,
+  getActiveLabel,
   getCompletedRowTitle,
   getCompletedSummary,
   getDisplayName,
@@ -92,7 +93,7 @@ describe('getCompletedRowTitle — memo write/edit verbs', () => {
       { args: { file_path: '.agents/user/memo/x.md' } },
       tIdentity,
     );
-    expect(title).toBe('toolArtifact.completed.wroteMemo');
+    expect(title).toBe('toolArtifact:completed.wroteMemo');
   });
 
   it('returns the updatedMemo i18n key for Edit on a memo path', () => {
@@ -101,7 +102,7 @@ describe('getCompletedRowTitle — memo write/edit verbs', () => {
       { args: { file_path: '.agents/user/memo/x.md' } },
       tIdentity,
     );
-    expect(title).toBe('toolArtifact.completed.updatedMemo');
+    expect(title).toBe('toolArtifact:completed.updatedMemo');
   });
 
   it('still returns the readMemo key for Read on a memo path', () => {
@@ -110,7 +111,7 @@ describe('getCompletedRowTitle — memo write/edit verbs', () => {
       { args: { file_path: '.agents/user/memo/x.md' } },
       tIdentity,
     );
-    expect(title).toBe('toolArtifact.completed.readMemo');
+    expect(title).toBe('toolArtifact:completed.readMemo');
   });
 });
 
@@ -121,7 +122,7 @@ describe('getInProgressText — memo write/edit progress phrases', () => {
       { args: { file_path: '.agents/user/memo/notes.md' } },
       tIdentity,
     );
-    expect(out).toBe('toolArtifact.inProgress.writingMemoSlug');
+    expect(out).toBe('toolArtifact:inProgress.writingMemoSlug');
   });
 
   it('emits updatingMemoSlug for Edit on a memo path', () => {
@@ -130,7 +131,7 @@ describe('getInProgressText — memo write/edit progress phrases', () => {
       { args: { file_path: '.agents/user/memo/notes.md' } },
       tIdentity,
     );
-    expect(out).toBe('toolArtifact.inProgress.updatingMemoSlug');
+    expect(out).toBe('toolArtifact:inProgress.updatingMemoSlug');
   });
 });
 
@@ -183,10 +184,10 @@ describe('chart annotation — symbol + interval headline', () => {
 
   it('labels the row "Annotate Chart" / "Manage Annotations"', () => {
     expect(getCompletedRowTitle('draw_chart_annotation', { args: { symbol: 'NVDA' } }, tIdentity)).toBe(
-      'toolArtifact.tool.annotateChart',
+      'toolArtifact:tool.annotateChart',
     );
     expect(getCompletedRowTitle('manage_chart_annotations', { args: { symbol: 'NVDA' } }, tIdentity)).toBe(
-      'toolArtifact.tool.manageAnnotations',
+      'toolArtifact:tool.manageAnnotations',
     );
   });
 });
@@ -199,27 +200,27 @@ describe('user-data — entity-aware labels for portfolio/watchlist/preference',
 
     it(`returns "read_${entity}" completed-row title for Read on ${entity}.json`, () => {
       const title = getCompletedRowTitle('Read', { args: { file_path: filePath } }, tIdentity);
-      expect(title).toBe(`toolArtifact.completed.read_${entity}`);
+      expect(title).toBe(`toolArtifact:completed.read_${entity}`);
     });
 
     it(`returns "updated_${entity}" completed-row title for Write on ${entity}.json`, () => {
       const title = getCompletedRowTitle('Write', { args: { file_path: filePath } }, tIdentity);
-      expect(title).toBe(`toolArtifact.completed.updated_${entity}`);
+      expect(title).toBe(`toolArtifact:completed.updated_${entity}`);
     });
 
     it(`returns "updated_${entity}" completed-row title for Edit on ${entity}.json`, () => {
       const title = getCompletedRowTitle('Edit', { args: { file_path: filePath } }, tIdentity);
-      expect(title).toBe(`toolArtifact.completed.updated_${entity}`);
+      expect(title).toBe(`toolArtifact:completed.updated_${entity}`);
     });
 
     it(`emits "reading_${entity}" in-progress phrase for Read on ${entity}.json`, () => {
       const out = getInProgressText('Read', { args: { file_path: filePath } }, tIdentity);
-      expect(out).toBe(`toolArtifact.inProgress.reading_${entity}`);
+      expect(out).toBe(`toolArtifact:inProgress.reading_${entity}`);
     });
 
     it(`emits "updating_${entity}" in-progress phrase for Write on ${entity}.json`, () => {
       const out = getInProgressText('Write', { args: { file_path: filePath } }, tIdentity);
-      expect(out).toBe(`toolArtifact.inProgress.updating_${entity}`);
+      expect(out).toBe(`toolArtifact:inProgress.updating_${entity}`);
     });
 
     it(`uses the User icon for ${entity}.json`, () => {
@@ -233,14 +234,14 @@ describe('automations: entity-aware labels for an automation file', () => {
   const call = { args: { file_path: '.agents/user/automations/morning-brief.json' } };
 
   it('titles a completed Read "read_automations" and a Write or Edit "updated_automations"', () => {
-    expect(getCompletedRowTitle('Read', call, tIdentity)).toBe('toolArtifact.completed.read_automations');
-    expect(getCompletedRowTitle('Write', call, tIdentity)).toBe('toolArtifact.completed.updated_automations');
-    expect(getCompletedRowTitle('Edit', call, tIdentity)).toBe('toolArtifact.completed.updated_automations');
+    expect(getCompletedRowTitle('Read', call, tIdentity)).toBe('toolArtifact:completed.read_automations');
+    expect(getCompletedRowTitle('Write', call, tIdentity)).toBe('toolArtifact:completed.updated_automations');
+    expect(getCompletedRowTitle('Edit', call, tIdentity)).toBe('toolArtifact:completed.updated_automations');
   });
 
   it('emits "reading_automations" / "updating_automations" in-progress phrases', () => {
-    expect(getInProgressText('Read', call, tIdentity)).toBe('toolArtifact.inProgress.reading_automations');
-    expect(getInProgressText('Edit', call, tIdentity)).toBe('toolArtifact.inProgress.updating_automations');
+    expect(getInProgressText('Read', call, tIdentity)).toBe('toolArtifact:inProgress.reading_automations');
+    expect(getInProgressText('Edit', call, tIdentity)).toBe('toolArtifact:inProgress.updating_automations');
   });
 
   it('names the automation file in the summary pill, since the title does not', () => {
@@ -274,8 +275,8 @@ describe('messaging tools: a named step, not a bare wrench', () => {
   });
 
   it('names both tools, translated and not', () => {
-    expect(getDisplayName('send_message', tIdentity)).toBe('toolArtifact.tool.sendMessage');
-    expect(getDisplayName('list_message_targets', tIdentity)).toBe('toolArtifact.tool.messageTargets');
+    expect(getDisplayName('send_message', tIdentity)).toBe('toolArtifact:tool.sendMessage');
+    expect(getDisplayName('list_message_targets', tIdentity)).toBe('toolArtifact:tool.messageTargets');
     expect(getDisplayName('send_message')).toBe('Send Message');
     expect(getCompletedRowTitle('list_message_targets', { args: {} })).toBe('Message Targets');
   });
@@ -296,14 +297,54 @@ describe('messaging tools: a named step, not a bare wrench', () => {
   it('says where a send is going while it runs', () => {
     expect(getInProgressText('send_message', send({ target: 'discord:G/C' }))).toBe('sending to Discord...');
     expect(getInProgressText('send_message', send({}))).toBe('sending message...');
-    expect(getInProgressText('send_message', send({ target: 'slack:T/C' }), tIdentity)).toBe('toolArtifact.inProgress.sendingTo');
+    expect(getInProgressText('send_message', send({ target: 'slack:T/C' }), tIdentity)).toBe('toolArtifact:inProgress.sendingTo');
     expect(getInProgressText('list_message_targets', { args: {} })).toBe('listing message targets...');
-    expect(getInProgressText('list_message_targets', { args: {} }, tIdentity)).toBe('toolArtifact.inProgress.listingMessageTargets');
+    expect(getInProgressText('list_message_targets', { args: {} }, tIdentity)).toBe('toolArtifact:inProgress.listingMessageTargets');
   });
 
   it('says what is being prepared before the call is written', () => {
     expect(getPreparingText('send_message', 10)).toBe('composing message...');
     expect(getPreparingText('send_message', 2400)).toBe('composing message (~2.4 KB)...');
     expect(getPreparingText('list_message_targets', 0)).toBe('preparing request...');
+  });
+});
+
+describe('schedule_wakeup row summary', () => {
+  const call = (args: Record<string, unknown>) => ({ args });
+  const answered = (artifact: Record<string, unknown>) => ({ record: { toolCallResult: { artifact } } });
+  const listed = (set: number, cancelled: number, quiet = false) =>
+    answered({ quiet, changed: set + cancelled > 0, set: Array(set).fill({}), cancelled: Array(cancelled).fill({}) });
+
+  it('says what the result lists, so a refused entry is not counted', () => {
+    const args = { triggers: [{ at: 'x' }, { at: 'y' }], cancel: 'all', quiet: 'flat' };
+    expect(getCompletedSummary('schedule_wakeup', call(args), undefined, listed(1, 3, true))).toBe('set 1 · cancelled 3 · ended the check');
+    // A quiet the tool refused ended nothing.
+    expect(getCompletedSummary('schedule_wakeup', call({ quiet: 'flat' }), undefined, listed(0, 0))).toBeNull();
+  });
+
+  it('falls back to what the call asked for on a result that lists nothing', () => {
+    const old = answered({ quiet: true, changed: true });
+    expect(getCompletedSummary('schedule_wakeup', call({ triggers: '[{"at":"x"},{"at":"y"}]', quiet: 'flat' }), undefined, old))
+      .toBe('set 2 · ended the check');
+    expect(getCompletedSummary('schedule_wakeup', call({ cancel: 'all' }))).toBe('cancelled all');
+    // An older result still says the tool refused the quiet.
+    expect(getCompletedSummary('schedule_wakeup', call({ quiet: 'flat' }), undefined, answered({ quiet: false, changed: false })))
+      .toBeNull();
+    expect(getCompletedSummary('schedule_wakeup', call({}))).toBeNull();
+  });
+});
+
+describe('a Drive file: a plain file with its own glyph', () => {
+  const read = { id: 'c1', name: 'Read', args: { file_path: '.agents/drive/personal/notes/q3.md' } };
+
+  it('reads like a workspace file, the tool named before its verb', () => {
+    const workspace = { id: 'c2', name: 'Read', args: { file_path: 'notes/q3.md' } };
+    expect(getActiveLabel('Read', read)).toBe(getActiveLabel('Read', workspace));
+    expect(categorizeTool('Read', read)).toBe('fileRead');
+    expect(categorizeTool('Edit', { ...read, name: 'Edit' })).toBe('fileEdit');
+  });
+
+  it('shows the Drive glyph', () => {
+    expect(getToolIcon('Read', read.args)).toBe(HardDrive);
   });
 });

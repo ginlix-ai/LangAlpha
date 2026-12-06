@@ -1,8 +1,9 @@
 /**
- * A workspace file's record (its artifact) and the owner's comments on it.
+ * A workspace file's record (its artifact), or a chart's, and the owner's
+ * comments on it.
  *
- * A view reads the record by path, which answers null for a file never
- * recorded, so any tab can ask without an error. The owner's own views of a
+ * A view reads the record by its target (`targetFor`), which answers null for
+ * one never recorded, so any tab can ask without an error. The owner's own views of a
  * file make it (`useOwnedArtifact`), one get-or-create per file shared by
  * every view and by a write that needs the id (`useEnsureArtifact`). Writes
  * land the server's answer in the cache at once and read again what they
@@ -28,14 +29,18 @@ import {
   getArtifactDestinations,
   getArtifactStatus,
   listArtifactComments,
+  findDestinationThread,
+  listDestinationThreads,
   listArtifactVersions,
   listQueuedArtifactComments,
+  listSymbolCharts,
   markArtifactCommentRead,
   markArtifactCommentsRead,
   publishArtifact,
   setArtifactFileLeftOut,
   setArtifactKeepUpdated,
   unbindArtifact,
+  setArtifactAudience,
   unshareArtifact,
 } from '@/pages/ChatAgent/utils/api/artifacts';
 import type {
@@ -44,13 +49,26 @@ import type {
   ArtifactDestinations,
   ArtifactGrant,
   ArtifactStatus,
+  ArtifactTarget,
   ArtifactVersion,
+  DestinationThread,
   PublishArtifactRequest,
   QueuedArtifactComment,
+  ShareAudience,
 } from '@/types/api';
 
 /** A grant lasts 12h; keep the entry that long so a re-opened version does not mint again. */
 const GRANT_GC_MS = 12 * 60 * 60_000;
+
+/**
+ * The version visitors see, or 0 when there is none. A page kept as a
+ * dashboard goes on cutting versions for its owner, so its share's own can
+ * sit behind the latest.
+ */
+export function sharedSeq(artifact: Pick<Artifact, 'shared' | 'latest_seq' | 'shared_seq'> | null | undefined): number {
+  if (!artifact?.shared) return 0;
+  return artifact.shared_seq ?? artifact.latest_seq;
+}
 
 /** The key a path is read under: the spelling the file routes answer for, so two spellings share one entry. */
 export function artifactPathKey(path: string, root?: string | null): string {
@@ -61,21 +79,34 @@ export function artifactPathKey(path: string, root?: string | null): string {
  * Put a record the server answered into every entry that holds it: its
  * detail, its own path, and any other spelling a tab asked by.
  */
+/** What a read among a workspace's paths holds: one record, or a ticker's charts (`useSymbolCharts`). */
+type PathRead = Artifact | Artifact[] | null;
+
+/** `read` with the record `artifactId` passed through `patch`, wherever in it the record is. */
+function patchRead(read: PathRead | undefined, artifactId: string, patch: (a: Artifact) => Artifact): PathRead | undefined {
+  if (Array.isArray(read)) {
+    return read.some((a) => a.artifact_id === artifactId)
+      ? read.map((a) => (a.artifact_id === artifactId ? patch(a) : a))
+      : read;
+  }
+  return read?.artifact_id === artifactId ? patch(read) : read;
+}
+
 export function putArtifact(qc: QueryClient, artifact: Artifact): void {
   qc.setQueryData(queryKeys.artifacts.detail(artifact.artifact_id), artifact);
-  qc.setQueryData(queryKeys.artifacts.byPath(artifact.workspace_id, artifact.path), artifact);
-  qc.setQueriesData<Artifact | null>(
+  qc.setQueryData(queryKeys.artifacts.byTarget(artifact.workspace_id, artifact), artifact);
+  qc.setQueriesData<PathRead>(
     { queryKey: queryKeys.artifacts.pathsIn(artifact.workspace_id) },
-    (cached) => (cached?.artifact_id === artifact.artifact_id ? artifact : cached),
+    (cached) => patchRead(cached, artifact.artifact_id, () => artifact),
   );
 }
 
 /** Move the record's counts in every entry that holds it, for a read shown before the server answers. */
 function patchArtifactEverywhere(qc: QueryClient, artifactId: string, patch: (a: Artifact) => Artifact): void {
   qc.setQueryData<Artifact>(queryKeys.artifacts.detail(artifactId), (a) => (a ? patch(a) : a));
-  qc.setQueriesData<Artifact | null>(
+  qc.setQueriesData<PathRead>(
     { queryKey: queryKeys.artifacts.allByPath },
-    (cached) => (cached?.artifact_id === artifactId ? patch(cached) : cached),
+    (cached) => patchRead(cached, artifactId, patch),
   );
 }
 
@@ -83,38 +114,65 @@ function patchArtifactEverywhere(qc: QueryClient, artifactId: string, patch: (a:
 function cachedArtifact(qc: QueryClient, artifactId: string): Artifact | undefined {
   const detail = qc.getQueryData<Artifact>(queryKeys.artifacts.detail(artifactId));
   if (detail) return detail;
-  for (const [, data] of qc.getQueriesData<Artifact | null>({ queryKey: queryKeys.artifacts.allByPath })) {
-    if (data?.artifact_id === artifactId) return data;
+  for (const [, data] of qc.getQueriesData<PathRead>({ queryKey: queryKeys.artifacts.allByPath })) {
+    const found = Array.isArray(data) ? data.find((a) => a.artifact_id === artifactId) : data;
+    if (found?.artifact_id === artifactId) return found;
   }
   return undefined;
 }
 
 // --- Records ---
 
-/** The read a file tab makes, shared with a prefetch. */
-export function artifactByPathQuery(workspaceId: string, path: string) {
+/** The read a tab makes of a target's record. */
+function artifactTargetQuery(workspaceId: string, target: ArtifactTarget) {
   return {
-    queryKey: queryKeys.artifacts.byPath(workspaceId, path),
-    queryFn: () => findArtifact(workspaceId, path),
+    queryKey: queryKeys.artifacts.byTarget(workspaceId, target),
+    queryFn: () => findArtifact(workspaceId, target),
     staleTime: 30_000,
     retry: retryUnlessClientError,
   };
 }
 
+/** A target as no hook reads one: a hook given none reads nothing. */
+const NO_TARGET: ArtifactTarget = { kind: 'file', path: '' };
+
 /**
- * A file's record by its workspace path, or null for a file never recorded.
- * Never makes one. `path` is read as the file routes read it, so an absolute
- * sandbox path and the workspace-relative one are one entry.
+ * A target's record, or null for one never recorded. Never makes one. The
+ * target is as `targetFor` keys it, so two spellings of a file are one entry.
  */
-export function useArtifactByPath(
+export function useArtifactRecord(
   workspaceId: string | null | undefined,
-  path: string | null | undefined,
-  { enabled = true, root }: { enabled?: boolean; root?: string | null } = {},
+  target: ArtifactTarget | null,
+  { enabled = true }: { enabled?: boolean } = {},
 ): UseQueryResult<Artifact | null, Error> {
-  const key = path ? artifactPathKey(path, root) : '';
+  const keyed = target ?? NO_TARGET;
   return useQuery<Artifact | null, Error>({
-    ...artifactByPathQuery(workspaceId ?? '', key),
-    enabled: enabled && !!workspaceId && !!key,
+    ...artifactTargetQuery(workspaceId ?? '', keyed),
+    enabled: enabled && !!workspaceId && !!keyed.path,
+  });
+}
+
+/** A read that gave up with nothing read earlier to stand in: what would show is not what there is. */
+export function readFailed(query: { isError: boolean; data: unknown }): boolean {
+  return query.isError && query.data === undefined;
+}
+
+/**
+ * The records of every timeframe of a ticker's chart in the workspace, for
+ * what a chart says of its other timeframes: their counts in the toolbar, and
+ * their comments in the list.
+ */
+export function useSymbolCharts(
+  workspaceId: string | null | undefined,
+  symbol: string | null,
+  { enabled = true }: { enabled?: boolean } = {},
+): UseQueryResult<Artifact[], Error> {
+  return useQuery<Artifact[], Error>({
+    queryKey: queryKeys.artifacts.chartsOf(workspaceId ?? '', symbol ?? ''),
+    queryFn: () => listSymbolCharts(workspaceId!, symbol!),
+    enabled: enabled && !!workspaceId && !!symbol,
+    staleTime: 30_000,
+    retry: retryUnlessClientError,
   });
 }
 
@@ -135,13 +193,13 @@ export function useArtifact(artifactId: string | null | undefined): UseQueryResu
  * reads by path once any still in flight is cancelled: one sent before the
  * record existed would land null over it.
  */
-function ensureQuery(qc: QueryClient, workspaceId: string, key: string) {
+function ensureQuery(qc: QueryClient, workspaceId: string, target: ArtifactTarget) {
   return {
-    queryKey: queryKeys.artifacts.ensured(workspaceId, key),
+    queryKey: queryKeys.artifacts.ensuredTarget(workspaceId, target),
     queryFn: async (): Promise<Artifact> => {
-      const artifact = await ensureArtifact(workspaceId, key);
-      const asked = queryKeys.artifacts.byPath(workspaceId, key);
-      const canonical = queryKeys.artifacts.byPath(workspaceId, artifact.path);
+      const artifact = await ensureArtifact(workspaceId, target);
+      const asked = queryKeys.artifacts.byTarget(workspaceId, target);
+      const canonical = queryKeys.artifacts.byTarget(workspaceId, artifact);
       await Promise.all([
         qc.cancelQueries({ queryKey: asked, exact: true }),
         qc.cancelQueries({ queryKey: canonical, exact: true }),
@@ -174,16 +232,16 @@ export interface OwnedArtifact {
  */
 export function useOwnedArtifact(
   workspaceId: string | null | undefined,
-  path: string | null | undefined,
-  { enabled = true, root }: { enabled?: boolean; root?: string | null } = {},
+  target: ArtifactTarget | null,
+  { enabled = true }: { enabled?: boolean } = {},
 ): OwnedArtifact {
   const qc = useQueryClient();
-  const key = path ? artifactPathKey(path, root) : '';
-  const on = enabled && !!workspaceId && !!key;
-  const ensured = useQuery<Artifact, Error>({ ...ensureQuery(qc, workspaceId ?? '', key), enabled: on });
+  const keyed = target ?? NO_TARGET;
+  const on = enabled && !!workspaceId && !!keyed.path;
+  const ensured = useQuery<Artifact, Error>({ ...ensureQuery(qc, workspaceId ?? '', keyed), enabled: on });
   // Read only once ensured: the ensure seeds it, so this view sends no GET of its own.
   const read = useQuery<Artifact | null, Error>({
-    ...artifactByPathQuery(workspaceId ?? '', key),
+    ...artifactTargetQuery(workspaceId ?? '', keyed),
     enabled: on && ensured.isSuccess,
   });
   const dropped = on && ensured.isSuccess && read.data === null && read.dataUpdatedAt > ensured.dataUpdatedAt;
@@ -200,16 +258,63 @@ export function useOwnedArtifact(
 }
 
 /**
- * The record for a file, for a write that must name it (a first comment, a
+ * The comments' record for a view of them (`CommentLayer`). With `ensure` it
+ * is made if it has none, as `useOwnedArtifact` makes a file's; without, it is
+ * only read, which suits a chart: looked at far more often than commented on.
+ * `loaded` once there are no comments still to wait for, and `hashable` while
+ * a new comment should carry the live file's hash: a file with comments to
+ * compare against or versions published. A chart has no file to hash.
+ */
+export function useCommentRecord(
+  workspaceId: string,
+  target: ArtifactTarget,
+  { ensure }: { ensure: boolean },
+): {
+  artifact: Artifact | undefined;
+  error: Error | null;
+  /** The record or its comments could not be read and nothing read earlier stands in: what shows is not what there is. */
+  failed: boolean;
+  retry: () => void;
+  loaded: boolean;
+  hashable: boolean;
+} {
+  const owned = useOwnedArtifact(workspaceId, target, { enabled: ensure });
+  const found = useArtifactRecord(workspaceId, target, { enabled: !ensure });
+  const artifact = ensure ? owned.record : (found.data ?? undefined);
+  const comments = useArtifactComments(artifact?.artifact_id);
+  // A comments read that gave up ends the wait as a failed record read does,
+  // so an open asked of the layer settles on what is there instead of waiting.
+  const recordError = ensure ? owned.error : found.error;
+  const error = recordError ?? comments.error;
+  const failed = (recordError !== null && artifact === undefined) || readFailed(comments);
+  const retry = () => {
+    if (recordError) {
+      if (ensure) owned.retry();
+      else void found.refetch();
+    }
+    if (comments.error) void comments.refetch();
+  };
+  return {
+    artifact,
+    error,
+    failed,
+    retry,
+    // One that cannot have a record, or that has none yet and is only read, has no comments to wait for.
+    loaded: error !== null || (!ensure && found.data === null) || comments.isSuccess,
+    hashable: target.kind === 'file' && !!artifact && (artifact.open_comments > 0 || artifact.latest_seq > 0),
+  };
+}
+
+/**
+ * The record for a target, for a write that must name it (a first comment, a
  * bind) from a view that may not have it yet. A record already read is used
  * as it is; otherwise this joins the views' ensure, or starts it.
  */
-export function useEnsureArtifact(): (workspaceId: string, path: string) => Promise<Artifact> {
+export function useEnsureArtifact(): (workspaceId: string, target: ArtifactTarget) => Promise<Artifact> {
   const qc = useQueryClient();
-  return useCallback(async (workspaceId: string, path: string) => {
-    const key = artifactPathKey(path);
-    const known = qc.getQueryData<Artifact | null>(queryKeys.artifacts.byPath(workspaceId, key));
-    return known ?? qc.fetchQuery(ensureQuery(qc, workspaceId, key));
+  return useCallback(async (workspaceId: string, target: ArtifactTarget) => {
+    const known = qc.getQueryData<Artifact | null>(queryKeys.artifacts.byTarget(workspaceId, target));
+    return known ?? qc.fetchQuery(ensureQuery(qc, workspaceId, target));
   }, [qc]);
 }
 
@@ -232,6 +337,44 @@ export function useArtifactDestinations(
   });
 }
 
+/**
+ * The chats a comment on the record could go to, matching `q`: the "Another
+ * chat…" list. The text is the caller's to settle (`useDebouncedValue`), so a
+ * read goes out per pause, not per key; the last answer stays up meanwhile.
+ */
+export function useDestinationThreads(
+  artifactId: string | null | undefined,
+  q: string,
+  { enabled = true }: { enabled?: boolean } = {},
+): UseQueryResult<DestinationThread[], Error> {
+  return useQuery<DestinationThread[], Error>({
+    queryKey: queryKeys.artifacts.destinationThreads(artifactId ?? '', q),
+    queryFn: () => listDestinationThreads(artifactId!, q),
+    enabled: enabled && !!artifactId,
+    staleTime: 30_000,
+    placeholderData: (previous) => previous,
+    retry: retryUnlessClientError,
+  });
+}
+
+/**
+ * One chat a kept draft named, if comments on the record may still go there
+ * (`findDestinationThread`); null where they may not. Read with the "Another
+ * chat…" list, so what makes that stale makes this stale too.
+ */
+export function useDestinationThread(
+  artifactId: string | null | undefined,
+  threadId: string | null,
+): UseQueryResult<DestinationThread | null, Error> {
+  return useQuery<DestinationThread | null, Error>({
+    queryKey: queryKeys.artifacts.destinationThread(artifactId ?? '', threadId ?? ''),
+    queryFn: () => findDestinationThread(artifactId!, threadId!),
+    enabled: !!artifactId && !!threadId,
+    staleTime: 30_000,
+    retry: retryUnlessClientError,
+  });
+}
+
 /** Bind and unbind. A bind makes the record if the file has none. */
 export function useArtifactBinding() {
   const qc = useQueryClient();
@@ -241,8 +384,8 @@ export function useArtifactBinding() {
     void qc.invalidateQueries({ queryKey: queryKeys.artifacts.destinationsOf(artifact.artifact_id) });
   };
   const bind = useMutation({
-    mutationFn: async ({ workspaceId, path, threadId }: { workspaceId: string; path: string; threadId: string }) => {
-      const artifact = await ensure(workspaceId, path);
+    mutationFn: async ({ workspaceId, target, threadId }: { workspaceId: string; target: ArtifactTarget; threadId: string }) => {
+      const artifact = await ensure(workspaceId, target);
       return bindArtifact(artifact.artifact_id, threadId);
     },
     onSuccess: settle,
@@ -376,7 +519,12 @@ export function useArtifactPublishing() {
     mutationFn: ({ artifactId, on }: { artifactId: string; on: boolean }) => setArtifactKeepUpdated(artifactId, on),
     onSuccess: settle,
   });
-  return { publish, unshare, keepUpdated };
+  const audience = useMutation({
+    mutationFn: ({ artifactId, audience: to }: { artifactId: string; audience: ShareAudience }) =>
+      setArtifactAudience(artifactId, to),
+    onSuccess: settle,
+  });
+  return { publish, unshare, keepUpdated, audience };
 }
 
 // --- Comments ---
@@ -387,13 +535,17 @@ export function useArtifactPublishing() {
  * another tab's edit arrives.
  */
 export function useArtifactComments(artifactId: string | null | undefined): UseQueryResult<ArtifactComment[], Error> {
-  return useQuery<ArtifactComment[], Error>({
-    queryKey: queryKeys.artifacts.comments(artifactId ?? ''),
-    queryFn: () => listArtifactComments(artifactId!),
-    enabled: !!artifactId,
+  return useQuery<ArtifactComment[], Error>({ ...artifactCommentsQuery(artifactId ?? ''), enabled: !!artifactId });
+}
+
+/** The read of a record's comments, for a view that reads several records' at once. */
+export function artifactCommentsQuery(artifactId: string) {
+  return {
+    queryKey: queryKeys.artifacts.comments(artifactId),
+    queryFn: () => listArtifactComments(artifactId),
     staleTime: 30_000,
     retry: retryUnlessClientError,
-  });
+  };
 }
 
 /** The file's comments as the server has them now, into the same cache entry the cards read. */
@@ -488,18 +640,24 @@ export function useMarkArtifactCommentRead(artifactId: string | null | undefined
   });
 }
 
-/** The owner has read every comment on the file, each up to its latest message. */
-export function useMarkArtifactCommentsRead(artifactId: string | null | undefined) {
+/**
+ * The owner has read every comment on the records, each up to its latest
+ * message: a chart's on screen and its ticker's other timeframes, which its
+ * badge counts together.
+ */
+export function useMarkArtifactCommentsRead() {
   const qc = useQueryClient();
-  const id = artifactId ?? '';
   return useMutation({
-    mutationFn: () => markArtifactCommentsRead(id),
-    onMutate: () => moveReads(qc, id, (comments) => readAll(comments), 0),
-    onSuccess: (comments) => {
-      qc.setQueryData<ArtifactComment[]>(queryKeys.artifacts.comments(id), comments);
+    // Each record stands on its own: one refused puts back only its own count.
+    mutationFn: (ids: string[]) => Promise.allSettled(ids.map(markArtifactCommentsRead)),
+    onMutate: (ids) => Promise.all(ids.map((id) => moveReads(qc, id, (comments) => readAll(comments), 0))),
+    onSuccess: (results, ids, snapshots) => {
+      results.forEach((result, i) => {
+        if (result.status === 'fulfilled') qc.setQueryData<ArtifactComment[]>(queryKeys.artifacts.comments(ids[i]), result.value);
+        else restoreReads(qc, ids[i], snapshots?.[i]);
+      });
     },
-    onError: (_err, _vars, snapshot) => restoreReads(qc, id, snapshot),
-    onSettled: () => refreshReads(qc, id),
+    onSettled: (_data, _err, ids) => ids.forEach((id) => refreshReads(qc, id)),
   });
 }
 

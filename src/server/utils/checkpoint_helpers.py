@@ -115,6 +115,27 @@ def get_checkpointer():
     return checkpointer
 
 
+async def read_claude_session(
+    thread_id: str, checkpoint_id: str | None, checkpoint_ns: str = ""
+) -> dict:
+    """Claude's session records at ``checkpoint_id`` (the newest when None)
+    in ``checkpoint_ns``, the thread's or a task lane's, replayed from the
+    checkpoints' writes: the channel keeps no value of its own in a
+    checkpoint, so a raw read of one has none."""
+    from ptc_agent.agent.claude_code.session import SessionState
+    from ptc_agent.agent.middleware.background_subagent.workflow.ui_snapshot import (
+        task_namespace_graph,
+    )
+
+    # Reads the thread's own namespace as a plain graph would, and a lane's
+    # through the child it registers.
+    graph = task_namespace_graph(SessionState, get_checkpointer())
+    config = build_checkpoint_config(thread_id, checkpoint_id)
+    config["configurable"]["checkpoint_ns"] = checkpoint_ns
+    snapshot = await graph.aget_state(config)
+    return snapshot.values.get("claude_session") or {}
+
+
 # The empty state a thread's first message forks from. LangGraph builds a
 # thread's first input on an empty checkpoint it never saves, so that input has
 # no parent to fork at; an edit of the first message forks here instead, which
@@ -759,10 +780,12 @@ async def update_at_commit(
     values: dict[str, Any],
     *,
     timeout: float | None = None,
+    as_node: str | None = None,
 ) -> bool:
     """Write ``values`` onto the thread's checkpoint ``built_on``, and move the
     thread's commit pointer onto the write when it still points there. True
-    when the pointer moved; ``timeout`` bounds the write alone.
+    when the pointer moved; ``timeout`` bounds the write alone, and
+    ``as_node`` names the step it lands as, which ``graph`` infers without.
 
     ``built_on`` is both the write's anchor and the CAS guard. Unanchored, a
     turn that starts on another worker between the caller's read and the
@@ -781,7 +804,7 @@ async def update_at_commit(
             "checkpoint_id": built_on,
         }
     }
-    new_config = await asyncio.wait_for(graph.aupdate_state(config, values), timeout)
+    new_config = await asyncio.wait_for(graph.aupdate_state(config, values, as_node=as_node), timeout)
     new_id = ((new_config or {}).get("configurable") or {}).get("checkpoint_id")
     if not new_id:
         return False

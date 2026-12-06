@@ -81,8 +81,7 @@ html {
   --font-content: 'Geist', 'Noto Sans SC', -apple-system, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Menlo', 'Noto Sans SC', ui-monospace, SFMono-Regular, monospace;
 
-  --sidebar-width: 64px;
-  --sidebar-rail-width: 64px;
+  --sidebar-width: 0px;
   --bottom-tab-bar: 78px;
   /* What is fixed to the screen's bottom measures off this, which is the keyboard
      while one is up (App.css). */
@@ -101,7 +100,7 @@ html {
      | token        | surface                                                |
      |--------------|--------------------------------------------------------|
      | bg-page      | the app ground: chat page, settings, auth               |
-     | bg-canvas    | ground behind filled cards (orders); = page in dark     |
+     | bg-canvas    | a recessed well: the PDF viewer; = page in dark        |
      | bg-card      | a card/panel sitting on page or canvas                  |
      | bg-card-hover| hover fill of a clickable card row (solid twin of card) |
      | bg-tool-card | agent tool/artifact cards inside the transcript         |
@@ -160,9 +159,9 @@ html {
   --color-quote-highlight: color-mix(in srgb, Highlight 42%, transparent);
 
   /* Data cards in the transcript (charts/termCard.css): an unfilled box held
-     by its edge, the rules inside it a step quieter. Light is cool and
-     neutral against the warm page, so a number reads as data, not as
-     chrome; the cards are the only cool surface. */
+     by its edge, the rules inside it a step quieter. Light is cool against
+     the gray page, so a number reads as data, not as chrome; the
+     cards are the only cool surface. */
   --color-term-edge: #3A3C40;
   --color-term-edge-hover: #5C5F65;
   --color-term-rule: #2E3033;
@@ -221,6 +220,29 @@ html {
   --color-ext-post: #60A5FA;
   --color-success: #3FB950;
   --color-success-soft: rgba(63, 185, 80, 0.12);
+  /* The parts of the context window, in the composer's context panel: a hue
+     each, in the order the context is sent, so a legend row finds its stretch
+     of the bar. Identity only, never state. Neighbours are checked apart for
+     color-deficient readers on bg-elevated, each theme with its own steps. */
+  --color-context-system: #3987E5;
+  --color-context-tools: #D95926;
+  --color-context-mcp: #199E70;
+  --color-context-skills: #C98500;
+  --color-context-memory: #D55181;
+  --color-context-environment: #008300;
+  --color-context-conversation: #9085E9;
+  /* Chart series, in order: the default palette a widget's chart draws its
+     series with (viewers/html/frameTheme.ts). Neighbours are checked apart
+     for color-deficient readers on the page and the card; a few light steps
+     sit under 3:1 on white, so a series also needs a legend or a label. */
+  --color-chart-1: #3987E5;
+  --color-chart-2: #D95926;
+  --color-chart-3: #199E70;
+  --color-chart-4: #C98500;
+  --color-chart-5: #D55181;
+  --color-chart-6: #0CA30C;
+  --color-chart-7: #9085E9;
+  --color-chart-8: #E66767;
   --color-accent-light: #F2B67C;
   --color-btn-primary-bg: #ECECEA;
   --color-btn-primary-text: #1A1B1D;
@@ -345,28 +367,28 @@ html {
 
 /* ---------- Light theme overrides ---------- */
 /* Notion-paper: pure-white page, white cards separated by neutral hairline
-   borders (not tonal fills), warm-neutral grays for text. The amber darkens a
+   borders (not tonal fills), near-neutral grays for text. The amber darkens a
    step from the dark theme (#E9954A → #D07D33) so it holds on white — see
    --login-ember in Login/LoginPage.css, which owns the auth surface and must
    stay in step. */
 [data-theme="light"] {
   /* bg-page / bg-card / bg-input / bg-popover are derived from the HSL block
      below (see the role table in :root) — they need no override here. */
-  /* Warm paper ground so white cards read as raised surfaces instead of
+  /* A plain gray ground so white cards read as raised surfaces instead of
      border-only outlines on the same white. */
-  --color-bg-canvas: #F5F4F1;
+  --color-bg-canvas: #F4F4F4;
   /* Filled surfaces in the chat (task cards, the subagent bar, the chart
-     annotation chip): warm paper fill, the inverse of the canvas pairing
+     layer chip): the canvas fill, the inverse of the canvas pairing
      (on the orders page white cards sit on tinted canvas; here tinted cards
      sit on the white chat page). The data cards are unfilled frames, and the
      detail panel's chart canvases draw on a transparent ground, so neither
      reads this token. */
-  --color-bg-tool-card: #F5F4F1;
-  --color-bg-card-hover: #FAFAF8;
-  --color-bg-elevated: #F7F7F6;
-  --color-bg-tag: #EFEFED;
-  --color-bg-code: #F4F4F2;
-  --color-bg-surface: #F4F4F2;
+  --color-bg-tool-card: #F4F4F4;
+  --color-bg-card-hover: #FAFAFA;
+  --color-bg-elevated: #F6F6F6;
+  --color-bg-tag: #EEEEEE;
+  --color-bg-code: #F4F4F4;
+  --color-bg-surface: #F4F4F4;
   --color-bg-hover: rgba(0, 0, 0, 0.04);
   --color-bg-subtle: rgba(0, 0, 0, 0.02);
   --color-bg-chart-placeholder: #FFFFFF;
@@ -377,10 +399,10 @@ html {
   --color-bg-overlay-strong: rgba(0, 0, 0, 0.45);
 
   --color-border-muted: rgba(31, 31, 30, 0.08);
-  --color-border-default: #E8E8E6;
-  --color-border-elevated: #E3E3E1;
-  --color-border-subtle: #EFEFEE;
-  --color-border-input: #E3E3E1;
+  --color-border-default: #E6E6E6;
+  --color-border-elevated: #E6E6E6;
+  --color-border-subtle: #EFEFEF;
+  --color-border-input: #E6E6E6;
   --color-border-strong: rgba(31, 31, 30, 0.3);
   --color-quote-highlight: color-mix(in srgb, Highlight 73%, transparent);
 
@@ -392,7 +414,7 @@ html {
   --color-term-text-tertiary: #8A919C;
 
   /* Every step is read as text, so each holds 4.5:1 on white and all but the
-     last on the warm canvas too (styles/__tests__/textContrast.test.ts). */
+     last on the canvas too (styles/__tests__/textContrast.test.ts). */
   --color-text-primary: #1F1F1E;
   --color-text-secondary: #5F5E5A;
   --color-text-tertiary: #716F6B;
@@ -435,6 +457,21 @@ html {
   --color-ext-post: #2563EB;
   --color-success: #1A7F37;
   --color-success-soft: rgba(26, 127, 55, 0.08);
+  --color-context-system: #2A78D6;
+  --color-context-tools: #EB6834;
+  --color-context-mcp: #1BAF7A;
+  --color-context-skills: #EDA100;
+  --color-context-memory: #E87BA4;
+  --color-context-environment: #008300;
+  --color-context-conversation: #6250D6;
+  --color-chart-1: #2A78D6;
+  --color-chart-2: #EB6834;
+  --color-chart-3: #1BAF7A;
+  --color-chart-4: #EDA100;
+  --color-chart-5: #E87BA4;
+  --color-chart-6: #008300;
+  --color-chart-7: #6250D6;
+  --color-chart-8: #E34948;
   --color-accent-light: #E09A57;
   /* Confirm/approve buttons in chat — deliberately ink, not the accent, so
      approving a request never reads as the same affordance as a brand action. */
@@ -454,12 +491,12 @@ html {
 
   --color-dot-grid: rgba(31, 31, 30, 0.05);
 
-  --color-art-ground: #FCFCFB;
+  --color-art-ground: #FBFBFB;
   --color-art-top: #FFFFFF;
-  --color-art-s3: #F4F4F1;
-  --color-art-s2: #EDEDEA;
-  --color-art-s1: #E5E5E2;
-  --color-art-s0: #DCDCD9;
+  --color-art-s3: #F3F3F3;
+  --color-art-s2: #ECECEC;
+  --color-art-s1: #E4E4E4;
+  --color-art-s0: #DBDBDB;
   --color-art-line-hi: #26262A;
   --color-art-line-mid: #8A8A8F;
   --color-art-line-lo: #B4B4B8;
@@ -492,7 +529,7 @@ html {
   /* Solid white tile + crisp system hairline — the 75%-white wash the dark
      theme uses for glass is invisible against the white page. */
   --color-bg-card-gradient: #ffffff;
-  --color-bg-card-border: #e8e8e6;
+  --color-bg-card-border: #E6E6E6;
 
   /* Tailwind/shadcn HSL — white page, white bordered cards, burnished amber */
   --background: 0 0% 100%;
@@ -503,7 +540,7 @@ html {
   --popover-foreground: 60 2% 12%;
   --primary: 28 63% 51%;
   --primary-foreground: 28 60% 8%;
-  --secondary: 60 3% 94%;
+  --secondary: 0 0% 94%;
   --secondary-foreground: 60 2% 20%;
   --muted: 48 2% 54%;
   --muted-foreground: 60 2% 12% / 0.55;
@@ -512,24 +549,24 @@ html {
   --destructive: 356 72% 47%;
   --destructive-foreground: 0 0% 100%;
   --border: 60 2% 12% / 0.09;
-  --input: 60 4% 96.5%;
+  --input: 0 0% 96.5%;
   /* The light theme's text ink, for the same reason. */
   --ring: var(--foreground);
-  /* Kept tight rather than dropped: floating overlays (AgentEventOverlay,
-     SelectionCommentOverlay, JumpToLatestPill) rely on this to separate from
+  /* Kept tight rather than dropped: floating overlays (ChartLayerOverlay,
+     JumpToLatestPill) rely on this to separate from
      a now-pure-white page — the workspace cards carry their own border. */
   --shadow-card: 0 1px 2px rgba(31, 29, 26, 0.04), 0 2px 8px rgba(31, 29, 26, 0.05);
 
   --bg-main: 0 0% 100%;
   --bg-panel: 0 0% 100% / 0.92;
   --border-light: 60 2% 12% / 0.08;
-  --border-card: 60 4% 91%;
+  --border-card: 0 0% 90%;
   --color-up: 137 66% 30%;
   --color-up-soft: 137 66% 30% / 0.08;
   --color-down: 356 72% 47%;
   --color-down-soft: 356 72% 47% / 0.08;
   --accent-fin: 28 63% 51%;
-  --sidebar-bg: 60 9% 96.5%;
+  --sidebar-bg: 0 0% 97.3%;
   --sidebar-border: 60 2% 12% / 0.07;
   --sidebar-hover: 60 2% 12% / 0.04;
   --sidebar-icon: 60 2% 12% / 0.50;
@@ -701,7 +738,9 @@ html {
    built instead of coming back to edit this selector. It must: the halo is
    a shadow, and a shadow draws on a borderless field too, as a faint
    rectangle inside a box already lit. The block below hands that box the
-   edge on its field's behalf, the way `.rings-within` hands it the ring. */
+   edge on its field's behalf, the way `.rings-within` hands it the ring; a
+   box that draws its focus otherwise says so in `--focus-edge`/`--focus-halo`
+   (the dashboard search, in ink in the open card styles). */
 :where(input, textarea, select):focus:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="submit"], [type="button"], [aria-invalid="true"], .owns-its-edge, .owns-its-edge *) {
   border-color: var(--color-accent-primary) !important;
   box-shadow: 0 0 0 1px var(--color-accent-soft) !important;
@@ -709,8 +748,8 @@ html {
 
 @supports selector(:has(*)) {
   .owns-its-edge:has(> :where(input, textarea):focus) {
-    border-color: var(--color-accent-primary) !important;
-    box-shadow: 0 0 0 1px var(--color-accent-soft) !important;
+    border-color: var(--focus-edge, var(--color-accent-primary)) !important;
+    box-shadow: var(--focus-halo, 0 0 0 1px var(--color-accent-soft)) !important;
   }
 }
 
@@ -731,7 +770,7 @@ html {
    rounded corners and of a divider above the list. A container that tints its
    thumb sets background-color, never the background shorthand, which would
    reset the clip and paint the inset too. Documents the app frames carry a
-   copy, so a change here goes to each: buildHtmlSrcDoc.ts (widgets), the
+   copy, so a change here goes to each: viewers/html/frameStyles.ts (widgets), the
    server's workspace_files/serve.py (served HTML) and sec_proxy.py (filings). */
 ::-webkit-scrollbar {
   width: var(--scrollbar-size);
@@ -752,6 +791,43 @@ html {
 
 ::-webkit-scrollbar-thumb:hover {
   background-color: var(--color-text-tertiary);
+}
+
+/* Tailwind's scrollbar-none sets only scrollbar-width, which Safari reads from
+   18.2; before that the styled bar above still draws. This adds a second rule
+   under the same name, after the built-in one. */
+@utility scrollbar-none {
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* What every list row that lights up wears. Two rows can be lit at once (the
+   chosen one and the one under the pointer or the keyboard, an open submenu's
+   row and its neighbour), and touching fills run together into one block. A
+   transparent 1px edge above and below, with the fill clipped inside it, keeps
+   two lit neighbours two shapes 2px apart. The edge takes a pixel of the row's
+   vertical padding, so the row keeps its height: give it the padding it had as
+   --row-py (row-inset is py-1.5's, row-inset-2 py-2's; a sheet sets the
+   property itself), and the row keeps it in rem as the app's text scale moves.
+   The clip is !important because it is the point of the class: a lit state
+   written with the `background` shorthand would otherwise reset it. A sheet
+   takes it with `@reference` to this file and `@apply row-inset`. */
+@property --row-py {
+  syntax: '*';
+  inherits: false;
+}
+@utility row-inset {
+  border-block: 1px solid transparent;
+  background-clip: padding-box !important;
+  padding-block: calc(var(--row-py, 0.375rem) - 1px);
+}
+/* Written out again: @apply row-inset here would match this rule too. */
+@utility row-inset-* {
+  --row-py: calc(var(--spacing) * --value(number));
+  border-block: 1px solid transparent;
+  background-clip: padding-box !important;
+  padding-block: calc(var(--row-py) - 1px);
 }
 
 /* Monaco's own scrollbar, inset through CodeEditor's options. Its arrows are

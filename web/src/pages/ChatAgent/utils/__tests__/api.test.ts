@@ -154,6 +154,16 @@ describe('ChatAgent API utilities', () => {
       expect(body).toEqual({ first_query: '', title: 'Getting started', workspace_id: 'ws-1' });
     });
 
+    it('asks for a thread shared with its workspace only when the switch says so', async () => {
+      mockPost.mockResolvedValue({ data: { thread_id: 't-1' } });
+
+      await createThreadWithTitle({ workspaceId: 'ws-1', firstQuery: 'hi', sharedWithWorkspace: true });
+      await createThreadWithTitle({ workspaceId: 'ws-1', firstQuery: 'hi', sharedWithWorkspace: false });
+      expect(mockPost.mock.calls[0][1]).toEqual({ first_query: 'hi', workspace_id: 'ws-1', shared_with_workspace: true });
+      // Private is the server's default, so a private or personal thread's request is unchanged.
+      expect(mockPost.mock.calls[1][1]).toEqual({ first_query: 'hi', workspace_id: 'ws-1' });
+    });
+
     it("stores the thread's own effort and fast mode only when picked", async () => {
       mockPost.mockResolvedValue({ data: { thread_id: 't-1' } });
 
@@ -1289,6 +1299,42 @@ describe('sendChatMessageStream: steer_only', () => {
   });
 });
 
+describe('sendChatMessageStream: device', () => {
+  let originalFetch: typeof global.fetch;
+
+  beforeEach(() => {
+    originalFetch = global.fetch;
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      body: {
+        getReader: () => ({
+          read: vi.fn().mockResolvedValue({ done: true, value: undefined }),
+        }),
+      },
+    });
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  const send = async (device?: 'phone' | 'desktop') => {
+    await sendChatMessageStream('hi', 'ws-1', 't-1', { onEvent: () => {}, platform: 'web', device });
+    const [, opts] = (global.fetch as Mock).mock.calls[0];
+    return JSON.parse(opts.body) as Record<string, unknown>;
+  };
+
+  it('names the device beside the surface', async () => {
+    expect(await send('phone')).toMatchObject({ platform: 'web', device: 'phone' });
+  });
+
+  it('sends none when the caller names none', async () => {
+    expect('device' in (await send())).toBe(false);
+  });
+});
+
 // A paged replay names its page in the query string, and an unpaged one sends
 // none, which the backend reads as the whole thread. The signal is what lets a
 // reload or thread switch drop an older page still on its way.
@@ -1313,6 +1359,8 @@ describe('replayThreadHistory: the page request', () => {
     global.fetch = originalFetch;
   });
 
+  const PAGE = { limit: 20, maxBytes: 3_000_000, minTurns: 5 };
+
   const requested = () => {
     const [url, opts] = (global.fetch as Mock).mock.calls[0];
     return { url: new URL(url as string), opts: opts as RequestInit };
@@ -1325,15 +1373,17 @@ describe('replayThreadHistory: the page request', () => {
     expect(url.search).toBe('');
   });
 
-  it('asks for the newest N turns with limit alone', async () => {
-    await replayThreadHistory('t-1', () => {}, { limit: 20 });
+  it('asks for the newest turns a page budget allows', async () => {
+    await replayThreadHistory('t-1', () => {}, { page: PAGE });
     const { url } = requested();
     expect(url.searchParams.get('limit')).toBe('20');
+    expect(url.searchParams.get('max_bytes')).toBe('3000000');
+    expect(url.searchParams.get('min_turns')).toBe('5');
     expect(url.searchParams.has('before_turn')).toBe(false);
   });
 
-  it('asks for the page before a turn with limit and before_turn', async () => {
-    await replayThreadHistory('t-1', () => {}, { limit: 20, beforeTurn: 75 });
+  it('asks for the page before a turn with the budget and before_turn', async () => {
+    await replayThreadHistory('t-1', () => {}, { page: PAGE, beforeTurn: 75 });
     const { url } = requested();
     expect(url.searchParams.get('limit')).toBe('20');
     expect(url.searchParams.get('before_turn')).toBe('75');
@@ -1348,7 +1398,7 @@ describe('replayThreadHistory: the page request', () => {
 
   it('passes the abort signal through to the fetch', async () => {
     const controller = new AbortController();
-    await replayThreadHistory('t-1', () => {}, { limit: 20, beforeTurn: 40, signal: controller.signal });
+    await replayThreadHistory('t-1', () => {}, { page: PAGE, beforeTurn: 40, signal: controller.signal });
     expect(requested().opts.signal).toBe(controller.signal);
   });
 
@@ -1358,7 +1408,7 @@ describe('replayThreadHistory: the page request', () => {
     const controller = new AbortController();
     controller.abort();
     await expect(
-      replayThreadHistory('t-1', () => {}, { limit: 20, beforeTurn: 40, signal: controller.signal }),
+      replayThreadHistory('t-1', () => {}, { page: PAGE, beforeTurn: 40, signal: controller.signal }),
     ).resolves.toMatchObject({ aborted: true, disconnected: false });
   });
 });

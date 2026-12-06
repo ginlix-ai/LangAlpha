@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutationState } from '@tanstack/react-query';
 import { Search, Pin } from 'lucide-react';
-import { Link, useLocation } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { cn } from '@/lib/utils';
 import { Select } from '@/components/ui/select';
 import { usePreferences } from '@/hooks/usePreferences';
 import { PREFERENCE_MUTATION_KEY, useUpdatePreferences } from '@/hooks/useUpdatePreferences';
@@ -9,7 +10,7 @@ import { ModelTierConfig } from '@/components/model/ModelTierConfig';
 import { ModelSelector } from '@/components/model/ModelSelector';
 import { FallbackModelsPicker } from '@/components/model/FallbackModelsPicker';
 import { PayerOrder } from '@/components/model/PayerOrder';
-import { PayerBadge } from '@/components/model/PayerBadge';
+import { NameTag, PayerBadge } from '@/components/model/PayerBadge';
 import { isPlatformMode } from '@/config/hostMode';
 import { PerModelMatrix } from '@/components/model/PerModelMatrix';
 import { AccountTuningDefaults } from '@/components/model/AccountTuningDefaults';
@@ -17,6 +18,8 @@ import { DefaultModelScopeChoice } from '@/components/model/DefaultModelScopeCho
 import { useDefaultModelChange } from '@/hooks/useDefaultModelChange';
 import { useAllModels } from '@/hooks/useAllModels';
 import { useFavoriteModels } from '@/hooks/useFavoriteModels';
+import { useAccount } from '@/hooks/useAccount';
+import { modelRefusedBy } from '@/lib/accountRules';
 import { modelLabel, modelMatches } from '@/lib/modelLabel';
 import { Trans, useTranslation } from 'react-i18next';
 import { ModelAccessSection } from './ModelAccessSection';
@@ -28,7 +31,10 @@ import { SETTINGS, settingAt } from '../sections';
 import { BACKGROUND_AUTO, backgroundDefaultChoice, isModelWrite, modelPrefs, readDefaultModelScope, splitPreferenceWrite } from '@/lib/modelPreferences';
 import { useModelSlotCopy } from '@/components/model/useModelSlotCopy';
 import { paidByDeployment, paidByUser } from '@/lib/modelPayer';
-import { isClaudeCodeModel } from '@/lib/claudeCode';
+import { CLAUDE_CODE_CHOICE_URL, isClaudeCodeModel } from '@/lib/claudeCode';
+import { useDefaultModel } from '@/hooks/useSlotDefaultModels';
+import { useTurnDefaultModel } from '@/hooks/useTurnModels';
+import { useClaudeCodeSteps } from '@/hooks/useClaudeCodeSteps';
 import type { ModelSlot, DefaultModelScope, PreferencePatch } from '@/lib/modelPreferences';
 
 type ModelsMode = 'simple' | 'advanced';
@@ -43,6 +49,33 @@ function readStoredMode(): ModelsMode {
   } catch {
     return 'simple';
   }
+}
+
+/** The Default is a Claude Code model a Chief of Staff turn cannot run yet,
+ *  so its chats start on another one: said under the pick, with the way to
+ *  set Claude Code up, rather than left for the composer to show. */
+function ClaudeCodeDefaultHeld({ className }: { className?: string }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { metadata } = useAllModels();
+  const chosen = useDefaultModel();
+  const startsOn = useTurnDefaultModel(true);
+  const held = !!chosen && !!startsOn && startsOn !== chosen && isClaudeCodeModel(metadata[chosen]);
+  const steps = useClaudeCodeSteps({ enabled: held });
+  if (!held || steps.status !== 'pending') return null;
+  return (
+    <p role="note" className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-xs', className)} style={{ color: 'var(--color-text-secondary)' }}>
+      <span>{t('modelAccess.claudeCode.steps.defaultHeld', { home: t('agents.chiefOfStaff'), fallback: modelLabel(startsOn, metadata) })}</span>
+      <button
+        type="button"
+        className="tap-target font-medium underline underline-offset-2 hover:opacity-80"
+        style={{ color: 'var(--color-text-primary)' }}
+        onClick={() => navigate(CLAUDE_CODE_CHOICE_URL)}
+      >
+        {t('modelAccess.claudeCode.steps.setUp')}
+      </button>
+    </p>
+  );
 }
 
 /** Models: connections, the default and Background models, quick-access
@@ -102,6 +135,9 @@ export function ModelsPanel() {
   // Model routing and tuning live in model_preference.
   const mPref = modelPrefs(prefsData);
   const favorites = useFavoriteModels();
+  // A favorite a rule refuses stays saved and says so.
+  const { policy } = useAccount();
+  const refusedModel = (m: string) => modelRefusedBy(policy, modelMetadata, m) !== null;
   // Every name the catalog still carries, access aside. A fallback the user
   // temporarily cannot reach is still configured; one the manifest dropped is
   // not, and _resolve_fallback_clients skips it without saying so, leaving the
@@ -213,6 +249,7 @@ export function ModelsPanel() {
             payers={payers}
             auto={autoModels}
           />
+          <ClaudeCodeDefaultHeld className="mt-3" />
           {defaultQuestion && <DefaultModelScopeChoice className="mt-4" {...defaultQuestion} />}
           <PayerOrder className="mt-4" />
         </SettingsCardBody>
@@ -222,9 +259,9 @@ export function ModelsPanel() {
             value={defaultModelScope}
             onChange={(e) => write({ default_model_scope: e.target.value as DefaultModelScope })}
           >
-            <option value="ask">{t('settings.defaultModelChange.scopeAsk')}</option>
-            <option value="new_threads">{t('settings.defaultModelChange.newThreads')}</option>
-            <option value="existing_threads">{t('settings.defaultModelChange.scopeExistingThreads')}</option>
+            <option value="ask">{t('settings:defaultModelChange.scopeAsk')}</option>
+            <option value="new_threads">{t('settings:defaultModelChange.newThreads')}</option>
+            <option value="existing_threads">{t('settings:defaultModelChange.scopeExistingThreads')}</option>
           </Select>
         </SettingRow>
       </SettingsGroup>
@@ -245,7 +282,9 @@ export function ModelsPanel() {
                   }}
                 >
                   {modelLabel(key, modelMetadata)}
-                  <PayerBadge payer={payers[key]} />
+                  {refusedModel(key)
+                    ? <NameTag>{t('modelAccess.status.notAllowed')}</NameTag>
+                    : <PayerBadge payer={payers[key]} />}
                   <button
                     type="button"
                     onClick={() => favorites.remove(key)}
@@ -254,7 +293,7 @@ export function ModelsPanel() {
                     // the box ends at the chip's edge, off the next chip and Add.
                     className="tap-target ml-0.5 hover:opacity-70 [--tap-target-h:32px] [--tap-target-x:-9.5px]"
                     style={{ color: 'var(--color-text-tertiary)' }}
-                    aria-label={t('settings.removeModel', { model: modelLabel(key, modelMetadata) })}
+                    aria-label={t('settings:removeModel', { model: modelLabel(key, modelMetadata) })}
                   >
                     &times;
                   </button>
@@ -270,7 +309,7 @@ export function ModelsPanel() {
                   color: 'var(--color-text-secondary)',
                 }}
               >
-                + {t('settings.addModels', 'Add')}
+                + {t('settings:addModels', 'Add')}
               </button>
             </div>
 
@@ -316,7 +355,10 @@ export function ModelsPanel() {
                               key={m}
                               type="button"
                               onClick={() => (isStarred ? favorites.remove(m) : favorites.add(m))}
-                              className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md text-xs transition-colors ${isStarred ? 'bg-(--color-bg-tag)' : 'hover:bg-(--color-bg-elevated)'}`}
+                              className={cn(
+                                'w-full flex items-center justify-between px-2 row-inset rounded-md text-xs transition-colors',
+                                isStarred ? 'bg-(--color-bg-tag)' : 'hover:bg-(--color-bg-elevated)',
+                              )}
                               style={{ color: 'var(--color-text-primary)' }}
                             >
                               <span className="flex min-w-0 items-center gap-2">
@@ -376,8 +418,8 @@ export function ModelsPanel() {
           <SettingsGroup title={t(SETTINGS.routing.labelKey)}>
             <SettingsCardBody id={SETTINGS.routing.anchor} className="flex flex-col gap-4">
               <ModelSelector
-                label={t('settings.modelTuning.fetchModel')}
-                description={t('settings.modelTuning.fetchModelDesc')}
+                label={t('settings:modelTuning.fetchModel')}
+                description={t('settings:modelTuning.fetchModelDesc')}
                 value={mPref.fetch_model ?? ''}
                 onChange={(v) => write({ fetch_model: v || null })}
                 models={slotModels}
@@ -386,8 +428,8 @@ export function ModelsPanel() {
                 metadata={modelMetadata}
               />
               <ModelSelector
-                label={t('settings.modelTuning.compactionModel')}
-                description={t('settings.modelTuning.compactionModelDesc')}
+                label={t('settings:modelTuning.compactionModel')}
+                description={t('settings:modelTuning.compactionModelDesc')}
                 value={mPref.compaction_model ?? ''}
                 onChange={(v) => write({
                   compaction_model: v || null,
@@ -405,7 +447,7 @@ export function ModelsPanel() {
                   the rest of it rather than as a routing slot here. */}
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 <Trans
-                  i18nKey="settings.modelTuning.subagentsLink"
+                  i18nKey="settings:modelTuning.subagentsLink"
                   components={{
                     pane: (
                       <Link
@@ -424,23 +466,23 @@ export function ModelsPanel() {
                 payers={payers}
                 skipped={{
                   models: deploymentOnlyFallbacks,
-                  reason: t(isPlatformMode ? 'settings.payerOrder.skipped' : 'settings.payerOrder.skippedSelfHosted'),
+                  reason: t(isPlatformMode ? 'settings:payerOrder.skipped' : 'settings:payerOrder.skippedSelfHosted'),
                 }}
               />
               {savedCrossesPayer && (
                 <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('settings.payerOrder.savedNote')}
+                  {t('settings:payerOrder.savedNote')}
                 </p>
               )}
               {deploymentOnlyFallbacks.size > 0 && (
                 <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                  {t('settings.payerOrder.skippedNote')}{' '}
+                  {t('settings:payerOrder.skippedNote')}{' '}
                   <button
                     type="button"
                     onClick={() => write({ fallback_models: fallbackModels })}
                     className="underline underline-offset-2 hover:text-[var(--color-text-primary)]"
                   >
-                    {t('settings.payerOrder.useAlways')}
+                    {t('settings:payerOrder.useAlways')}
                   </button>
                 </p>
               )}

@@ -25,6 +25,7 @@ login is neither read nor written.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import hmac
@@ -40,7 +41,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 import anyio
 from anyio.streams.text import TextReceiveStream, TextSendStream
@@ -57,6 +58,9 @@ from claude_agent_sdk._internal.transport.subprocess_cli import (
     logger,
 )
 
+from ptc_agent.agent.claude_code import cli_install
+from ptc_agent.agent.claude_code.machine_token import TOKEN_FD_ENV
+from ptc_agent.agent.claude_code.plan import PlanLog, SignedIn
 from ptc_agent.core.claude_code_managed import local_managed
 from src.llms.claude_code import ClaudeTurnFailed
 from src.server.database.encryption import get_encryption_key
@@ -70,19 +74,13 @@ _INHERITED = (
     "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS",
 )
 _THREAD_KEY = re.compile(r"[A-Za-z0-9_-]{1,128}")
-#: The CLI reads an OAuth token from the descriptor this names, directly when
-#: it is a socket (macOS has no /proc/self/fd), and then drops the variable.
-TOKEN_FD_ENV = "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"
-#: The same for an Anthropic API key, which the CLI reads once and keeps for
-#: the session (measured on CLI 2.1.310: a second query in one session runs
-#: on the key the descriptor gave the first).
-API_KEY_FD_ENV = "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR"
-_FD_ENV = {"setup_token": TOKEN_FD_ENV, "api_key": API_KEY_FD_ENV}
 #: The lines of the CLI's stderr kept, how long an exit waits for the last
 #: of them, and how much of them its log line holds.
 STDERR_KEPT = 50
 EXIT_STDERR_WAIT_S = 5
 STDERR_LOG_CHARS = 2000
+#: How long a failed write waits for the CLI's exit to be reaped.
+EXIT_REAP_WAIT_S = 2
 _log = logging.getLogger(__name__)
 
 #: The sha256 of ``SubprocessCLITransport.connect``'s source that
@@ -121,11 +119,10 @@ def device_id(identity: str) -> str:
 
 @dataclass(frozen=True)
 class Credential:
-    """What a turn's CLI signs in with: a setup token or an Anthropic API
-    key, each handed over on a descriptor of its own (``_FD_ENV``)."""
+    """The setup token a turn's CLI signs in with, handed over on a
+    descriptor of its own (``TOKEN_FD_ENV``)."""
 
     secret: str = field(repr=False)
-    kind: Literal["setup_token", "api_key"] = "setup_token"
 
 
 def _token_socket(secret: str) -> socket.socket:
@@ -143,27 +140,6 @@ def _token_socket(secret: str) -> socket.socket:
         child.close()
         raise
     return child
-
-
-class CliSlots:
-    """How many CLIs this worker runs at once: a run waits up to ``WAIT_S``
-    for a slot, then fails as ``busy`` before anything starts. It guards this
-    process's own children, so it is execution context, never read as status."""
-
-    WAIT_S = 30
-
-    def __init__(self, slots: int) -> None:
-        self.slots = slots
-        self._free = anyio.Semaphore(slots)
-
-    async def take(self) -> None:
-        with anyio.move_on_after(self.WAIT_S):
-            await self._free.acquire()
-            return
-        raise ClaudeTurnFailed("busy", f"all {self.slots} of this worker's Claude Code slots stayed in use")
-
-    def give(self) -> None:
-        self._free.release()
 
 
 @dataclass(frozen=True)
@@ -202,6 +178,23 @@ def thread_dir(thread_key: str) -> str:
     cwd = os.path.join(base, thread_key)
     _own_dir(cwd)
     return cwd
+
+
+def session_thread_key(entries: Sequence[dict[str, Any]], thread_key: str) -> str:
+    """The thread key whose working directory a resumed session was written in.
+
+    The CLI names its working directory in the session's environment block,
+    so a session must resume where it began. A session copied into another
+    thread (a fork) began under the source's key, which its first record's
+    ``cwd`` still names; on every launcher that directory ends in the key.
+    The first, because a later record names wherever the CLI moved to.
+    """
+    for entry in entries:
+        cwd = entry.get("cwd")
+        if isinstance(cwd, str) and cwd:
+            key = cwd.rstrip("/").rsplit("/", 1)[-1]
+            return key if _THREAD_KEY.fullmatch(key) else thread_key
+    return thread_key
 
 
 def session_file_path(config_dir: str, cwd: str, session_id: str) -> Path:
@@ -249,7 +242,16 @@ class Launcher(Protocol):
     the token its run signs in with, so only it knows which one Anthropic
     refused: ``refused`` records that, wherever that token came from. One
     launcher serves one run at a time.
+
+    ``plan`` is the user's plan state, where what the CLI reports of the
+    Claude plan is kept, for the credential the run signed in with
+    (``signed_in``), known once the CLI started.
     """
+
+    plan: PlanLog | None
+
+    @property
+    def signed_in(self) -> SignedIn | None: ...
 
     async def prepare(
         self, thread_key: str, session_id: str | None, entries: list[dict[str, Any]], *, identity: str,
@@ -268,11 +270,12 @@ class Launcher(Protocol):
 class TokenStore(Protocol):
     """Where the credential a user's turns run on is kept: read as each run
     starts, so one replaced meanwhile is the one it runs on, and told when
-    Anthropic refuses it."""
+    Anthropic refuses what its last read returned. ``refused`` takes nothing:
+    the store knows what it handed out."""
 
     async def read(self) -> Credential | None: ...
 
-    async def refused(self, credential: Credential) -> None: ...
+    async def refused(self) -> None: ...
 
 
 class ScopedEnvTransport(SubprocessCLITransport):
@@ -283,16 +286,11 @@ class ScopedEnvTransport(SubprocessCLITransport):
     only, so a CLI that exits says why, as ``SSHTransport`` has it say.
     """
 
-    def __init__(
-        self, *, options: ClaudeAgentOptions, base_env: dict[str, str], credential: Credential | None,
-        slots: CliSlots | None = None,
-    ) -> None:
+    def __init__(self, *, options: ClaudeAgentOptions, base_env: dict[str, str], credential: Credential | None) -> None:
         self._stderr: deque[str] = deque(maxlen=STDERR_KEPT)
         super().__init__(prompt=_no_prompt(), options=replace(options, stderr=self._stderr.append))
         self._base_env = base_env
         self._credential = credential
-        self._slots = slots
-        self._holding = False
 
     async def read_messages(self) -> AsyncIterator[dict[str, Any]]:
         """The SDK's messages, with the CLI's own stderr on the ``ProcessError``
@@ -310,48 +308,40 @@ class ScopedEnvTransport(SubprocessCLITransport):
         try:
             await super().write(data)
         except CLIConnectionError:
-            if self._process is None or self._process.returncode is None:
+            code = await self._exit_code()
+            if code is None:
                 raise
-            raise await self._exited(self._process.returncode) from None
+            raise await self._exited(code) from None
+
+    async def _exit_code(self) -> int | None:
+        """The CLI's exit code once a write to it has failed, None while it
+        runs. An exiting CLI's closed stdin can be seen before its exit is
+        reaped, so the exit is waited for briefly rather than read at once."""
+        process = self._process
+        if process is None:
+            return None
+        if process.returncode is None:
+            with anyio.move_on_after(EXIT_REAP_WAIT_S), contextlib.suppress(Exception):
+                await process.wait()
+        return process.returncode
 
     async def _exited(self, code: int | None) -> ProcessError:
         return await exit_error(code, self._stderr, self._stderr_task.wait() if self._stderr_task is not None else None)
 
     async def connect(self) -> None:
-        """Start the CLI (``_start``) in one of the worker's ``slots``, held until
-        the transport closes, so the slots bound live CLIs alone."""
-        if self._process:
-            return
-        if self._slots is not None and not self._holding:
-            await self._slots.take()
-            self._holding = True
-        try:
-            await self._start()
-        except BaseException:
-            self._give_back()
-            raise
-
-    async def close(self) -> None:
-        try:
-            await super().close()
-        finally:
-            self._give_back()
-
-    def _give_back(self) -> None:
-        if self._holding:
-            self._holding = False
-            self._slots.give()
-
-    async def _start(self) -> None:
-        """The SDK's ``connect`` (``SDK_CONNECT_SHA256``), changed in four places only.
+        """The SDK's ``connect`` (``SDK_CONNECT_SHA256``), changed in five places only.
 
         The environment is ``cli_env`` on ``base_env``, not ``os.environ``. The version
         probe is skipped: it would run the CLI with the worker's whole
-        environment, and the CLI is the one the pinned SDK bundles. The child
+        environment, and the CLI is the pinned SDK's own version
+        (``cli_install.worker_cli``). The child
         starts in its own session, so a terminal's Ctrl-C or a job-control
         signal to the worker's process group never stops a CLI mid-turn; the
         run's close ends it. The credential reaches it through an inherited
-        socket, never its argv or environment.
+        socket, never its argv or environment. Its output is decoded with
+        ``errors="replace"``: anyio raises on a character cut off at EOF, so a
+        CLI that dies mid-write would fail the read before the exit code and
+        stderr are read.
         """
         if self._process:
             return
@@ -385,7 +375,7 @@ class ScopedEnvTransport(SubprocessCLITransport):
 
             held = _token_socket(self._credential.secret) if self._credential else None
             if held is not None:
-                process_env[_FD_ENV[self._credential.kind]] = str(held.fileno())
+                process_env[TOKEN_FD_ENV] = str(held.fileno())
             try:
                 self._process = await anyio.open_process(
                     cmd,
@@ -404,10 +394,10 @@ class ScopedEnvTransport(SubprocessCLITransport):
             _ACTIVE_CHILDREN.add(self._process)
 
             if self._process.stdout:
-                self._stdout_stream = TextReceiveStream(self._process.stdout)
+                self._stdout_stream = TextReceiveStream(self._process.stdout, errors="replace")
 
             if stderr_dest is PIPE and self._process.stderr:
-                self._stderr_stream = TextReceiveStream(self._process.stderr)
+                self._stderr_stream = TextReceiveStream(self._process.stderr, errors="replace")
                 self._stderr_task = spawn_detached(self._handle_stderr())
 
             if self._process.stdin:
@@ -447,23 +437,40 @@ class LocalLauncher:
     run starts, which ``refused`` reports refused. ``env`` is for a test
     endpoint and its dummy credential. A worker an organization's managed
     Claude Code settings are installed on runs none (``local_managed``).
-    With ``slots`` each CLI the run starts holds one of them while it runs.
+    ``plan`` is given only where the setup token it signs in with is the
+    one the user saved. The CLI is ``cli_path``, else ``worker_cli``'s,
+    resolved as the run is readied so a first run waits for its download.
     """
 
     env: dict[str, str] = field(default_factory=dict, repr=False)
     cli_path: str | None = None
     token: str | None = field(default=None, repr=False)
     saved: TokenStore | None = None
-    slots: CliSlots | None = None
+    plan: PlanLog | None = None
     _used: Credential | None = field(default=None, init=False, repr=False)
+    _cli: str | None = field(default=None, init=False, repr=False)
+
+    @property
+    def signed_in(self) -> SignedIn | None:
+        return "saved" if self._used is not None else None
 
     async def _ready(self) -> None:
         """Take the run's credential, then refuse the run, before the CLI
         starts, where an organization's policy is installed, in admission's
         order."""
         self._used = Credential(self.token) if self.token else (await self.saved.read() if self.saved is not None else None)
+        if not self.token and self.plan is not None and self.signed_in == "saved":
+            await self.plan.took(self._used.secret)
         if sources := await local_managed():
             raise ClaudeTurnFailed("policy_blocked", f"the worker holds managed Claude Code settings {list(sources)}")
+        if self._cli is None:
+            try:
+                # Shielded, so a check cut off by its time limit leaves the download going.
+                self._cli = self.cli_path or await asyncio.shield(cli_install.fetch_worker_cli())
+            except cli_install.CliUnsupported as e:
+                raise ClaudeTurnFailed("computer_unsupported", str(e)) from e
+            except cli_install.CliInstallError as e:
+                raise ClaudeTurnFailed("startup_failed", str(e)) from e
 
     async def prepare(
         self, thread_key: str, session_id: str | None, entries: list[dict[str, Any]], *, identity: str,
@@ -501,7 +508,7 @@ class LocalLauncher:
 
     async def refused(self) -> None:
         if self.saved is not None and self._used:
-            await self.saved.refused(self._used)
+            await self.saved.refused()
 
     async def release(self, prepared: Prepared) -> None:
         """Remove the turn's config dir. The thread's cwd stays: it holds nothing, and another run of the thread may be in it."""
@@ -511,8 +518,8 @@ class LocalLauncher:
         return {**{k: os.environ[k] for k in _INHERITED if k in os.environ}, **self.env}
 
     def transport(self, options: ClaudeAgentOptions) -> Transport:
-        options = replace(options, cli_path=self.cli_path or options.cli_path)
-        return ScopedEnvTransport(options=options, base_env=self._base_env(), credential=self._used, slots=self.slots)
+        options = replace(options, cli_path=self._cli or self.cli_path or options.cli_path)
+        return ScopedEnvTransport(options=options, base_env=self._base_env(), credential=self._used)
 
 
 async def _no_prompt():

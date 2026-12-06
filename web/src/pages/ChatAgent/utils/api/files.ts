@@ -1,12 +1,51 @@
 /**
  * Workspace file endpoints (list/read/write/delete/backup/upload).
  */
-import { api, ApiError, type RequestConfig } from '@/api/client';
+import { api } from '@/api/client';
 import { isPlatformMode } from '@/config/hostMode';
-import { FileChangedError, markStale, parseContentRange, type RangedFile } from '@/lib/rangedFile';
+import type { RangedFile } from '@/lib/rangedFile';
+import { openRangedRead } from '@/lib/rangedRead';
 import { withDownloadNotice, workspaceDownloadKey, type DownloadProgressReport } from '../downloadNotice';
 import type { FileRefResolution } from '../../components/filePanel/types';
 import type { BackupResponse, BackupStatusResponse } from '@/types/api';
+import type { SignedUploadPart } from '@/lib/partUpload';
+import { BACKUP_OK, LIVE, readFromBody, type ReadFrom } from './readFrom';
+
+/** Bytes carry no field for it, so the download says by header, and only for a computer that did not answer. */
+function readFromHeaders(headers: Record<string, string> | undefined): ReadFrom {
+  const code = headers?.['x-computer-unreachable'];
+  return typeof code === 'string' && code ? { kind: 'backup', unreachable: code } : LIVE;
+}
+
+export interface TextRead {
+  content: string;
+  mime?: string;
+  truncated?: boolean;
+  from: ReadFrom;
+  /** The token of the bytes read, where the source names one (the Drive's sha256). */
+  version?: string | null;
+}
+
+/**
+ * A whole file's text, for an edit. `version` names the bytes it came from,
+ * null where it names none; `rewriting` says a live read caught the file as
+ * it was rewritten, so it has no version a save could be held to. A server
+ * older than versions names none and is never `rewriting`.
+ */
+export interface FullRead {
+  content: string;
+  version: string | null;
+  rewriting: boolean;
+  from: ReadFrom;
+}
+
+export interface BytesRead {
+  buffer: ArrayBuffer;
+  from: ReadFrom;
+}
+
+/** A file opened from its first slice: whole bytes when it fit, else read on by range. */
+export type OpenedRead = BytesRead | { ranged: RangedFile; from: ReadFrom };
 
 /**
  * Resolve a file reference to one workspace path in a single server lookup.
@@ -21,7 +60,7 @@ export async function resolveWorkspaceFile(
   const { data } = await api.post(`/api/v1/workspaces/${workspaceId}/files/resolve`, {
     candidates,
     recent_writes: recentWrites,
-  });
+  }, { params: BACKUP_OK });
   return data as FileRefResolution;
 }
 
@@ -30,11 +69,11 @@ export async function resolveWorkspaceFile(
  * @param {string} workspaceId
  * @param {string} filePath - e.g. "results/report.md"
  */
-export async function readWorkspaceFile(workspaceId: string, filePath: string) {
+export async function readWorkspaceFile(workspaceId: string, filePath: string): Promise<TextRead> {
   const { data } = await api.get(`/api/v1/workspaces/${workspaceId}/files/read`, {
-    params: { path: filePath },
+    params: { path: filePath, ...BACKUP_OK },
   });
-  return data; // { workspace_id, path, content, mime, truncated }
+  return { content: data?.content ?? '', mime: data?.mime, truncated: data?.truncated, from: readFromBody(data) };
 }
 
 /**
@@ -48,14 +87,22 @@ export async function downloadWorkspaceFile(
   filePath: string,
   onProgress?: DownloadProgressReport,
 ) {
+  return (await downloadWorkspaceBlob(workspaceId, filePath, onProgress)).href;
+}
+
+async function downloadWorkspaceBlob(
+  workspaceId: string,
+  filePath: string,
+  onProgress?: DownloadProgressReport,
+): Promise<{ href: string; from: ReadFrom }> {
   const response = await api.get(`/api/v1/workspaces/${workspaceId}/files/download`, {
-    params: { path: filePath },
+    params: { path: filePath, ...BACKUP_OK },
     responseType: 'blob',
     onDownloadProgress: onProgress
       ? (event) => { if (event.total) onProgress(event.loaded / event.total); }
       : undefined,
   });
-  return URL.createObjectURL(response.data as Blob);
+  return { href: URL.createObjectURL(response.data as Blob), from: readFromHeaders(response.headers) };
 }
 
 /**
@@ -64,56 +111,12 @@ export async function downloadWorkspaceFile(
  * @param {string} filePath
  * @returns {Promise<ArrayBuffer>}
  */
-export async function downloadWorkspaceFileAsArrayBuffer(workspaceId: string, filePath: string) {
+export async function downloadWorkspaceFileAsArrayBuffer(workspaceId: string, filePath: string): Promise<BytesRead> {
   const response = await api.get(`/api/v1/workspaces/${workspaceId}/files/download`, {
-    params: { path: filePath },
+    params: { path: filePath, ...BACKUP_OK },
     responseType: 'arraybuffer',
   });
-  return response.data as ArrayBuffer;
-}
-
-/** The opening request's size. A file that fits arrives whole, in the one request it always took. */
-const FIRST_SLICE_BYTES = 4 * 1024 * 1024;
-/** The wait before each retry of a slice that failed in transit or on a server error. */
-const SLICE_RETRY_MS = [500, 2000];
-/**
- * How long a later slice may go without a byte. pdf.js puts no deadline on a
- * range, so a connection that stalls without closing would hold the page, and
- * its request slot, for good. A bound on silence rather than on the whole
- * answer leaves a slow link, sharing itself among six slices, to finish; this
- * long covers the server's own 10 s read plus a cold worker taking the request.
- */
-const SLICE_IDLE_MS = 30_000;
-
-/**
- * The route's 503 for a file that changed while it was read, as one an agent
- * is still writing does. The client hands an error body back in the type the
- * request asked for, so a range's arrives as bytes.
- */
-function isFileChangedRefusal(err: unknown): boolean {
-  const body = err instanceof ApiError && err.status === 503 ? err.response?.data : undefined;
-  if (!(body instanceof ArrayBuffer)) return false;
-  try {
-    const { detail } = JSON.parse(new TextDecoder().decode(body)) as { detail?: { code?: unknown } };
-    return detail?.code === 'file_changed';
-  } catch {
-    return false;
-  }
-}
-
-async function withRetry<T>(request: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      return await request();
-    } catch (err) {
-      // A 4xx, an abort and a file that changed under the read are answers;
-      // only a dropped request or another 5xx is worth asking again.
-      const transient = err instanceof ApiError && err.name !== 'CanceledError'
-        && (err.status === undefined || err.status >= 500) && !isFileChangedRefusal(err);
-      if (!transient || attempt >= SLICE_RETRY_MS.length || signal?.aborted) throw err;
-      await new Promise((resolve) => setTimeout(resolve, SLICE_RETRY_MS[attempt]));
-    }
-  }
+  return { buffer: response.data as ArrayBuffer, from: readFromHeaders(response.headers) };
 }
 
 /**
@@ -121,85 +124,11 @@ async function withRetry<T>(request: () => Promise<T>, signal?: AbortSignal): Pr
  * arrives. A file that fits in the slice, or a server that answers with the
  * whole body, comes back as bytes, exactly as a whole download would.
  */
-export async function openWorkspaceFileRanged(
-  workspaceId: string,
-  filePath: string,
-): Promise<ArrayBuffer | RangedFile> {
-  const slice = (first: number, last: number, config: RequestConfig = {}) =>
-    api.get(`/api/v1/workspaces/${workspaceId}/files/download`, {
-      ...config,
-      params: { path: filePath },
-      headers: { Range: `bytes=${first}-${last}` },
-      responseType: 'arraybuffer',
-      // A browser holding the whole file from a plain download would make
-      // this request conditional, and the server answers a conditional range
-      // with the whole file.
-      cache: 'no-store',
-    });
-  const whole = () => downloadWorkspaceFileAsArrayBuffer(workspaceId, filePath);
-
-  let head: Awaited<ReturnType<typeof slice>>;
-  try {
-    // No deadline, as the whole download this replaces had none, and a 200
-    // with the whole file is an answer it takes.
-    head = await withRetry(() => slice(0, FIRST_SLICE_BYTES - 1));
-  } catch (err) {
-    // An empty file has no first byte for a range to start at, and one that
-    // changes as it is read has no version for slices to keep to: a plain
-    // download takes either as it stands.
-    if ((err instanceof ApiError && err.status === 416) || isFileChangedRefusal(err)) return whole();
-    throw err;
-  }
-  if (head.status !== 206) return head.data as ArrayBuffer;
-  const bytes = head.data as ArrayBuffer;
-  const opened = parseContentRange(head.headers['content-range']);
-  // Answered by range but not described (a header the deploy does not
-  // expose), or described as other bytes than arrived, so there is no length
-  // to read on from: read it again whole.
-  if (!opened || opened.first !== 0 || bytes.byteLength !== opened.last + 1) return whole();
-  if (opened.last + 1 === opened.total) return bytes;
-  // With no version to hold the slices to, a change between two would go unseen.
-  const etag = head.headers.etag;
-  if (!etag) return whole();
-
-  const length = opened.total;
-  const readSpan = async (begin: number, end: number, signal?: AbortSignal) => {
-    const out = new Uint8Array(end - begin);
-    // A slice answered whole cannot be held to the version that opened, so its
-    // body, the entire file, is never read: it comes back empty and the check
-    // below has the file opened again.
-    const config: RequestConfig = { signal, idleTimeout: SLICE_IDLE_MS, expectStatus: 206 };
-    // The server caps one answer, so a short one is asked again from where it stopped.
-    for (let at = begin; at < end;) {
-      const part = await withRetry(() => slice(at, end - 1, config), signal).catch((err: unknown) => {
-        // The offset lay inside the version that opened, so the file has since
-        // shrunk or gone, and reading it again says which. The route's own
-        // refusal says the version moved while it read.
-        const changed = (err instanceof ApiError && (err.status === 416 || err.status === 404)) || isFileChangedRefusal(err);
-        throw changed ? new FileChangedError() : err;
-      });
-      const got = part.status === 206 ? parseContentRange(part.headers['content-range']) : null;
-      if (!got || got.first !== at || got.total !== length || part.headers.etag !== etag) {
-        throw new FileChangedError();
-      }
-      const body = part.data as ArrayBuffer;
-      if (body.byteLength !== got.last - got.first + 1) throw new Error('A file slice arrived incomplete');
-      const take = Math.min(body.byteLength, end - at);
-      out.set(new Uint8Array(body, 0, take), at - begin);
-      at += take;
-    }
-    return out;
-  };
-  const file: RangedFile = {
-    length,
-    etag,
-    initial: new Uint8Array(bytes),
-    read: (begin, end, signal) => readSpan(begin, end, signal).catch((err: unknown) => {
-      if (err instanceof FileChangedError) markStale(file);
-      throw err;
-    }),
-  };
-  return file;
+export async function openWorkspaceFileRanged(workspaceId: string, filePath: string): Promise<OpenedRead> {
+  const opened = await openRangedRead(`/api/v1/workspaces/${workspaceId}/files/download`, { path: filePath, ...BACKUP_OK });
+  if (opened.kind === 'whole') return downloadWorkspaceFileAsArrayBuffer(workspaceId, filePath);
+  const from = readFromHeaders(opened.headers);
+  return opened.kind === 'bytes' ? { buffer: opened.buffer, from } : { ranged: opened.file, from };
 }
 
 /**
@@ -224,18 +153,22 @@ async function saveWorkspaceFile(
   // A large file is handed out as a short-lived storage link the browser
   // streams to disk itself; buffering it as a blob would hold the whole file
   // in tab memory. A null url means the file is small enough to fetch here.
-  const { data } = await api.get<{ url: string | null }>(
+  const { data } = await api.get<{ url: string | null; source?: string; unreachable?: string }>(
     `/api/v1/workspaces/${workspaceId}/files/download-url`,
-    { params: { path: filePath } },
+    { params: { path: filePath, ...BACKUP_OK } },
   );
   // Without a bearer token the download route itself is a plain GET, so the
   // browser can stream it to disk too; with one, only a blob can carry it.
+  // A download the browser makes never shows its header here, so where it
+  // comes from is read off this answer; a blob says by its own header.
   const direct = data?.url ?? (isPlatformMode ? null : directDownloadUrl(workspaceId, filePath));
-  const href = direct ?? (await downloadWorkspaceFile(workspaceId, filePath, report));
+  const blob = direct ? null : await downloadWorkspaceBlob(workspaceId, filePath, report);
+  const href = direct ?? blob!.href;
+  const from = blob?.from ?? readFromBody(data);
   // Signed out while this was being prepared: the file is the last account's.
   if (!current()) {
     if (!direct) URL.revokeObjectURL(href);
-    return;
+    return LIVE;
   }
   const a = document.createElement('a');
   a.href = href;
@@ -244,12 +177,13 @@ async function saveWorkspaceFile(
   a.click();
   document.body.removeChild(a);
   if (!direct) URL.revokeObjectURL(href);
+  return from;
 }
 
 function directDownloadUrl(workspaceId: string, filePath: string): string {
   return api.getUri({
     url: `/api/v1/workspaces/${workspaceId}/files/download`,
-    params: { path: filePath, attachment: true },
+    params: { path: filePath, attachment: true, ...BACKUP_OK },
   });
 }
 
@@ -266,31 +200,44 @@ export async function getBackupStatus(workspaceId: string): Promise<BackupStatus
 }
 
 /**
- * Write full file content to a sandbox file
- * @param {string} workspaceId
- * @param {string} filePath - e.g. "results/report.py"
- * @param {string} content - File content to write
- * @returns {Promise<Object>} { workspace_id, path, size }
+ * Write full file content to a sandbox file. Given `baseVersion` (the
+ * `version` the edit's read returned), the server refuses with 409
+ * `file_changed` when the file no longer holds the text the edit began from.
+ * `baseSha256` (`textSha256` of that text) lets the save through a version
+ * that moved while the text did not. Answers with the version the file holds
+ * now, null where the server could not read one.
  */
-export async function writeWorkspaceFile(workspaceId: string, filePath: string, content: string) {
+export async function writeWorkspaceFile(
+  workspaceId: string,
+  filePath: string,
+  content: string,
+  baseVersion: string | null = null,
+  baseSha256: string | null = null,
+): Promise<{ version: string | null }> {
   const { data } = await api.put(`/api/v1/workspaces/${workspaceId}/files/write`,
-    { content },
+    {
+      content,
+      ...(baseVersion ? { base_version: baseVersion } : {}),
+      ...(baseSha256 ? { base_sha256: baseSha256 } : {}),
+    },
     { params: { path: filePath } }
   );
-  return data;
+  const version = (data as { version?: unknown } | null)?.version;
+  return { version: typeof version === 'string' ? version : null };
 }
 
-/**
- * Read a file without line-limit pagination (for edit mode)
- * @param {string} workspaceId
- * @param {string} filePath
- * @returns {Promise<Object>} { workspace_id, path, content, mime }
- */
-export async function readWorkspaceFileFull(workspaceId: string, filePath: string) {
+/** A file's whole text, without the paged read's line limit, for an edit. */
+export async function readWorkspaceFileFull(workspaceId: string, filePath: string): Promise<FullRead> {
   const { data } = await api.get(`/api/v1/workspaces/${workspaceId}/files/read`, {
-    params: { path: filePath, unlimited: true },
+    params: { path: filePath, unlimited: true, ...BACKUP_OK },
   });
-  return data;
+  const version = typeof data?.version === 'string' && data.version ? data.version : null;
+  return {
+    content: data?.content ?? '',
+    version,
+    rewriting: !!data && 'version' in data && !version,
+    from: readFromBody(data),
+  };
 }
 
 export async function deleteWorkspaceFiles(workspaceId: string, paths: string[]) {
@@ -338,13 +285,6 @@ export type UploadBegin =
     part_count: number;
     expires_at: string;
   };
-
-export interface SignedUploadPart {
-  part_number: number;
-  offset: number;
-  size: number;
-  url: string;
-}
 
 export interface UploadStatus {
   upload_id: string;

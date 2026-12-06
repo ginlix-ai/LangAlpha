@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, RefreshCw, MessageSquare } from 'lucide-react';
@@ -9,16 +9,22 @@ import { Loader } from '@/components/ui/loader';
 import LogoLoading from '@/components/ui/logo-loading';
 import ChatInput, { type ChatInputHandle } from '@/components/ui/chat-input';
 import type { ComposerScope, ComposerSend } from '@/components/ui/chat-input.types';
+import { useEditSearchParams } from '@/hooks/useEditSearchParams';
 import { useStableHandler } from '@/hooks/useStableHandler';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useLocale } from '@/hooks/useLocale';
 import { compactNumber } from '@/lib/format';
-import { readTurnEndScroll } from '@/lib/turnEndScroll';
+import { readReplyScroll } from '@/lib/replyScroll';
 import { LiveMessageList } from '../../ChatAgent/components/MessageList';
-import { MessageActionsProvider, type MessageActions } from '../../ChatAgent/components/messageList/MessageActionsContext';
+import { MessageActionsProvider } from '../../ChatAgent/components/messageList/MessageActionsContext';
+import { useMessageActionBundles } from '../../ChatAgent/components/chatView/useMessageActionBundles';
+import { useWidgetPromptActions } from '../../ChatAgent/components/chatView/useWidgetPromptActions';
+import { newThreadCarry } from '../../ChatAgent/components/chatView/newThreadCarry';
 import { usePublishFile } from '../../ChatAgent/components/chatView/usePublishFile';
+import { useComposerGiveBack } from '../../ChatAgent/components/chatView/useComposerGiveBack';
 import { SubagentTelemetryContext, useHistoryTelemetry } from '../../ChatAgent/components/SubagentTelemetryContext';
+import { CliQueueLine } from '../../ChatAgent/components/CliQueueNotice';
 import { ChartSurfaceContext, type ChartSurface } from '../../ChatAgent/contexts/ChartSurfaceContext';
 import { WorkspaceProvider } from '../../ChatAgent/contexts/WorkspaceContext';
 import { computerFolders } from '../../ChatAgent/utils/agentPaths';
@@ -27,28 +33,35 @@ import { useComputerRoots } from '../../ChatAgent/hooks/useComputers';
 import { useThreadModel } from '../../ChatAgent/hooks/useThreadModel';
 import { useThreadSubagents } from '../../ChatAgent/hooks/useThreadSubagents';
 import { useThreadTuning } from '../../ChatAgent/hooks/useThreadTuning';
-import { ThreadNotices } from '../../ChatAgent/components/chatView/ThreadNotices';
+import { RetiredModelNotice } from '../../ChatAgent/components/chatView/RetiredModelNotice';
+import { useComposerNotices } from '../../ChatAgent/components/chatView/useComposerNotices';
 import { useNextSummary } from '../../ChatAgent/hooks/useNextSummaryHint';
 import { DispatchStatusProvider } from '../../ChatAgent/hooks/usePTCDispatchStatus';
 import { useStreamFollow } from '../../ChatAgent/components/chatView/transcriptFollow';
 import { useTranscriptFollow } from '../../ChatAgent/components/chatView/useTranscriptFollow';
 import { useActiveThreadPublisher } from '@/lib/threadLifecycle/useActiveThreadPublisher';
-import { appendPathSuffix, getPreviewUrl, summarizeThread, offloadThread, type NextSummary } from '../../ChatAgent/utils/api';
-import { attachmentsToContexts } from '../../ChatAgent/utils/fileUpload';
+import { appendPathSuffix, getPreviewUrl, previewFailure, summarizeThread, offloadThread, type NextSummary } from '../../ChatAgent/utils/api';
+import { attachmentSendParts, type AttachmentMeta } from '../../ChatAgent/utils/fileUpload';
+import type { WidgetSendParts } from '../../ChatAgent/utils/widgetPrompt';
+import type { SendOptions } from '../../ChatAgent/session/types';
 import type { SubagentInfo } from '../../ChatAgent/components/ToolCallDetailView';
 import { useToolCallLookup } from '../../ChatAgent/components/chatView/toolCallLookup';
 import type { PreviewData } from '../../ChatAgent/hooks/utils/types';
 import type { Workspace } from '@/types/api';
 import MarketChatHistoryButton from './MarketChatHistoryButton';
 import MarketDetailDialog, { type DialogPayload } from './MarketDetailDialog';
-import { getMarketThreadId, setMarketThreadId, clearMarketThreadId } from '../utils/threadPersistence';
-import { readMarketViewRoute } from '../utils/marketRoute';
-import { normalizeTimeframe } from '../stores/chartAnnotationStore';
-import { chartSelectionStore, useChartSelections, isConfirmedFor } from '../stores/chartSelectionStore';
-import { buildChartSelectionSend } from '../utils/selectionSend';
-import { SelectionChips } from './SelectionChips';
-import { marketViewAnnotationContext } from '../constants/annotationPrompt';
+import { setMarketThreadId } from '../utils/threadPersistence';
+import { useMarketThreadRoute, type WidgetFirstSend } from '../hooks/useMarketThreadRoute';
+import { buildMarketSendContexts } from '../utils/marketSend';
+import { layerAskContext } from '../utils/layerAsk';
+import { useChartAskHandler, useChartComposer } from '@/components/chart/chartComposer';
+import { whenTaken, type ChatCommentSends } from '../../ChatAgent/components/artifactComments/useChatCommentSends';
+import { QueuedCommentDeck } from '../../ChatAgent/components/artifactComments/QueuedCommentDeck';
+import { useDeckComposer } from '../../ChatAgent/components/artifactComments/useDeckComposer';
+import type { ArtifactCommentRef } from '../../ChatAgent/components/artifactComments/artifactCommentReply';
+import { useMarketCommentSends } from '../hooks/useMarketCommentSends';
 import './MarketPanel.css';
+import { draftKeys } from '@/lib/composerDrafts';
 
 /** Compact status banner shown above the input (interrupt, compaction, etc.). */
 function bannerStyle(background: string): React.CSSProperties {
@@ -73,12 +86,6 @@ interface SlashCommandLike {
 interface ActionCommandLike {
   name: string;
   type?: string;
-}
-interface AttachmentItem {
-  dataUrl: string;
-  file: { name: string; size: number };
-  type: string;
-  preview?: string | null;
 }
 
 interface MarketChatPanelProps {
@@ -111,6 +118,14 @@ interface MarketChatPanelProps {
   onReturnToChat?: () => void;
   /** Switch the live chart to a symbol+timeframe (so a chip can jump to it). */
   onJumpToChart?: (symbol: string, timeframe: string) => void;
+  /**
+   * The chat's comment sends, for the chart beside it, which sends its
+   * comments here as a file panel does to the chat beside it; null once
+   * this chat is gone.
+   */
+  onCommentSends?: (sends: Pick<ChatCommentSends, 'sender' | 'sends'> | null) => void;
+  /** Brings a comment on the chart beside forward: a line in this chat named it. */
+  onOpenChartComment?: (comment: ArtifactCommentRef) => void;
 }
 
 function PanelLoading(): React.ReactElement {
@@ -151,80 +166,15 @@ function MarketChatScope(props: MarketChatPanelProps): React.ReactElement {
   const computers = useComputerRoots({ enabled: !!activeWorkspace });
   const folders = useMemo(() => computerFolders(activeWorkspace, null, computers), [activeWorkspace, computers]);
 
-  // Initial thread resolution. URL `?thread=` wins, then localStorage keyed by
-  // (workspace, symbol), then a new chat. This state determines which thread
-  // mounts on the keyed `<ChatBody>` — changing it forces a remount so the SSE
-  // engine can re-initialise with a different thread.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [activeThreadInit, setActiveThreadInit] = useState<string>(() => {
-    const fromUrl = readMarketViewRoute(searchParams).threadId;
-    if (fromUrl) return fromUrl;
-    return getMarketThreadId(activeWorkspaceId, symbol) ?? '__default__';
-  });
-
-  // Re-resolve thread when symbol changes: restore the last-seen thread for
-  // the new symbol in the current workspace, or start a fresh chat if none.
-  // A fresh chat also drops `?thread` from the URL; the mirror below rewrites
-  // it for a restored thread but never touches it for a default one, so a
-  // reload would otherwise reopen the previous symbol's conversation and
-  // save it as this symbol's.
-  const lastSymbolRef = useRef(symbol);
-  useEffect(() => {
-    if (lastSymbolRef.current === symbol) return;
-    lastSymbolRef.current = symbol;
-    const restored = getMarketThreadId(activeWorkspaceId, symbol);
-    setActiveThreadInit(restored ?? '__default__');
-    if (restored) return;
-    setSearchParams((p) => {
-      const next = new URLSearchParams(p);
-      if (next.has('thread')) next.delete('thread');
-      return next;
-    }, { replace: true });
-  }, [symbol, activeWorkspaceId, setSearchParams]);
-
-  // Reset to a fresh chat when the scope or workspace changes. The user
-  // explicitly chose a different scope — surface a clean slate. localStorage
-  // is keyed by (workspace, symbol), so the previous scope's pointer stays
-  // intact and is reachable via the history dropdown.
-  const prevWorkspaceRef = useRef<string | null>(activeWorkspaceId);
-  useEffect(() => {
-    const prev = prevWorkspaceRef.current;
-    if (prev === activeWorkspaceId) return;
-    prevWorkspaceRef.current = activeWorkspaceId;
-    if (prev === null || activeWorkspaceId === null) return;
-    setActiveThreadInit(`__default__#${Date.now()}`);
-    setSearchParams((p) => {
-      const next = new URLSearchParams(p);
-      if (next.has('thread')) next.delete('thread');
-      return next;
-    }, { replace: true });
-  }, [activeWorkspaceId, setSearchParams]);
-
-  const handleSelectThread = useCallback((threadId: string) => {
-    setMarketThreadId(activeWorkspaceId, symbol, threadId);
-    setActiveThreadInit(threadId);
-  }, [activeWorkspaceId, symbol]);
-
-  const handleStartNewChat = useCallback(() => {
-    clearMarketThreadId(activeWorkspaceId, symbol);
-    // Force a remount even if we were already on __default__ — append a
-    // monotonic suffix that's stripped before passing to useChatMessages.
-    setActiveThreadInit(`__default__#${Date.now()}`);
-    // Clear `?thread=` from the URL too — otherwise a refresh on the
-    // empty new-chat panel would restore the old thread from the URL,
-    // beating the freshly-cleared localStorage entry.
-    setSearchParams((p) => {
-      const next = new URLSearchParams(p);
-      if (next.has('thread')) next.delete('thread');
-      return next;
-    }, { replace: true });
-  }, [activeWorkspaceId, symbol, setSearchParams]);
+  // The thread the keyed `<ChatBody>` mounts on: a change remounts it, so the
+  // SSE engine re-initialises on the other thread.
+  const route = useMarketThreadRoute(activeWorkspaceId, symbol);
 
   if (scope === 'workspace' && !activeWorkspaceId) {
     return (
       <div className="market-panel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, padding: 16 }}>
         <span style={{ color: 'var(--color-text-tertiary)', fontSize: '0.875rem' }}>
-          {t('marketView.chatPanel.noWorkspacePrompt')}
+          {t('marketView:chatPanel.noWorkspacePrompt')}
         </span>
       </div>
     );
@@ -235,12 +185,14 @@ function MarketChatScope(props: MarketChatPanelProps): React.ReactElement {
   return (
     <WorkspaceProvider workspaceId={activeWorkspaceId} downloadFile={null} folders={folders}>
       <ChatBody
-        key={`${activeWorkspaceId}:${activeThreadInit}`}
+        key={`${activeWorkspaceId}:${route.key}`}
         {...props}
         activeWorkspaceId={activeWorkspaceId}
-        initialThreadId={activeThreadInit.split('#')[0]}
-        onSelectThread={handleSelectThread}
-        onStartNewChat={handleStartNewChat}
+        initialThreadId={route.threadId}
+        onSelectThread={route.selectThread}
+        onStartNewChat={route.startNewChat}
+        onStartThread={route.startThread}
+        firstSend={route.firstSend}
       />
     </WorkspaceProvider>
   );
@@ -251,6 +203,10 @@ interface ChatBodyProps extends MarketChatPanelProps {
   initialThreadId: string;
   onSelectThread: (threadId: string) => void;
   onStartNewChat: () => void;
+  /** Opens a new chat that sends `first` as its first message. */
+  onStartThread: (first: WidgetFirstSend) => void;
+  /** What this chat was opened to send first. */
+  firstSend?: WidgetFirstSend;
 }
 
 function ChatBody(props: ChatBodyProps): React.ReactElement {
@@ -275,10 +231,14 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     placeholder,
     onReturnToChat,
     onJumpToChart,
+    onCommentSends,
+    onOpenChartComment,
     activeWorkspaceId,
     initialThreadId,
     onSelectThread,
     onStartNewChat,
+    onStartThread,
+    firstSend,
   } = props;
 
   const { t } = useTranslation();
@@ -286,13 +246,16 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { preferences } = usePreferences();
-  const [, setSearchParams] = useSearchParams();
+  const editSearchParams = useEditSearchParams();
   const [dialogPayload, setDialogPayload] = useState<DialogPayload | null>(null);
   // Port of the preview currently shown — guards against a late URL resolution
   // reopening a dialog the user already closed (or switched away from).
   const previewPortRef = useRef<number | null>(null);
   // ChatInput handle — lets edit/regenerate/retry read the current model picker.
   const chatInputRef = useRef<ChatInputHandle>(null);
+  // The chart's "ask about this layer" lands in this composer as a pill.
+  useChartAskHandler((req) => chatInputRef.current?.addContext(layerAskContext(req)));
+  const { collectViews } = useChartComposer();
   // Set when the user stops a running turn, so the input placeholder reflects it.
   const [wasStopped, setWasStopped] = useState(false);
 
@@ -301,33 +264,22 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   const [messagesContainer, setMessagesContainer] = useState<HTMLDivElement | null>(null);
   const [transcript, setTranscript] = useState<HTMLDivElement | null>(null);
 
-  // The user's confirmed chart selections (region / price level). Render a chip
-  // per selection that still matches the live chart instance — selections drawn
-  // on another ticker/timeframe are stale and dropped on send anyway.
-  const { selections } = useChartSelections();
-  const liveSym = symbol ? symbol.toUpperCase() : '';
-  const liveTf = normalizeTimeframe(interval);
-  const chips = useMemo(
-    () => selections.filter((s) => isConfirmedFor(s, liveSym, liveTf)),
-    [selections, liveSym, liveTf],
-  );
-
   // With no workspace to pick, the scope picker still offers the Chief of Staff
   // and says why the workspace list is empty.
   const emptyWorkspacesHint = workspaces.length === 0 ? t('agents.market.workspaceDisabledReason') : null;
 
   // MarketView always has the live chart beside the chat, so inline
-  // chart-annotation cards collapse to a confirmation chip. Tell the chip
+  // chart layer cards collapse to a confirmation chip. Tell the chip
   // which instance is on screen + how to switch the chart, so a chip for a
   // different ticker/timeframe can jump the chart to it.
   const chartSurface = useMemo<ChartSurface>(
     () => ({
       chartPresent: true,
       activeSymbol: symbol ? symbol.toUpperCase() : undefined,
-      // Raw interval, not normalized: the chip compares this against an
-      // annotation's timeframe to decide "shown vs jump". A view-only interval
+      // Raw interval, not normalized: the chip compares this against a
+      // layer's timeframe to decide "shown vs jump". A view-only interval
       // like 1s (which collapses to 1day) must NOT read as active for a 1day
-      // annotation that the 1s chart can't actually display.
+      // layer that the 1s chart can't actually display.
       activeTimeframe: interval,
       onJumpToChart,
     }),
@@ -351,11 +303,11 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         const url = appendPathSuffix(result.url, preview.path);
         setDialogPayload({ type: 'preview', preview: { ...preview, url, loading: false } });
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (previewPortRef.current !== preview.port) return;
         setDialogPayload({
           type: 'preview',
-          preview: { ...preview, url: '', loading: false, error: true },
+          preview: { ...preview, url: '', loading: false, error: previewFailure(err) },
         });
       });
   }, [activeWorkspaceId]);
@@ -418,7 +370,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     // interrupted / compaction status banners.
     pendingInterrupt,
     hasActiveSubagents,
-    workspaceStarting,
+    turnStatus: { workspaceStarting, cliQueue },
     isCompacting,
     setIsCompacting,
     compactionTokens,
@@ -428,20 +380,19 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     // useTranscriptFollow below.
     handleThumbUp,
     handleThumbDown,
+    handleThumbDownFollowUp,
     feedbackByTurn,
-    returnedSteering,
-    clearReturnedSteering,
-    returnedEdit,
-    clearReturnedEdit,
     editDrafts,
   } = chat;
 
   // The market panel's thread is what the user is looking at — same active
   // contract as ChatAgent (no unseen dot for watched finishes, seen on open).
   useActiveThreadPublisher(threadId);
+  // The thread once the server has named it; undefined for a new chat.
+  const realThreadId = threadId && threadId !== '__default__' ? threadId : undefined;
 
-  // The Chief of Staff runs the default model, as the full agent does in a workspace.
-  const threadModel = useThreadModel({ threadId, isLoading });
+  // The Chief of Staff's turn may start on another Default than the account's.
+  const threadModel = useThreadModel({ threadId, isLoading, chiefOfStaff: scope === 'all' });
   const threadSubagents = useThreadSubagents({ threadId });
   const { toSend: subagentsToSend } = threadSubagents;
   const threadTuning = useThreadTuning({ threadId });
@@ -456,45 +407,60 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   useEffect(() => {
     if (!threadId || threadId === '__default__') return;
     setMarketThreadId(activeWorkspaceId, symbol, threadId);
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      if (next.get('thread') !== threadId) {
-        next.set('thread', threadId);
-      }
-      return next;
-    }, { replace: true });
+    editSearchParams((params) => params.set('thread', threadId), { replace: true });
     queryClient.invalidateQueries({ queryKey: queryKeys.threads.byWorkspace(activeWorkspaceId) });
-  }, [threadId, symbol, activeWorkspaceId, setSearchParams, queryClient]);
+  }, [threadId, symbol, activeWorkspaceId, editSearchParams, queryClient]);
 
   const showTranscript = messages.length > 0 || isLoading || isLoadingHistory;
   const follow = useStreamFollow(messagesContainer, transcript, { live: isLoading, loading: isLoadingHistory });
   // What the next send summarizes first, which every turn the reader starts carries.
   const { summary: summaryHint, starters: summarized } = useNextSummary(chat);
+  const notices = useComposerNotices({
+    threadId,
+    threadModel,
+    subagents: threadSubagents,
+    chat,
+    summary: summaryHint,
+    workspaceId: selectedWorkspaceId,
+    chiefOfStaff: scope === 'all',
+  });
   const { handleSendMessage, handleEditMessage, handleRegenerate, handleRetry } = useTranscriptFollow(
     { ...chat, ...summarized },
     follow,
     () => messagesContainer,
-    readTurnEndScroll(preferences),
+    readReplyScroll(preferences),
   );
+
+  // The comments queued for this thread's next send, shown above the text
+  // box, and the sender the chart's comment layer sends through. A comment
+  // sent alone carries the chart's skill too, as every send here does.
+  const { deck: commentDeck, take: takeQueuedComments, openers: commentOpeners } = useMarketCommentSends({
+    threadId: realThreadId,
+    workspaceId: activeWorkspaceId,
+    running: isLoading,
+    watch: chat.watchCommentSends,
+    sendToChat: (artifactComments) => whenTaken((onTaken) => {
+      const market = buildMarketSendContexts(symbol, interval, collectViews());
+      return handleSendMessage('', [market.skill], null, {
+        ...readComposerOptions(),
+        artifactComments,
+        onTaken,
+        ...(market.chartViews.length > 0 ? { chartViews: market.chartViews } : {}),
+        subagentsAllowed: subagentsToSend,
+        ...tuningToSend,
+      });
+    }),
+    onCommentSends,
+    onOpenChartComment,
+  });
+  const deckComposer = useDeckComposer(chatInputRef);
 
   // Send: shape attachments + chart screenshot like ChatAgent does.
   const handleSend = useCallback(
     ({ message, files, commands, modelOptions }: ComposerSend) => {
-      const attachments = files as unknown as AttachmentItem[];
       const slashCommands = commands as SlashCommandLike[];
-      // The drawing tools are always bound; inject the chart-annotation skill
-      // every send for its drawing guide and to tell the agent which ticker +
-      // timeframe "the chart" is (chart_id = SYMBOL:timeframe — drawing on the
-      // wrong timeframe won't show on the view the user is looking at).
-      const sym = symbol ? symbol.toUpperCase() : '';
-      const tf = normalizeTimeframe(interval);
-      const contexts: Record<string, unknown>[] = [
-        {
-          type: 'skills',
-          name: 'chart-annotation',
-          instruction: sym ? marketViewAnnotationContext(sym, tf) : undefined,
-        },
-      ];
+      const send = buildMarketSendContexts(symbol, interval, collectViews());
+      const contexts: Record<string, unknown>[] = [send.skill];
 
       // Skill contexts from typed slash commands (mirrors ChatView). Skip a
       // second chart-annotation context — it's always injected above.
@@ -506,57 +472,31 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         }
       }
 
-      const metaItems: Record<string, unknown>[] = [];
+      const metaItems: AttachmentMeta[] = [];
 
       if (chartImage) {
         contexts.push({ type: 'image', data: chartImage, description: chartImageDesc || undefined });
-        metaItems.push({
-          name: chartImageDesc || 'Chart',
-          type: 'image',
-          size: 0,
-          preview: chartImage,
-          dataUrl: chartImage,
-        });
+        metaItems.push({ name: chartImageDesc || 'Chart', type: 'image', size: 0, dataUrl: chartImage });
       }
-      if (attachments && attachments.length > 0) {
-        contexts.push(...(attachmentsToContexts(attachments as never[]) as unknown as Record<string, unknown>[]));
-        attachments.forEach((a) => {
-          metaItems.push({
-            name: a.file.name,
-            type: a.type,
-            size: a.file.size,
-            preview: a.preview ?? null,
-            dataUrl: a.dataUrl,
-          });
-        });
-      }
-
-      // Append every confirmed chart selection (region/price level + note) for
-      // the live (sym, tf); a stale one is dropped. The same set is snapshotted
-      // for the sent message's cards, and a lone note becomes the message text
-      // when the user typed nothing (so the bubble isn't empty).
-      const {
-        contexts: selectionContexts,
-        snapshots: selectionSnapshots,
-        attachments: selectionAttachments,
-        outgoingMessage,
-      } = buildChartSelectionSend(sym, tf, message);
-      contexts.push(...selectionContexts);
-      metaItems.push(...selectionAttachments);
+      const attached = attachmentSendParts(files);
+      contexts.push(...attached.contexts);
+      metaItems.push(...attached.meta);
 
       const additionalContext = contexts.length > 0 ? contexts : null;
       const attachmentMeta = metaItems.length > 0 ? metaItems : null;
+      // The queued comments go with every send, the text as their note.
+      const artifactComments = takeQueuedComments(message);
 
-      handleSendMessage(outgoingMessage, additionalContext, attachmentMeta, {
+      handleSendMessage(message, additionalContext, attachmentMeta, {
         ...modelOptions,
-        ...(selectionSnapshots.length > 0 ? { chartSelections: selectionSnapshots } : {}),
+        ...(artifactComments ? { artifactComments } : {}),
+        ...(send.chartViews.length > 0 ? { chartViews: send.chartViews } : {}),
         subagentsAllowed: subagentsToSend,
         ...tuningToSend,
       });
       onClearChartImage();
-      chartSelectionStore.clearAll();
     },
-    [symbol, interval, chartImage, chartImageDesc, handleSendMessage, onClearChartImage, subagentsToSend, tuningToSend],
+    [symbol, interval, chartImage, chartImageDesc, handleSendMessage, onClearChartImage, subagentsToSend, tuningToSend, collectViews, takeQueuedComments],
   );
 
   // Stop the running turn (the input's Stop button). Mirrors ChatView: the hook's
@@ -575,8 +515,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // Action slash commands (/compact, /offload). Mirrors ChatView's handler so
   // the input's action verbs do the same thing here.
   const handleAction = useCallback((cmd: ActionCommandLike) => {
-    if (!threadId || threadId === '__default__') return;
-    const thread = forThread(threadId);
+    if (!realThreadId) return;
+    const thread = forThread(realThreadId);
 
     const surfaceActionError = (err: unknown, fallbackKey: string, busyKey = 'chat.compactBusy') => {
       const resp = (err as { response?: { status?: number; data?: unknown } } | undefined)?.response;
@@ -597,34 +537,37 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
 
     if (cmd.name === 'compact') {
       setIsCompacting?.('summarize');
-      summarizeThread(threadId)
+      summarizeThread(realThreadId)
         .then((data: Record<string, unknown>) => {
           setIsCompacting?.(false);
-          thread.setNextSummary(null);
-          const detail = (data.summary_text as string | undefined) || undefined;
-          thread.insertNotification(t('chat.compactedNotification', { from: data.original_message_count }), 'info', detail);
+          thread.landCompaction({
+            notice: t('chat.compactedNotification', { from: data.original_message_count }),
+            detail: (data.summary_text as string | undefined) || undefined,
+          });
         })
         .catch((err: unknown) => { surfaceActionError(err, 'chat.compactionError'); setIsCompacting?.(false); });
     } else if (cmd.name === 'offload') {
       setIsCompacting?.('offload');
-      offloadThread(threadId)
+      offloadThread(realThreadId)
         .then((data: Record<string, unknown>) => {
           setIsCompacting?.(false);
-          thread.setNextSummary((data.next_summary as NextSummary | null | undefined) ?? null);
-          thread.insertNotification(t('chat.offloadedNotification', {
-            args: (data.offloaded_args as number) || 0,
-            reads: (data.offloaded_reads as number) || 0,
-          }));
+          thread.landCompaction({
+            notice: t('chat.offloadedNotification', {
+              args: (data.offloaded_args as number) || 0,
+              reads: (data.offloaded_reads as number) || 0,
+            }),
+            nextSummary: (data.next_summary as NextSummary | null | undefined) ?? null,
+          });
         })
         .catch((err: unknown) => { surfaceActionError(err, 'chat.compactionError', 'chat.offloadBusy'); setIsCompacting?.(false); });
     }
-  }, [threadId, setIsCompacting, forThread, t]);
+  }, [realThreadId, setIsCompacting, forThread, t]);
 
   // Subagent navigation — chips deep-link to ChatAgent for full subagent view.
   const handleOpenSubagentTask = useCallback((info: SubagentInfo) => {
-    if (!info.subagentId || !threadId || threadId === '__default__') return;
-    onNavigateSubagent?.(threadId, info.subagentId);
-  }, [threadId, onNavigateSubagent]);
+    if (!info.subagentId || !realThreadId) return;
+    onNavigateSubagent?.(realThreadId, info.subagentId);
+  }, [realThreadId, onNavigateSubagent]);
 
   // Main transcript only: the panel keeps no subagent cards (it hands the
   // chat engine no card updater), so a subagent's own rows never render here
@@ -637,98 +580,81 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     setDialogPayload({ type: 'toolcall', toolCallId });
   }, []);
 
-  // The panel's transcript action surface. Each member is useStableHandler'd
-  // so the context value survives every streamed chunk — the chat engine
-  // rebuilds its handlers per render, and a fresh value here would re-render
-  // every settled bubble in the panel.
-  const stableOpenSubagentTask = useStableHandler(handleOpenSubagentTask);
-  const stableToolCallDetail = useStableHandler(handleToolCallDetailClick);
-  const stableAnswerQuestion = useStableHandler(handleAnswerQuestion);
-  const stableSkipQuestion = useStableHandler(handleSkipQuestion);
-  const stableApproveCreateWorkspace = useStableHandler(handleApproveCreateWorkspace);
-  const stableRejectCreateWorkspace = useStableHandler(handleRejectCreateWorkspace);
-  const stableApproveStartQuestion = useStableHandler(handleApproveStartQuestion);
-  const stableRejectStartQuestion = useStableHandler(handleRejectStartQuestion);
-  const stableApprovePTCAgent = useStableHandler(handleApprovePTCAgent);
-  const stableRejectPTCAgent = useStableHandler(handleRejectPTCAgent);
-  const stableApproveSecretaryAction = useStableHandler(handleApproveSecretaryAction);
-  const stableRejectSecretaryAction = useStableHandler(handleRejectSecretaryAction);
-  const stableResumeCreditPause = useStableHandler(handleResumeCreditPause);
-  const stableApproveToolCall = useStableHandler(handleApproveToolCall);
-  const stableRejectToolCall = useStableHandler(handleRejectToolCall);
-  const stableEditMessage = useStableHandler((id: string, content: string) =>
-    handleEditMessage(id, content, chatInputRef.current?.getModelOptions?.()));
-  const stableRegenerate = useStableHandler((id: string) =>
-    handleRegenerate(id, chatInputRef.current?.getModelOptions?.()));
-  const stableRetry = useStableHandler(() => handleRetry(chatInputRef.current?.getModelOptions?.()));
-  // Steering the agent finished without reading comes back to the composer,
+  // Steering the agent finished without reading, edit text whose message is
+  // gone, and the files of a send a stop held back come back to the composer,
   // beside whatever was typed there since.
-  useEffect(() => {
-    if (returnedSteering) {
-      chatInputRef.current?.giveBack(returnedSteering);
-      clearReturnedSteering();
-    }
-  }, [returnedSteering, clearReturnedSteering]);
-  // Edit text whose message is gone comes back to the composer, beside
-  // whatever is typed there.
-  useEffect(() => {
-    if (returnedEdit) {
-      chatInputRef.current?.giveBack(returnedEdit);
-      clearReturnedEdit();
-    }
-  }, [returnedEdit, clearReturnedEdit]);
-  const stableThumbUp = useStableHandler(handleThumbUp);
-  const stableThumbDown = useStableHandler(handleThumbDown);
-  const stableWidgetSendPrompt = useStableHandler((text: string) => {
-    handleSendMessage(text, null, null, {});
+  useComposerGiveBack(chatInputRef, chat);
+  // A widget's prompt calls send as the box's send would, with the chart's
+  // skill and views; a new chat opens in the panel, as its "new chat" does.
+  const sendFromWidget = (text: string, parts: WidgetSendParts, options: SendOptions) => {
+    const market = buildMarketSendContexts(symbol, interval, collectViews());
+    return handleSendMessage(text, [market.skill, ...parts.contexts], null, {
+      ...options, ...parts.options, ...(market.chartViews.length > 0 ? { chartViews: market.chartViews } : {}),
+    });
+  };
+  const widgetPrompts = useWidgetPromptActions({
+    chatInputRef,
+    send: (text, parts) => sendFromWidget(text, parts, { ...readComposerOptions(), subagentsAllowed: subagentsToSend, ...tuningToSend }),
+    openThread: (text, parts, carry) => onStartThread({ text, parts, options: carry }),
+    readCarry: () => newThreadCarry(readComposerOptions(), threadSubagents, threadTuning.tuning),
   });
+  // The first message of a chat a widget's startThread opened, once its
+  // engine has mounted. The guard is set when it goes, so a strict-mode
+  // remount reschedules rather than drops it.
+  const firstSentRef = useRef(false);
+  const sendFirst = useStableHandler((first: WidgetFirstSend) => {
+    firstSentRef.current = true;
+    sendFromWidget(first.text, first.parts, first.options);
+  });
+  useEffect(() => {
+    if (!firstSend || firstSentRef.current) return;
+    const timer = setTimeout(() => sendFirst(firstSend), 100);
+    return () => clearTimeout(timer);
+  }, [firstSend, sendFirst]);
 
   const { onPublishFile, dialog: publishDialog } = usePublishFile(activeWorkspaceId);
-  const messageActions = useMemo<MessageActions>(() => ({
-    onOpenSubagentTask: stableOpenSubagentTask,
-    onToolCallDetailClick: stableToolCallDetail,
-    onAnswerQuestion: stableAnswerQuestion,
-    onSkipQuestion: stableSkipQuestion,
-    onApproveCreateWorkspace: stableApproveCreateWorkspace,
-    onRejectCreateWorkspace: stableRejectCreateWorkspace,
-    onApproveStartQuestion: stableApproveStartQuestion,
-    onRejectStartQuestion: stableRejectStartQuestion,
-    onApprovePTCAgent: stableApprovePTCAgent,
-    onRejectPTCAgent: stableRejectPTCAgent,
-    onApproveSecretaryAction: stableApproveSecretaryAction,
-    onRejectSecretaryAction: stableRejectSecretaryAction,
-    onResumeCreditPause: stableResumeCreditPause,
-    onApproveToolCall: stableApproveToolCall,
-    onRejectToolCall: stableRejectToolCall,
-    onEditMessage: stableEditMessage,
-    onRegenerate: stableRegenerate,
-    onRetry: stableRetry,
+  // The panel's transcript action surface, identity-stable across streamed
+  // chunks: the chat engine rebuilds its handlers per render, and a fresh
+  // value here would re-render every settled bubble in the panel.
+  const { messageActions } = useMessageActionBundles({
+    onOpenArtifactComment: commentOpeners,
+    onOpenSubagentTask: handleOpenSubagentTask,
+    onToolCallDetailClick: handleToolCallDetailClick,
+    onAnswerQuestion: handleAnswerQuestion,
+    onSkipQuestion: handleSkipQuestion,
+    onApproveCreateWorkspace: handleApproveCreateWorkspace,
+    onRejectCreateWorkspace: handleRejectCreateWorkspace,
+    onApproveStartQuestion: handleApproveStartQuestion,
+    onRejectStartQuestion: handleRejectStartQuestion,
+    onApprovePTCAgent: handleApprovePTCAgent,
+    onRejectPTCAgent: handleRejectPTCAgent,
+    onApproveSecretaryAction: handleApproveSecretaryAction,
+    onRejectSecretaryAction: handleRejectSecretaryAction,
+    onResumeCreditPause: handleResumeCreditPause,
+    onApproveToolCall: handleApproveToolCall,
+    onRejectToolCall: handleRejectToolCall,
+    onEditMessage: handleEditMessage,
+    onRegenerate: handleRegenerate,
+    onRetry: handleRetry,
     editDrafts,
-    onThumbUp: stableThumbUp,
-    onThumbDown: stableThumbDown,
-    onWidgetSendPrompt: stableWidgetSendPrompt,
+    onThumbUp: handleThumbUp,
+    onThumbDown: handleThumbDown,
+    onThumbDownFollowUp: handleThumbDownFollowUp,
+    widgetPrompts,
     onRevealMessage: follow.reveal,
     onPublishFile,
-  }), [
-    stableOpenSubagentTask, stableToolCallDetail,
-    stableAnswerQuestion, stableSkipQuestion, stableApproveCreateWorkspace,
-    stableRejectCreateWorkspace, stableApproveStartQuestion, stableRejectStartQuestion,
-    stableApprovePTCAgent, stableRejectPTCAgent, stableApproveSecretaryAction,
-    stableRejectSecretaryAction, stableResumeCreditPause, stableApproveToolCall, stableRejectToolCall,
-    stableEditMessage, stableRegenerate, stableRetry, editDrafts,
-    stableThumbUp, stableThumbDown, stableWidgetSendPrompt, follow.reveal, onPublishFile,
-  ]);
+    // A thread the server has named, so a failed turn's banner can offer "Report this".
+    reportThreadId: realThreadId,
+    chatInputRef,
+  });
 
   // In the Chief of Staff, carry the source thread/workspace into a PTC-agent
   // proposal so its "open in chat" deep-link lands back here. Null in a
   // workspace, since only the Chief of Staff hands work off to the workspaces.
   // Memoized: a fresh object per render would defeat the memoized bubbles downstream.
   const dispatcherContext = useMemo(
-    () =>
-      scope === 'all' && threadId && threadId !== '__default__'
-        ? { threadId, workspaceId: activeWorkspaceId }
-        : null,
-    [scope, threadId, activeWorkspaceId],
+    () => (scope === 'all' && realThreadId ? { threadId: realThreadId, workspaceId: activeWorkspaceId } : null),
+    [scope, realThreadId, activeWorkspaceId],
   );
 
   const showQuickQueries = messages.length === 0 && !isLoading && !isLoadingHistory;
@@ -736,13 +662,12 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   // Continue the current conversation in the full ChatView page. `/chat/t/:id`
   // resolves the thread's workspace on its own; we also pass it via state to
   // skip the lookup. Available once a real thread exists.
-  const canOpenInChat = !!threadId && threadId !== '__default__';
   const handleOpenInChat = useCallback(() => {
-    if (!threadId || threadId === '__default__') return;
-    navigate(`/chat/t/${threadId}`, {
+    if (!realThreadId) return;
+    navigate(`/chat/t/${realThreadId}`, {
       state: { workspaceId: activeWorkspaceId },
     });
-  }, [navigate, threadId, activeWorkspaceId]);
+  }, [navigate, realThreadId, activeWorkspaceId]);
 
   // Shared styling for the header's right-hand action chip.
   const headerBtnStyle: React.CSSProperties = {
@@ -772,9 +697,9 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   };
 
   // Session title: first user message text (truncated) or fallback to "New chat".
-  const newChatLabel = t('marketView.chatHistory.newChat');
+  const newChatLabel = t('marketView:chatHistory.newChat');
   const activeTitle = useMemo(() => {
-    if (!threadId || threadId === '__default__') return newChatLabel;
+    if (!realThreadId) return newChatLabel;
     const firstUser = (messages as unknown as Array<Record<string, unknown>>).find(
       (m) => (m.role as string) === 'user',
     );
@@ -782,7 +707,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     const trimmed = raw.trim();
     if (!trimmed) return newChatLabel;
     return trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed;
-  }, [messages, threadId, newChatLabel]);
+  }, [messages, realThreadId, newChatLabel]);
 
   return (
     <div className="market-panel">
@@ -807,17 +732,17 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
           onSelectThread={onSelectThread}
           onStartNewChat={onStartNewChat}
         />
-        {canOpenInChat ? (
+        {realThreadId ? (
           <button
             type="button"
             onClick={handleOpenInChat}
-            title={t('marketView.chatPanel.openInChat')}
+            title={t('marketView:chatPanel.openInChat')}
             style={headerBtnStyle}
             onMouseEnter={headerBtnHover}
             onMouseLeave={headerBtnLeave}
           >
             <MessageSquare style={{ width: 13, height: 13 }} />
-            {t('marketView.chatPanel.openInChat')}
+            {t('marketView:chatPanel.openInChat')}
           </button>
         ) : onReturnToChat ? (
           <button
@@ -828,7 +753,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
             onMouseLeave={headerBtnLeave}
           >
             <ArrowLeft style={{ width: 13, height: 13 }} />
-            {t('marketView.chatPanel.returnToChat')}
+            {t('marketView:chatPanel.returnToChat')}
           </button>
         ) : null}
       </div>
@@ -842,11 +767,11 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
           <div className="market-chat-empty-state" style={{ height: '100%' }}>
             <LogoLoading size={60} color="var(--color-accent-overlay)" />
             <p className="market-chat-empty-text" style={{ marginTop: 16 }}>
-              {t('marketView.chatPanel.startConversation')}
+              {t('marketView:chatPanel.startConversation')}
             </p>
             {messageError && (
               <div style={{ margin: '16px 24px 0', maxWidth: '100%', width: '100%' }}>
-                <ErrorBanner error={messageError} />
+                <ErrorBanner error={messageError} reportThreadId={realThreadId} />
               </div>
             )}
           </div>
@@ -870,7 +795,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
             </ChartSurfaceContext>
             {messageError && (
               <div style={{ margin: '8px 0' }}>
-                <ErrorBanner error={messageError} />
+                <ErrorBanner error={messageError} reportThreadId={realThreadId} />
               </div>
             )}
           </div>
@@ -899,12 +824,9 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
           compaction. Mirrors the indicators ChatView shows above its input. */}
       {((hasActiveSubagents && !isLoading)
         || workspaceStarting
+        || cliQueue
         || isCompacting
-        || threadModel.retired
-        || threadModel.lapsed
-        || threadModel.offer
-        || threadSubagents.offer !== null
-        || summaryHint.reason) && (
+        || threadModel.retired) && (
         <div style={{ padding: '0 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
           {hasActiveSubagents && !isLoading && (
             <div style={bannerStyle('transparent')}>
@@ -923,6 +845,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
               <span>{t(workspaceStarting === 'archived' ? 'chat.workspaceRestoring' : 'chat.workspaceStarting')}</span>
             </div>
           )}
+          {cliQueue && <CliQueueLine wait={cliQueue} />}
           {isCompacting && (
             <div style={bannerStyle('transparent')}>
               <span aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -936,17 +859,17 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
               )}
             </div>
           )}
-          <ThreadNotices model={threadModel} subagents={threadSubagents} summary={summaryHint} />
+          {/* Inset like the banners beside it. What else the thread says
+              about the next send is on the composer's controls. */}
+          {threadModel.retired && <RetiredModelNotice {...threadModel.retired} className="px-3" />}
         </div>
       )}
-
-      {/* Chart selection chips, directly above the input like the status banners. */}
-      <SelectionChips chips={chips} />
 
       {/* Input */}
       <ChatInput
         ref={chatInputRef}
         onSend={handleSend}
+        draftKey={threadId && threadId !== '__default__' ? draftKeys.thread(threadId) : draftKeys.market}
         disabled={isLoadingHistory || !!pendingInterrupt}
         onStop={handleStop}
         onAction={handleAction}
@@ -954,6 +877,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         scope={scope}
         onScopeChange={onScopeChange}
         model={threadModel.model}
+        sendModel={threadModel.sendModel}
         onPickModel={threadModel.pickModel}
         subagentsAllowed={threadSubagents.allowed}
         onToggleSubagents={threadSubagents.setAllowed}
@@ -969,14 +893,25 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         onRemoveChartImage={onClearChartImage}
         prefillMessage={prefillMessage}
         onClearPrefill={onClearPrefill}
-        hasExternalContext={chips.length > 0}
+        hasExternalContext={commentDeck.ready.length > 0}
+        deck={(
+          <QueuedCommentDeck
+            deck={commentDeck}
+            running={isLoading}
+            onOpen={commentOpeners}
+            {...deckComposer}
+          />
+        )}
         placeholder={
           wasStopped && !isLoading && !pendingInterrupt
             ? t('chat.placeholderStopped')
-            : (placeholder ?? t('marketView.chatPanel.defaultPlaceholder'))
+            : (commentDeck.placeholder ?? placeholder ?? t('marketView:chatPanel.defaultPlaceholder'))
         }
         threadModels={threadModels}
         tokenUsage={tokenUsage}
+        tokenUsagePending={isLoadingHistory}
+        threadId={threadId}
+        notices={notices}
       />
 
       <MarketDetailDialog payload={dialogPayload} onClose={handleCloseDialog} getToolCallProcess={getToolCallProcess} />

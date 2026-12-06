@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 
 from ptc_agent.core.paths import (
     EXEC_SCRIPT_PREFIX,
@@ -20,6 +21,7 @@ from ptc_agent.core.paths import (
 )
 from ptc_agent.core.sandbox.providers import _ssh_bootstrap as bootstrap
 from ptc_agent.core.sandbox.providers._proc_sh import EXEC_MARK, PROC_SH, ps_start_sh
+from ptc_agent.core.sandbox.providers._ssh_root import CLAIM_HOLD, ROOT_MARKER
 from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
 
 # The login shell parses only this line. Its quoted part holds no ' or \, which
@@ -36,6 +38,11 @@ FRAME_STOPPED = FRAME_MARK + b"stopped"
 
 # After a TERM, how long a group has to exit before it gets a KILL.
 TERM_GRACE_S = 3
+
+# Kept from a command's output, so one runaway command cannot take the
+# server's memory. Past it the rest is read and dropped, so the command is
+# never blocked writing.
+OUTPUT_CAP = 32 * 1024 * 1024
 
 # The last field is where the machine sees the connection come from, the
 # address sshd matched the key's from= against.
@@ -216,15 +223,16 @@ def uninstall_script(root: str, sandbox_id: str) -> str:
         '  [ -n "$t" ] && nohup rm -rf -- "$t" >/dev/null 2>&1 &\n'
         "}\n"
         f"{bootstrap.LOCK_SH}"
-        f"{_CLAIM_HOLD}"
+        f"{CLAIM_HOLD}"
         'o=; { read -r o < "$m"; } 2>/dev/null\n'
         'if [ -d "$r" ] && [ ! -L "$r" ] && [ -n "$o" ] && [ "$o" = "$me" ]; then\n'
         # A root that is a disk of its own empties into a trash on that disk,
         # since one beside it would make every move a copy; such a root can
-        # never go itself, so it is kept. Its mount point ends df's line,
-        # spaces and all.
-        '  case "$(df -P -- "$r" 2>/dev/null | sed -n 2p)" in\n'
-        '    *" $r") trash "$r" ;;\n'
+        # never go itself, so it is kept. A flag says so, since the detached
+        # delete may have taken its trash before the root is read. Its mount
+        # point ends df's line, spaces and all.
+        '  d=; case "$(df -P -- "$r" 2>/dev/null | sed -n 2p)" in\n'
+        '    *" $r") d=1; trash "$r" ;;\n'
         '    *) trash "$(dirname -- "$r")" ;;\n'
         "  esac\n"
         "  k=0\n"
@@ -249,12 +257,12 @@ def uninstall_script(root: str, sandbox_id: str) -> str:
         "  gone\n"
         # Finder's view settings, left in any folder a Mac has shown, are
         # no file of the owner's.
-        f'  if [ -n "$(ls -A -- "$r" | grep -vxF -e {q(ROOT_MARKER)} -e .DS_Store | head -n 1)" ]; then echo root kept\n'
+        f'  if [ -n "$d" ] || [ -n "$(ls -A -- "$r" | grep -vxF -e {q(ROOT_MARKER)} -e .DS_Store | head -n 1)" ]; then echo root kept\n'
         '  else rm -f -- "$m" "$r"/.DS_Store; rmdir -- "$r" 2>/dev/null || echo root kept; fi\n'
         # Not this computer's (its mark gone, or another's): left as it is.
         'elif [ -e "$r" ] || [ -L "$r" ]; then echo root kept\n'
         "fi\n"
-        'rmdir -- "$h" 2>/dev/null\n'
+        'trap - EXIT; rm -f -- "$h"\n'
         'if [ -d "$s" ] && [ ! -L "$s" ]; then\n'
         # The install's lock, so none starts, or is part done, while the
         # runtime goes; under it, a ``.install.*`` left is a dead install's.
@@ -282,6 +290,17 @@ def uninstall_script(root: str, sandbox_id: str) -> str:
         "  fi\n"
         "fi\n"
         '[ "$f" = 0 ]\n'
+    )
+
+
+def hold_awake_script(seconds: int) -> str:
+    """Hold a Mac out of idle sleep for ``seconds``, detached so the script
+    returns at once. Not one of the computer's processes, so no stop ends it:
+    it is short and runs out by itself. A machine with no ``caffeinate`` does
+    nothing."""
+    return (
+        f"{{ [ ! -x /usr/bin/caffeinate ] || nohup /usr/bin/caffeinate -i -t {int(seconds)}; }} "
+        "</dev/null >/dev/null 2>&1 &\n"
     )
 
 
@@ -397,27 +416,7 @@ def env_file(env: Mapping[str, str], home: str, root: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-# -- The root folder ------------------------------------------------------------
-
-# A file, not ``.langalpha``: that is the runtime's folder in the home, and a
-# home holding it must not read as some computer's root.
-ROOT_MARKER = ".langalpha-root"
-
-
-# One claim of a root at a time on the login, from the look at the folder to
-# the mark: two starts that both found it free would each mark it, and an
-# uninstall taking a root's folders out holds it too, so no claim lands
-# between its look at the mark and what it deletes. Held in ``$c``, the
-# computers folder. A claim takes moments, so a hold older than that was cut
-# off; one still held after the wait is exit 15, inside the command's timeout.
-_CLAIM_HOLD = (
-    'h="$c/.claiming"; n=0; mkdir -p -- "$c" || exit 9\n'
-    'until mkdir -- "$h" 2>/dev/null; do\n'
-    '  n=$((n + 1)); [ "$n" -le 20 ] || exit 15\n'
-    '  if [ -n "$(find "$h" -prune -mmin +2 2>/dev/null)" ]; then rmdir -- "$h" 2>/dev/null; else sleep 1; fi\n'
-    "done\n"
-    "trap 'rmdir -- \"$h\" 2>/dev/null' EXIT; trap 'exit 1' HUP INT TERM\n"
-)
+# -- The root folder (claimed and checked in ``_ssh_root``) --------------------
 
 
 def knows_computer_script(home: str, computer_id: str, root: str | None) -> str:
@@ -437,192 +436,6 @@ def knows_computer_script(home: str, computer_id: str, root: str | None) -> str:
         )
     return "\n".join(lines) + "\nexit 0\n"
 
-
-def claim_root_script(
-    path: str,
-    computer_id: str | None,
-    *,
-    computers: str,
-    cleared: str,
-    forget: Iterable[str] = (),
-) -> str:
-    """Mark *path* as *computer_id*'s root, once *cleared*, the computer that
-    marked it, was cleared from it.
-
-    The cleared computer's mark would otherwise stay until a start marks the
-    folder, and that computer's own uninstall empties a folder its mark names.
-    *forget* are paths under each folder in the root that only vouch for what
-    the cleared computer laid there, such as a restore's marker, removed so
-    they cannot stand for this computer's files.
-
-    Under the claim hold starts take in *computers*, and only over the cleared
-    computer's mark (or none, or the taker's own): a start that took the
-    folder since it was cleared is refused with exit 10 and its id printed,
-    not overwritten. Any other exit is one ``root_dir_error`` words.
-    *computer_id* None, a computer with no id on the machine yet, forgets
-    without marking: its first start marks the folder, which the cleared
-    computer's mark no longer keeps from it.
-    """
-    q = shlex.quote
-    lines = [
-        f"r={q(path.rstrip('/'))}; c={q(computers)}",
-        '[ -d "$r" ] && [ ! -L "$r" ] || exit 0',
-        _CLAIM_HOLD.rstrip("\n"),
-        f'm="$r"/{q(ROOT_MARKER)}; o=; {{ read -r o < "$m"; }} 2>/dev/null',
-        f'[ -z "$o" ] || [ "$o" = {q(cleared)} ] || [ "$o" = {q(computer_id or "")} ] '
-        '|| { printf \'%s\\n\' "$o"; exit 10; }',
-    ]
-    names = [n for n in forget if n]
-    if names:
-        targets = " ".join(f'"$d"/{q(n)}' for n in names)
-        lines.append(
-            'for d in "$r"/*; do [ -d "$d" ] && [ ! -L "$d" ] || continue; '
-            f"rm -f -- {targets}; done"
-        )
-    if computer_id:
-        lines.append(f'printf %s {q(computer_id)} > "$m" || exit 9')
-    return "\n".join(lines) + "\n"
-
-
-def root_dir_script(path: str, *, computers: str, computer_id: str | None) -> str:
-    """Exit 0 when *path* is, or can become, this computer's own root folder.
-
-    A computer deletes and moves folders by name under its root, so it takes
-    only a root no one else's files are in: a missing folder, which it makes
-    (with passwordless sudo where the user cannot), an empty one, or one a
-    computer marked as its root, and never one every account may write in,
-    such as ``/tmp``, where anyone can plant entries the computer would then
-    treat as its own, or one named through a symbolic link (or, on a Mac, in
-    other letter case), whose files the server would read as outside it.
-    The folder must be the login's own, and taking it leaves only the login
-    able to write in it and in the workspace folders at its top: another
-    account that could would swap in a folder of its own, whose
-    ``.agents/tools`` the agent imports. Nothing deeper is touched, since
-    the folders below are the owner's. ``computer_id`` None checks, as the
-    probe does; given, the folder is made and marked, and ``_internal``,
-    which holds the computer's credentials, kept to the user. A start also
-    keeps a root without the mark when the computer's own folder under
-    *computers* exists, so a lost mark does not lock a computer out of its
-    files. A root marked by another computer that still exists is refused
-    with exit 10, and the id the mark holds printed. Claims on one login run
-    one at a time and make the claiming computer's folder under *computers*,
-    so two starts at once cannot both take a folder; exit 15 is one that
-    waited too long for its turn. Any other exit is one ``root_dir_error``
-    words.
-    """
-    i = SandboxLayout.INTERNAL_DIR
-    if computer_id is None:
-        make, sudo, claim, hold = "exit 0", "sudo -n true", "exit 0", ""
-    else:
-        make = 'mkdir -p -- "$w" 2>/dev/null && claim'
-        sudo = 'sudo -n install -d -o "$(id -un)" -g "$(id -gn)" -- "$w"'
-        claim = "claim"
-        hold = _CLAIM_HOLD
-    return (
-        f"w={shlex.quote(path)}; c={shlex.quote(computers)}; "
-        f'me={shlex.quote(computer_id or "")}; m="$w/{ROOT_MARKER}"; o=\n'
-        # What it makes, the folder's parents included, only the login writes.
-        "umask go-w\n"
-        f"{hold}"
-        "claim() {\n"
-        '  [ -n "$o" ] && [ "$o" = "$me" ] || printf \'%s\\n\' "$me" > "$m" || exit 9\n'
-        '  chmod go-w "$w" 2>/dev/null\n'
-        '  [ -z "$(find "$w" -prune \\( -perm -0020 -o -perm -0002 \\) 2>/dev/null)" ] || exit 14\n'
-        '  for x in "$w"/* "$w"/.[!.]* "$w"/..?*; do\n'
-        '    [ -d "$x" ] && [ ! -L "$x" ] || continue\n'
-        '    if [ -O "$x" ]; then chmod go-w "$x" 2>/dev/null\n'
-        '    elif [ -z "$(find "$x" -prune -user 0 2>/dev/null)" ]; then exit 13; fi\n'
-        "  done\n"
-        f'  mkdir -p -- "$w/{i}" && chmod 700 "$w/{i}" || exit 9\n'
-        # The mark keeps another computer out only once this one's folder
-        # exists, so it is made before the next claim may look, and last, so
-        # a claim refused above leaves none to lock the retry out.
-        '  mkdir -p -- "$c/$me" && chmod 700 "$c/$me" || exit 9\n'
-        "  exit 0\n"
-        "}\n"
-        'real() { [ "$(cd -P -- "$1" 2>/dev/null && env pwd -P)" = "$1" ] || exit 12; }\n'
-        'if [ -d "$w" ]; then\n'
-        '  real "$w"\n'
-        '  [ -r "$w" ] && [ -w "$w" ] && [ -x "$w" ] || exit 4\n'
-        '  [ -z "$(find "$w" -prune -perm -0002 2>/dev/null)" ] || exit 11\n'
-        '  [ -O "$w" ] || exit 13\n'
-        '  if [ -e "$m" ]; then\n'
-        '    { read -r o < "$m"; } 2>/dev/null\n'
-        '    if [ -n "$o" ] && [ "$o" != "$me" ] && [ -d "$c/$o" ]; then\n'
-        "      printf '%s\\n' \"$o\"; exit 10\n"
-        "    fi\n"
-        '  elif [ -n "$(ls -A -- "$w" | head -n 1)" ]; then\n'
-        '    [ -n "$me" ] && [ -d "$c/$me" ] || exit 8\n'
-        "  fi\n"
-        f"  {claim}\n"
-        "fi\n"
-        '[ -e "$w" ] && exit 6\n'
-        'p=$w; while [ ! -e "$p" ]; do p=$(dirname -- "$p"); done\n'
-        '[ -d "$p" ] || exit 7\n'
-        'real "$p"\n'
-        f'if [ -w "$p" ] && [ -x "$p" ]; then {make}; fi\n'
-        f"e=$(LC_ALL=C {sudo} </dev/null 2>&1 >/dev/null) && {claim}\n"
-        'case "$e" in *tty*) exit 5 ;; esac\n'
-        "exit 3\n"
-    )
-
-
-def root_dir_error(
-    exit_code: int | None, *, path: str, user: str, host: str
-) -> SSHConnectError | None:
-    """What ``root_dir_script``'s exit says about the folder, None when it will do."""
-    if exit_code == 0:
-        return None
-    choose = f"Choose a folder {user} owns."
-    if exit_code == 4:
-        message = f"{path} exists on {host}, but {user} cannot read and write in it."
-    elif exit_code == 5:
-        message = (
-            f"Could not create {path} on {host}: {user} cannot write to its "
-            f"parent, and sudo for {user} requires a terminal (requiretty in "
-            "sudoers)."
-        )
-    elif exit_code == 6:
-        message = f"{path} on {host} is a file, not a folder."
-    elif exit_code == 7:
-        message = f"Could not create {path} on {host}: part of that path is a file."
-    elif exit_code == 8:
-        message = f"{path} on {host} already holds files."
-        choose = "Choose a new or empty folder."
-    elif exit_code == 9:
-        message = f"Could not set up {path} on {host} for {user}."
-    elif exit_code == 10:
-        message = f"{path} on {host} is already another computer's folder."
-        choose = "Choose a new or empty folder."
-    elif exit_code == 11:
-        message = f"{path} on {host} is open to every account on the machine."
-    elif exit_code == 12:
-        message = f"{path} on {host} is reached through a symbolic link."
-        choose = "Enter the folder by its real path."
-    elif exit_code == 13:
-        message = (
-            f"{path} on {host}, or a folder at its top, belongs to another account."
-        )
-    elif exit_code == 14:
-        message = f"Could not make {path} on {host} writable by {user} alone."
-        choose = "Choose a folder on a disk that keeps file permissions."
-    else:
-        message = (
-            f"Could not create {path} on {host}: {user} cannot write to its "
-            "parent and has no passwordless sudo."
-        )
-    return SSHConnectError("root_dir", f"{message} {choose}")
-
-
-
-def folder_marked_message(path: str, host: str) -> str:
-    """The refusal of a folder another computer marked. The client offers the
-    take-over itself, so a build without the offer reads it as whole."""
-    return (
-        f"{path} on {host} is the folder of a LangAlpha computer this account "
-        "does not have, perhaps one from another account or an earlier "
-        "install. Choose a new or empty folder."
-    )
 
 # -- Process groups and sessions ------------------------------------------------
 
@@ -742,6 +555,102 @@ def framed_script(
         'exit "$__la_rc"',
     ]
     return "\n".join(lines) + "\n"
+
+
+@dataclass
+class FramedResult:
+    """A framed command's outcome as the runtime reports it."""
+
+    stdout: bytes
+    stderr: bytes  # the command's own, when not merged
+    exit_code: int | None
+    pgid: int | None  # the command's group, reported before it ran
+    stopped: bool  # refused: the computer is marked stopped
+    timed_out: bool = False
+    framing_error: str = ""  # why the command did not start, as far as known
+    stdout_bytes: int = 0
+
+    @property
+    def started(self) -> bool:
+        """The group began, so the command ran."""
+        return self.pgid is not None
+
+    @classmethod
+    def parse(
+        cls,
+        stdout: bytes,
+        stderr: bytes,
+        *,
+        exit_code: int | None,
+        timed_out: bool = False,
+        stdout_bytes: int = 0,
+    ) -> FramedResult:
+        """Read what a framed script wrote, its markers taken out.
+
+        Anything before a marker came from the login shell's startup files, not
+        from the command, and is dropped from the command's output.
+        """
+        begin = stdout.find(FRAME_BEGIN, 0, 1 << 16)
+        if begin >= 0:
+            stdout = stdout[begin + len(FRAME_BEGIN) :]
+        pgid: int | None = None
+        stopped = False
+        marker = stderr.find(FRAME_PGID)
+        if marker >= 0:
+            end = stderr.find(b"\n", marker)
+            end = len(stderr) if end < 0 else end
+            value = stderr[marker + len(FRAME_PGID) : end]
+            pgid = int(value) if value.isdigit() else None
+            noise, stderr = stderr[:marker], stderr[end + 1 :]
+        else:
+            stopped = FRAME_STOPPED in stderr
+            noise, stderr = stderr, b""
+        return cls(
+            stdout=stdout,
+            stderr=stderr,
+            exit_code=exit_code,
+            pgid=pgid,
+            stopped=stopped,
+            timed_out=timed_out,
+            framing_error=noise.decode(errors="replace").strip(),
+            stdout_bytes=stdout_bytes,
+        )
+
+    def text(self) -> str:
+        """The command's output, saying so when ``OUTPUT_CAP`` cut it."""
+        text = self.stdout.decode(errors="replace")
+        if self.stdout_bytes > OUTPUT_CAP:
+            text += (
+                f"\n[output truncated: kept the first {OUTPUT_CAP // (1024 * 1024)} MiB "
+                f"of {self.stdout_bytes} bytes]"
+            )
+        return text
+
+    def outcome(self, *, timeout: float, what: str) -> tuple[str, str, int]:
+        """The stdout, stderr and exit code ``exec`` reports for a run that
+        found the computer running."""
+        stdout = self.text()
+        stderr = self.stderr.decode(errors="replace")
+        if self.timed_out and self.started:
+            return (
+                stdout,
+                f"{stderr}timeout: the {what} ran past {timeout}s and was stopped",
+                -1,
+            )
+        if self.timed_out:
+            # The script went out but never reached the command.
+            return (
+                stdout,
+                f"timeout: the {what} did not start within {timeout}s",
+                -1,
+            )
+        if not self.started:
+            return (
+                stdout,
+                self.framing_error or f"the {what} could not be started",
+                self.exit_code or -1,
+            )
+        return stdout, stderr, -1 if self.exit_code is None else self.exit_code
 
 
 def kill_group_script(computer_dir: str, pgid: int, *, root: bool) -> str:

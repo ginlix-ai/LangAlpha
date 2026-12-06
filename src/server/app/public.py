@@ -41,8 +41,18 @@ from src.server.app.share_access import (
     get_shared_thread,
     resolve_link,
 )
+from src.server.database.conversation import get_thread_by_share_token
+from src.server.services import member_grants
+from src.server.services.account import serves_public_links
+from src.server.services.share_audience import (
+    ORGANIZATION,
+    PUBLIC,
+    admits_member,
+    members_only,
+    thread_audience,
+)
 from src.server.app.share_files import share_files_router
-from src.server.app.workspace_sandbox import owner_preview_url, with_preview_path
+from src.server.app.workspace_sandbox import owner_preview, with_preview_path
 from src.server.database import artifacts as artifacts_db
 from src.server.database.artifacts import Artifact, Version
 from src.server.database.conversation.replay_rows import get_replay_thread_data
@@ -55,7 +65,7 @@ from src.server.services.artifacts.snapshot import (
     SnapshotUnavailable,
     legacy_snapshot,
 )
-from src.server.services.preview_base import preview_base
+from src.server.services.preview_base import artifact_base
 from src.server.services.preview_links import signed_url_expires_at
 from src.server.utils.api import PageViewer, Viewer, database_unavailable
 from src.server.utils.error_sanitization import single_line
@@ -84,7 +94,7 @@ async def _latest_shared_version(artifact: Artifact | None) -> tuple[Artifact, V
     """
     if artifact is None or not artifact.shared:
         raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
-    if artifact.latest_seq == 0:
+    if artifact.shared_seq == 0:
         try:
             artifact = await legacy_snapshot(artifact)
         except LegacyRefused:
@@ -98,15 +108,16 @@ async def _latest_shared_version(artifact: Artifact | None) -> tuple[Artifact, V
         if not artifact.shared:
             raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
     # The revision and the seq come from one read of the row, so the grant
-    # minted from them names a version the row named at that revision.
-    latest = await artifacts_db.get_version(artifact.artifact_id, artifact.latest_seq)
-    if latest is None:
+    # minted from them names a version the row named at that revision. Never
+    # ``latest_seq``: a kept record's turns cut versions for its owner alone.
+    shared = await artifacts_db.get_version(artifact.artifact_id, artifact.shared_seq)
+    if shared is None:
         raise HTTPException(status_code=503, detail="File unavailable")
-    return artifact, latest
+    return artifact, shared
 
 
-async def _file_metadata(access: LinkAccess) -> dict[str, Any]:
-    """A file link: the live file to its owner, the latest version to anyone
+async def _file_metadata(access: LinkAccess, viewer_id: str | None) -> dict[str, Any]:
+    """A file link: the live file to its owner, the shared version to anyone
     else.
 
     The owner reads and comments on the file as it is now, framed through the
@@ -126,20 +137,29 @@ async def _file_metadata(access: LinkAccess) -> dict[str, Any]:
             "path": link.path,
             "shared": link.shared,
             "latest_seq": link.artifact.latest_seq if link.artifact else 0,
+            "shared_seq": link.artifact.shared_seq if link.artifact else 0,
             "frame_base": grant_prefix(grant),
             "expires_in": seconds_left(grant.expires_at),
         }
 
     artifact, latest = await _latest_shared_version(link.artifact)
     seq = latest.seq
-    visitor = await artifact_grants.mint_artifact_share_grant(
-        link.code, artifact.artifact_id, revision=artifact.revision, seq=seq
-    )
-    base = preview_base()
+    if access.member:
+        # Bound to this member, and judged again on every frame request.
+        visitor = await member_grants.mint_file_grant(
+            link.code, artifact.artifact_id, revision=artifact.revision, seq=seq,
+            viewer_id=viewer_id or "",
+        )
+    else:
+        visitor = await artifact_grants.mint_artifact_share_grant(
+            link.code, artifact.artifact_id, revision=artifact.revision, seq=seq
+        )
+    base = artifact_base()
     entry = latest.entry_path
     return {
         "kind": "file",
         "access": "public",
+        "audience": ORGANIZATION if access.member else PUBLIC,
         "artifact_id": artifact.artifact_id,
         "name": entry.rsplit("/", 1)[-1],
         "path": entry,
@@ -167,14 +187,17 @@ async def _link_metadata(
     link = access.link
     if link.kind == KIND_APP:
         # An app link is never shared, so only its owner is ever here.
-        url = await owner_preview_url(link.workspace_id, user_id, link.port)
+        preview = await owner_preview(link.workspace_id, user_id, link.port)
         return {
             "kind": "app",
             "title": link.display_title,
-            "url": with_preview_path(url, path or link.path),
-            "expires_in": seconds_left(await signed_url_expires_at(url)),
+            # With the URL, so the page keys the owner's grant by the command
+            # this URL's app was started with and by no earlier one.
+            "command_key": preview.command_key,
+            "url": with_preview_path(preview.url, path or link.path),
+            "expires_in": seconds_left(await signed_url_expires_at(preview.url)),
         }
-    return await _file_metadata(access)
+    return await _file_metadata(access, user_id)
 
 
 @router.get("/shared/{share_token}")
@@ -196,23 +219,40 @@ async def get_shared_thread_metadata(
     # cache between here and the browser may hand it to the next visitor.
     response.headers["Cache-Control"] = "no-store"
     viewer = Viewer(None) if view_as == "visitor" else page_viewer
+    member_grant = None
     try:
         access = await resolve_link(share_token, user_id=viewer.user_id)
-        thread = None if access is not None else await get_shared_thread(share_token)
+        if access is None:
+            thread, member_grant = await _shared_thread_for(share_token, viewer.user_id)
     except HTTPException as e:
         # Not found is said only to a viewer the keys could check. Any other
-        # may be the owner, and a private link and an unknown code must still
-        # answer alike, so both wait for the keys.
-        if e.status_code == 404 and viewer.unconfirmed is not None:
+        # may be the owner or a member, and a private link and an unknown
+        # code must still answer alike, so both wait for the keys.
+        if e.status_code in (401, 404) and viewer.unconfirmed is not None:
             raise viewer.unconfirmed from None
+        # A suspended account reads as signed out, yet signing in again
+        # would open nothing: not found, as for any other non-member.
+        if e.status_code == 401 and viewer.suspended:
+            raise HTTPException(status_code=404, detail=LINK_NOT_FOUND) from None
         raise
     if access is not None:
         return await _link_metadata(access, viewer.user_id, path)
 
     perms = get_permissions(thread)
     allow_files = perms.get("allow_files", False)
+    members = (
+        {
+            "audience": ORGANIZATION,
+            # Stands in for the token on the replay and file routes.
+            "grant": member_grant.token,
+            "expires_in": seconds_left(member_grant.expires_at),
+        }
+        if member_grant is not None
+        else {}
+    )
 
     return {
+        **members,
         "kind": "thread",
         "thread_id": str(thread["conversation_thread_id"]),
         "title": thread.get("title"),
@@ -239,6 +279,30 @@ async def get_shared_thread_metadata(
     }
 
 
+async def _shared_thread_for(
+    share_token: str, viewer_id: str | None
+) -> tuple[dict[str, Any], member_grants.ThreadGrant | None]:
+    """The thread a token opens for this viewer, with the grant a member's
+    page carries to the replay and file routes. A link that opens to anyone
+    answers as ``get_shared_thread`` does; a members-only one asks a
+    signed-out visitor to sign in and is not found by a non-member."""
+    thread = await get_thread_by_share_token(share_token)
+    if not thread:
+        raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
+    owner_id = thread.get("owner_id")
+    if thread_audience(get_permissions(thread)) != ORGANIZATION:
+        if not await serves_public_links(owner_id):
+            raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
+        return thread, None
+    if viewer_id is None:
+        raise members_only()
+    if not member_grants.can_hold(viewer_id) or not await admits_member(
+        viewer_id, owner_id
+    ):
+        raise HTTPException(status_code=404, detail=LINK_NOT_FOUND)
+    return thread, await member_grants.mint_thread_grant(share_token, viewer_id)
+
+
 # =============================================================================
 # REPLAY
 # =============================================================================
@@ -252,7 +316,8 @@ async def replay_shared_thread(share_token: str):
     owner sees; the thread resolves through the share token and every event
     passes ``ShareRedaction`` on the way out.
     """
-    from src.server.services.history.replay import finish_lines, read_replay_page
+    from src.server.services.history.replay.borrowed import read_thread_page
+    from src.server.services.forks.model import ForkLineage
 
     try:
         thread = await get_shared_thread(share_token)
@@ -260,22 +325,47 @@ async def replay_shared_thread(share_token: str):
         rows = await get_replay_thread_data(thread_id)
         if rows is None:
             raise HTTPException(status_code=404, detail="Shared thread not found")
-        page, _ = await read_replay_page(rows)
+        # A fork's borrowed turns show as its maker may read them now. In a
+        # shared workspace the thread's owner is the workspace, which reads
+        # every thread, so a link read as it would show a source its member
+        # has since made private.
+        lineage = ForkLineage.parse(rows.thread.get("fork"))
+        page = await read_thread_page(rows, lineage.by if lineage is not None else rows.owner_id)
         # Public replay has no /status reconciliation at all, so without the
         # stamp its task cards would be stuck "running" forever (see
         # history/task_status.py). Only the whitelisted status value is added,
         # which redaction leaves as it is.
-        await finish_lines(thread_id, page.lines, status_only=True)
+        lines = await page.finish(for_share=True)
     except DATABASE_UNAVAILABLE as e:
         # As the owner's replay answers it.
         raise database_unavailable("replaying a shared thread", logger, e)
-    items = [line.item() for line in page.lines]
-    redaction = ShareRedaction(items)
+    items = [line.item() for line in lines]
+    # A fork's borrowed turns arrive under the threads that hold them; the
+    # share names them as its own, as it names the divider's stand-ins, so
+    # its viewers learn none of the owner's other chats.
+    borrowed_from = (
+        {a.thread_id for a in lineage.borrow.ancestors}
+        if lineage is not None and lineage.borrow is not None
+        else set()
+    )
+
+    def source(data: dict[str, Any]) -> str:
+        held_by = data.get("thread_id")
+        return held_by if held_by in borrowed_from else thread_id
+
+    # Redacted per thread that holds the turns: a call's name follows its id
+    # within one stream, and ids one provider repeats across two chats must
+    # not lend a name from one to the other.
+    by_source: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        by_source.setdefault(source(item["data"]), []).append(item)
+    redactions = {key: ShareRedaction(held) for key, held in by_source.items()}
 
     async def event_generator():
         seq = 0
         for item in items:
             event_type, data = item["event"], item["data"]
+            redaction = redactions[source(data)]
             if event_type == "user_message":
                 replay_data = _shared_user_message(redaction, data)
             else:
@@ -283,6 +373,8 @@ async def replay_shared_thread(share_token: str):
                 if replay_data is None:
                     continue
                 replay_data.setdefault("thread_id", thread_id)
+            if replay_data.get("thread_id") in borrowed_from:
+                replay_data["thread_id"] = thread_id
             seq += 1
             yield (
                 f"id: {seq}\n"

@@ -4,20 +4,18 @@
  * their own because both ends are drawn during them: the chips' shapes run
  * between the tray and the dock in the composer's toolbar.
  */
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { useReducedMotion } from '@/lib/framer';
-import { trayChipCount, type TrayContents } from './useTrayContents';
+import { LIQUID_FALLBACK_MS } from './trayLiquid';
+import type { TrayContents } from './useTrayContents';
 
 export type TrayFoldPhase = 'open' | 'folding' | 'folded' | 'unfolding';
 
-/** Seconds each shape of a liquid run takes, and between one shape and the next. */
-export const SHAPE_RUN = 0.5;
-export const SHAPE_STAGGER = 0.045;
+/** The phases a liquid run draws. */
+export type LiquidPhase = Extract<TrayFoldPhase, 'folding' | 'unfolding'>;
 
-/** One liquid run of `shapes` shapes, the last one's stagger included. */
-export function liquidRunMs(shapes: number): number {
-  return (SHAPE_RUN + SHAPE_STAGGER * Math.max(0, shapes - 1)) * 1000;
-}
+/** Where each run lands. */
+const END: Readonly<Record<LiquidPhase, TrayFoldPhase>> = { folding: 'folded', unfolding: 'open' };
 
 /** How far the reader scrolls before a tray poured out of its dock folds again. */
 const PEEK_SCROLL_PX = 48;
@@ -34,6 +32,9 @@ interface TrayFoldInputs {
    *  transcript: the tray stays in its dock there, where a row of chips would
    *  take the page's room. A peek still pours it out until the composer moves. */
   docked?: boolean;
+  /** A row above the composer holds the tray's place (another person's turn):
+   *  the tray waits in its dock until the row goes, and a peek pours it out. */
+  covered?: boolean;
 }
 
 export interface TrayFold {
@@ -42,24 +43,28 @@ export interface TrayFold {
   trayRef: RefObject<HTMLDivElement | null>;
   /** The dock in the composer's toolbar that the chips fold into. */
   dockRef: RefObject<HTMLButtonElement | null>;
-  /** Pours the folded tray out where the reader is, until they scroll on. */
+  /** Pours the folded tray out where the reader is, until they scroll back up. */
   peek: () => void;
+  /** The liquid's last shape landed: ends the run of `ran`, if it is still the one going. */
+  settle: (ran: LiquidPhase) => void;
 }
 
-/** What a fold takes out of the transcript's bottom padding: the tray and the gap under it. */
+/** What a fold takes out of the transcript's bottom padding: the tray and the
+ *  gap under it, to the next row drawn (a hidden one has no place to measure). */
 function foldDrop(tray: HTMLElement | null): number {
   if (!tray) return 0;
-  const next = tray.nextElementSibling;
+  let next = tray.nextElementSibling;
+  while (next instanceof HTMLElement && next.hidden) next = next.nextElementSibling;
   return next instanceof HTMLElement ? next.offsetTop - tray.offsetTop : tray.offsetHeight;
 }
 
-export function useTrayFold({ scrolledUp, jumping, contents, getScroller, docked = false }: TrayFoldInputs): TrayFold {
+export function useTrayFold({ scrolledUp, jumping, contents, getScroller, docked = false, covered = false }: TrayFoldInputs): TrayFold {
   // Framer reads the setting once, at mount: a change applies from the next
   // thread opened.
   const reducedMotion = useReducedMotion();
   const up = scrolledUp || jumping;
   const [peeking, setPeeking] = useState(false);
-  if (peeking && !up && !docked) setPeeking(false);
+  if (peeking && !up && !docked && !covered) setPeeking(false);
   // The composer moving is a new place: a peek was for the old one. It
   // arrives already folded or open rather than running its chips across.
   const [wasDocked, setWasDocked] = useState(docked);
@@ -76,7 +81,7 @@ export function useTrayFold({ scrolledUp, jumping, contents, getScroller, docked
   if (clearOfTray && !up) setClearOfTray(false);
   const [phase, setPhase] = useState<TrayFoldPhase>(up ? 'folded' : 'open');
   const inLayout = phase === 'open' || phase === 'unfolding';
-  const folded = !(peeking && !moved) && (docked || (up && (clearOfTray || !inLayout)));
+  const folded = !(peeking && !moved) && (docked || covered || (up && (clearOfTray || !inLayout)));
   // Instant under reduced motion, and while the tray is empty: a liquid run
   // started with no chips has no shapes to draw for its whole length.
   const animate = !reducedMotion && !!contents && !moved;
@@ -85,14 +90,16 @@ export function useTrayFold({ scrolledUp, jumping, contents, getScroller, docked
   // their way between two places and can only arrive at one of them.
   if (folded && phase === 'open') setPhase(animate ? 'folding' : 'folded');
   if (!folded && phase === 'folded') setPhase(animate ? 'unfolding' : 'open');
-  // Timed by the chips the run starts with, which are the shapes the tray
-  // measures for it: a chip that comes or goes mid-run is not in it.
-  const runMs = useEffectEvent(() => liquidRunMs(trayChipCount(contents)));
+  // A run ends when its liquid lands (`settle`), which only the liquid can
+  // time: it draws one shape per thing in the row it measured.
+  const settle = useCallback((ran: LiquidPhase) => {
+    setPhase((current) => (current === ran ? END[ran] : current));
+  }, []);
   useEffect(() => {
     if (phase !== 'folding' && phase !== 'unfolding') return;
-    const timer = setTimeout(() => setPhase(phase === 'folding' ? 'folded' : 'open'), runMs());
+    const timer = setTimeout(() => settle(phase), LIQUID_FALLBACK_MS);
     return () => clearTimeout(timer);
-  }, [phase]);
+  }, [phase, settle]);
 
   const trayRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -108,15 +115,21 @@ export function useTrayFold({ scrolledUp, jumping, contents, getScroller, docked
     return () => scroller.removeEventListener('scroll', measure);
   }, [up, getScroller]);
 
-  // The jump's glide is not the reader scrolling on: a tray poured out stays
-  // out through it and is there at the end.
+  // A peek lasts until the reader scrolls back up. Scrolling on down, a live
+  // turn's follow and the jump's glide only carry them toward the tray, and a
+  // transcript that shrank under them clamps them up without their hand.
   useEffect(() => {
     if (!peeking || jumping) return;
     const scroller = getScroller();
     if (!scroller) return;
-    const from = scroller.scrollTop;
+    let furthest = scroller.scrollTop;
+    let height = scroller.scrollHeight;
     const onScroll = () => {
-      if (Math.abs(scroller.scrollTop - from) > PEEK_SCROLL_PX) setPeeking(false);
+      const top = scroller.scrollTop;
+      if (scroller.scrollHeight < height) furthest = Math.min(furthest, top);
+      height = scroller.scrollHeight;
+      furthest = Math.max(furthest, top);
+      if (furthest - top > PEEK_SCROLL_PX) setPeeking(false);
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     return () => scroller.removeEventListener('scroll', onScroll);
@@ -135,5 +148,5 @@ export function useTrayFold({ scrolledUp, jumping, contents, getScroller, docked
     refocusRef.current = false;
     trayRef.current?.querySelector<HTMLElement>('button')?.focus();
   }, [phase]);
-  return { phase, trayRef, dockRef, peek };
+  return { phase, trayRef, dockRef, peek, settle };
 }

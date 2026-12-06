@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { TickerLogo } from '@/components/TickerLogo';
 import { useTranslation } from 'react-i18next';
 import {
   BarChart3,
@@ -14,15 +15,15 @@ import {
 import { useLocale } from '@/hooks/useLocale';
 import { fixed2, signedFixed2 } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { ClearButton, Intervals, Segmented, SelectionTools, ToolBtn } from './chartTools';
+import { ChartCommentTools, Intervals, Segmented, ToolBtn } from './chartTools';
 import { InputDock, signColor } from './kit';
 import { NVDA_LAST, NVDA_QUOTE } from './nvdaSeries';
 import { Transcript } from './transcriptParts';
 
 /* MarketView as the market intro's camera sees it, after pages/MarketView:
    the stock header and its metrics over the chart and its toolbar, the
-   folded sidebar's strip, and the chat panel with its empty state,
-   selection chips and composer. The page is drawn whole at its own size and
+   folded sidebar's strip, and the chat panel with its empty state and
+   composer, where queued comments wait. The page is drawn whole at its own size and
    the scenes frame parts of it, so the scripted pointer lands where the
    parts are. */
 /* eslint-disable react-refresh/only-export-components -- shared parts:
@@ -48,13 +49,13 @@ export const CHART = {
 export const CHAT_X = CHART_W + STRIP_W;
 
 /** The toolbar's right group, laid from the right: the mode switch, the menu,
-    the tools, then Price level and Region. */
+    the tools, then the comment list and Comment. */
 const MODE_W = 48;
 const BTN = 11;
 const GAP = 2;
 const PAD_X = 5;
-/** The Region button's center. */
-export const REGION_BTN = {
+/** The Comment button's center, while the list beside it holds no count. */
+export const COMMENT_BTN = {
   x: CHART_W - PAD_X - MODE_W - 3 * (BTN + GAP) - GAP - BTN / 2,
   y: HEAD_H + METRICS_H + TOOLS_H / 2 - 0.5,
 };
@@ -76,6 +77,7 @@ function StockTop() {
     <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
       <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
         <div className="flex min-w-0 items-center gap-[5px] leading-none">
+          <TickerLogo symbol={q.sym} className="text-[9px]" />
           <span
             className="flex shrink-0 items-center gap-[1px] rounded-[2px] px-[1px] text-[9px] font-semibold"
             style={{ color: 'var(--color-text-primary)' }}
@@ -103,7 +105,7 @@ function StockTop() {
               className="h-[3px] w-[3px] rounded-full"
               style={{ background: 'var(--color-profit)' }}
             />
-            {t('marketView.quote.live')}
+            {t('marketView:quote.live')}
           </span>
         </div>
         <span
@@ -114,7 +116,7 @@ function StockTop() {
           }}
         >
           <Info className="h-[5px] w-[5px]" />
-          {t('marketView.companyOverview')}
+          {t('marketView:companyOverview')}
         </span>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-[2px] leading-none tabular-nums">
@@ -156,7 +158,7 @@ function ChatHeader({ width, title }: { width: number; title?: string }) {
           className="truncate text-[7px] font-medium"
           style={{ color: 'var(--color-text-primary)' }}
         >
-          {title ?? t('marketView.chatHistory.newChat')}
+          {title ?? t('marketView:chatHistory.newChat')}
         </span>
         <ChevronDown
           className="h-[6px] w-[6px] shrink-0"
@@ -175,7 +177,7 @@ function ChatHeader({ width, title }: { width: number; title?: string }) {
           }}
         >
           <MessageSquare className="h-[6px] w-[6px]" />
-          {t('marketView.chatPanel.openInChat')}
+          {t('marketView:chatPanel.openInChat')}
         </span>
       )}
     </div>
@@ -192,19 +194,19 @@ function Metrics() {
   const last = NVDA_LAST;
   const pct = ((last - q.prev) / q.prev) * 100;
   const cells: [string, string, string?][] = [
-    [t('marketView.header.prevClose'), fixed2(q.prev, locale)],
-    [t('marketView.header.open'), fixed2(q.open, locale)],
-    [t('marketView.header.low'), fixed2(Math.min(q.low, last), locale)],
-    [t('marketView.header.high'), fixed2(Math.max(q.high, last), locale)],
-    [t('marketView.header.high52w'), fixed2(q.hi52, locale)],
-    [t('marketView.header.low52w'), fixed2(q.lo52, locale)],
-    [t('marketView.header.avgVolume3m'), q.avgVol],
-    [t('marketView.header.volume'), q.vol],
+    [t('marketView:header.prevClose'), fixed2(q.prev, locale)],
+    [t('marketView:header.open'), fixed2(q.open, locale)],
+    [t('marketView:header.low'), fixed2(Math.min(q.low, last), locale)],
+    [t('marketView:header.high'), fixed2(Math.max(q.high, last), locale)],
+    [t('marketView:header.high52w'), fixed2(q.hi52, locale)],
+    [t('marketView:header.low52w'), fixed2(q.lo52, locale)],
+    [t('marketView:header.avgVolume3m'), q.avgVol],
+    [t('marketView:header.volume'), q.vol],
     [
-      t('marketView.header.dayRange'),
+      t('marketView:header.dayRange'),
       `${fixed2(Math.min(q.low, last), locale)} – ${fixed2(Math.max(q.high, last), locale)}`,
     ],
-    [t('marketView.header.changePct'), `${signedFixed2(pct, locale)}%`, signColor(pct)],
+    [t('marketView:header.changePct'), `${signedFixed2(pct, locale)}%`, signColor(pct)],
   ];
   return (
     <div
@@ -238,10 +240,10 @@ function Metrics() {
 }
 
 /** The chart's toolbar (`.chart-tools`) as a page-width chart lays it out:
-    intervals and indicators on the left; Clear while the agent's drawing is
-    up, the selection tools, the tools, the menu (the view buttons fold into
-    it at this width) and the Light / Advanced switch on the right. */
-function ChartTools({ armed = false, clear = false }: { armed?: boolean; clear?: boolean }) {
+    intervals and indicators on the left; the comment tools, the tools, the
+    menu (the view buttons fold into it at this width) and the Light /
+    Advanced switch on the right. */
+function ChartTools({ comments }: { comments?: ChartComments }) {
   const { t } = useTranslation();
   return (
     <div
@@ -256,18 +258,13 @@ function ChartTools({ armed = false, clear = false }: { armed?: boolean; clear?:
       <Intervals />
       <ToolBtn icon={SlidersHorizontal} />
       <span className="ml-auto flex items-center" style={{ gap: GAP }}>
-        {clear && (
-          <span className="intro-pop">
-            <ClearButton />
-          </span>
-        )}
-        <SelectionTools armed={armed} />
+        <ChartCommentTools {...comments} />
         <ToolBtn icon={Settings2} />
         <ToolBtn icon={Menu} />
         <Segmented
           active={0}
           className="w-[48px]"
-          items={[t('marketView.chart.light'), t('marketView.chart.advanced')]}
+          items={[t('marketView:chart.light'), t('marketView:chart.advanced')]}
         />
       </span>
     </div>
@@ -325,7 +322,7 @@ function EmptyChat() {
       <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-1 text-center">
         <Mark />
         <span className="text-[6px] leading-[1.4]" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('marketView.chatPanel.startConversation')}
+          {t('marketView:chatPanel.startConversation')}
         </span>
       </div>
       <div className="flex flex-col gap-1 pb-1">
@@ -339,7 +336,7 @@ function EmptyChat() {
               color: 'var(--color-text-primary)',
             }}
           >
-            {t(`marketView.quickQuery.${q}`, { symbol: NVDA_QUOTE.sym })}
+            {t(`marketView:quickQuery.${q}`, { symbol: NVDA_QUOTE.sym })}
           </span>
         ))}
         <span
@@ -357,17 +354,16 @@ function EmptyChat() {
 }
 
 /** The chat panel (`MarketChatPanel`): the transcript, or the empty state
-    until there is one, then any selection chip, then the composer under the
-    market placeholder, its send filled while a selection is `ready` to go. */
+    until there is one, then the composer under the market placeholder. A
+    queued comment (`deck`) waits at the composer's top, the placeholder
+    asks for a note, and the send is filled, as the comment can go alone. */
 function ChatPanel({
   transcript,
-  chip,
-  ready,
+  deck,
   sendAt,
 }: {
   transcript?: ReactNode;
-  chip?: ReactNode;
-  ready?: boolean;
+  deck?: { node: ReactNode; placeholder: string };
   sendAt?: number[];
 }) {
   const { t } = useTranslation();
@@ -381,10 +377,10 @@ function ChatPanel({
       }}
     >
       {transcript ? <Transcript className="px-[2px] pt-2">{transcript}</Transcript> : <EmptyChat />}
-      {chip && <div className="flex px-[2px] pb-[4px]">{chip}</div>}
       <InputDock
-        placeholder={t('marketView.chatPanel.defaultPlaceholder')}
-        ready={ready}
+        chip={deck?.node}
+        placeholder={deck?.placeholder ?? t('marketView:chatPanel.defaultPlaceholder')}
+        ready={deck != null}
         sendAt={sendAt}
       />
     </div>
@@ -393,30 +389,29 @@ function ChatPanel({
 
 /* ── the page ──────────────────────────────────────────────────────────── */
 
+/** What the chart's comment tools show: the mode held on, and the counts. */
+type ChartComments = Parameters<typeof ChartCommentTools>[0];
+
 /**
  * MarketView with the sidebar folded, drawn at `PAGE` size: the header band
  * over the chart column (metrics, toolbar, then `chart`, `CHART` sized), the
  * sidebar's strip, and the chat panel. `title` names the thread once there
- * is one; `ready` and `sendAt` drive the composer's send, as `InputDock`
- * reads them.
+ * is one; `deck` is a queued comment in the composer, and `sendAt` presses
+ * its send, as `InputDock` reads it.
  */
 export function MarketPage({
-  armed,
-  clear,
+  comments,
   chart,
   title,
   transcript,
-  chip,
-  ready,
+  deck,
   sendAt,
 }: {
-  armed?: boolean;
-  clear?: boolean;
+  comments?: ChartComments;
   chart: ReactNode;
   title?: string;
   transcript?: ReactNode;
-  chip?: ReactNode;
-  ready?: boolean;
+  deck?: { node: ReactNode; placeholder: string };
   sendAt?: number[];
 }) {
   const card = { borderColor: 'var(--color-border-muted)', background: 'var(--color-bg-card)' };
@@ -435,13 +430,13 @@ export function MarketPage({
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-col" style={{ width: CHART_W }}>
           <Metrics />
-          <ChartTools armed={armed} clear={clear} />
+          <ChartTools comments={comments} />
           <div className="relative flex-1" style={{ background: 'var(--color-bg-card)' }}>
             {chart}
           </div>
         </div>
         <FoldedSidebar />
-        <ChatPanel transcript={transcript} chip={chip} ready={ready} sendAt={sendAt} />
+        <ChatPanel transcript={transcript} deck={deck} sendAt={sendAt} />
       </div>
     </div>
   );

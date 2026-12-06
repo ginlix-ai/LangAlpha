@@ -5,14 +5,15 @@
 # rebuild. A thread pinned below rebuild_before rebuilds at its next turn
 # start, whatever its size; a build below a thread's pinned version, a
 # rollback, never forces one. When to bump: templates/AGENTS.md.
-prompt_version: 0
-rebuild_before: 0
+prompt_version: 3
+rebuild_before: 3
 
 defaults:
   # Runtime variables (set at render time, these are just documentation)
   # NOTE: date/datetime are auto-injected by PromptLoader - do NOT set here
   tool_summary: ""  # Subagent-only MCP roster; the main agents read <mcp-servers> in the baseline
   direct_tool_summary: ""  # Set at runtime: tools bound to the model directly (empty = section omitted)
+  order_skill: false  # Set at runtime: an order tool is bound and its skill is on
   # Shape of the shared components/direct_tools.md.j2 section. Each template
   # that includes it sets these; the values here only keep an unset render from
   # dropping the heading.
@@ -40,6 +41,10 @@ defaults:
   # the runtime-context baseline; the static prompt component describes it)
   memo_enabled: true
 
+  # The user's Drive (agent reads and writes it, and looks when a task
+  # needs it). Off unless the build has the Drive route.
+  drive_enabled: false
+
   # Gates the main agent's own steering in the shared user_profile component:
   # the profile files, the HTML-deliverable format, and the automations and
   # subagents folders. The baseline renders it true for the main agent and
@@ -55,9 +60,10 @@ defaults:
   # tool_guide. Agent render overrides with the config.yaml master switch.
   market_watch_enabled: true
 
-  # TodoWrite (opt-in feature). Gates the task_workflow line that names the
-  # tool; the agent render and the subagent compiler pass the real value.
-  todo_enabled: false
+  # UpdatePlan (opt-out feature, main agent only). Gates the task_workflow
+  # line that names the tool; the agent render passes the real value, and a
+  # subagent, which never binds the tool, keeps this default.
+  plan_enabled: false
 
   # Scratchpad (opt-out feature). Gates every scratchpad mention in the system
   # prompt, which names only the folders' pattern; this thread's own folder
@@ -71,7 +77,7 @@ defaults:
   show_widget_enabled: true
   finance_enabled: true
   web_enabled: true
-  # Gates the draw_chart_annotation line in the PTC visualizations section.
+  # Gates the chart-layer line in the PTC visualizations section.
   # The agent builds pass false when the chart-annotation skill is off, and
   # the subagent compiler always does: only the main agent binds the tools.
   chart_annotation_enabled: true
@@ -218,6 +224,15 @@ envelope:
       <agentmd>/<memory> block. Byte-deterministic.
     kwargs: []
 
+  baseline_model:
+    template: envelope/baseline_model.md.j2
+    description: >-
+      The model the thread runs on wrapped in <model>: its display name and
+      reasoning effort, and for the main agent one line on who picks it and
+      where the choices are listed. Empty content renders nothing.
+      Byte-deterministic.
+    kwargs: [content, subagent]
+
   baseline_mcp_servers:
     template: envelope/baseline_mcp_servers.md.j2
     description: >-
@@ -230,6 +245,15 @@ envelope:
     description: >-
       The skills manifest wrapped in <skills>, verbatim: it arrives with its
       own heading and activation line. Empty content renders nothing.
+      Byte-deterministic.
+    kwargs: [content]
+
+  baseline_subagents:
+    template: envelope/baseline_subagents.md.j2
+    description: >-
+      The main agent's subagent roster wrapped in <subagents>, verbatim: one
+      name, description and tool list each, or "No sub-agents configured."
+      for an agent with none, since the static prompt points here.
       Byte-deterministic.
     kwargs: [content]
 
@@ -250,3 +274,15 @@ envelope:
       absolute with a trailing slash; empty renders nothing.
       Byte-deterministic.
     kwargs: [content]
+
+  member_context:
+    template: envelope/member_context.md.j2
+    description: >-
+      A shared workspace member's own context, <member_context>: their answer
+      preferences (components/agent_preferences.md.j2 with member) and their
+      memory index, appended to the first message of their streak and never
+      stored. name is their tag name, preferences their answer_preferences
+      without proactivity, memory their index or None, folder where the file
+      tools read their memory or None. Every value arrives escaped.
+      Byte-deterministic.
+    kwargs: [name, preferences, memory, folder]

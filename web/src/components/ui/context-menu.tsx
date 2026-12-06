@@ -3,6 +3,7 @@ import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
 
 import { cn } from "@/lib/utils"
 import { closeAutoFocus } from "@/lib/inputModality"
+import { useOverlayRef } from "@/lib/overlayLayer"
 import { DESTRUCTIVE_ITEM, ITEM_BOX, ITEM_HIGHLIGHT } from "./dropdown-menu"
 
 const ContextMenu = ContextMenuPrimitive.Root
@@ -12,14 +13,18 @@ const ContextMenuTrigger = ContextMenuPrimitive.Trigger
 const ContextMenuGroup = ContextMenuPrimitive.Group
 
 function ContextMenuContent({
+  ref,
   className,
   collisionPadding = 8,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
+  const overlay = useOverlayRef(ref)
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
+        ref={overlay}
+        data-slot="menu"
         collisionPadding={collisionPadding}
         onCloseAutoFocus={closeAutoFocus(onCloseAutoFocus)}
         className={cn(
@@ -49,6 +54,7 @@ function ContextMenuItem({
 }) {
   return (
     <ContextMenuPrimitive.Item
+      data-slot="menu-item"
       className={cn(ITEM_BOX, itemVariants[variant], className)}
       {...props}
     />
@@ -61,7 +67,8 @@ function ContextMenuSeparator({
 }: React.ComponentProps<typeof ContextMenuPrimitive.Separator>) {
   return (
     <ContextMenuPrimitive.Separator
-      className={cn("-mx-1 my-1 h-px bg-border", className)}
+      data-slot="menu-separator"
+      className={cn("-mx-1 my-1 h-px bg-[var(--color-shell-divider,hsl(var(--border)))]", className)}
       {...props}
     />
   )

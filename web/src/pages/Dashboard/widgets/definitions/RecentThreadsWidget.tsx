@@ -10,12 +10,9 @@ import { useWorkspaces } from '@/hooks/useWorkspaces';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { HomeRowIcon } from '@/hooks/useHomeWorkspace';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
-import { getRecentThreads } from '@/pages/ChatAgent/utils/api';
-import { workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
-import { clearChatSession } from '@/pages/ChatAgent/hooks/utils/chatSessionRestore';
-import { sentMessageWords } from '@/pages/ChatAgent/components/messageList/sentMessage';
-import type { Thread, ThreadsResponse, Workspace } from '@/types/api';
-import { queryKeys } from '@/lib/queryKeys';
+import { recentThreadsQuery, workspaceThreadsQuery } from '@/pages/ChatAgent/utils/threadQueries';
+import { threadName } from '@/pages/ChatAgent/components/messageList/sentMessage';
+import type { Thread, Workspace } from '@/types/api';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import { useWidgetContextExport } from '../framework/contextSnapshot';
@@ -29,9 +26,9 @@ type RecentThreadsConfig = { workspaceId?: 'all' | 'current' | string; limit?: n
 type BucketKey = 'today' | 'week' | 'older';
 
 const BUCKET_KEY: Record<BucketKey, string> = {
-  today: 'dashboard.widgets.recentThreads.bucket_today',
-  week: 'dashboard.widgets.recentThreads.bucket_thisWeek',
-  older: 'dashboard.widgets.recentThreads.bucket_older',
+  today: 'dashboard:widgets.recentThreads.bucket_today',
+  week: 'dashboard:widgets.recentThreads.bucket_thisWeek',
+  older: 'dashboard:widgets.recentThreads.bucket_older',
 };
 
 function bucketFor(date: Date, now: number): BucketKey {
@@ -50,11 +47,6 @@ function formatThreadTime(date: Date, bucket: BucketKey, locale: string): string
   if (bucket === 'today') return clockTime(date, locale);
   if (bucket === 'week') return shortWeekday(date, locale);
   return shortMonthDay(date, locale);
-}
-
-/** A thread's title, else the words of its first message. */
-function threadName(thread: Thread): string {
-  return thread.title || sentMessageWords((thread as { first_query_content?: string }).first_query_content ?? '');
 }
 
 interface GroupedThreads {
@@ -82,7 +74,7 @@ function ThreadRow({
   const locale = useLocale();
   const title =
     threadName(thread) ||
-    t('dashboard.widgets.recentThreads.untitled');
+    t('dashboard:widgets.recentThreads.untitled');
   const updated = thread.updated_at ? new Date(thread.updated_at) : null;
   const timeStr = updated ? formatThreadTime(updated, bucket, locale) : '';
 
@@ -249,11 +241,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
 
   const { data, isLoading } = useQuery(
     isAllScope
-      ? {
-          queryKey: queryKeys.threads.recent(limit),
-          queryFn: () => getRecentThreads(limit, 0) as Promise<ThreadsResponse>,
-          staleTime: 30_000,
-        }
+      ? recentThreadsQuery(limit)
       : { ...workspaceThreadsQuery(targetWorkspaceId ?? '', limit), enabled: !!targetWorkspaceId },
   );
 
@@ -285,7 +273,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
         return {
           title:
             threadName(th) ||
-            t('dashboard.widgets.recentThreads.untitled'),
+            t('dashboard:widgets.recentThreads.untitled'),
           workspace: isHomeWorkspace(ws) ? label(ws) : ws?.name ?? '',
           when: th.updated_at ?? '',
           thread_id: th.thread_id,
@@ -307,7 +295,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
       return {
         widget_type: 'threads.recent',
         widget_id: instance.id,
-        label: `${t('dashboard.widgets.recentThreads.title')} · ${threads.length}`,
+        label: `${t('dashboard:widgets.recentThreads.title')} · ${threads.length}`,
         description: threads.length ? `${threads.length} thread${threads.length === 1 ? '' : 's'}` : 'empty',
         captured_at: new Date().toISOString(),
         text,
@@ -321,7 +309,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
       const ws = wsId ? workspaceMap.get(wsId) : undefined;
       const title =
         threadName(th) ||
-        t('dashboard.widgets.recentThreads.untitled');
+        t('dashboard:widgets.recentThreads.untitled');
       const lines: string[] = [`**${title}**`];
       if (ws?.name) lines.push(`Workspace: ${ws.name}`);
       if (th.updated_at) lines.push(`Last active: ${th.updated_at}`);
@@ -335,7 +323,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
         widget_type: 'threads.recent/row',
         widget_id: `${instance.id}/${rowId}`,
         label: title,
-        description: ws?.name ?? t('dashboard.widgets.recentThreads.title'),
+        description: ws?.name ?? t('dashboard:widgets.recentThreads.title'),
         captured_at: new Date().toISOString(),
         text,
         data: {
@@ -363,13 +351,10 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
         <span>{threads.length}</span>
         <button
           type="button"
-          onClick={() => {
-            if (viewAllTarget === '/chat') clearChatSession();
-            navigate(viewAllTarget);
-          }}
+          onClick={() => navigate(viewAllTarget)}
           className="dash-link widget-drag-cancel"
         >
-          {t('dashboard.widgets.recentThreads.viewAll')}
+          {t('dashboard:widgets.recentThreads.viewAll')}
           <ArrowUpRight className="h-3 w-3" />
         </button>
       </WidgetCardMeta>
@@ -400,13 +385,13 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
                 className="dashboard-mono text-sm mb-0.5"
                 style={{ color: 'var(--color-text-primary)' }}
               >
-                {t('dashboard.widgets.recentThreads.empty')}
+                {t('dashboard:widgets.recentThreads.empty')}
               </div>
               <div
                 className="text-[0.6875rem]"
                 style={{ color: 'var(--color-text-tertiary)' }}
               >
-                {t('dashboard.widgets.recentThreads.emptyHint')}
+                {t('dashboard:widgets.recentThreads.emptyHint')}
               </div>
             </div>
           </div>
@@ -424,9 +409,9 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
 
 registerWidget<RecentThreadsConfig>({
   type: 'threads.recent',
-  titleKey: 'dashboard.widgets.recentThreads.title',
-  cardTitleKey: 'dashboard.widgets.recentThreads.header',
-  descriptionKey: 'dashboard.widgets.recentThreads.description',
+  titleKey: 'dashboard:widgets.recentThreads.title',
+  cardTitleKey: 'dashboard:widgets.recentThreads.header',
+  descriptionKey: 'dashboard:widgets.recentThreads.description',
   category: 'workspace',
   icon: MessagesSquare,
   component: RecentThreadsWidget,

@@ -39,7 +39,7 @@ _DBWS = f"{_M}.db_get_workspace"
 # included.
 _OWNED_DBWS = "src.server.services.workspace_files.db_get_workspace"
 _GET_LINK = f"{_M}.get_link"
-_CREATE = f"{_M}.artifacts_db.ensure_artifact"
+_CREATE = f"{_M}.artifacts_db.ensure_record"
 _UNSHARE = f"{_M}.artifacts_db.unshare"
 _CHANGED = f"{_M}.publish_artifact_change"
 _SET_PRIVATE = f"{_M}.set_private"
@@ -84,6 +84,7 @@ def _artifact() -> Artifact:
         artifact_id=_ARTIFACT,
         code=_CODE,
         workspace_id=_WS_ID,
+        kind="file",
         path="report.html",
         created_thread_id=None,
         bound_thread_id=None,
@@ -228,7 +229,7 @@ async def test_create_folds_a_sandbox_absolute_path(client):
             _BASE, json={"kind": "file", "path": "/home/workspace/proj/report.html"}
         )
     assert resp.status_code == 200
-    create.assert_awaited_once_with(_WS_ID, "report.html")
+    create.assert_awaited_once_with(_WS_ID, "file", "report.html")
 
 
 # --- ownership ------------------------------------------------------------
@@ -303,3 +304,22 @@ async def test_lookup_of_an_unknown_code_is_404(client):
         resp = await client.get(f"/api/v1/share-links/{_CODE}")
     assert resp.status_code == 404
     get_ws.assert_not_awaited()
+
+
+async def test_an_app_links_answer_names_its_command_key(client):
+    """Every route answering with an app link carries the key its grant is
+    tied to; a file's is null."""
+    with (
+        patch(_GET_LINK, AsyncMock(return_value=_app_link(command_key="0123456789abcdef"))),
+        patch(_DBWS, AsyncMock(return_value=_workspace())),
+    ):
+        resp = await client.get(f"/api/v1/share-links/{_CODE}")
+    assert resp.status_code == 200
+    assert resp.json()["command_key"] == "0123456789abcdef"
+
+    with (
+        patch(_GET_LINK, AsyncMock(return_value=_link())),
+        patch(_DBWS, AsyncMock(return_value=_workspace())),
+    ):
+        resp = await client.get(f"/api/v1/share-links/{_CODE}")
+    assert resp.json()["command_key"] is None

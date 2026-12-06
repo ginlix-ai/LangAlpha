@@ -3,18 +3,16 @@
 import json
 from dataclasses import dataclass
 from typing import Annotated, Literal, Optional
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncio
 
-from fastapi import Depends, Header, HTTPException, Query, Request
+from fastapi import Depends, Header, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-# require_thread_owner is called through the module (auth_api.…) so a single
-# definition-site patch governs every route — a consumer-site patch that stops
-# intercepting after a move would silently bypass auth in tests.
+from ptc_agent.config.agent import RunModel
 from src.config.settings import get_sse_keepalive_interval
-from src.server.utils import api as auth_api
+from src.server.services.llm.subagents import run_effort
 from src.server.utils.api import (
     CurrentUserId,
     database_unavailable,
@@ -34,22 +32,26 @@ from src.server.contracts.status import to_public
 from src.server.contracts.turn_kinds import ANNOUNCED_KEYS
 from src.server.database.pool import DATABASE_UNAVAILABLE
 from src.server.services.report_back.handoff.keys import ORIGIN_THREAD_META
+from src.server.services.shared_workspaces.access import ThreadWatch, thread_access
+from src.server.services.shared_workspaces.turn import TurnIdentity
+from src.server.services.shared_workspaces.viewer import name_steer_senders
+from src.server.database.shared_workspaces import is_holder
+from src.server.services.shared_workspaces.turns import (
+    refuse_crossing_workspaces,
+    refuse_others_retry,
+    refuse_others_turns,
+    stop_target,
+)
+from src.server.dependencies import cli_approval
 from src.server.dependencies.principal import (
     Principal,
     ReadUserId,
     RunPrincipal,
     RunUserId,
-    assert_reaches,
-    check_turn_body,
-    refuse_rewrite,
     stamp_origin,
 )
-from src.server.dependencies.usage_limits import (
-    ChatAuthResult,
-    ChatLimit,
-    ChatLimiter,
-    quota_service_unavailable,
-)
+from src.server.services.platform_client import quota_service_unavailable
+from src.server.dependencies.usage_limits import ChatAuthResult, ChatLimit, ChatLimiter
 
 from src.observability import (
     observe_background_chat_turn,
@@ -199,10 +201,11 @@ async def _consume_background_gen(
 class AdmittedTurn:
     """A turn's body as its caller may send it, with the admission it holds.
 
-    Built in one order: the caller's scope and path reach, the body cleared of
-    the server-only fields, what the body itself asks, the origin the server
-    states, and last the admission, so a refused body never holds a burst
-    slot.
+    Built in one order: the caller's scope and path checks, the body cleared
+    of the server-only fields, what the body itself asks, the user's OK for a
+    computer's turn on another computer, the origin the server states, and
+    last the admission, so a refused or declined body never holds a burst
+    slot or leaves a run.
     """
 
     thread_id: str
@@ -220,7 +223,11 @@ async def _admit(
     from_path: bool = False,
 ) -> AdmittedTurn:
     body = _client_body(body, raw_request)
-    await check_turn_body(principal, raw_request, body, thread_id, from_path=from_path)
+    checked = await cli_approval.admit_turn(
+        raw_request, principal, body, thread_id, from_path=from_path
+    )
+    if checked is not None:
+        body = body.model_copy(update={"checked_computer_id": checked})
     body = stamp_origin(principal, raw_request, body)
     return AdmittedTurn(
         thread_id=thread_id or str(uuid4()),
@@ -283,12 +290,15 @@ async def send_thread_message(
 def _is_service_request(raw_request: Request | None) -> bool:
     """Whether the server sent ``raw_request`` itself: it carries the service
     token, or oss mode has no token configured to check, which trusts the
-    self-dispatch."""
+    self-dispatch, from anything the owner fallback would answer
+    (``owner_requests``)."""
     from src.config.settings import HOST_MODE
+    from src.server.auth.owner_requests import is_owner
 
     token = _get_service_token()
     sent = raw_request.headers.get("X-Service-Token", "") if raw_request else ""
-    return service_token_matches(sent, token) or (HOST_MODE == "oss" and not token)
+    trusted = HOST_MODE == "oss" and not token and (raw_request is None or is_owner(raw_request.scope))
+    return service_token_matches(sent, token) or trusted
 
 
 # Fields only the server's own requests set. A user's copy would post a system
@@ -309,6 +319,7 @@ _SERVER_ONLY_FIELDS = (
     "surface_rules",
     "steer_job_id",
     "artifact_comments",
+    "checked_computer_id",
 )
 
 
@@ -361,8 +372,12 @@ async def _reject_duplicate_request(
         ),
     }
     # Fail closed: an unresolvable owner (thread deleted mid-probe) gets the
-    # bare conflict, never another user's run identity.
-    if owner_id is not None and owner_id == user_id:
+    # bare conflict, never another user's run identity. In a shared
+    # workspace the run is disclosed to the member who sent it.
+    if owner_id is not None and (
+        owner_id == user_id
+        or (is_holder(owner_id) and existing.get("user_id") == user_id)
+    ):
         detail.update(
             thread_id=existing_thread,
             run_id=str(existing["conversation_response_id"]),
@@ -388,8 +403,18 @@ async def _settle_against_branch(
         settle_fork_request,
         settle_resume_request,
     )
+    from src.server.services.history.branch import read_borrowing
 
     try:
+        # Checked on its own: a request naming no checkpoint skips the
+        # settle below, and a borrowed turn has no rows here to rewrite.
+        # Before the settle, whose branch lists only the fork's own turns: a
+        # borrowed turn's number can ride the snapshot's own checkpoint,
+        # which forks a real turn.
+        if request.fork_from_turn is not None:
+            borrow = await read_borrowing(thread_id)
+            if borrow is not None:
+                borrow.require_own(request.fork_from_turn)
         if request.fork_from_turn is not None and request.checkpoint_id:
             return await settle_fork_request(thread_id, request)
         if request.hitl_response:
@@ -426,7 +451,11 @@ async def _handle_send_message(
     from src.server.handlers.chat.image_intake import inline_image_urls
     from src.server.handlers.chat.error_handling import end_after_failure_frame
     from src.server.handlers.chat.setup_keepalive import SetupKeepaliveResponse
-    from src.server.services.turn_runtime import requested_workspace, turn_route
+    from src.server.services.turn_runtime import (
+        named_workspace_id,
+        requested_workspace,
+        turn_route,
+    )
 
     # Canonical run_id generation site. Each POST gets a fresh UUID that
     # flows through every downstream key: BTM ``(tid, rid)``, persistence
@@ -487,7 +516,7 @@ async def _handle_send_message(
             from src.server.services.llm.availability import raise_oauth_reauth_required
             from src.server.services.oauth_providers import SUBSCRIPTIONS
 
-            flagged = await flagged_oauth_connection(user_id)
+            flagged = await flagged_oauth_connection(user_id) if auth.own_subscriptions else None
             subscription = SUBSCRIPTIONS.get(flagged["provider"]) if flagged else None
             if subscription is not None:
                 raise_oauth_reauth_required(subscription, None, flagged["last_error_code"])
@@ -530,7 +559,8 @@ async def _handle_send_message(
         thread_meta = await get_thread_auth_meta(thread_id) if thread_id else None
         owner_id = thread_meta["user_id"] if thread_meta else None
         if owner_id is not None and owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Forbidden")
+            # A shared workspace's member sends into any of its threads.
+            await thread_access(thread_id, user_id, meta=thread_meta)
 
         # A fork deletes rows from the turn it replaces, and that turn is the
         # one its checkpoint forks, not the number the client counted. Every
@@ -538,13 +568,17 @@ async def _handle_send_message(
         # read) takes it from the request, so it is settled here, once, with
         # the branch tip it was read off for START to hold it to.
         request = await _settle_against_branch(thread_id, request, user_id)
+        if is_holder(owner_id):
+            from src.server.handlers.checkpoint_handler import first_turn_replaced
 
-        # Resolve workspace_id from thread if not provided
-        if not workspace_id and thread_meta:
-            workspace_id = str(thread_meta["workspace_id"])
-            logger.debug(
-                f"[CHAT] Resolved workspace_id={workspace_id} from thread_id={thread_id}"
+            await refuse_others_turns(
+                thread_id,
+                request,
+                user_id,
+                replaced=await first_turn_replaced(thread_id, request),
             )
+
+        workspace_id = named_workspace_id(workspace_id, thread_meta)
 
         # Validate that agent_config is initialized
         if not hasattr(setup, "agent_config") or setup.agent_config is None:
@@ -558,19 +592,14 @@ async def _handle_send_message(
         # guard above. Home is bound once the admission gates below pass.
         workspace = await requested_workspace(user_id, workspace_id)
         route = turn_route(user_id, workspace)
+        refuse_crossing_workspaces(thread_meta, route.workspace_id, route.owner_id)
         workspace_id = route.workspace_id
+        identity = await TurnIdentity.of(user_id, route.owner_id)
+        # Here as well as in the workflow: the stream answers 200 before the
+        # workflow runs, and this refusal is the request's 422.
+        identity.refuse_other_roles(request)
 
-        # Extract user input
-        user_input = ""
-        if request.messages:
-            last_msg = request.messages[-1]
-            if isinstance(last_msg.content, str):
-                user_input = last_msg.content
-            elif isinstance(last_msg.content, list):
-                for item in last_msg.content:
-                    if hasattr(item, "text") and item.text:
-                        user_input = item.text
-                        break
+        user_input = request.message_text()
 
         logger.info(
             f"[PTC_CHAT] New request: "
@@ -580,7 +609,6 @@ async def _handle_send_message(
 
         # Resolve LLM config eagerly — credit check must happen before SSE stream starts
         from src.server.services.llm import thread_model
-        from src.server.services.llm.claude_code import require_attended, require_claude_code_continues
         from src.server.services.thread_agent import thread_resolver
         from src.server.dependencies.usage_limits import enforce_credit_limit
         from ptc_agent.config.agent import CredentialSource
@@ -602,6 +630,7 @@ async def _handle_send_message(
             user_id,
             thread_id,
             route,
+            identity=identity,
             thread=thread_meta,
             is_byok=is_byok,
             reasoning_effort=getattr(request, "reasoning_effort", None),
@@ -622,15 +651,6 @@ async def _handle_send_message(
             fall_back=from_service,
             resolve=resolve,
         )
-        # Before the thread keeps the model, whichever way the turn came to it:
-        # named, held, or a Claude Code default. A new thread holds no reply.
-        if thread_meta:
-            await require_claude_code_continues(
-                thread_id, config.llm.name if config.llm else None, request.checkpoint_id
-            )
-        # A turn nobody started runs no stored setup token, refused before the
-        # stream so a server-posted turn reads the refusal.
-        require_attended(config, request)
 
         # is_byok is True only when the stamped credential_source confirms the user
         # supplied their own key (OAUTH or BYOK), not merely that a client object exists.
@@ -639,7 +659,7 @@ async def _handle_send_message(
         # Credit check: always ask, whoever's key this is. Which pools apply to
         # an own-key turn is the quota service's call, not ours, and so is what
         # the surface the turn came from means for it.
-        await enforce_credit_limit(user_id, byok=is_byok, surface=request.platform)
+        await enforce_credit_limit(identity.recorded_as, byok=is_byok, surface=request.platform)
 
         # I6: Redis down at START = 503 before any durable row. Ordered after
         # the auth/authz/credit gates (their statuses are more meaningful and
@@ -650,7 +670,9 @@ async def _handle_send_message(
 
         request = await inline_image_urls(request)
 
-        await route.bind(user_id, workspace)
+        route = await route.bind(
+            user_id, workspace, follows=await _command_workspace(thread_id, request)
+        )
 
     except BaseException:
         await scope.release_slot()
@@ -674,6 +696,7 @@ async def _handle_send_message(
         user_input=user_input,
         user_id=user_id,
         route=route,
+        identity=identity,
         is_byok=is_byok,
         config=config,
         dispatched=is_dispatch,
@@ -719,6 +742,8 @@ async def _handle_send_message(
         user_id=user_id,
         workspace_id=workspace_id,
         model=_model,
+        effort=run_effort(config.llm_client, _model),
+        runs_on=config.runs_on,
     )
 
 
@@ -732,10 +757,14 @@ async def _prime_dispatch(
     user_id: str,
     workspace_id: str,
     model: str,
+    effort: str | None,
+    runs_on: RunModel | None,
 ) -> JSONResponse:
-    """Drive a background dispatch's turn to its START, answer with the run
-    and the workspace the turn resolved to, then drain ``gen`` in the
-    background.
+    """Drive a background dispatch's turn to its START, answer with the run,
+    the workspace, the model and the level it sends that the turn resolved
+    to (None for a model with no levels: the ladder may have stepped a named
+    effort down), then drain ``gen`` in the background. ``runs_on`` is the
+    turn's model as a run's card names it, for the hand-off's card.
 
     Every exit that does not hand ``gen`` to that drain releases ``scope``'s
     slot.
@@ -930,6 +959,9 @@ async def _prime_dispatch(
         "thread_id": thread_id,
         "run_id": run_id,
         "workspace_id": workspace_id,
+        "llm_model": model,
+        "reasoning_effort": effort,
+        "runs_on": runs_on,
     })
 
 
@@ -946,7 +978,7 @@ async def reconnect_to_stream(
     ``run_id`` targets a specific turn. If omitted, falls back to the
     latest run on the thread (matches the single-turn happy path).
     """
-    await auth_api.require_thread_owner(thread_id, x_user_id)
+    watch = ThreadWatch.of(thread_id, x_user_id, await thread_access(thread_id, x_user_id))
     from src.server.handlers.chat import reconnect_to_workflow_stream
     from src.server.handlers.chat.reconnect_admission import classify_reconnect
 
@@ -967,6 +999,11 @@ async def reconnect_to_stream(
             async for event in reconnect_to_workflow_stream(
                 thread_id, effective_run_id, last_event_id
             ):
+                # A shared thread's run stream ends, as a dropped one does,
+                # once the viewer may no longer read the thread: the client's
+                # reconnect then meets the route's refusal.
+                if watch and not await watch.ok():
+                    return
                 yield event
         except Exception as e:
             logger.error(f"[PTC_RECONNECT] Error: {e}", exc_info=True)
@@ -977,6 +1014,8 @@ async def reconnect_to_stream(
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )
+
+
 
 
 @router.get("/{thread_id}/watch")
@@ -993,15 +1032,27 @@ async def watch_thread(thread_id: str, x_user_id: ReadUserId):
     Sends keepalive pings every 45 seconds.  Auto-closes after 30 minutes
     to prevent leaked connections from abandoned browser tabs.
     """
-    await auth_api.require_thread_owner(thread_id, x_user_id)
+    access_watch = ThreadWatch.of(thread_id, x_user_id, await thread_access(thread_id, x_user_id))
 
     from src.utils.cache.redis_cache import get_cache_client
     from src.server.services.report_back.handoff.core import watch_wakes
 
     async def watch_generator():
         cache = get_cache_client()
-        async for frame in watch_wakes(cache, thread_id):
-            yield frame
+        gen = watch_wakes(cache, thread_id)
+        try:
+            async for frame in gen:
+                # A shared thread's watch ends, as a timed out one does, once
+                # the viewer may no longer read it: before any wake it would
+                # pass on, and every half minute while it only pings.
+                if access_watch and not await access_watch.ok(
+                    force=not frame.startswith(": ping")
+                ):
+                    yield "event: timeout\ndata: {}\n\n"
+                    return
+                yield frame
+        finally:
+            await gen.aclose()
 
     return StreamingResponse(
         watch_generator(),
@@ -1041,6 +1092,24 @@ async def replay_thread_messages(
             "previous page's ``history_page.first_turn_index``."
         ),
     ),
+    max_bytes: int | None = Query(
+        None,
+        ge=1,
+        description=(
+            "Paged replay: stop short of ``limit`` once the page's turns pass "
+            "this many bytes of lines (whole turns, at least ``min_turns``). "
+            "Ignored without ``limit``."
+        ),
+    ),
+    min_turns: int = Query(
+        1,
+        ge=1,
+        description=(
+            "With ``max_bytes``: the fewest turns the page carries, however "
+            "large, and the fewest a cut may leave for the next page (fewer "
+            "are taken into this one)."
+        ),
+    ),
 ):
     """Replay a thread as SSE.
 
@@ -1049,6 +1118,8 @@ async def replay_thread_messages(
     - user_message: emitted once per turn_index (query content)
     - message_chunk/tool_* events: projected from checkpoints; a turn they
       cannot cover sends only its closing rows (``source=auto``)
+    - fork_divider: in a fork that shows its source's turns, once, after
+      them and before its own (``history/replay/borrowed.py``)
     - snapshot: cursors for the runs replay could not project (newest page only)
     - replay_done: terminal sentinel; on the newest page it also names the
       thread's newest run (``latest_run_id``), read before the transcript
@@ -1060,17 +1131,30 @@ async def replay_thread_messages(
         if rows is None:
             raise HTTPException(status_code=404, detail="Thread not found")
         if rows.owner_id != x_user_id:
-            raise HTTPException(status_code=403, detail="Forbidden")
+            # A member of a shared workspace reads every thread in it.
+            await thread_access(thread_id, x_user_id)
 
         from src.server.services.history.replay import (
             CheckpointReplayUnavailable,
-            finish_lines,
-            read_replay_page,
+            PageBudget,
         )
+        from src.server.services.history.replay.borrowed import read_thread_page
 
+        budget = (
+            PageBudget(min_turns=min_turns, max_bytes=max_bytes)
+            if max_bytes is not None and limit is not None
+            else None
+        )
         try:
-            page, resolved_source = await read_replay_page(
-                rows, source=source, before_turn=before_turn, limit=limit
+            # A fork's turns before its own are read from the threads that
+            # hold them, as this viewer.
+            page = await read_thread_page(
+                rows,
+                x_user_id,
+                source=source,
+                before_turn=before_turn,
+                limit=limit,
+                budget=budget,
             )
         except CheckpointReplayUnavailable as e:
             raise HTTPException(
@@ -1080,9 +1164,10 @@ async def replay_thread_messages(
 
         # After source selection and outside the stored lines: task artifacts
         # replay their spawn-time payload, so the card's status is stamped
-        # here from current liveness (see history/task_status.py).
-        replay_lines = page.lines
-        await finish_lines(thread_id, replay_lines)
+        # here from current liveness (see history/task_status.py), against
+        # the thread each part's turns belong to.
+        replay_lines = await page.finish()
+        resolved_source = page.source
         paged = limit is not None or before_turn is not None
 
         async def event_generator():
@@ -1182,7 +1267,7 @@ async def get_thread_status(
     if meta is None:
         raise HTTPException(status_code=404, detail="Thread not found")
     if meta["user_id"] != x_user_id:
-        raise HTTPException(status_code=403, detail="Forbidden")
+        await thread_access(thread_id, x_user_id, meta=meta)
     if fields == "report_back":
         from src.server.services.report_back.handoff.status import read_report_back_slice
 
@@ -1199,7 +1284,12 @@ async def get_thread_status(
     # The user's steers no run has read yet, such as those an errored turn
     # left parked: the next turn reads them, and the view shows them queued
     # until it does.
-    status["pending_steers"] = await outbox_db.list_pending_steers(thread_id)
+    if is_holder(meta["user_id"]):
+        status["pending_steers"] = await name_steer_senders(
+            await outbox_db.list_pending_steers(thread_id, with_sender=True)
+        )
+    else:
+        status["pending_steers"] = await outbox_db.list_pending_steers(thread_id)
     return status
 
 
@@ -1357,18 +1447,45 @@ async def get_dispatches_liveness(
 @router.post("/{thread_id}/cancel", status_code=200)
 async def cancel_thread(
     thread_id: str,
-    x_user_id: RunUserId,
-    run_id: Optional[str] = Query(None),
+    principal: RunPrincipal,
+    # Typed, so a malformed id is a 422 here rather than a failed query.
+    run_id: Optional[UUID] = Query(None),
 ):
     """Cancel a running workflow for this thread.
 
     ``run_id`` targets a specific run so a retried stop can't cancel a newer
     turn started after the stopped one ended (defaults to latest active run).
+    A computer's token is an agent's `la`, so its stop is an agent's: the
+    user's queued messages stay queued rather than going back to a command
+    that cannot show them. It never reaches a shared thread
+    (``require_scopes``), whose stop is a person's.
     """
-    await auth_api.require_thread_owner(thread_id, x_user_id)
+    x_user_id = principal.user_id
+    access = await thread_access(thread_id, x_user_id)
     from src.server.services.cancel_dispatch import cancel_workflow
 
-    return await cancel_workflow(thread_id, run_id)
+    target = str(run_id) if run_id else None
+    if access.is_shared:
+        target, by = await stop_target(thread_id, target, x_user_id)
+        return await cancel_workflow(thread_id, target, by=by)
+    if principal.computer_id is not None:
+        return await cancel_workflow(thread_id, target, by="agent")
+    return await cancel_workflow(thread_id, target)
+
+
+@router.post("/{thread_id}/steers/{request_key}/send-now")
+async def send_steer_now(
+    thread_id: str,
+    request_key: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
+    x_user_id: RunUserId,
+):
+    """Send a queued message now: a command the agent waits on moves to the
+    background, however busy it is, and nothing is stopped. ``sent_now`` is
+    false once the message was read or settled, which leaves nothing to do."""
+    await thread_access(thread_id, x_user_id)
+    from src.server.services.runs.admission import send_steer_now as mark_send_now
+
+    return {"sent_now": await mark_send_now(thread_id, request_key, x_user_id)}
 
 
 @router.post("/{thread_id}/summarize", status_code=200)
@@ -1383,7 +1500,7 @@ async def summarize_thread(
     Endpoint path ``/summarize`` and function name preserved for REST contract
     compatibility — clients may call the older URL.
     """
-    await auth_api.require_thread_owner(thread_id, x_user_id)
+    await thread_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_compaction
 
     return await trigger_compaction(thread_id, user_id=x_user_id)
@@ -1392,10 +1509,20 @@ async def summarize_thread(
 @router.post("/{thread_id}/offload", status_code=200)
 async def offload_thread(thread_id: str, x_user_id: CurrentUserId):
     """Hide large tool arguments and stale Read results from the model (Tier 1 only)."""
-    await auth_api.require_thread_owner(thread_id, x_user_id)
+    await thread_access(thread_id, x_user_id)
     from src.server.handlers.thread_maintenance import trigger_offload
 
     return await trigger_offload(thread_id, user_id=x_user_id)
+
+
+@router.get("/{thread_id}/context")
+async def get_thread_context(thread_id: str, x_user_id: ReadUserId):
+    """What the thread's next model call sends ahead of its messages, in
+    tokens by part. Counted on request, for the composer's context panel."""
+    await thread_access(thread_id, x_user_id)
+    from src.server.handlers.thread_context import read_context_parts
+
+    return await read_context_parts(thread_id, user_id=x_user_id)
 
 
 @router.get("/{thread_id}/turns")
@@ -1408,14 +1535,17 @@ async def get_thread_turns(thread_id: str, x_user_id: ReadUserId):
     - regenerate_checkpoint_id: fork AFTER user message, BEFORE AI response (for regenerating)
     - retry_checkpoint_id: most recent checkpoint (for retrying after failure)
     """
-    await auth_api.require_thread_owner(thread_id, x_user_id)
+    await thread_access(thread_id, x_user_id)
+    from src.server.database.conversation import threads_read
     from src.server.handlers.checkpoint_handler import (
         get_thread_turns as _get_thread_turns,
     )
-    from src.server.database.conversation import get_thread_checkpoint_id
+    from src.server.services.history.branch import borrowing_of
 
-    branch_tip = await get_thread_checkpoint_id(thread_id)
-    return await _get_thread_turns(thread_id, branch_tip_checkpoint_id=branch_tip)
+    branch = await threads_read.get_thread_branch_read(thread_id)
+    return await _get_thread_turns(
+        thread_id, branch_tip_checkpoint_id=branch.checkpoint_id, borrow=borrowing_of(branch)
+    )
 
 
 @router.post("/{thread_id}/retry")
@@ -1424,6 +1554,7 @@ async def retry_thread(
     principal: RunPrincipal,
     limit: ChatLimiter,
     body: Optional[RetryRequest] = None,
+    raw_request: Request = None,
 ):
     """
     Retry a failed run as a new attempt on the same turn (v4 attempt chain).
@@ -1434,11 +1565,13 @@ async def retry_thread(
     archived. Graph-wise the retry resumes from the last checkpoint, unless
     the failed attempt never reached the graph: then it runs that attempt's
     message again, or replays the checkpoint a regenerate named
-    (``pending_input``). Returns an SSE stream.
+    (``pending_input``). Returns an SSE stream, or for the server's own
+    dispatched retry the run id as JSON, as a dispatched send does.
 
-    The path holds a computer's token to its thread as a send's does, and the
-    workspace the body names is held here, before the admission. Its origin
-    is not stamped: the retry runs the stored turn again, whoever sent that.
+    The path holds a computer's token to the send guard as a send's does,
+    and a retry on another computer waits for the user's OK here, before the
+    admission. Its origin is not stamped: the retry runs the stored turn
+    again, whoever sent that.
     """
     from src.server.database.runs import lifecycle as tl_db
     from src.server.handlers.chat.admission_gate import admission_conflict_detail
@@ -1451,13 +1584,12 @@ async def retry_thread(
         retried_wake_fields,
     )
 
-    await assert_reaches(principal, workspace_id=body.workspace_id if body else None)
-    refuse_rewrite(principal, body.checkpoint_id if body else None)
+    checked = await cli_approval.admit_retry(raw_request, principal, thread_id, body)
     auth = await limit(principal.user_id)
     scope = RunScope(user_id=auth.user_id, burst_slot_id=auth.burst_slot_id)
 
     try:
-        await auth_api.require_thread_owner(thread_id, auth.user_id)
+        access = await thread_access(thread_id, auth.user_id)
 
         # I6: refuse before any durable row when the event transport is down.
         await _assert_stream_transport_ready()
@@ -1476,6 +1608,8 @@ async def retry_thread(
                 status_code=404, detail=f"Thread {thread_id} has no runs to retry"
             )
         latest_run_id = str(latest["conversation_response_id"])
+        if access.is_shared:
+            await refuse_others_retry(latest_run_id, auth.user_id)
         if body and body.run_id and body.run_id != latest_run_id:
             raise HTTPException(
                 status_code=409,
@@ -1551,10 +1685,12 @@ async def retry_thread(
         await scope.release_slot()
         raise
 
+    if checked is not None:
+        request = request.model_copy(update={"checked_computer_id": checked})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     return await _handle_send_message(
-        request, auth, thread_id, retry_of_run_id=latest_run_id
+        request, auth, thread_id, raw_request, retry_of_run_id=latest_run_id
     )
 
 
@@ -1595,7 +1731,7 @@ async def thread_stream_mux_endpoint(
     included. The retired v1 contract (per-task epoch channels) 400s rather
     than silently changing shape under a stale pre-cutover client.
     """
-    await auth_api.require_thread_owner(thread_id, x_user_id)
+    access = await thread_access(thread_id, x_user_id)
     if contract != "v2":
         raise HTTPException(
             status_code=400, detail="unsupported stream contract; use contract=v2"
@@ -1611,7 +1747,20 @@ async def thread_stream_mux_endpoint(
             parse_mux_cursors_v2(cursors),
             since_age_s,
             open_turn=open_turn,
+            watch=ThreadWatch.of(thread_id, x_user_id, access),
         ),
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )
+
+
+async def _command_workspace(thread_id: str, request: ChatRequest) -> Optional[str]:
+    """The workspace the background command a report-back turn reports on
+    ran in, which a Home turn follows (``place_home_turn``); else None."""
+    source = getattr(request, "report_source", None)
+    if getattr(source, "kind", None) != "command_report":
+        return None
+    from src.server.database.runs.command_runs import get_thread_command
+
+    row = await get_thread_command(thread_id, source.command_id)
+    return str(row["workspace_id"]) if row and row.get("workspace_id") else None

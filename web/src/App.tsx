@@ -1,8 +1,18 @@
-import React, { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { I18nProvider } from 'react-aria-components';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import AppSidebar from './components/Sidebar/AppSidebar';
+import AppTopBar from './components/TopBar/AppTopBar';
+import { TopBarSlotContext, useTopBarHost } from './components/TopBar/topBarSlot';
+import { useSidebarPeek } from './components/Sidebar/useSidebarPeek';
+import { SidebarRevealContext } from './components/Sidebar/sidebarRevealContext';
+import { useSidebarShortcut } from './components/Sidebar/sidebarShortcut';
+import { PageTabsProvider } from './components/PageTabs/PageTabsProvider';
+import { usePageTabsOn } from './components/PageTabs/usePageTabsOn';
+import { PortalHostProvider } from './components/AccountPortal/PortalHost';
+import { useResumeTab } from './components/PageTabs/useResumeTab';
+import { cn } from '@/lib/utils';
 import { SIDEBAR_DEFAULT_WIDTH, clampSidebarWidth } from './components/Sidebar/sidebarWidth';
 import { useScrollMemory } from './lib/scrollMemory';
 import BottomTabBar from './components/BottomTabBar/BottomTabBar';
@@ -12,10 +22,15 @@ import AuthConfirm from './pages/Login/AuthConfirm';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from './contexts/AuthContext';
 import { useIsMobile } from './hooks/useIsMobile';
+import { useSyncAppearance } from './hooks/useAppearance';
 import { useLocale } from './hooks/useLocale';
-import { useSetupGate } from './hooks/useSetupGate';
+import { useShellOnboardingRoute } from './hooks/useOnboardingRoute';
+import { setupSkipped } from './hooks/useSetupGate';
+import { shellTarget } from './pages/Setup/answers/gate';
+import { canAddThisMac, isDesktopShell } from './lib/desktop';
+import { ExternalRedirect } from './components/ExternalRedirect';
 import { isPlatformMode, APP_ENTRY_PATH } from './config/hostMode';
-import { PRIVACY_URL } from './config/supportLinks';
+import { ONBOARDING_USE_URL, PRIVACY_URL } from './config/supportLinks';
 import { AUTH_BROADCAST_CHANNEL, type AuthBroadcastMessage } from './lib/oauthPopup';
 import { inAppPath } from './lib/inAppPath';
 import { clearSetupReturn } from './lib/setupReturn';
@@ -25,12 +40,21 @@ import { StaleBuildBoundary } from './components/StaleBuildBoundary';
 import { ConnectConsentHost } from './pages/Plugins/components/ConnectConsentHost';
 import { ConnectLandingHost } from './pages/Plugins/components/ConnectLandingHost';
 import { ThreadLifecycleFeed } from './lib/threadLifecycle/ThreadLifecycleFeed';
+import { CliApprovalHost } from './components/CliApproval/CliApprovalHost';
+import { VendorTermsHost } from './components/VendorTerms/VendorTermsHost';
 import { WarmHome } from './components/WarmHome';
+import { ThisMacFirstRunGate } from './pages/ThisMac/ThisMacFirstRunGate';
 import { HostedSignInGate } from './components/HostedSignInGate';
+import { SuspendedGate } from './components/organization/SuspendedAccount';
 import { forgetHostedSignIn, hostedSignInReturn, landAfterSignIn } from './lib/hostedSignIn';
 import { markBooted, reloadIfStale, watchStaleBuild } from './lib/staleBuild';
 import { appSectionOf } from './lib/appRoutes';
 import { lazyWithMotion } from './lib/lazyWithMotion';
+import { CommandPaletteProvider } from './components/CommandPalette/CommandPaletteProvider';
+import { CreateWorkspaceHost } from './components/CreateWorkspaceHost';
+import { DesktopMenuCommands } from './lib/desktopMenuCommands/DesktopMenuCommands';
+import { setSentryUser } from './lib/sentry';
+import { withCopy } from '@/i18n';
 import './App.css';
 
 // Login carries the market-tape canvas subsystem (~2k lines that only a
@@ -42,12 +66,18 @@ const LoginPage = React.lazy(() => import('./pages/Login/LoginPage'));
 // The public share route reuses the chat transcript renderer, so a static import
 // pulled the whole ChatAgent tree — plus the markdown and chart vendors it reaches
 // — into the entry chunk that every visitor loads before login.
-const SharePage = lazyWithMotion(() => import('./pages/SharedChat/SharePage'));
-const SetupWizard = lazyWithMotion(() => import('./pages/Setup/SetupWizard'));
+const SharePage = lazyWithMotion(withCopy(() => import('./pages/SharedChat/SharePage'), ['marketView']));
+const SetupWizard = lazyWithMotion(withCopy(() => import('./pages/Setup/SetupWizard'), ['setup']));
 // The welcome flow renders in place of the whole app layout, so it is the
 // shell's to load rather than one of Main's routes.
-const Welcome = lazyWithMotion(() => import('./pages/Onboarding/welcome/Welcome'));
+const Welcome = lazyWithMotion(withCopy(() => import('./pages/Onboarding/welcome/Welcome'), [
+  'dashboard', 'filePanel', 'mcp', 'plugins', 'settings',
+]));
 const Legal = React.lazy(() => import('./pages/Legal/Legal'));
+// The desktop shell's menu bar panel, loaded only in that window.
+const DesktopMenubar = React.lazy(withCopy(() => import('./pages/DesktopMenubar/MenubarPage'), [
+  'marketView', 'settings',
+]));
 const ResetPassword = React.lazy(() => import('./pages/Login/ResetPassword'));
 
 /** How long a callback may sit holding neither a session nor a stated reason
@@ -190,24 +220,23 @@ function CallbackRoute() {
  * Redirects to dashboard or a ?redirect= target after login. A desktop window
  * that signed in on the portal comes back here without the query, so the target
  * it left with stands in. Read once: `App` clears that note once signed in.
+ * With page tabs on, the page the tab in front was showing takes the
+ * dashboard's place.
  */
 function RootRedirect() {
   const [redirectTo] = useState(() =>
     inAppPath(new URLSearchParams(window.location.search).get('redirect') ?? hostedSignInReturn())
   );
+  const resume = useResumeTab();
   if (redirectTo) {
     window.location.href = redirectTo;
     return null;
   }
-  return <Navigate to="/dashboard" replace />;
+  if (resume === undefined) return null;
+  return <Navigate to={resume ?? '/dashboard'} replace />;
 }
 
 /** Leaves the app for an address outside it, without a history entry to come back to. */
-function ExternalRedirect({ to }: { to: string }) {
-  window.location.replace(to);
-  return null;
-}
-
 /** Legacy shared-host entry path — sends stale /app links to the root entry. */
 function LegacyAppPathRedirect() {
   const { search } = useLocation();
@@ -218,7 +247,9 @@ function LegacyAppPathRedirect() {
  * Authenticated app shell — sidebar + main content.
  * Redirects to the setup wizard if the user hasn't configured API keys.
  */
-const SIDEBAR_COLLAPSED_KEY = 'app-sidebar-collapsed';
+// The key predates hiding; it held the icon rail's collapsed state, which a
+// hidden sidebar inherits.
+const SIDEBAR_HIDDEN_KEY = 'app-sidebar-collapsed';
 const SIDEBAR_WIDTH_KEY = 'app-sidebar-width';
 /** Route state that only saves the page a fetch (the sidebar's workspace name and status). */
 const ROUTE_HINTS = new Set(['workspaceName', 'workspaceStatus']);
@@ -230,7 +261,7 @@ function AuthenticatedShell() {
   const location = useLocation();
   const onWelcome = location.pathname === WELCOME_PATH;
   const hideTabBar = isMobile && location.pathname.startsWith('/chat/t/');
-  const { isLoading, needsSetup } = useSetupGate();
+  const onboarding = useShellOnboardingRoute();
 
   // A new build is taken on a switch between sections, never inside one: chat
   // keeps every thread it has opened mounted, with its unsent message, while
@@ -273,24 +304,24 @@ function AuthenticatedShell() {
   // this is free when the gate is already settled. Mount-only: later
   // navigations mount their lazy component directly.
   useEffect(() => {
-    if (window.location.pathname === WELCOME_PATH) void Welcome.preload().catch(() => {});
-    else preloadRouteChunk(window.location.pathname);
-  }, []);
+    if (window.location.pathname === WELCOME_PATH) void Welcome.preload();
+    else preloadRouteChunk(window.location.pathname, queryClient);
+  }, [queryClient]);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+  const [sidebarHidden, setSidebarHidden] = useState(() => {
     try {
-      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+      return localStorage.getItem(SIDEBAR_HIDDEN_KEY) === 'true';
     } catch {
       return false;
     }
   });
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed((prev) => {
+    setSidebarHidden((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+        localStorage.setItem(SIDEBAR_HIDDEN_KEY, String(next));
       } catch {
-        // localStorage unavailable (private mode) — collapse still works for the session
+        // localStorage unavailable (private mode) — hiding still works for the session
       }
       return next;
     });
@@ -313,11 +344,19 @@ function AuthenticatedShell() {
   // Live drag updates write --sidebar-width straight to the DOM (no re-render
   // per pointermove — the whole route tree lives under this shell); React state
   // and localStorage only sync on commit (drag end / double-click reset).
+  const layoutRef = useRef<HTMLDivElement>(null);
+  // The one writer of the width, on the root and on the layout. The root's
+  // copy reaches what renders outside the layout (see below); the layout's
+  // starts out in its JSX, so its first frame already has it.
+  const writeSidebarWidth = useCallback((value: string) => {
+    document.documentElement.style.setProperty('--sidebar-width', value);
+    layoutRef.current?.style.setProperty('--sidebar-width', value);
+  }, []);
   const handleSidebarWidthChange = useCallback((width: number, commit = false) => {
     // Written on every call, commit or not: when the committed width equals the
     // current state React bails out of the render, so the effect below never
     // re-runs and the DOM would keep whatever the last pointermove left behind.
-    document.documentElement.style.setProperty('--sidebar-width', `${width}px`);
+    writeSidebarWidth(`${width}px`);
     if (!commit) return;
     setSidebarWidth(width);
     try {
@@ -325,35 +364,63 @@ function AuthenticatedShell() {
     } catch {
       // localStorage unavailable — width still applies for the session
     }
-  }, []);
+  }, [writeSidebarWidth]);
   // Published on the document root, not on .app-layout: custom properties only
   // inherit downward, and every fixed overlay that has to dodge the sidebar
   // (the dashboard's floating chat and edit toolbar)
   // is viewport-anchored — some of them portalled clean out of the layout
-  // subtree. Off the root they'd read the collapsed default from tokens.css and
-  // sit under the sidebar. 0 on mobile, where no sidebar renders at all.
-  const sidebarWidthVar = isMobile ? '0px' : sidebarCollapsed ? 'var(--sidebar-rail-width)' : `${sidebarWidth}px`;
+  // subtree. Off the root they'd read the default from tokens.css and sit under
+  // the sidebar. 0 on mobile, where no sidebar renders, and while it is hidden.
+  const sidebarWidthVar = isMobile || sidebarHidden ? '0px' : `${sidebarWidth}px`;
   useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty('--sidebar-width', sidebarWidthVar);
+    writeSidebarWidth(sidebarWidthVar);
     return () => {
-      root.style.removeProperty('--sidebar-width');
+      document.documentElement.style.removeProperty('--sidebar-width');
     };
-  }, [sidebarWidthVar]);
+  }, [writeSidebarWidth, sidebarWidthVar]);
+  // The bar spans the content column only while it holds something there: the
+  // open pages, or a page's own controls (TopBarActions), which live there in
+  // place of a page header. Otherwise its corner sits over the sidebar's own
+  // top row and the page keeps the window's full height.
+  const pageTabsOn = usePageTabsOn();
+  const topBar = useTopBarHost();
+  const showTopBar = !isMobile && (pageTabsOn || topBar.claimed);
+  const { peek, panelRef, cornerRef } = useSidebarPeek(sidebarHidden);
+  useSidebarShortcut(isMobile ? undefined : toggleSidebar);
+  // Hidden with no bar across the page, the toggle moves into the page's own
+  // top row rather than putting a row above it, so the page's header stays put,
+  // and the bar's corner comes back only over a peek.
+  const toggleInPage = !isMobile && sidebarHidden && !showTopBar;
+  const sidebarReveal = useMemo(
+    () => (toggleInPage ? { onToggle: toggleSidebar, hover: peek.toggleHover } : null),
+    [toggleInPage, toggleSidebar, peek.toggleHover],
+  );
 
   // While the user profile is loading, show the loading state to avoid
   // flashing protected content before the gate check completes.
-  if (isLoading) {
+  if (onboarding.kind === 'loading') {
     return <PageLoading />;
   }
 
-  if (needsSetup) {
-    return <Navigate to="/setup/method" replace />;
+  // The hosted onboarding, the setup step to resume, the two questions
+  // or the provider setup come before any page of the app, /welcome and the
+  // first chat included.
+  const target = shellTarget(onboarding, { desktop: isDesktopShell(), skipped: setupSkipped(), canPair: canAddThisMac() });
+  if (target?.kind === 'platform' && ONBOARDING_USE_URL) {
+    return <ExternalRedirect to={ONBOARDING_USE_URL} />;
+  }
+  if (target?.kind === 'path') {
+    return <Navigate to={target.to} replace />;
   }
 
+  // The desktop app's first run on a Mac asks where the agents work before
+  // anything warms Home, which would build a cloud computer.
   return (
+    <ThisMacFirstRunGate>
     <OnboardingProvider>
       <ThreadLifecycleFeed />
+      {/* One prompt at a time: the agent's command requests first, then vendor terms. */}
+      <CliApprovalHost fallback={(held) => <VendorTermsHost held={held} />} />
       <WarmHome />
       {onWelcome ? (
         // Full screen and none of the app's chrome: the flow is the page.
@@ -365,27 +432,57 @@ function AuthenticatedShell() {
           </StaleBuildBoundary>
         </Suspense>
       ) : (
-        <>
-          <div className="app-layout">
-            {!isMobile && (
-              <AppSidebar
-                collapsed={sidebarCollapsed}
-                onToggleCollapse={toggleSidebar}
-                width={sidebarWidth}
-                onWidthChange={handleSidebarWidthChange}
-              />
-            )}
-            {isMobile && !hideTabBar && <BottomTabBar />}
-            <main ref={mainRef} className={`app-main${hideTabBar ? ' app-main--no-tab' : ''}`}>
-              <Main />
-            </main>
-          </div>
-          <OnboardingHostGate />
-        </>
+        <CreateWorkspaceHost>
+          <PageTabsProvider>
+          <PortalHostProvider>
+          <CommandPaletteProvider>
+            {/* The width again on the layout itself, so the sidebar, the top bar
+                and the column have it on their first frame: the root's copy can
+                land a commit later, and they would ease in from zero. */}
+            <div
+              ref={layoutRef}
+              className={cn('app-layout', showTopBar && 'app-layout--topbar', !isMobile && sidebarHidden && 'app-layout--sidebar-hidden')}
+              style={{ '--sidebar-width': sidebarWidthVar } as React.CSSProperties}
+            >
+              {!isMobile && (
+                <>
+                  <AppSidebar
+                    hidden={sidebarHidden}
+                    width={sidebarWidth}
+                    onWidthChange={handleSidebarWidthChange}
+                    peek={peek}
+                    panelRef={panelRef}
+                  />
+                  {(!toggleInPage || peek.open) && <AppTopBar
+                    sidebarHidden={sidebarHidden}
+                    onToggleSidebar={toggleSidebar}
+                    peek={peek}
+                    cornerRef={cornerRef}
+                    spans={showTopBar}
+                    slotRef={topBar.slotRef}
+                  />}
+                </>
+              )}
+              {isMobile && !hideTabBar && <BottomTabBar />}
+              <main ref={mainRef} className={`app-main${hideTabBar ? ' app-main--no-tab' : ''}`}>
+                <TopBarSlotContext.Provider value={topBar.context}>
+                  <SidebarRevealContext.Provider value={sidebarReveal}>
+                    <Main />
+                  </SidebarRevealContext.Provider>
+                </TopBarSlotContext.Provider>
+              </main>
+            </div>
+            <OnboardingHostGate />
+            <DesktopMenuCommands onToggleSidebar={isMobile ? undefined : toggleSidebar} />
+          </CommandPaletteProvider>
+          </PortalHostProvider>
+          </PageTabsProvider>
+        </CreateWorkspaceHost>
       )}
       <ConnectConsentHost />
       <ConnectLandingHost />
     </OnboardingProvider>
+    </ThisMacFirstRunGate>
   );
 }
 
@@ -397,8 +494,19 @@ function AriaLocale({ children }: { children: React.ReactNode }) {
   return <I18nProvider locale={locale}>{children}</I18nProvider>;
 }
 
+/** The account's look, applied on every signed-in page: the setup wizard and
+ *  the welcome flow render outside Main, and a fresh browser has to show the
+ *  account's look there too. Mounted only while signed in, so a sign-out ends
+ *  it and the next account's sign-in starts it afresh. */
+function AppearanceSync() {
+  useSyncAppearance();
+  return null;
+}
+
 function App() {
-  const { isLoggedIn, isInitialized } = useAuth();
+  const { isLoggedIn, isInitialized, userId } = useAuth();
+
+  useEffect(() => setSentryUser(isLoggedIn ? userId : null), [isLoggedIn, userId]);
 
   // App, not AuthenticatedShell: this has to cover the logged-out routes too,
   // and a stale /login chunk is just as fatal as a stale /dashboard one. Mount
@@ -432,6 +540,7 @@ function App() {
 
   return (
     <AriaLocale>
+    {isLoggedIn && <AppearanceSync />}
     <Routes>
       <Route path={APP_ENTRY_PATH} element={appEntryElement} />
       {isPlatformMode && APP_ENTRY_PATH === '/' && (
@@ -480,15 +589,25 @@ function App() {
       } />
       <Route path="/setup/*" element={
         isLoggedIn ? (
-          <Suspense fallback={<PageLoading />}>
-            <SetupWizard />
-          </Suspense>
+          <SuspendedGate>
+            <Suspense fallback={<PageLoading />}>
+              <SetupWizard />
+            </Suspense>
+          </SuspendedGate>
         ) : (
           <Navigate to={APP_ENTRY_PATH} replace />
         )
       } />
+      {/* The desktop shell's menu bar window. None of the app shell, and its
+          own signed-out state rather than the entry's: a sign-in started
+          here would take over a panel too small to hold it. */}
+      <Route path="/desktop/menubar" element={
+        <Suspense fallback={null}>
+          <DesktopMenubar />
+        </Suspense>
+      } />
       <Route path="/*" element={
-        isLoggedIn ? <AuthenticatedShell /> : <Navigate to={APP_ENTRY_PATH} replace />
+        isLoggedIn ? <SuspendedGate><AuthenticatedShell /></SuspendedGate> : <Navigate to={APP_ENTRY_PATH} replace />
       } />
     </Routes>
     </AriaLocale>

@@ -17,10 +17,10 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from ptc_agent.agent.middleware.background_subagent.registry import TaskRunRejected
-from ptc_agent.config.agent import SubagentModel
+from ptc_agent.config.agent import RunModel
 
 from src.server.contracts.run_times import epoch_ms
-from src.server.contracts.status import REPORT_BACK_STATUSES
+from src.server.contracts.status import REPORT_BACK_STATUSES, TaskStopOutcome
 from src.server.database import replay_facts as facts_db
 from src.server.database.runs import subagent_runs as sr_db
 
@@ -96,12 +96,31 @@ class SubagentRunCoordinator:
         subagent_type: str = "general-purpose",
         parent_run_id: Optional[str] = None,
         launch_tool_call_id: Optional[str] = None,
-        model: Optional[SubagentModel] = None,
+        model: Optional[RunModel] = None,
+        claude_code: bool = False,
+        stored_token: bool = False,
+        claude_code_model: Optional[str] = None,
+        cli_computer: Optional[str] = None,
+        spending_run_id: Optional[str] = None,
+        model_override: Optional[str] = None,
+        effort_override: Optional[str] = None,
     ) -> str:
         """Bear the run row (in_progress) and open its v2 stream; returns the
-        new task_run_id. ``model`` is the model the run will use, given only
-        when it is not its launcher's; the row and ``lane_open`` both carry
-        it, so a live card and a replayed one agree.
+        new task_run_id. ``model`` is the model and level the run will use,
+        its launcher's included; the row and ``lane_open`` both carry it, so
+        a live card and a replayed one agree. ``model_override`` is
+        the catalog name its Task named in place of its subagent's own, which
+        the row keeps for a resume that names none, the subagent's own
+        model included, so the resume stays on it once that moves;
+        ``effort_override``, the level it named, is kept likewise. A run on Claude Code
+        (``claude_code``) is refused once the computer that runs its CLI runs
+        as many as it may (``hosted.cli_cap``): the own computer
+        ``cli_computer`` where one runs it for a workspace on another, which
+        the row names, else the thread's; and while the Claude plan it would
+        sign in on there is used up for ``claude_code_model``, the model its
+        CLI runs (``subagent_plan_refusal``). ``spending_run_id`` is the turn
+        that launched it, whose sender the row names
+        (``subagent_runs.start_task_run``).
 
         Called under the task's namespace guard, BEFORE the writer spawns.
         Any constraint conflict raises TaskRunRejected — the spawn/resume
@@ -124,6 +143,22 @@ class SubagentRunCoordinator:
             # pred is None for a pre-ledger task resumed after the ledger
             # shipped: the upsert adopts it with an unchained first run.
 
+        from src.config.settings import HOST_MODE
+        from src.server.services.claude_code.hosted import cli_host
+
+        computer = await cli_host(self.thread_id, cli_computer) if claude_code else None
+        if computer is not None and claude_code_model:
+            from src.server.services.llm.claude_code import subagent_plan_refusal
+
+            # A replay of a Task call that already started its run is told
+            # so below (``DuplicateLaunchError``), not that it never started.
+            if (refusal := await subagent_plan_refusal(computer, claude_code_model, stored_token)) and not (
+                parent_run_id
+                and launch_tool_call_id
+                and await sr_db.find_run_by_launch_call(parent_run_id, launch_tool_call_id)
+            ):
+                raise TaskRunRejected(refusal, whole=True)
+
         try:
             run_row = await sr_db.start_task_run(
                 task_run_id=task_run_id,
@@ -137,7 +172,18 @@ class SubagentRunCoordinator:
                 predecessor_run_id=predecessor_run_id,
                 start_checkpoint_id=start_checkpoint_id,
                 model=model,
+                claude_code=claude_code,
+                stored_token=claude_code and stored_token and HOST_MODE == "platform",
+                cli_cap=self._cli_cap(computer),
+                cli_computer=cli_computer if claude_code else None,
+                spending_run_id=spending_run_id,
+                model_override=model_override,
+                effort_override=effort_override,
             )
+        except sr_db.ClaudeCodeCapError as e:
+            from src.server.services.claude_code.hosted import cli_cap_refusal
+
+            raise TaskRunRejected(cli_cap_refusal(e.cap, alone=e.alone), busy=not e.alone, final=e.alone) from e
         except sr_db.DuplicateLaunchError as e:
             raise TaskRunRejected(
                 f"this Task call already spawned run "
@@ -221,6 +267,15 @@ class SubagentRunCoordinator:
             parent_run_id=parent_run_id,
         )
         return str(run_row["task_run_id"])
+
+    @staticmethod
+    def _cli_cap(computer: Optional[Dict[str, Any]]) -> Optional[tuple[str, int]]:
+        """The computer that runs the run's CLI and how many Claude Code CLIs
+        it runs at once; None where it has none or its size is unknown."""
+        from src.server.services.claude_code.hosted import cli_cap
+
+        cap = cli_cap(computer) if computer is not None else None
+        return (str(computer["computer_id"]), cap) if cap is not None else None
 
     async def _mark_delivered_quietly(self, task_run_id: str) -> None:
         """Stamp the delivery, never failing the caller for it.
@@ -363,6 +418,29 @@ class SubagentRunCoordinator:
         through this injected port, never via server DB imports."""
         return await sr_db.mark_result_delivered(task_run_id)
 
+    async def carry_task_lane(self, task_id: str, fence: Any = None) -> None:
+        """Boundary adapter: before a resume, write the lane of a task this
+        thread carries from the chat it was forked from into the thread
+        (``forks.tasks``), through ``fence``, the run's namespace owner
+        holding the task's fence. Raises ``TaskRunRejected`` when that lane
+        is gone, so the task cannot go on here."""
+        from src.server.services.forks.tasks import LANE_GONE, LaneGone, carry_task_lane
+
+        try:
+            await carry_task_lane(self.thread_id, task_id, fence)
+        except LaneGone:
+            raise TaskRunRejected(LANE_GONE, final=True) from None
+
+    async def carried_task(self, task_id: str) -> Optional[Dict[str, Any]]:
+        """The ledger row of a task this thread carries without its lane, for
+        a resume after a restart to rebuild the task from: the lane's
+        checkpoints it would read that from are not in this thread."""
+        from src.server.services.forks.tasks import carried_lane
+
+        if await carried_lane(self.thread_id, task_id) is None:
+            return None
+        return await sr_db.get_task(self.thread_id, task_id)
+
     async def get_latest_run(self, task_id: str) -> Optional[Dict[str, Any]]:
         """Latest-chain run row for a task, or None (pre-ledger/unknown).
 
@@ -392,6 +470,14 @@ class SubagentRunCoordinator:
         return await sr_db.request_task_run_cancel(
             task_run_id, thread_id=self.thread_id
         )
+
+    async def stop_task_for_agent(self, task_id: str, *, wait: bool) -> TaskStopOutcome:
+        """The main agent's stop of one of this thread's tasks (boundary
+        adapter for ``Task(action="stop")``; ``stop_subagent_task_for_agent``
+        owns it)."""
+        from src.server.services.cancel_dispatch import stop_subagent_task_for_agent
+
+        return await stop_subagent_task_for_agent(self.thread_id, task_id, wait=wait)
 
     # ------------------------------------------------------------- internals
 

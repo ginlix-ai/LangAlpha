@@ -28,9 +28,9 @@ from ptc_agent.core.paths import (
     SANDBOX_ROOTS,
     SandboxLayout,
     WorkspaceLayout,
-    resolve_agent_path,
     workspace_root,
 )
+from ptc_agent.core.path_fold import resolve_agent_path
 from ptc_agent.core.project_context import (
     ProjectContext,
     current_project,
@@ -77,6 +77,7 @@ EXPECTED_ABSOLUTE = {
     "memo_user": "/home/workspace/.agents/user/memo",
     "user_profile": "/home/workspace/.agents/user/profile",
     "workflows": "/home/workspace/.agents/workflows",
+    "drive": "/home/workspace/.agents/drive",
     "system": "/home/workspace/.system",
     "system_code": "/home/workspace/.system/code",
     "system_trace": "/home/workspace/.system/trace",
@@ -115,6 +116,7 @@ EXPECTED_RELATIVE = {
     "USER_AGENTS_DIR": ".agents/user/agents",
     "CHANNELS_DIR": ".agents/user/channels",
     "WORKFLOWS_DIR": ".agents/workflows",
+    "DRIVE_DIR": ".agents/drive",
     "TMP_DIR": ".agents/tmp",
     "SYSTEM_DIR": ".system",
     "SYSTEM_CODE_DIR": ".system/code",
@@ -150,6 +152,7 @@ EXPECTED_WORKSPACE_RELATIVE = {
     "SCRATCHPAD_DIR": ".agents/scratchpad",
     "SCRATCHPAD_NOTE_DIR": "note",
     "TRANSCRIPTS_DIR": ".agents/transcripts",
+    "MEMBERS_DIR": ".agents/members",
     "AGENT_MD_FILE": "agent.md",
     "DATA_DIR": "data",
 }
@@ -750,7 +753,7 @@ class TestTraversalContainment:
         [
             "/home/workspace/beta-c3d4/work/x.md",
             "/home/workspace/beta-c3d4/.agents/memory/n.md",
-            "/home/workspace/beta-c3d4/.agents/user/memory/stray.md",
+            "/home/workspace/beta-c3d4/.agents/tmp/n.md",
             "/home/workspace/.agents/user/memory/n.md",
             "/home/workspace/alpha-a1b2/work/x.md",
             "/home/workspace/_internal/.manifest",
@@ -768,6 +771,34 @@ class TestTraversalContainment:
         sandbox, project = self._sandbox(), self._project()
         virtual = _paths.virtualize_path(sandbox, real, project)
         assert _paths.normalize_path(sandbox, virtual, project) == real
+
+    @pytest.mark.parametrize(
+        "spelling",
+        [
+            "/home/workspace/beta-c3d4/.agents/user/profile/portfolio.json",
+            "/home/workspace/alpha-a1b2/.agents/user/profile/portfolio.json",
+            "/.agents/user/profile/portfolio.json",
+            ".agents/user/profile/portfolio.json",
+            # Collapsed into the folder, then folded as its absolute spelling.
+            "data/../.agents/user/profile/portfolio.json",
+            "/data/../.agents/user/profile/portfolio.json",
+        ],
+    )
+    def test_a_folders_link_into_the_user_tier_names_the_computers(self, spelling):
+        """Every folder links ``.agents/user`` to the computer's, and the store
+        route is keyed on the root's, so each spelling has to land there."""
+        sandbox, project = self._sandbox(), self._project()
+        assert (
+            _paths.normalize_path(sandbox, spelling, project)
+            == f"{self.ROOT}/.agents/user/profile/portfolio.json"
+        )
+
+    def test_a_folder_the_turn_does_not_know_keeps_its_user_path(self):
+        sandbox, project = self._sandbox(), self._project()
+        real = f"{self.ROOT}/gamma-e5f6/.agents/user/profile/portfolio.json"
+        assert _paths.normalize_path(sandbox, real, project) != (
+            f"{self.ROOT}/.agents/user/profile/portfolio.json"
+        )
 
     def test_a_sibling_keeps_its_absolute_path_and_the_folder_owns_the_slash(self):
         sandbox, project = self._sandbox(), self._project()

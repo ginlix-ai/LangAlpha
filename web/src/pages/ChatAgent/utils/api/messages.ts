@@ -2,12 +2,18 @@
  * Chat messaging: send/retry/HITL/cancel streams, workflow + report-back
  * status, thread watch, reconnect, turns, and the v2 thread mux.
  */
+import { edgeBlockOf } from '@/api/errors';
+import { authSessionCheck } from '@/lib/authResets';
 import { api } from '@/api/client';
+import type { ChartView } from '@/pages/MarketView/types/chartView';
 import type { ArtifactCommentSendFields, CommentSend, WorkflowRunStatus } from '@/types/api';
 import type { CancelOutcome, HeldSteer } from '../cancelOutcome';
 import { bearerTokenOf, refreshAccessToken } from '@/lib/authToken';
 import { PING_STREAM_BEAT_MS, RUN_STREAM_BEAT_MS, watchStreamSilence } from '@/lib/streamSilence';
+import type { PageBudget } from '../../session/history/pageBudget';
 import { baseURL, getAuthHeaders, streamFetch, postSSEStream } from './transport';
+import { noteThreadRefused, noteThreadResponseRefused } from '@/lib/threadRefusals';
+import { BACKUP_OK, readFromBody, type ReadFrom } from './readFrom';
 
 /**
  * Which part of the history a replay covers. With neither bound the server
@@ -15,8 +21,9 @@ import { baseURL, getAuthHeaders, streamFetch, postSSEStream } from './transport
  * saying where the page starts and whether older turns remain.
  */
 export interface ReplayPageRequest {
-  /** The newest this many checkpointed turns (before `beforeTurn` if given). */
-  limit?: number;
+  /** The newest turns the page's budget allows (before `beforeTurn` if
+   *  given). A server that predates the bytes sends `limit` turns. */
+  page?: PageBudget;
   /** Only turns older than this one: the previous page's first turn. */
   beforeTurn?: number;
   signal?: AbortSignal;
@@ -25,11 +32,15 @@ export interface ReplayPageRequest {
 export async function replayThreadHistory(
   threadId: string,
   onEvent: (event: Record<string, unknown>) => void = () => {},
-  { limit, beforeTurn, signal }: ReplayPageRequest = {},
+  { page, beforeTurn, signal }: ReplayPageRequest = {},
 ) {
   if (!threadId) throw new Error('Thread ID is required');
   const params = new URLSearchParams();
-  if (limit != null) params.set('limit', String(limit));
+  if (page) {
+    params.set('limit', String(page.limit));
+    params.set('max_bytes', String(page.maxBytes));
+    params.set('min_turns', String(page.minTurns));
+  }
   if (beforeTurn != null) params.set('before_turn', String(beforeTurn));
   const query = params.toString();
   const authHeaders = await getAuthHeaders();
@@ -49,6 +60,9 @@ export interface SendThreadSettings {
 }
 
 type OnStreamEvent = (event: Record<string, unknown>) => void;
+
+/** `ChatRequest.device`: which of the app's layouts a message was sent from. */
+export type ChatDevice = 'phone' | 'desktop';
 
 /** What a send and a resume both carry besides their message. */
 interface StreamTurnOptions {
@@ -73,6 +87,9 @@ export interface SendChatMessageOptions extends StreamTurnOptions {
    *  refuses the fork as stale when another run came since. */
   expectedLatestRunId?: string | null;
   platform?: string | null;
+  /** The layout the app was in when the user sent this (`phone` below a
+   *  768 px viewport), so the agent shapes the reply for that device first. */
+  device?: ChatDevice | null;
   threadSettings?: SendThreadSettings;
   /** Only steer a running turn: with none running the server refuses the
    *  send as `not_running` instead of starting one. */
@@ -85,6 +102,8 @@ export interface SendChatMessageOptions extends StreamTurnOptions {
   artifactComments?: CommentSend | null;
   /** Start this turn without the summary a cold thread would get first. */
   keepFullContext?: boolean;
+  /** What the charts beside the composer show, for the agent's snapshots. */
+  chartViews?: ChartView[] | null;
 }
 
 export type SendHitlResponseOptions = StreamTurnOptions;
@@ -125,6 +144,7 @@ export async function sendChatMessageStream(
     reasoningEffort = null,
     fastMode = null,
     platform = null,
+    device = null,
     onRunIdResolved = null,
     signal = null,
     requestKey = null,
@@ -132,6 +152,7 @@ export async function sendChatMessageStream(
     steerOnly = false,
     artifactComments = null,
     keepFullContext = false,
+    chartViews = null,
   }: SendChatMessageOptions = {},
 ) {
   // For checkpoint replay (regenerate/retry), send empty messages
@@ -153,6 +174,7 @@ export async function sendChatMessageStream(
   if (additionalContext) {
     body.additional_context = additionalContext;
   }
+  if (chartViews?.length) body.chart_views = chartViews;
   if (checkpointId) {
     body.checkpoint_id = checkpointId;
   }
@@ -164,6 +186,7 @@ export async function sendChatMessageStream(
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
   if (fastMode != null) body.fast_mode = fastMode;
   if (platform) body.platform = platform;
+  if (device) body.device = device;
   if (threadSettings.subagentsAllowed !== undefined) body.subagents_allowed = threadSettings.subagentsAllowed;
   // Use /threads/{id}/messages for existing thread, /threads/messages for new
   const isNewThread = !threadId || threadId === '__default__';
@@ -183,8 +206,9 @@ export async function sendChatMessageStream(
  * attempt and resolves the retry checkpoint itself — no client-side
  * checkpoint fetch, no fork/truncation. Streams the same SSE contract as a
  * normal send. `runId` names the failed run, so the server refuses it (409)
- * rather than retry a different turn's attempt. `additionalContext` is the
- * failed send's, which the server uses only when that message runs again.
+ * rather than retry a different turn's attempt. `additionalContext` and
+ * `chartViews` are the failed send's, which the server uses only when that
+ * message runs again.
  */
 export async function sendRetryStream(
   workspaceId: string,
@@ -199,6 +223,7 @@ export async function sendRetryStream(
   runId: string | null = null,
   additionalContext: Record<string, unknown>[] | null = null,
   keepFullContext = false,
+  chartViews: ChartView[] | null = null,
 ) {
   const body: Record<string, unknown> = { workspace_id: workspaceId };
   if (llmModel) body.llm_model = llmModel;
@@ -207,6 +232,7 @@ export async function sendRetryStream(
   if (requestKey) body.request_key = requestKey;
   if (runId) body.run_id = runId;
   if (additionalContext) body.additional_context = additionalContext;
+  if (chartViews?.length) body.chart_views = chartViews;
   if (keepFullContext) body.keep_full_context = true;
   return await postSSEStream(`/api/v1/threads/${threadId}/retry`, body, { onEvent, onRunIdResolved, signal });
 }
@@ -301,8 +327,9 @@ export { decodeReportBackSignal, shouldArmReportBack } from '../reportBackSignal
 
 export type { ReportBackSignal } from '../reportBackSignal';
 
-/** Tokens a thread has used, as the server counts them. */
-export type ThreadTokenTotals = { input_tokens: number; output_tokens: number };
+/** Tokens a thread has used, as the server counts them. `cached_tokens`, the
+ *  cache reads within `input_tokens`, is absent from a server before it. */
+export type ThreadTokenTotals = { input_tokens: number; output_tokens: number; cached_tokens?: number };
 
 /**
  * What a thread's next send summarizes before it runs (`next_summary` on the
@@ -342,22 +369,7 @@ export type WorkflowStatusResponse = Partial<ThreadReportBackStatus> & {
   [key: string]: unknown;
 };
 
-/**
- * Get the current status of a workflow for a thread
- * @param {string} threadId - The thread ID to check
- * @param {number} [options.timeout] - Bound the read; the shared API client sets none
- * @returns {Promise<WorkflowStatusResponse>} Workflow status with can_reconnect, status, etc.
- */
-export async function getWorkflowStatus(
-  threadId: string,
-  options: { timeout?: number } = {},
-): Promise<WorkflowStatusResponse> {
-  if (!threadId) throw new Error('Thread ID is required');
-  const { data } = await api.get(`/api/v1/threads/${threadId}/status`, { timeout: options.timeout });
-  return data;
-}
-
-/** Cheap report-back-only slice of {@link getWorkflowStatus}. */
+/** Cheap report-back-only slice of the thread's status (`getWorkflowStatus`). */
 export interface ReportBackStatusResponse extends ThreadReportBackStatus {
   thread_id: string;
 }
@@ -526,6 +538,7 @@ export function watchThread(
       for (let attempt = 0; attempt <= lastAttempt(); attempt++) {
         if (abort.signal.aborted) return;
         try {
+          const sameSession = authSessionCheck();
           const authHeaders = await getAuthHeaders();
           const res = await fetch(`${baseURL}/api/v1/threads/${threadId}/watch`, {
             method: 'GET',
@@ -545,7 +558,10 @@ export function watchThread(
             if (await refreshAccessToken(bearerTokenOf(authHeaders.Authorization))) continue;
           }
 
-          if (!res.ok || !res.body) return;
+          if (!res.ok || !res.body) {
+            await noteThreadResponseRefused(threadId, res, sameSession);
+            return;
+          }
 
           // A retry attempt (not the initial subscribe) just re-established the
           // stream: surface it so the caller can reconcile the gap. Fired AFTER
@@ -661,13 +677,20 @@ export async function reconnectToWorkflowStream(
   const query = params.toString();
   const queryParam = query ? `?${query}` : '';
   const authHeaders = await getAuthHeaders();
-  return await streamFetch(
-    `/api/v1/threads/${threadId}/messages/stream${queryParam}`,
-    { method: 'GET', headers: { ...authHeaders }, ...(signal ? { signal } : {}) },
-    onEvent,
-    undefined,
-    { beatMs: RUN_STREAM_BEAT_MS },
-  );
+  try {
+    return await streamFetch(
+      `/api/v1/threads/${threadId}/messages/stream${queryParam}`,
+      { method: 'GET', headers: { ...authHeaders }, ...(signal ? { signal } : {}) },
+      onEvent,
+      undefined,
+      { beatMs: RUN_STREAM_BEAT_MS },
+    );
+  } catch (err) {
+    const { status, errorInfo } = err as { status?: number; errorInfo?: unknown };
+    // Reported by the transport; it says nothing about access to the thread.
+    if (!edgeBlockOf(err)) noteThreadRefused(threadId, status, errorInfo);
+    throw err;
+  }
 }
 
 /**
@@ -699,6 +722,7 @@ export async function openThreadMuxStream(
   openTurn = false,
 ): Promise<void> {
   if (!threadId) throw new Error('Thread ID is required');
+  const sameSession = authSessionCheck();
   const authHeaders = await getAuthHeaders();
   let qs = cursors ? `&cursors=${encodeURIComponent(cursors)}` : '';
   // Knowledge-horizon age: how far the client's snapshot/last-frame lags
@@ -715,6 +739,7 @@ export async function openThreadMuxStream(
     },
   );
   if (!res.ok) {
+    await noteThreadResponseRefused(threadId, res, sameSession);
     const err: Error & { status?: number } = new Error(
       `mux stream HTTP ${res.status}`,
     );
@@ -768,6 +793,26 @@ export async function sendSubagentMessage(threadId: string, taskId: string, cont
     { content, input_id: inputId }
   );
   return data;
+}
+
+/**
+ * Asks for a waiting steer to be read now: a command the agent waits on moves
+ * to the background, and nothing is stopped. False when the message was
+ * already read or settled, which leaves nothing to do: its delivery clears it.
+ */
+export async function sendSteerNow(threadId: string, requestKey: string): Promise<boolean> {
+  const { data } = await api.post(
+    `/api/v1/threads/${encodeURIComponent(threadId)}/steers/${encodeURIComponent(requestKey)}/send-now`,
+  );
+  return data?.sent_now === true;
+}
+
+/** {@link sendSteerNow} for a message to a background task, by its `input_id`. */
+export async function sendSubagentMessageNow(threadId: string, taskId: string, inputId: string): Promise<boolean> {
+  const { data } = await api.post(
+    `/api/v1/threads/${encodeURIComponent(threadId)}/tasks/${encodeURIComponent(taskId)}/messages/${encodeURIComponent(inputId)}/send-now`,
+  );
+  return data?.sent_now === true;
 }
 
 /**
@@ -837,11 +882,11 @@ export async function listWorkspaceFiles(
   workspaceId: string,
   dirPath: string = 'results',
   { autoStart = false, includeSystem = false }: { autoStart?: boolean; includeSystem?: boolean } = {}
-) {
+): Promise<{ files: string[]; from: ReadFrom }> {
   const { data } = await api.get(`/api/v1/workspaces/${workspaceId}/files`, {
-    params: { path: dirPath, include_system: includeSystem, auto_start: autoStart, wait_for_sandbox: autoStart },
+    params: { path: dirPath, include_system: includeSystem, auto_start: autoStart, wait_for_sandbox: autoStart, ...BACKUP_OK },
   });
-  return data; // { workspace_id, path, files: [...] }
+  return { files: data?.files ?? [], from: readFromBody(data) };
 }
 
 /**

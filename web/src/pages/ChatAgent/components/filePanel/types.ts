@@ -2,6 +2,7 @@ import type { RectAnchor, SelectionAnchor } from '../selectionQuote/quoteAnchor'
 import type { FileLocation } from '../../utils/fileLocation';
 import type { MemoryTier } from '../../utils/agentPaths';
 import type { BackupResponse } from '@/types/api';
+import type { DriveLocation } from '@/lib/driveLinks';
 
 // --- Types ---
 
@@ -16,6 +17,8 @@ export interface TreeNode {
 export type FileQuoteAnchor = (SelectionAnchor | RectAnchor) & {
   lineStart?: number | null;
   lineEnd?: number | null;
+  /** The file the words are in, where it is not the tab's: a framed page a link moved to. */
+  path?: string;
 };
 
 export interface ContextMenuData {
@@ -58,7 +61,9 @@ export interface ApiAdapter {
  * whatever acts on it. Only the owner publishes, comments, and has a file's
  * record made by looking at it. A read-only panel is the owner looking at a
  * sibling's files, served under the grant like their own but changed in no
- * way, a record included. A share's visitor reads under the share's prefix.
+ * way, a record included. A member of a shared workspace is its owner
+ * here: the records, publishing and comments are the workspace's, which
+ * every member keeps. A share's visitor reads under the share's prefix.
  */
 export type PanelAccess =
   | { kind: 'owner' }
@@ -102,6 +107,17 @@ export interface ChartTabSpec {
 }
 
 /**
+ * What a Drive tab shows: a place in the person's Drive (a folder, the memo
+ * list, the trash, or a file with a memo's view of it), spelled as the Drive
+ * page's address spells it. `entryId` is the open file's, learned once it is
+ * read, so a tab whose file moved while it was not in front can find it again.
+ */
+export interface DriveTabSpec {
+  loc: DriveLocation;
+  entryId?: string;
+}
+
+/**
  * What a tool tab is opened with: the call id alone. A tab holds no record of
  * its own; it reads the transcript's live one at render, since stream handlers
  * replace a call's record as its result lands, and a copy taken at click time
@@ -140,8 +156,16 @@ export type PanelTarget =
   /** A dev server the agent started in the sandbox; it opens as a tab in the
    *  Files panel. `seq` counts the asks, so the same port twice is two. */
   | ({ kind: 'preview'; seq: number } & PreviewSpec)
-  /** A live market chart; it opens as a tab in the Files panel, one per symbol. */
-  | ({ kind: 'chart'; seq: number } & ChartTabSpec)
+  /**
+   * A live market chart; it opens as a tab in the Files panel, one per symbol.
+   * `comment` is one of its comments to bring forward, as a file's.
+   */
+  | ({ kind: 'chart'; seq: number; comment?: string | null } & ChartTabSpec)
+  /**
+   * A place in the person's Drive, opened as a Drive tab. `pin` keeps it out
+   * of the loaned slot, as a file's does.
+   */
+  | { kind: 'drive'; seq: number; pin?: boolean; loc: DriveLocation }
   /** A tool call's result, opened as a tab in the Files panel. */
   | ({ kind: 'tool'; seq: number } & ToolTabSpec)
   /** A turn's provenance, opened as a tab in the Files panel. */
@@ -151,7 +175,14 @@ export type PanelTarget =
   /** An entry in the memo store; `''` opens the Memo tab on its list. */
   | { kind: 'memo'; seq: number; key: string }
   /** The live market watch, opened in the singleton Status tab. */
-  | { kind: 'status'; seq: number };
+  | { kind: 'status'; seq: number }
+  /**
+   * The computer's Browser tab: in front for a link the person opened there or
+   * on a panel that opened for the agent, beside the tab in front on a panel
+   * already in use. What it shows is the workspace's view, which the chat
+   * drives directly rather than through an ask.
+   */
+  | { kind: 'browser'; seq: number; front: boolean };
 
 /**
  * The kinds the panel consumes on arrival and clears once handled. A memory
@@ -159,7 +190,7 @@ export type PanelTarget =
  * once the store's list resolves, and clears the target itself then. Either
  * way the clear names the ask's `seq`, so an ask landed in between is kept.
  */
-export const ONE_SHOT_KINDS = ['file', 'preview', 'chart', 'tool', 'sources', 'status'] as const satisfies readonly PanelTarget['kind'][];
+export const ONE_SHOT_KINDS = ['file', 'preview', 'chart', 'drive', 'tool', 'sources', 'status', 'browser'] as const satisfies readonly PanelTarget['kind'][];
 export type OneShotKind = (typeof ONE_SHOT_KINDS)[number];
 
 export function isOneShotKind(kind: PanelTarget['kind'] | null | undefined): kind is OneShotKind {

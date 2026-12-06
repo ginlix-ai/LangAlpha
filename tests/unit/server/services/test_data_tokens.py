@@ -3,7 +3,6 @@ fence and generation, and the sweep writes each computer from one worker."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import subprocess
 import sys
@@ -15,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from ptc_agent.core.sandbox._shared import REPLACE_UNLESS_NEWER_SCRIPT
+from ptc_agent.core.sandbox.asset_gate import AssetGate
 from src.server.database import computer_data_tokens as db
 from src.server.services import data_token_sweep, data_tokens
 from src.server.services.data_token_sweep import DataTokenSweeper
@@ -231,6 +231,25 @@ class TestSweepClaim:
             assert await sweeper._write_locked(COMPUTER_ID, _row()) is False
 
         push.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_an_own_machine_whose_tunnel_is_down_is_not_dialed(self):
+        sweeper = DataTokenSweeper()
+        manager = MagicMock(_detached_runtime=MagicMock(side_effect=AssertionError("dialed")))
+        row = {**_row(), "kind": "ssh", "provider_config": {"tunnel": "tun-1"}}
+
+        with (
+            patch.object(db, "load", AsyncMock(return_value=db.DataTokenRow())),
+            patch(
+                "src.server.services.computer_manager.ComputerManager.get_instance",
+                return_value=manager,
+            ),
+            patch(
+                "src.server.services.ssh_computers.computer_tunnel_down",
+                AsyncMock(return_value=True),
+            ),
+        ):
+            assert await sweeper._write_locked(COMPUTER_ID, row) is False
 
     @pytest.mark.asyncio
     async def test_a_sandbox_paused_during_the_mint_is_not_written(self):
@@ -621,13 +640,24 @@ class TestMintPatience:
 
     @pytest.mark.asyncio
     async def test_patience_is_bounded(self):
-        loop = asyncio.get_running_loop()
-        began = loop.time()
+        # Time passes only when the mint sleeps, so the bound is on the
+        # schedule it chose, not on how promptly a busy runner woke it.
+        clock = SimpleNamespace(now=0.0)
 
-        with self._tries(always=DOWN) as (once, _):
+        async def sleep(delay: float) -> None:
+            clock.now += delay
+
+        fake_asyncio = SimpleNamespace(
+            get_running_loop=lambda: SimpleNamespace(time=lambda: clock.now),
+            sleep=sleep,
+        )
+        with (
+            self._tries(always=DOWN) as (once, _),
+            patch.object(data_tokens, "asyncio", fake_asyncio),
+        ):
             assert await data_tokens._mint(USER_ID, COMPUTER_ID, patient=True) is None
 
-        assert loop.time() - began < 0.3
+        assert clock.now < 0.3
         assert once.await_count > 2
         assert all(c.args[2] <= data_tokens._TIMEOUT_S for c in once.await_args_list)
 
@@ -660,10 +690,10 @@ class TestMintPatience:
 
         with (
             patch(
-                "src.server.dependencies.usage_limits.get_http_client",
+                "src.server.services.platform_client.get_http_client",
                 AsyncMock(return_value=client),
             ),
-            patch("src.server.dependencies.usage_limits.service_headers", return_value={}),
+            patch("src.server.services.platform_client.service_headers", return_value={}),
         ):
             minted, _, again = await data_tokens._mint_once(USER_ID, COMPUTER_ID, 5.0)
 
@@ -676,10 +706,10 @@ class TestMintPatience:
 
         with (
             patch(
-                "src.server.dependencies.usage_limits.get_http_client",
+                "src.server.services.platform_client.get_http_client",
                 AsyncMock(return_value=client),
             ),
-            patch("src.server.dependencies.usage_limits.service_headers", return_value={}),
+            patch("src.server.services.platform_client.service_headers", return_value={}),
         ):
             minted, _, again = await data_tokens._mint_once(USER_ID, COMPUTER_ID, 5.0)
 
@@ -709,10 +739,10 @@ class TestRevokeUpstream:
 
         with (
             patch(
-                "src.server.dependencies.usage_limits.get_http_client",
+                "src.server.services.platform_client.get_http_client",
                 AsyncMock(return_value=client),
             ),
-            patch("src.server.dependencies.usage_limits.service_headers", return_value={}),
+            patch("src.server.services.platform_client.service_headers", return_value={}),
             patch.object(data_tokens.asyncio, "sleep", AsyncMock()),
         ):
             assert await data_tokens._revoke_upstream(USER_ID, COMPUTER_ID) == answer
@@ -783,6 +813,18 @@ class TestSweepSparesIdleComputers:
             assert await data_token_sweep.keeps_running(self._idle_row(idle_s)) is kept
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("own_machine", "kept"), [(True, True), (False, False)])
+    async def test_an_own_machine_keeps_its_token_fresh_however_long_it_is_quiet(
+        self, own_machine, kept
+    ):
+        """No sweep stops a machine of the user's own, so a server or an app
+        the agent left running there may call the data servers hours after
+        the last turn stamped it, with no command of the agent's in flight."""
+        row = {**self._idle_row(4 * 3600), "kind": "ssh" if own_machine else "daytona"}
+        with self._manager(), self._executor(False):
+            assert await data_token_sweep.keeps_running(row) is kept
+
+    @pytest.mark.asyncio
     async def test_an_idle_computer_with_nothing_running_is_not_written(self):
         sweeper = DataTokenSweeper()
         locked = AsyncMock()
@@ -814,29 +856,51 @@ class TestSweepSparesIdleComputers:
 
 
 class TestTheAcquireKeepsTheToken:
-    @pytest.mark.asyncio
-    async def test_a_warm_acquire_writes_the_token_when_it_runs_low(self):
-        """No asset sync runs on a warm acquire, and the sweep leaves an idle
-        computer's token to lapse, so the acquire is what renews it."""
-
+    @staticmethod
+    async def _acquire(*, later: bool):
         @asynccontextmanager
         async def in_use(_workspace_id):
             yield
 
-        session = SimpleNamespace(sandbox=SimpleNamespace(runtime=object()))
-        binding = SimpleNamespace(computer_id=COMPUTER_ID, root_dir="/home/workspace", dir_name=None)
+        session = SimpleNamespace(sandbox=SimpleNamespace(runtime=object(), assets=AssetGate()))
+        binding = SimpleNamespace(
+            computer_id=COMPUTER_ID, root_dir="/home/workspace", dir_name=None, user_id=USER_ID
+        )
         manager = SimpleNamespace(
             _acquire_session=AsyncMock(return_value=session),
             resolve_binding=AsyncMock(return_value=binding),
             _keep_computer_tokens=AsyncMock(),
             _settle_folders=AsyncMock(),
             _ensure_project_attached=AsyncMock(),
+            _catches_up_later=MagicMock(return_value=later),
+            _catch_up_soon=MagicMock(),
         )
 
         with patch("src.server.services.workspace_manager.workspace_folder_in_use", in_use):
             got = await WorkspaceManager.get_session_for_workspace(
-                manager, "ws-1", user_id=USER_ID
+                manager, "ws-1", user_id=USER_ID, assets_later=later
             )
 
         assert got is session
+        return manager, session
+
+    @pytest.mark.asyncio
+    async def test_a_warm_acquire_writes_the_token_when_it_runs_low(self):
+        """No asset sync runs on a warm acquire, and the sweep leaves an idle
+        computer's token to lapse, so the acquire is what renews it."""
+        manager, session = await self._acquire(later=False)
+
+        manager._keep_computer_tokens.assert_awaited_once_with(COMPUTER_ID, USER_ID, session.sandbox)
+        manager._catch_up_soon.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_turns_acquire_hands_the_token_to_a_catch_up(self):
+        """A mint asks another service, and only what the turn runs on the
+        computer reads the token: the gate the catch-up holds covers it."""
+        manager, session = await self._acquire(later=True)
+
+        manager._keep_computer_tokens.assert_not_awaited()
+        work = manager._catch_up_soon.call_args.args[2]
+        assert manager._catch_up_soon.call_args.kwargs == {"what": "tokens"}
+        await work()
         manager._keep_computer_tokens.assert_awaited_once_with(COMPUTER_ID, USER_ID, session.sandbox)

@@ -11,30 +11,58 @@ import { useClaudeCodeSetup, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useClaudeCodeCustody } from '@/hooks/useClaudeCodeCustody';
+import { useClaudeSignInEnd, useClaudeSignInLifecycle } from '@/hooks/useClaudeSignInEnd';
 import { useWorkspaceClaudeCode } from '@/hooks/useWorkspaceClaudeCode';
 import {
-  ANTHROPIC, CLAUDE_CODE, CLAUDE_CODE_CHOICE, CLAUDE_CODE_CONNECTION, CLAUDE_CODE_MODE_LABELS, CLAUDE_CODE_SETUP_STATUS,
-  CLAUDE_CODE_TOKEN_PARAM, CLAUDE_CODE_WORKSPACE_PARAM,
+  CLAUDE_CODE, CLAUDE_CODE_CHOICE, CLAUDE_CODE_CONNECTION, CLAUDE_CODE_MODE_LABELS, CLAUDE_CODE_SETUP_STATUS,
+  CLAUDE_CODE_COMPUTER_PARAM, CLAUDE_CODE_TOKEN_PARAM, CLAUDE_CODE_WORKSPACE_PARAM, claudeCodeChoice, claudeCodeConnected, computerTokenWorks,
 } from '@/lib/claudeCode';
 import { useProviderCatalog } from '@/hooks/useProviderCatalog';
 import type { ProviderCatalogEntry } from '@/components/model/types';
 import { isSubscriptionProvider, subscriptionKey, type SubscriptionProvider } from '@/api/oauth';
 import { RemoveAccessDialog } from '@/components/modelAccess/RemoveAccessDialog';
-import { ClaudeCodeTokenSheet, RemoveClaudeCodeTokenDialog } from '@/components/modelAccess/ClaudeCodeToken';
+import { ClaudeCodeTokenSheet, ClaudeCodeTokenTitle, RemoveClaudeCodeTokenDialog } from '@/components/modelAccess/ClaudeCodeToken';
 import { linkedSheetAction, useClaudeCodeTokenRows } from '@/components/modelAccess/tokenLine';
-import { tokenSheetTitle, type SheetAction, type TokenTarget } from '@/components/modelAccess/tokenTarget';
+import type { SheetAction, TokenTarget } from '@/components/modelAccess/tokenTarget';
 import { planLabel } from '@/components/modelAccess/planLabel';
 import { regionTag } from '@/components/modelAccess/optionLabels';
-import { StatusLabel, type AccessStatus } from '@/components/modelAccess/parts';
+import { Group, StatusLabel, type AccessStatus } from '@/components/modelAccess/parts';
+import { UsageHeaderRow } from '@/components/modelAccess/PlanUsage';
+import { SUMMARY_WIDTHS, UsageTableContext, useUsageSteps } from '@/components/modelAccess/usageSteps';
+import { usePlanClock } from '@/hooks/useClaudeCodePlan';
+import { fullerWindow, limitDetail, rowLimit } from '@/lib/claudeCodePlan';
+import { cn } from '@/lib/utils';
 import { ProviderChoices } from '@/components/modelAccess/ProviderChoices';
 import { SubscriptionChoices } from '@/components/modelAccess/SubscriptionChoices';
 import { KeyProviderList, KeyStepFrame, ProviderTitle } from '@/components/modelAccess/KeyProviderPicker';
 import { NO_FILTER, optionsOf, startingOption, type KeyFilter, type KeyOption, type ProviderGroup } from '@/components/modelAccess/providerOptions';
-import { AccessRow, Group, KeyRow } from './modelAccess/AccessRows';
+import { AccessRow } from '@/components/modelAccess/AccessRow';
+import { KeyRow } from './modelAccess/AccessRows';
 import { KeySheet } from './modelAccess/KeySheet';
 import { ManageSheet, SubscriptionFlow } from './modelAccess/ManageSheet';
 import { ClaudeCodeSheet } from './modelAccess/ClaudeCodeSheet';
-import { claudeCodeHeadline, computerTokenWorks } from './modelAccess/claudeCodeHeadline';
+import { ClaudeCodeSteps } from './modelAccess/ClaudeCodeSteps';
+import { stepsMissing, useClaudeCodeSteps } from '@/hooks/useClaudeCodeSteps';
+import { OwnAccessNote } from '@/components/organization/OwnAccessNote';
+import { useAccount } from '@/hooks/useAccount';
+import { allows, RULE } from '@/lib/accountRules';
+import { claudeCodeHeadline } from './modelAccess/claudeCodeHeadline';
+
+/** The Subscriptions card as a usage table, once Claude Code's row has a
+ *  plan's use to show: its rows on one grid under a header row, stepping
+ *  down as the card narrows (`SUMMARY_WIDTHS`). */
+function SummaryTable({ on, children }: { on: boolean; children: React.ReactNode }) {
+  const [table, setTable] = useState<HTMLDivElement | null>(null);
+  const steps = useUsageSteps(table, on ? SUMMARY_WIDTHS : null);
+  if (!on) return <>{children}</>;
+  return (
+    <div ref={setTable}>
+      <div className={cn('grid gap-x-3', steps?.grid)}>
+        <UsageTableContext.Provider value={steps}>{children}</UsageTableContext.Provider>
+      </div>
+    </div>
+  );
+}
 
 const subscriptionName = (t: (k: string) => string, p: SubscriptionProvider) =>
   t(`modelAccess.${subscriptionKey(p)}.name`);
@@ -49,32 +77,34 @@ type Sheet =
   | { kind: 'connect-subscription'; provider: SubscriptionProvider }
   | { kind: 'pick-key' }
   | { kind: 'pick-local' }
-  /** `origin` null: the Anthropic key's sheet on its own, which Cancel
-   *  closes. */
-  | { kind: 'key'; group: ProviderGroup; option: KeyOption; origin: KeyOrigin | null }
+  | { kind: 'key'; group: ProviderGroup; option: KeyOption; origin: KeyOrigin }
   | { kind: 'local-key'; entry: ProviderCatalogEntry }
   | { kind: 'claude-code-token'; target: TokenTarget; action: SheetAction }
   /** Claude Code itself: where it stands, what sets it apart, and each
-   *  computer's token, the saved one, and the choice for cloud computers. */
-  | { kind: 'claude-code' }
+   *  computer's token, the saved one, and the choice for cloud computers.
+   *  For a user with no computer of their own it leads with the steps to
+   *  run it on a cloud computer (`ClaudeCodeSteps`) until they are done or
+   *  the user asks for their own computer instead (`own`). */
+  | { kind: 'claude-code'; own?: boolean }
   /** `from` the add-key flow keeps that flow's width for the key it just saved.
    *  `justConnected`: the flow before it made the connection, so its models
    *  start picked. */
   | { kind: 'manage'; provider: string; from: 'list' | 'key-flow'; justConnected?: boolean };
 
 /** The add-key flow is one size from the list to the saved key's models; see
- *  KeyStepFrame. Claude Code's view is wide enough for a row's name and
- *  detail beside its status and button on one line. */
-function isWide(sheet: Sheet): boolean {
+ *  KeyStepFrame. Claude Code's view is a table of each token's plan use
+ *  beside its status and button, so it is wider still. */
+function sheetWidth(sheet: Sheet, steps: boolean): 'standard' | 'wide' | 'table' {
   switch (sheet.kind) {
+    case 'claude-code':
+      return steps ? 'wide' : 'table';
     case 'pick-key':
     case 'key':
-    case 'claude-code':
-      return true;
+      return 'wide';
     case 'manage':
-      return sheet.from === 'key-flow';
+      return sheet.from === 'key-flow' ? 'wide' : 'standard';
     default:
-      return false;
+      return 'standard';
   }
 }
 
@@ -82,7 +112,7 @@ function isWide(sheet: Sheet): boolean {
 function backFrom(sheet: Sheet): Sheet | null {
   switch (sheet.kind) {
     case 'connect-subscription': return { kind: 'pick-subscription' };
-    case 'key': return sheet.origin && { kind: sheet.origin };
+    case 'key': return { kind: sheet.origin };
     case 'local-key': return { kind: 'pick-local' };
     default: return null;
   }
@@ -103,8 +133,15 @@ export function ModelAccessSection() {
   const tokenRows = useClaudeCodeTokenRows();
   const { custody, isLoading: custodyLoading, unread: custodyUnread } = useClaudeCodeCustody();
   const { setup, unread: setupUnread } = useClaudeCodeSetup();
+  const signInEnd = useClaudeSignInEnd();
+  const signInLifecycle = useClaudeSignInLifecycle();
   const locale = useLocale();
   const now = useNow();
+  // A rule may keep the user's own keys or sign-ins off: what they saved
+  // stays listed, unused and removable, and nothing new can be added.
+  const { policy } = useAccount();
+  const ownKeys = allows(policy, RULE.ownApiKeys);
+  const ownSubscriptions = allows(policy, RULE.ownSubscriptions);
   const [opened, setSheet] = useState<Sheet | null>(null);
   const [removing, setRemoving] = useState<ConfiguredProvider | null>(null);
   const [removingToken, setRemovingToken] = useState<TokenTarget | null>(null);
@@ -127,26 +164,38 @@ export function ModelAccessSection() {
     ? tokenRows.find(({ target }) => (target.kind === 'computer' ? target.computerId === linked.computerId : !linked.computerId))
     : undefined;
   const linkedAction = linkedRow && linkedSheetAction(linkedRow.line);
-  // A link to the Anthropic key (the picker's, a refused turn's) opens its
-  // sheet, and drops once the key is saved or the sheet closed.
-  const anthropicGroup = keyGroups.find((g) => g.group === ANTHROPIC);
-  const anthropicKey = anthropicGroup ? { group: anthropicGroup, option: startingOption(anthropicGroup, configuredSet) } : null;
-  const anthropicKeySheet = (): Sheet | null => anthropicKey && { kind: 'key', ...anthropicKey, origin: null };
   const linkedSheet: Sheet | null = linkedRow && linkedAction
     ? { kind: 'claude-code-token', target: linkedRow.target, action: linkedAction }
-    : searchParams.get(CLAUDE_CODE_TOKEN_PARAM) === ANTHROPIC ? anthropicKeySheet()
-      : searchParams.get(CLAUDE_CODE_TOKEN_PARAM) === CLAUDE_CODE_CHOICE && (setup || setupUnread) ? { kind: 'claude-code' } : null;
+    : searchParams.get(CLAUDE_CODE_TOKEN_PARAM) === CLAUDE_CODE_CHOICE && (setup || setupUnread) ? { kind: 'claude-code' } : null;
   const sheet: Sheet | null = opened ?? linkedSheet;
+  const steps = useClaudeCodeSteps();
+  // Claude Code's sheet leads with the steps while they apply; until the
+  // reads that decide it answer, it waits rather than show the other view.
+  const claudeCodeView = sheet?.kind !== 'claude-code' ? null
+    : sheet.own || steps.status === 'none' ? 'sheet' : steps.status === 'pending' ? 'steps' : 'loading';
+  // A link to Claude Code's sheet may name a computer: its row's setting of
+  // how many agents it runs at once (a turn that waited for one there).
+  const linkedComputerId = searchParams.get(CLAUDE_CODE_TOKEN_PARAM) === CLAUDE_CODE_CHOICE
+    ? searchParams.get(CLAUDE_CODE_COMPUTER_PARAM) : null;
   const dropLink = () => {
     if (searchParams.has(CLAUDE_CODE_TOKEN_PARAM)) setSearchParams((params) => {
       params.delete(CLAUDE_CODE_TOKEN_PARAM);
       params.delete(CLAUDE_CODE_WORKSPACE_PARAM);
+      params.delete(CLAUDE_CODE_COMPUTER_PARAM);
       return params;
     }, { replace: true });
   };
   const closeSheet = () => {
     setSheet(null);
     dropLink();
+  };
+  // Once its setting has taken focus, the link's computer is spent: the sheet
+  // stays open on the rest of the link, and a remount does not refocus it.
+  const dropLinkedComputer = () => {
+    if (searchParams.has(CLAUDE_CODE_COMPUTER_PARAM)) setSearchParams((params) => {
+      params.delete(CLAUDE_CODE_COMPUTER_PARAM);
+      return params;
+    }, { replace: true });
   };
   // Kept here, not in the list, so Back from a provider returns to the same narrowed list.
   const [keyFilter, setKeyFilter] = useState<KeyFilter>(NO_FILTER);
@@ -173,17 +222,17 @@ export function ModelAccessSection() {
   const sheetTitle = (() => {
     if (!sheet) return null;
     const providerTitle = (name: string, markProvider: string) => (
-      <ProviderTitle name={name} markProvider={markProvider} title={t('setup.connectTitle', { provider: name })} />
+      <ProviderTitle name={name} markProvider={markProvider} title={t('setup:connectTitle', { provider: name })} />
     );
     switch (sheet.kind) {
       case 'pick-subscription': return t('modelAccess.connectSubscription');
-      case 'connect-subscription': return t('setup.connectTitle', { provider: subscriptionName(t, sheet.provider) });
+      case 'connect-subscription': return t('setup:connectTitle', { provider: subscriptionName(t, sheet.provider) });
       case 'pick-key': return t('modelAccess.addKey');
       case 'pick-local': return t('modelAccess.addLocal');
       case 'key': return providerTitle(sheet.group.name, sheet.group.markProvider);
       case 'local-key': return providerTitle(sheet.entry.display_name, sheet.entry.provider);
       case 'manage': return managed ? nameOf(managed) : null;
-      case 'claude-code-token': return tokenSheetTitle(t, sheet.target, sheet.action);
+      case 'claude-code-token': return <ClaudeCodeTokenTitle target={sheet.target} action={sheet.action} />;
       case 'claude-code': return <ProviderTitle name={CLAUDE_CODE_CONNECTION.display_name} markProvider={CLAUDE_CODE} title={CLAUDE_CODE_CONNECTION.display_name} />;
     }
   })();
@@ -191,10 +240,27 @@ export function ModelAccessSection() {
   const subscriptionDetail = (p: ConfiguredProvider) =>
     [p.email || p.account_id, planLabel(p.provider, p.plan_type)].filter(Boolean).join(' · ') || null;
 
-  /** What Claude Code's row says: the computers a token works on, or what
-   *  it runs on there, else what the view leads with, or that it is off
-   *  with a token left behind. */
+  // The token whose plan Claude Code's row shows: of those that work and
+  // reported use, the one nearest a limit, a limit held first.
+  const clock = usePlanClock();
+  const summary = claudeCodeConnected(setup) ? [
+    ...setup.computers.filter((c) => computerTokenWorks(c, now)).map((c) => ({ name: c.name, email: c.email, plan: c.plan })),
+    ...(claudeCode.runsHere && claudeCode.state !== 'rejected'
+      ? [{ name: t('modelAccess.claudeCode.setup.savedName'), email: claudeCode.email, plan: claudeCode.plan }] : []),
+  ].flatMap(({ plan, ...who }) => {
+    const limit = rowLimit(plan, clock.now);
+    const fuller = fullerWindow(plan, clock.now);
+    return plan && (limit || fuller) ? [{ ...who, plan, limit, used: fuller?.used ?? 0 }] : [];
+  }).sort((a, b) => Number(!!b.limit) - Number(!!a.limit) || b.used - a.used)[0] ?? null : null;
+
+  /** What Claude Code's row says: the account, or the limit it is held at,
+   *  of the token whose plan it shows; else the computers a token works on,
+   *  or what it runs on there, else the first cloud step missing (`stepsMissing`),
+   *  else what the view leads with, or that it is
+   *  off with a token left behind. */
   const claudeCodeDetail = () => {
+    if (summary) return summary.limit ? limitDetail(t, summary.limit, clock) : summary.email ?? summary.name;
+    if (steps.status === 'pending') return stepsMissing(t, steps);
     if (!setup && setupUnread) return null;
     if (!setup?.on) return t(tokenRows.some(({ key }) => key === 'saved') ? 'modelAccess.claudeCode.optOut.saved' : 'modelAccess.claudeCode.optOut.computer');
     if (setup.state === 'checking') return null;
@@ -202,9 +268,39 @@ export function ModelAccessSection() {
     const working = setup.computers.filter((c) => computerTokenWorks(c, now)).map((c) => c.name);
     if (working.length > 0) return t('modelAccess.claudeCode.setup.listSummary', { names: formatUnitList(working, locale) });
     if (custody?.runs_on) return t(CLAUDE_CODE_MODE_LABELS[custody.mode]);
-    // Until the choice is read, it may be the API key that connects it.
+    // Until the choice is read, it may be the stored token that connects it.
     if (custodyLoading || custodyUnread) return null;
     return t('modelAccess.claudeCode.detail');
+  };
+
+  /** The Claude sign-in's row says the day it stops working here, and once
+   *  that day has passed, to use Claude Code instead; each with a way to
+   *  Claude Code's view where the server offers Claude Code, and the second
+   *  only there. */
+  const claudeCodeOffered = !!setup || setupUnread;
+  const signInNotice = (p: ConfiguredProvider) => {
+    if (p.provider !== 'claude-oauth') return null;
+    const line = signInEnd ? t('modelAccess.claude.endsOn', { date: signInEnd.date })
+      : signInLifecycle === 'legacy' && claudeCodeOffered ? t('modelAccess.claude.useClaudeCode')
+      : null;
+    return line && (
+      <>
+        {line}
+        {claudeCodeOffered && (
+          <>
+            {' '}
+            <button
+              type="button"
+              className="tap-target underline underline-offset-2 hover:opacity-80"
+              style={{ color: 'var(--color-text-primary)' }}
+              onClick={() => setSheet({ kind: 'claude-code' })}
+            >
+              {t('modelAccess.claude.switchToClaudeCode')}
+            </button>
+          </>
+        )}
+      </>
+    );
   };
 
   const rowStatus = (p: ConfiguredProvider): AccessStatus =>
@@ -214,17 +310,21 @@ export function ModelAccessSection() {
     <div className="flex flex-col gap-4">
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('modelAccess.description')}</p>
 
-      <Group title={t('modelAccess.subscriptions')} empty={statusLoading ? '' : statusError ? t('modelAccess.status.unknownLong') : t('modelAccess.noneSubscriptions')}>
+      <SummaryTable on={!!summary}>
+      <Group subgrid={!!summary} title={t('modelAccess.subscriptions')} empty={statusLoading ? '' : statusError ? t('modelAccess.status.unknownLong') : t('modelAccess.noneSubscriptions')}>
         {[
+          ...(summary ? [<UsageHeaderRow key="header" first={t('claudeCodePlan.table.account')} />] : []),
           ...subscriptionRows.map((p) => p.access_type === 'coding_plan' ? (
-            <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} />
+            <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
           ) : (
             <AccessRow
               key={p.provider}
               provider={p.provider}
               name={nameOf(p)}
+              tag={p.provider === 'claude-oauth' && signInLifecycle !== 'active' ? t('modelAccess.claude.legacy') : null}
               detail={subscriptionDetail(p)}
-              status={rowStatus(p)}
+              notice={signInNotice(p)}
+              status={ownSubscriptions ? rowStatus(p) : 'not_allowed'}
               action={
                 <Button type="button" variant={p.state === 'needs_reauth' ? 'outline' : 'ghost'} size="sm" onClick={() => manage(p.provider)}>
                   {p.state === 'needs_reauth' ? t('modelAccess.reconnect') : t('modelAccess.manage')}
@@ -235,14 +335,17 @@ export function ModelAccessSection() {
           // Claude Code is one row once it is on, or while a token is left
           // behind after it was turned off (or the server stopped offering
           // it), which its view offers to remove.
-          ...(setup?.on || tokenRows.length > 0 || (setupUnread && claudeCode.enabled) ? [(
+          // Offered but never set up, it is no saved sign-in a rule leaves unused.
+          ...(setup?.on || tokenRows.length > 0 || (setupUnread && claudeCode.enabled && ownSubscriptions) ? [(
             <AccessRow
               key={CLAUDE_CODE}
               provider={CLAUDE_CODE}
               name={CLAUDE_CODE_CONNECTION.display_name}
               detail={claudeCodeDetail()}
-              wrapDetail
-              status={setup?.on ? CLAUDE_CODE_SETUP_STATUS[setup.state] : setupUnread ? 'unknown' : 'off'}
+              wrapDetail={!summary}
+              plan={summary?.plan}
+              limited={!!summary?.limit}
+              status={!ownSubscriptions ? 'not_allowed' : summary?.limit ? 'limit_reached' : setup?.on ? CLAUDE_CODE_SETUP_STATUS[setup.state] : setupUnread ? 'unknown' : 'off'}
               action={(
                 <Button type="button" variant="ghost" size="sm" className="tap-target" onClick={() => setSheet({ kind: 'claude-code' })}>
                   {t('modelAccess.manage')}
@@ -252,11 +355,12 @@ export function ModelAccessSection() {
           )] : []),
         ]}
       </Group>
+      </SummaryTable>
 
       <Group title={t('modelAccess.apiKeys')} empty={t('modelAccess.noneKeys')}>
         {[
           ...keyRows.map((p) => (
-            <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} />
+            <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
           )),
           // Nothing to manage on a key no provider takes any more: only removing it.
           ...withdrawn.map((p) => (
@@ -279,16 +383,20 @@ export function ModelAccessSection() {
       {!isPlatformMode && (
         <Group title={t('modelAccess.localServers')} empty={t('modelAccess.noneLocal')}>
           {localRows.map((p) => (
-            <KeyRow key={p.provider} p={p} onManage={() => manage(p.provider)} />
+            <KeyRow key={p.provider} p={p} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
           ))}
         </Group>
       )}
 
+      {(ownSubscriptions || ownKeys) && (
       <div className="flex flex-wrap gap-2">
+        {ownSubscriptions && (
         <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setSheet({ kind: 'pick-subscription' })}>
           <Plus aria-hidden="true" className="h-3.5 w-3.5" />
           {t('modelAccess.connectSubscription')}
         </Button>
+        )}
+        {ownKeys && (
         <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => {
           setKeyFilter(NO_FILTER);
           setSheet({ kind: 'pick-key' });
@@ -296,20 +404,23 @@ export function ModelAccessSection() {
           <Plus aria-hidden="true" className="h-3.5 w-3.5" />
           {t('modelAccess.addKey')}
         </Button>
-        {!isPlatformMode && (
+        )}
+        {!isPlatformMode && ownKeys && (
           <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => setSheet({ kind: 'pick-local' })}>
             <Plus aria-hidden="true" className="h-3.5 w-3.5" />
             {t('modelAccess.addLocal')}
           </Button>
         )}
       </div>
+      )}
+      <OwnAccessNote variant="settings" />
 
       {sheet && (
         <ModalShell
           labelId={sheetTitleId}
           title={sheetTitle}
           onClose={closeSheet}
-          width={isWide(sheet) ? 'wide' : 'standard'}
+          width={sheetWidth(sheet, claudeCodeView === 'steps')}
           covered={!!removing || (!!removingToken && sheet.kind === 'claude-code') || choiceCovered}
         >
           {sheet.kind === 'pick-subscription' && (
@@ -318,9 +429,7 @@ export function ModelAccessSection() {
               configured={configuredSet}
               onPickSignIn={(p) => setSheet(configuredSet.has(p) ? { kind: 'manage', provider: p, from: 'list' } : { kind: 'connect-subscription', provider: p })}
               onPickPlan={pickKeyGroup('pick-subscription')}
-              claudeCode={setup || setupUnread
-                ? { status: setup ? CLAUDE_CODE_SETUP_STATUS[setup.state] : 'unknown', onPick: () => setSheet({ kind: 'claude-code' }) }
-                : undefined}
+              claudeCode={claudeCodeChoice(setup, setupUnread, () => setSheet({ kind: 'claude-code' }))}
             />
           )}
           {sheet.kind === 'connect-subscription' && (
@@ -373,8 +482,7 @@ export function ModelAccessSection() {
                 dropLink();
                 setSheet({ kind: 'manage', provider, from: 'key-flow', justConnected: fresh });
               }}
-              onBack={sheet.origin ? back(sheet) : undefined}
-              onCancel={sheet.origin ? undefined : closeSheet}
+              onBack={back(sheet)}
             />
           )}
           {sheet.kind === 'local-key' && (
@@ -398,14 +506,18 @@ export function ModelAccessSection() {
             />
           )}
           {sheet.kind === 'manage' && !managed && <StatusLabel status="working" />}
-          {sheet.kind === 'claude-code' && (setup || setupUnread || tokenRows.length > 0 ? (
+          {claudeCodeView === 'steps' && (
+            <ClaudeCodeSteps steps={steps} onOwnComputer={() => setSheet({ kind: 'claude-code', own: true })} />
+          )}
+          {claudeCodeView === 'loading' && <StatusLabel status="working" />}
+          {claudeCodeView === 'sheet' && (setup || setupUnread || tokenRows.length > 0 ? (
             <ClaudeCodeSheet
               setup={setup}
               tokenRows={tokenRows}
-              anthropicKey={anthropicKey}
-              configured={providers}
               onRemoveToken={setRemovingToken}
               onCover={setChoiceCovered}
+              locateComputerId={linkedComputerId}
+              onLocated={dropLinkedComputer}
             />
           ) : <StatusLabel status="working" />)}
           {sheet.kind === 'claude-code-token' && <ClaudeCodeTokenSheet target={sheet.target} onSaved={closeSheet} onCancel={closeSheet} />}

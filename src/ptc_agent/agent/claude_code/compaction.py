@@ -9,12 +9,20 @@ reach a session only through a compaction (``compact``): at a turn start, or
 on a manual /compact, the CLI compacts under the old pin, and the next launch
 runs on the new one.
 
-Whether a turn start does that follows the main agent's turn-start rebuild
+A session the CLI compacted on an old pin, mid-turn (``repin_due``), needs
+no compaction of its own to move: the CLI went on recording the old pin
+after that one, and the next launch that sends a prompt is handed the
+records without those (``session.unpinned``), so it runs on the build's pin
+with the context the compaction left. That move ignores the thinking from
+the rest of that turn, which Claude reads past under another prefix, where
+a second summary would rewrite the turn's whole tail. It holds for the CLI
+the runtime pins, which ``test_runtime_cli`` runs.
+
+Whether a turn start compacts follows the main agent's turn-start rebuild
 (``middleware/compaction/rebuild.py``): a session whose context reaches the
 thread's threshold with the turn's prompt moves on any change, since the CLI
-compacts it in the turn anyway, and so does one the CLI compacted on an old
-pin (``repin_due``), since that compaction was the one the move was due;
-under it, a pin below the build's ``rebuild_before`` moves whatever its size
+compacts it in the turn anyway; under it, one due a move at its launch waits
+for it, a pin below the build's ``rebuild_before`` moves whatever its size
 or cache, a deploy's change moves once the context the turn sends is at
 least ``floor_tokens`` and its prompt cache has expired, so the turn's first
 request would write the whole context again anyway, and a change of per-turn
@@ -49,11 +57,11 @@ from claude_agent_sdk import (
     SystemMessage,
 )
 from langchain_core.messages import AIMessage, HumanMessage
-from langgraph.config import get_stream_writer
 from langgraph.constants import TAG_NOSTREAM
 
 from ptc_agent.agent.claude_code.cli import RuntimeSpec, compaction_failure, compacts_at, is_haiku, launch, pointed, received, turn_failure
 from ptc_agent.agent.claude_code.launcher import Launcher, Prepared
+from ptc_agent.agent.claude_code.plan import PlanWatch
 from ptc_agent.agent.claude_code.relay import ClaudeStreamRelay
 from ptc_agent.agent.claude_code.session import (
     SETTLE_TIMEOUT_S,
@@ -62,17 +70,22 @@ from ptc_agent.agent.claude_code.session import (
     SessionRecords,
     SessionWrite,
     compacted,
+    same_pin,
 )
+from ptc_agent.agent.claude_code.signals import emit
 from ptc_agent.agent.claude_code.tools_bridge import ToolResults
+from ptc_agent.agent.middleware.compaction import brief
+from ptc_agent.agent.middleware.compaction.brief import HandOffBrief
 from ptc_agent.agent.middleware.compaction.rebuild import NextSummary, cold_threshold
-from ptc_agent.agent.middleware.compaction.utils import attachment_tokens, stamp_context_threshold
+from ptc_agent.agent.tools.plan import PLAN_STATE_KEY
+from ptc_agent.agent.middleware.compaction.usage_event import stamp_usage
+from ptc_agent.agent.middleware.compaction.utils import attachment_tokens
 from ptc_agent.agent.prompts import release
 from ptc_agent.agent.transcript import Window
-from ptc_agent.agent.transcript.pointer import aexport_transcript, transcript_note, transcript_target
+from ptc_agent.agent.transcript.pointer import ReachOnly, aexport_transcript, transcript_note, transcript_target
 from src.config.settings import get_compaction_timeout
 from src.llms.cache_markers import ttl_seconds
-from src.llms.claude_code import ClaudeTurnFailed
-from src.llms.token_counter import extract_token_usage
+from src.llms.claude_code import ClaudeTurnFailed, PlanStopped
 from src.server.utils.error_sanitization import sanitize_error_text
 
 if TYPE_CHECKING:
@@ -105,11 +118,6 @@ def prompt_tokens(prompt: str | list[dict[str, Any]]) -> int:
     blocks = [{"type": "text", "text": prompt}] if isinstance(prompt, str) else prompt
     text = sum(len(b["text"].encode()) for b in blocks if b.get("type") == "text")
     return text // _PROMPT_BYTES_PER_TOKEN + attachment_tokens([HumanMessage(blocks)])
-
-
-def same_pin(a: SessionPin, b: SessionPin) -> bool:
-    """Whether two pins send the same prefix, whichever build recorded them."""
-    return a["system_prompt"] == b["system_prompt"] and a["tools"] == b["tools"]
 
 
 def _usage(entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -171,9 +179,12 @@ class CompactionRules:
             that was cancelled or failed still used the cache, and left no
             record saying when.
         backend: The sandbox whose file tools a summary sends the agent to
-            the thread's transcript with, in ``workspace_id``'s folder.
+            the thread's transcript with, in ``workspace_id``'s folder, or
+            only where its transcripts reach (``ReachOnly``) for a
+            compaction made without it.
         enabled: False when the main agent's compaction is off, which then
-            makes no turn-start rebuild either, so no session moves.
+            makes no turn-start rebuild either, so no session moves, not
+            even one due a move at its launch.
         sent_at: When the server received the turn's send (epoch seconds),
             when the cache's expiry is judged: the composer says a deploy's
             rebuild or a cold compaction is coming only once the cache has
@@ -184,21 +195,27 @@ class CompactionRules:
             setting off.
         keep_full_context: The turn's send asked not to be compacted for a
             cold cache alone; a move to the build's pin still is.
+        idle_tokens: The least context a session idle after the turn is
+            compacted at while its cache is warm (``idle_plan``); 0 never.
+        shared: A shared workspace's thread, whose briefs name each member
+            as its calls do.
     """
 
     floor_tokens: int
     threshold: int = 0
     settled_at: datetime | None = None
-    backend: SandboxBackend | None = None
+    backend: SandboxBackend | ReachOnly | None = None
     workspace_id: str | None = None
     enabled: bool = True
     sent_at: float | None = None
     cold_tokens: int = 0
     keep_full_context: bool = False
+    idle_tokens: int = 0
+    shared: bool = False
 
     @classmethod
-    def of(cls, settings: CompactionConfig, turn: TurnContext | None, *, backend: SandboxBackend | None = None,
-           workspace_id: str | None = None) -> CompactionRules:
+    def of(cls, settings: CompactionConfig, turn: TurnContext | None, *, backend: SandboxBackend | ReachOnly | None = None,
+           workspace_id: str | None = None, shared: bool = False) -> CompactionRules:
         """The main agent's rules for a turn: its compaction config, the user's
         settings included, when the thread's previous run settled and the turn
         was sent, whether the send keeps the full context, and where its
@@ -213,13 +230,44 @@ class CompactionRules:
             sent_at=turn.sent_at if turn else None,
             cold_tokens=settings.cold_compact_tokens,
             keep_full_context=bool(turn and turn.keep_full_context),
+            idle_tokens=settings.idle_tokens,
+            shared=shared,
+        )
+
+    @classmethod
+    def of_subagent(cls, settings: CompactionConfig, *, backend: SandboxBackend | None = None,
+                    workspace_id: str | None = None, shared: bool = False) -> CompactionRules:
+        """A subagent run's rules: its CLI compacts at the thread's threshold.
+        A run is bounded by its clock, so, as a langalpha subagent's, it makes
+        no turn-start rebuild and no cold compaction."""
+        return cls(
+            0,
+            threshold=compacts_at(settings.token_threshold) if settings.enabled else 0,
+            backend=backend,
+            workspace_id=workspace_id,
+            enabled=settings.enabled,
+            shared=shared,
+        )
+
+    @classmethod
+    def from_reading(cls, reading: Mapping[str, Any], *, settled_at: datetime | None = None) -> CompactionRules:
+        """The rules a turn ran under, from what it kept of them between turns
+        (``reading``)."""
+        return cls(
+            reading.get("floor_tokens") or 0,
+            threshold=reading.get("threshold") or 0,
+            settled_at=settled_at,
+            cold_tokens=reading.get("cold_tokens") or 0,
+            keep_full_context=bool(reading.get("keep_full_context")),
+            idle_tokens=reading.get("idle_tokens") or 0,
         )
 
     def reading(self) -> dict[str, Any]:
-        """What ``next_summary`` reads of this turn's rules between turns
-        (``RULES_KEY``), the user's settings included, and when it was read."""
+        """What ``next_summary`` and ``idle_plan`` read of this turn's rules
+        between turns (``RULES_KEY``), the user's settings and the send's
+        choice included, and when it was read."""
         return {"threshold": self.threshold, "floor_tokens": self.floor_tokens, "cold_tokens": self.cold_tokens,
-                "at": time.time()}
+                "idle_tokens": self.idle_tokens, "keep_full_context": self.keep_full_context, "at": time.time()}
 
     @property
     def cold_at(self) -> int:
@@ -236,19 +284,42 @@ class CompactionRules:
         settled = self.settled_at.replace(tzinfo=self.settled_at.tzinfo or UTC).timestamp() if self.settled_at else 0.0
         return max(_last_activity(entries), settled) + cache_ttl(entries)
 
-    async def transcript_note(self, thread_id: str, state: Mapping[str, Any]) -> str:
-        """What the compaction summaries in the thread's session records end
-        on: the pointer an API thread's summary ends on, once the transcript
-        of the thread's messages is saved where the file tools reach it, as
-        the compaction middleware saves it before it points; else nothing."""
+    async def transcript_note(self, thread_id: str, state: Mapping[str, Any], checkpoint_ns: str = "") -> str:
+        """What the compaction summaries in the session records of the run in
+        ``checkpoint_ns`` end on: the pointer an API thread's summary ends on,
+        once the transcript of its messages is saved where the file tools
+        reach it, as the compaction middleware saves it before it points;
+        else nothing."""
         entries = (state.get("claude_session") or {}).get("entries") or []
         if not any(e.get("isCompactSummary") for e in entries):
             return ""
         exported = await aexport_transcript(
-            self.backend, transcript_target(self.backend, thread_id), state["messages"],
+            self.backend, transcript_target(self.backend, thread_id, checkpoint_ns), state["messages"],
             workspace_id=self.workspace_id, window=Window.of(state),
         )
         return transcript_note(exported) if exported else ""
+
+    async def digest_brief(self, thread_id: str, state: Mapping[str, Any], checkpoint_ns: str = "") -> HandOffBrief | None:
+        """The brief a turn opens on when no model wrote one for it
+        (``brief.digest_brief``), pointing at the transcript where the file
+        tools reach it; None when Claude replied last."""
+        return await brief.digest_brief(
+            state["messages"], backend=self.backend, workspace_id=self.workspace_id,
+            transcript=transcript_target(self.backend, thread_id, checkpoint_ns), window=Window.of(state),
+            plan=state.get(PLAN_STATE_KEY) or (), shared=self.shared,
+        )
+
+    async def thread_brief(
+        self, thread_id: str, state: Mapping[str, Any], room: int, checkpoint_ns: str = ""
+    ) -> HandOffBrief | None:
+        """The thread itself as the brief a turn opens on, fitted to ``room``
+        (``brief.thread_brief``): state keeps such a brief without its text
+        (``brief.kept``)."""
+        return await brief.thread_brief(
+            state["messages"], room, backend=self.backend, workspace_id=self.workspace_id,
+            transcript=transcript_target(self.backend, thread_id, checkpoint_ns), window=Window.of(state),
+            shared=self.shared,
+        )
 
     def repin_plan(self, records: SessionRecords, current: SessionPin, now: float,
                    pending: int = 0) -> tuple[bool, str] | None:
@@ -281,14 +352,15 @@ class CompactionRules:
     def _move(self, records: SessionRecords, tokens: int, *, expired: bool) -> tuple[bool, str]:
         """Whether a session on another pin moves at a turn start that sends
         ``tokens``, by the turn-start rebuild's reasons, and ``threshold`` for
-        one the CLI would compact anyway."""
+        one the CLI would compact anyway. One the CLI compacted on its old
+        pin moves at its launch instead (``next_launch``)."""
         kept = records.get("pinned") or {}
         if not self.enabled:
             return False, "off"
-        if records.get("repin_due"):
-            return True, "compacted"
         if self.threshold and tokens >= self.threshold:
             return True, "threshold"
+        if records.get("repin_due"):
+            return False, "next_launch"
         pinned = kept.get("prompt_version") or 0
         if release.prompt_version() < pinned:
             return False, "rollback"
@@ -303,6 +375,34 @@ class CompactionRules:
         if not expired:
             return False, "warm"
         return True, "deploy_cold"
+
+    def idle_plan(self, records: SessionRecords) -> tuple[bool, str]:
+        """Whether a session idle after a turn is compacted while its prompt
+        cache is warm, and why: for what its next turn start would compact
+        once the cache expired, so the CLI's summary request reads the session
+        at the cached rate rather than write it again. That is a move the turn
+        start makes on a cold cache (``_move``), or a context of at least
+        ``idle_tokens`` (``cold_threshold``), unless the turn's send kept the
+        full context, a choice the next send could not make again once the
+        session is compacted. Only on a session whose newest cache entries
+        live an hour, under the threshold, where the CLI compacts at its next
+        request anyway."""
+        if not records.get("pinned") or not self.threshold:
+            return False, "off"
+        entries = records.get("entries") or []
+        if cache_ttl(entries) != ttl_seconds("1h"):
+            return False, "short_ttl"
+        tokens = context_tokens(entries)
+        if tokens >= self.threshold:
+            return False, "over_threshold"
+        moves, reason = self._move(records, tokens, expired=True)
+        if moves:
+            return True, reason
+        if not self.idle_tokens or tokens < cold_threshold(self.threshold, self.idle_tokens):
+            return False, "under_cold"
+        if self.keep_full_context:
+            return False, "kept_full_context"
+        return True, "cold"
 
     def moves_mid_turn(self, records: SessionRecords, current: SessionPin, pending: int) -> bool:
         """Whether a turn's next query, which adds ``pending`` to a session on
@@ -324,8 +424,7 @@ def next_summary(rules: Mapping[str, Any], records: SessionRecords, *, settled_a
     from another build's sources reads as one due a move. Only ``cold`` gives
     way to a send that keeps the full context."""
     kept = records.get("pinned")
-    judged = CompactionRules(rules.get("floor_tokens") or 0, threshold=rules.get("threshold") or 0, settled_at=settled_at,
-                             cold_tokens=rules.get("cold_tokens") or 0)
+    judged = CompactionRules.from_reading(rules, settled_at=settled_at)
     if not kept or not judged.threshold:
         return None
     entries = records.get("entries") or []
@@ -344,15 +443,18 @@ def next_summary(rules: Mapping[str, Any], records: SessionRecords, *, settled_a
 NO_RULES = CompactionRules(floor_tokens=0)
 
 
-async def compact(spec: RuntimeSpec, pin: SessionPin, launcher: Launcher, *, thread_key: str, identity: str,
-                  records: SessionRecords, transcript_note: Awaitable[str] | None = None) -> list[SessionWrite]:
+async def compact(spec: RuntimeSpec, pin: SessionPin, launcher: Launcher, *, plan: PlanWatch, thread_key: str,
+                  identity: str, records: SessionRecords,
+                  transcript_note: Awaitable[str] | None = None) -> list[SessionWrite]:
     """Have the CLI compact the session on the pin it runs on, in a launch of
     its own that takes no turn, and return the records it wrote; none when
     there was nothing to summarize. A launch or a summary request that fails
     raises as a turn's would, a refused login reported as a turn reports it,
     and the whole of it is held to the compaction budget an API thread's is,
     the transcript's save for ``transcript_note`` included: admission holds
-    a send for about that budget.
+    a send for about that budget. ``plan`` is the turn's watch of the Claude
+    plan: the launch stops at its limit as a run's does, and what the summary
+    request said stops the run after it.
 
     Its own launch, because the summary request is then the session's own
     prefix, thinking included, and a launch that does not compact leaves the
@@ -362,24 +464,23 @@ async def compact(spec: RuntimeSpec, pin: SessionPin, launcher: Launcher, *, thr
     try:
         async with asyncio.timeout(budget):
             note = await transcript_note if transcript_note is not None else ""
-            return await _compacted(spec, pin, launcher, thread_key=thread_key, identity=identity, records=records,
-                                    transcript_note=note)
+            return await _compacted(spec, pin, launcher, plan=plan, thread_key=thread_key, identity=identity,
+                                    records=records, transcript_note=note)
     except TimeoutError:
         raise ClaudeTurnFailed("api_error", f"the compaction did not finish within {budget:g}s") from None
 
 
-async def _compacted(spec: RuntimeSpec, pin: SessionPin, launcher: Launcher, *, thread_key: str, identity: str,
-                     records: SessionRecords, transcript_note: str) -> list[SessionWrite]:
+async def _compacted(spec: RuntimeSpec, pin: SessionPin, launcher: Launcher, *, plan: PlanWatch, thread_key: str,
+                     identity: str, records: SessionRecords, transcript_note: str) -> list[SessionWrite]:
     store = CheckpointSessionStore()
     prepared, client, _ = await launch(
         spec, pin, launcher, thread_key=thread_key, identity=identity,
         records=noted(records) if is_haiku(spec.model) else records, store=store,
-        results=ToolResults(), query="/compact", compaction=True, transcript_note=transcript_note,
+        results=ToolResults(), query="/compact", compaction=True, transcript_note=transcript_note, plan=plan,
     )
     try:
         boundary, result, failed = None, None, None
         errors: list[tuple[str, str]] = []
-        limits: list[RateLimitEvent] = []
         try:
             async for m in received(client):
                 if isinstance(m, SystemMessage) and m.subtype == "init" and m.data.get("model") != spec.model:
@@ -391,7 +492,7 @@ async def _compacted(spec: RuntimeSpec, pin: SessionPin, launcher: Launcher, *, 
                 elif isinstance(m, AssistantMessage) and m.error and m.parent_tool_use_id is None:
                     errors.append((m.error, " ".join(getattr(b, "text", "") for b in m.content).strip()))
                 elif isinstance(m, RateLimitEvent):
-                    limits.append(m)
+                    plan.seen(m)
                 elif isinstance(m, ResultMessage):
                     result = m
                     break
@@ -403,11 +504,13 @@ async def _compacted(spec: RuntimeSpec, pin: SessionPin, launcher: Launcher, *, 
         if result is not None:
             await _metered(spec, result)
         if boundary is None:
-            failed = failed or turn_failure(result, errors, limits)
+            failed = turn_failure(result, errors, plan, failed)
             if failed is None:
                 return []
             if failed.kind == "auth_failed":
                 await launcher.refused()
+            if isinstance(failed, PlanStopped):
+                await plan.settled()
             raise failed
         await store.arrived.wait([boundary], SETTLE_TIMEOUT_S)
     finally:
@@ -535,10 +638,7 @@ def context_signal(action: str, signal: str, **fields: Any) -> None:
     API thread's. An ``error`` is the CLI's own text, which can quote a request."""
     if "error" in fields:
         fields["error"] = sanitize_error_text(str(fields["error"]))
-    try:
-        get_stream_writer()({"type": "context_window", "action": action, "signal": signal, **fields})
-    except Exception:  # noqa: BLE001 - a signal is never worth failing a step for
-        logger.debug("[ClaudeCode] %s %s signal not emitted", action, signal, exc_info=True)
+    emit({"type": "context_window", "action": action, "signal": signal, **fields})
 
 
 def report_usage(ai: AIMessage, threshold: int) -> None:
@@ -547,10 +647,6 @@ def report_usage(ai: AIMessage, threshold: int) -> None:
     call, so the live ring and replay show the threshold the CLI compacts at."""
     if not threshold:
         return
-    usage = extract_token_usage(ai)
-    input_tokens, output_tokens = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
-    if input_tokens <= 0:
-        return
-    stamp_context_threshold(ai, threshold)
-    context_signal("token_usage", "complete", input_tokens=input_tokens, output_tokens=output_tokens,
-                   total_tokens=input_tokens + output_tokens, threshold=threshold)
+    fields = stamp_usage(ai, threshold)
+    if fields is not None:
+        context_signal("token_usage", "complete", **fields)

@@ -22,9 +22,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from src.config.env import AUTH_SERVICE_URL, GINLIX_DATA_URL, PUBLIC_API_BASE_URL
+from src.config.env import (
+    LANGALPHA_DATA_SANDBOX_URL,
+    LANGALPHA_DATA_URL,
+    PLATFORM_SERVICE_URL,
+)
 from src.server.auth import computer_token_core
 from src.server.database import computer_data_tokens as db
+from src.server.database.shared_workspaces import is_holder
+from src.server.services.shared_workspaces.holder import refuse_holder
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +78,8 @@ class Minted:
 
 def configured() -> bool:
     return bool(
-        AUTH_SERVICE_URL
-        and GINLIX_DATA_URL
+        PLATFORM_SERVICE_URL
+        and LANGALPHA_DATA_URL
         and os.getenv("INTERNAL_SERVICE_TOKEN", "")
     )
 
@@ -99,11 +105,16 @@ async def keep(
 ) -> None:
     """Write a fresh token into ``sandbox_id``, the computer's own sandbox,
     when it is owed one."""
-    if not user_id or not sandbox_id or not configured():
+    # A shared workspace's holder has no plan to mint for: its computer's
+    # token is minted as the member whose turn acquires it.
+    if not user_id or not sandbox_id or not configured() or is_holder(user_id):
         return
     try:
         row = await db.load(str(computer_id))
-        if due(row, sandbox_id):
+        # On a shared workspace's computer a turn by another member than the
+        # last one mints anew, so the token's scopes are the sender's seat.
+        # On anyone else's computer the two are always its owner.
+        if due(row, sandbox_id) or (row.user_id is not None and row.user_id != user_id):
             await push(
                 str(computer_id),
                 user_id,
@@ -132,6 +143,9 @@ async def push(
     """Mint a token, record it over the row read at ``generation``, and write
     it into the sandbox; True once the sandbox holds it. A ``patient`` mint
     retries for up to ``MINT_PATIENCE``."""
+    if not user_id or is_holder(user_id):
+        # A shared computer whose token no member has minted yet.
+        return False
     minted = await _mint(user_id, computer_id, patient=patient)
     if minted is None:
         return False
@@ -151,15 +165,17 @@ async def push(
     return True
 
 
-async def revoke(computer_id: Any) -> None:
+async def revoke(computer_id: Any, *, member: str | None = None) -> None:
     """End every token the computer was given, at a stop or delete, rather
     than when the last one would have run out. Best effort: never fails the
-    stop, and one the platform does not confirm stays owed for the sweep."""
+    stop, and one the platform does not confirm stays owed for the sweep.
+    ``member`` is forgotten as the account its next token mints as
+    (``db.revoke``)."""
     if not configured():
         return
     computer_id = str(computer_id)
     try:
-        revocation = await db.revoke(computer_id)
+        revocation = await db.revoke(computer_id, **({"member": member} if member else {}))
     except Exception as e:
         logger.warning(
             "Market-data token row not revoked for computer %s (%s)",
@@ -234,13 +250,13 @@ def _payload(minted: Minted) -> dict[str, Any]:
         "expires_at": minted.expires_at.astimezone(UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         ),
-        # Sandboxes are remote, so they reach ginlix-data at its public address.
-        "ginlix_data_url": PUBLIC_API_BASE_URL or GINLIX_DATA_URL.rstrip("/"),
+        # Sandboxes are remote, so they reach LangAlpha Data at its sandbox address.
+        "ginlix_data_url": LANGALPHA_DATA_SANDBOX_URL,
     }
 
 
 def _url(path: str = "") -> str:
-    return f"{AUTH_SERVICE_URL.rstrip('/')}/api/auth/data-tokens/computer{path}"
+    return f"{PLATFORM_SERVICE_URL}/api/auth/data-tokens/computer{path}"
 
 
 def _expires_at(body: dict[str, Any]) -> datetime:
@@ -292,8 +308,8 @@ async def _mint_once(
     user_id: str, computer_id: str, timeout: float
 ) -> tuple[Minted | None, str, bool]:
     """One mint: the token, or why not and whether another try may succeed."""
-    from src.server.dependencies.usage_limits import get_http_client, service_headers
-
+    from src.server.services.platform_client import get_http_client, service_headers
+    refuse_holder(user_id, "data token mint")
     try:
         client = await get_http_client()
         resp = await client.post(
@@ -316,8 +332,8 @@ async def _mint_once(
 
 
 async def _revoke_upstream(user_id: str, computer_id: str) -> RevokeAnswer:
-    from src.server.dependencies.usage_limits import get_http_client, service_headers
-
+    from src.server.services.platform_client import get_http_client, service_headers
+    refuse_holder(user_id, "data token revoke")
     outcome = ""
     answer: RevokeAnswer = "unreachable"
     for attempt in range(_REVOKE_ATTEMPTS):

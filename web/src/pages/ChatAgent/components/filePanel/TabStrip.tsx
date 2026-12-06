@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, BookMarked, BookOpen, CandlestickChart, ChevronLeft, ChevronRight, FolderOpen, FolderTree, LayoutDashboard, Maximize2, Minimize2, PanelRight, Plus, ScrollText, Settings, X, XCircle, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowLeft, BookMarked, BookOpen, CandlestickChart, ChevronLeft, ChevronRight, Folder, FolderOpen, FolderTree, Globe, HardDrive, LayoutDashboard, Maximize2, Minimize2, PanelRight, Plus, ScrollText, Settings, Trash2, X, XCircle, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -8,17 +8,24 @@ import { fileGlyph } from './fileMeta';
 import { isHtmlFile } from '../../utils/filePaths';
 import { getCompletedRowTitle, getCompletedSummary, getToolIcon, isTaskTool } from '../toolDisplayConfig';
 import { isOnLoan, type FileTab } from './useFileTabs';
+import type { DriveTabSpec } from './types';
+import { fillLocation } from '@/lib/driveLinks';
+import { nameOf, parentOf } from '@/pages/Drive/drivePaths';
 import { isToolCallFailed } from './toolCallFailure';
 import type { ToolCallProcessRecord } from '../ToolCallDetailView';
 import { appFaviconGlyph } from '../messaging/appGlyph';
 import { messagingAppName, platformOf, readMessageDelivery } from '../messaging/messageDelivery';
 import { countDedupedSources, type ProvenanceRecord } from '@/types/chat';
-import { useArtifactByPath } from '@/hooks/useArtifact';
+import { useArtifactRecord } from '@/hooks/useArtifact';
+import { targetFor } from '@/lib/artifactTarget';
 import { AnimatePresence, motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
 import { useTranscriptReads, type TranscriptReader } from './useTranscript';
 import { focusToggleWhenRendered } from './panelToggleFocus';
+import { lastInputWasPointer } from '@/lib/inputModality';
 import { useWorkspaceFolders, useWorkspaceId } from '../../contexts/WorkspaceContext';
+import { useLaNames } from '../../hooks/useLaNames';
+import type { LaNames } from '../laStepLabels';
 import type { NewTabMenu, PanelLauncher } from './panelLaunchers';
 import './TabStrip.css';
 
@@ -26,7 +33,8 @@ interface TabStripProps {
   tabs: FileTab[];
   activeId: string;
   onActivate: (id: string) => void;
-  onClose: (id: string) => void;
+  /** One tab from its X, or several from a tab's menu. */
+  onClose: (ids: string[]) => void;
   onPin: (id: string) => void;
   /** Null where an empty tab would offer nothing: a read-only or single-file panel. */
   onNewTab: (() => void) | null;
@@ -87,13 +95,13 @@ interface TabReading {
 
 // A call's record is replaced, never edited, when the call changes, so a tool
 // tab's reading is kept per record rather than worked out on every render.
-const toolReadings = new WeakMap<ToolCallProcessRecord, { t: TFunction; root: string | null | undefined; reading: TabReading }>();
+const toolReadings = new WeakMap<ToolCallProcessRecord, { t: TFunction; root: string | null | undefined; names: LaNames | undefined; reading: TabReading }>();
 
-function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | null | undefined): TabReading {
+function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | null | undefined, names: LaNames | undefined): TabReading {
   const toolName = proc.toolName || '';
   const call = proc.toolCall ? { ...proc.toolCall } : undefined;
   const artifact = proc.toolCallResult?.artifact;
-  const title = isTaskTool(toolName) ? t('toolArtifact.subagentTask') : getCompletedRowTitle(toolName, call, t, { artifact, root });
+  const title = isTaskTool(toolName) ? t('toolArtifact:subagentTask') : getCompletedRowTitle(toolName, call, t, { record: proc, root });
   if (toolName === 'send_message') {
     // The app's favicon names where it went; its name moves to the hint. A
     // send that did not go is marked as a failed call is.
@@ -109,7 +117,7 @@ function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | 
       };
     }
   }
-  const summary = getCompletedSummary(toolName, call, t, root);
+  const summary = getCompletedSummary(toolName, call, t, { record: proc, root, names });
   const short = summary && summary.length > TOOL_SUMMARY_MAX ? `${summary.slice(0, TOOL_SUMMARY_MAX - 1)}…` : summary;
   return {
     name: short ? `${title} · ${short}` : title,
@@ -119,39 +127,55 @@ function readToolCall(proc: ToolCallProcessRecord, t: TFunction, root: string | 
   };
 }
 
-function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | null | undefined): TabReading {
+/** A Drive tab is named for the place it is at, with the Drive and the folder it sits in as its detail. */
+function describeDrive({ loc }: DriveTabSpec, t: TFunction): TabReading {
+  const { file, trash, memos, dir } = fillLocation(loc);
+  const drive = t('filePanel:tabs.drive');
+  const inFolder = (folder: string) => (folder ? `${drive} · ${folder}` : drive);
+  if (trash) return { name: t('filePanel:tabs.driveTrash'), Glyph: Trash2, detail: drive };
+  if (file) return { name: nameOf(file), Glyph: fileGlyph(file), detail: inFolder(parentOf(file)) };
+  if (memos) return { name: t('filePanel:tabs.driveMemos'), Glyph: ScrollText, detail: drive };
+  if (!dir) return { name: drive, Glyph: HardDrive, detail: null };
+  return { name: nameOf(dir), Glyph: Folder, detail: inFolder(parentOf(dir)) };
+}
+
+function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | null | undefined, names: LaNames | undefined): TabReading {
   switch (tab.kind) {
     case 'empty':
-      return { name: t('filePanel.openFile'), Glyph: FolderOpen, detail: null };
+      return { name: t('filePanel:emptyTab'), Glyph: FolderOpen, detail: null };
     case 'file': {
       const slash = tab.path.lastIndexOf('/');
       return { name: tab.path.slice(slash + 1), Glyph: fileGlyph(tab.path), detail: slash > 0 ? tab.path.slice(0, slash) : null };
     }
+    case 'drive':
+      return describeDrive(tab, t);
     case 'settings':
       return { name: t('chat.workspaceSettings'), Glyph: Settings, detail: null };
     case 'memory':
-      return { name: t('filePanel.tabs.memory'), Glyph: BookMarked, detail: null };
+      return { name: t('filePanel:tabs.memory'), Glyph: BookMarked, detail: null };
     case 'memo':
-      return { name: t('filePanel.tabs.memo'), Glyph: ScrollText, detail: null };
+      return { name: t('filePanel:tabs.memo'), Glyph: ScrollText, detail: null };
     case 'status':
-      return { name: t('filePanel.tabs.status'), Glyph: Activity, detail: null };
+      return { name: t('filePanel:tabs.status'), Glyph: Activity, detail: null };
+    case 'browser':
+      return { name: t('filePanel:browserTab'), Glyph: Globe, detail: null };
     case 'preview':
       return { name: tab.title || `:${tab.port}`, Glyph: LayoutDashboard, detail: [`:${tab.port}`, tab.previewPath].filter(Boolean).join(' ') };
     case 'chart':
-      return { name: tab.symbol, Glyph: CandlestickChart, detail: `${t('filePanel.chartTab')} · ${tab.timeframe}` };
+      return { name: tab.symbol, Glyph: CandlestickChart, detail: `${t('filePanel:chartTab')} · ${tab.timeframe}` };
     case 'tool': {
       // Named the way its row is, so the tab is found by what was clicked. A
       // record the transcript no longer holds leaves the tab with a plain name.
       const proc = source as ToolCallProcessRecord | undefined;
-      if (!proc) return { name: t('toolArtifact.toolCall'), Glyph: getToolIcon('', undefined), detail: null };
+      if (!proc) return { name: t('toolArtifact:toolCall'), Glyph: getToolIcon('', undefined), detail: null };
       const kept = toolReadings.get(proc);
-      if (kept?.t === t && kept.root === root) return kept.reading;
-      const reading = readToolCall(proc, t, root);
-      toolReadings.set(proc, { t, root, reading });
+      if (kept?.t === t && kept.root === root && kept.names === names) return kept.reading;
+      const reading = readToolCall(proc, t, root, names);
+      toolReadings.set(proc, { t, root, names, reading });
       return reading;
     }
     case 'sources':
-      return { name: t('filePanel.sourcesTab', { count: countDedupedSources(source as Record<string, ProvenanceRecord> | undefined) }), Glyph: BookOpen, detail: null };
+      return { name: t('filePanel:sourcesTab', { count: countDedupedSources(source as Record<string, ProvenanceRecord> | undefined) }), Glyph: BookOpen, detail: null };
   }
 }
 
@@ -165,9 +189,9 @@ function ArtifactUnreadDot({ path }: { path: string }): React.ReactElement | nul
   const { t } = useTranslation();
   const workspaceId = useWorkspaceId();
   const root = useWorkspaceFolders()?.rootDir;
-  const { data: artifact } = useArtifactByPath(workspaceId, path, { root });
+  const { data: artifact } = useArtifactRecord(workspaceId, targetFor('file', path, root));
   if (!artifact) return null;
-  const label = t('filePanel.pageUnread', { count: artifact.unread });
+  const label = t('filePanel:pageUnread', { count: artifact.unread });
   return (
     <AnimatePresence initial={false}>
       {artifact.unread > 0 && (
@@ -187,6 +211,19 @@ function ArtifactUnreadDot({ path }: { path: string }): React.ReactElement | nul
   );
 }
 
+/**
+ * A tab's hint, held shut while the tab has nothing to say. Always
+ * controlled, since a tab gains and loses its detail as it moves (a Drive tab
+ * from a folder to the Drive's root) and Radix will not switch modes.
+ */
+function TabHint({ shut, children }: { shut: boolean; children: React.ReactNode }): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  // Shut, it takes no ask to open, and one already open closes, so a hint
+  // never pops up on its own when the tab gains a detail under the pointer.
+  if (shut && open) setOpen(false);
+  return <Tooltip open={!shut && open} onOpenChange={(next) => setOpen(next && !shut)}>{children}</Tooltip>;
+}
+
 function launcherItem({ key, label, icon: Icon, open }: PanelLauncher): React.ReactElement {
   return (
     <ContextMenuItem key={key} onSelect={open}>
@@ -196,8 +233,87 @@ function launcherItem({ key, label, icon: Icon, open }: PanelLauncher): React.Re
   );
 }
 
+const tabIds = (tabs: readonly FileTab[]): string[] => tabs.map((tab) => tab.id);
+
+interface TabMenuProps {
+  tabs: FileTab[];
+  at: number;
+  onClose: (ids: string[]) => void;
+  /** Where focus goes when the menu closes, the tab it opened on maybe gone with it. */
+  onCloseAutoFocus: (event: Event) => void;
+}
+
+/** A tab's right-click menu: which tabs each close takes, counted from the tab clicked. */
+function TabMenuContent({ tabs, at, onClose, onCloseAutoFocus }: TabMenuProps): React.ReactElement {
+  const { t } = useTranslation();
+  return (
+    // Escape closes the menu and nothing else: the panel's own Escape would
+    // leave the tree's selection.
+    <ContextMenuContent className="max-w-64" onEscapeKeyDown={(event) => event.stopPropagation()} onCloseAutoFocus={onCloseAutoFocus}>
+      <ContextMenuItem onSelect={() => onClose([tabs[at].id])}>{t('filePanel:tabMenu.close')}</ContextMenuItem>
+      <ContextMenuItem disabled={tabs.length < 2} onSelect={() => onClose(tabIds(tabs.filter((_, i) => i !== at)))}>
+        {t('filePanel:tabMenu.closeOthers')}
+      </ContextMenuItem>
+      <ContextMenuItem disabled={at === tabs.length - 1} onSelect={() => onClose(tabIds(tabs.slice(at + 1)))}>
+        {t('filePanel:tabMenu.closeToRight')}
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={() => onClose(tabIds(tabs))}>{t('filePanel:tabMenu.closeAll')}</ContextMenuItem>
+    </ContextMenuContent>
+  );
+}
+
+/** Where the close button sits over the glyph rather than at the tab's end, as TabStrip.css has it. */
+const X_ON_GLYPH = '(hover: hover) and (pointer: fine)';
+
 /** The width of the fade at an end of the tab row, in TabStrip.css. */
 const TAB_ROW_FADE = 32;
+
+/**
+ * Whether a tab's name runs past the room its pill gives it. The room is the
+ * name's box, padding included: a marked name's fade padding is room the text
+ * gets back once unmarked, so a name that would fit unmarked reads as fitting
+ * and the mark cannot stick. Compared as fractions, since clientWidth rounds
+ * and a name that exactly fits would flip its mark on every pass.
+ */
+function nameOverflows(name: HTMLElement): boolean {
+  const range = document.createRange();
+  range.selectNodeContents(name);
+  // jsdom lays nothing out and has no Range geometry.
+  if (typeof range.getBoundingClientRect !== 'function') return false;
+  return range.getBoundingClientRect().width > name.getBoundingClientRect().width + 0.5;
+}
+
+/**
+ * Marks each pill whose name is cut, so TabStrip.css gives that one alone the
+ * room its fade needs and a short name's pill stays as narrow as the name. A
+ * name changes size by resizing its pill (a wider panel, a new cap) or by its
+ * own text changing inside a pill held at the cap, and a pill is replaced
+ * whenever its wrapper or key changes, so the pills' sizes and the row's
+ * contents are both watched; the row's scroll never changes it.
+ */
+function useCappedTabs(listRef: React.RefObject<HTMLDivElement | null>): void {
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const mark = () => {
+      for (const pill of list.querySelectorAll<HTMLElement>('[role="tab"]')) {
+        const name = pill.querySelector<HTMLElement>('.file-panel-tab-name');
+        pill.toggleAttribute('data-capped', !!name && nameOverflows(name));
+      }
+    };
+    const sizes = new ResizeObserver(mark);
+    const watchPills = () => {
+      sizes.disconnect();
+      for (const pill of list.children) sizes.observe(pill);
+    };
+    // Attributes are left out: the mark itself would wake the observer.
+    const contents = new MutationObserver(() => { watchPills(); mark(); });
+    contents.observe(list, { childList: true, subtree: true, characterData: true });
+    watchPills();
+    return () => { sizes.disconnect(); contents.disconnect(); };
+  }, [listRef]);
+}
 
 /** Which ends of the tab row have tabs scrolled past them. */
 interface Overflow { start: boolean; end: boolean }
@@ -297,8 +413,20 @@ export function TabStrip({
   // A long press opens the new tab menu and its release still clicks the
   // button, so a click while the menu is open is that release, not a new tab.
   const [newTabMenuOpen, setNewTabMenuOpen] = useState(false);
+  // The same for a tab's menu, whose release would land on the tab (bringing
+  // it forward) or on its close button, which under touch sits at its end.
+  const [menuTab, setMenuTab] = useState<string | null>(null);
+  // The row's width as it was before a close made with the pointer: see closeFrom.
+  const [heldWidth, setHeldWidth] = useState<number | null>(null);
   const sources = useTranscriptReads(transcript, tabs, readTabSource);
+  const laNames = useLaNames(
+    tabs.flatMap((tab, i) => {
+      const proc = tab.kind === 'tool' ? (sources[i] as ToolCallProcessRecord | undefined) : undefined;
+      return proc ? [{ toolName: proc.toolName, args: proc.toolCall?.args }] : [];
+    }),
+  );
   const overflow = useTabRowScroll(listRef, activeId, tabs.map((tab) => `${tab.id}:${tab.kind}`).join(' '));
+  useCappedTabs(listRef);
 
   /**
    * A tab closed from the keyboard hands the focus to the tab that takes its
@@ -308,14 +436,40 @@ export function TabStrip({
    */
   const closeFrom = useCallback((id: string, keyboard: boolean) => {
     const index = tabs.findIndex((tab) => tab.id === id);
-    onClose(id);
+    // The tab to the right slides in under the pointer, its X where this one's
+    // was, so closing a run of tabs is one click after another. Past the last
+    // one the new tab button would slide in there too, so the row keeps its
+    // width until the pointer leaves the strip. Closing the last tab on its
+    // own has nothing to its right to line up, so the row shrinks at once,
+    // as in Chrome and Firefox; a run of closes that reaches it keeps the
+    // width it already holds. Only where the X sits on the glyph
+    // (TabStrip.css): a finger's X sits at the tab's end, which no run of
+    // closes lines up, and a touch leaves the strip before its click lands.
+    const last = index === tabs.length - 1;
+    if (!keyboard && !(last && heldWidth == null) && listRef.current && window.matchMedia(X_ON_GLYPH).matches) {
+      setHeldWidth(listRef.current.getBoundingClientRect().width);
+    }
+    onClose([id]);
     if (!keyboard || tabs.length <= 1) return;
     requestAnimationFrame(() => {
       const remaining = listRef.current?.querySelectorAll<HTMLElement>('[role="tab"]');
       if (!remaining?.length) return;
       remaining[Math.min(index, remaining.length - 1)].focus();
     });
-  }, [tabs, onClose]);
+  }, [tabs, onClose, heldWidth]);
+
+  /**
+   * A menu opened from the keyboard hands focus back to its tab, which a
+   * close from the menu may have taken away; the tab now in front takes it
+   * instead, as a keyboard close from the X hands it on. A pointer's menu
+   * moves no focus at all (`closeAutoFocus`).
+   */
+  const focusAfterMenu = (event: Event, id: string) => {
+    const list = listRef.current;
+    if (lastInputWasPointer() || !list || list.querySelector(`[data-tab-id="${CSS.escape(id)}"]`)) return;
+    event.preventDefault();
+    list.querySelector<HTMLElement>('[role="tab"][tabindex="0"]')?.focus();
+  };
 
   const onKeyDown = (event: React.KeyboardEvent, tab: FileTab) => {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
@@ -335,7 +489,7 @@ export function TabStrip({
   };
 
   return (
-    <div className="file-panel-header file-panel-tabstrip" data-chrome="drag">
+    <div className="file-panel-header file-panel-tabstrip" data-chrome="drag" onPointerLeave={() => setHeldWidth(null)}>
       {/* A hoverable hint closes only on the document's pointermove, and a
           page frame below the strip takes those, so a pointer leaving a tab
           into it left the hint up. The hint holds nothing to reach for. */}
@@ -343,13 +497,17 @@ export function TabStrip({
       <div
         className="file-panel-tabs clips-focus-ring"
         role="tablist"
-        aria-label={t('filePanel.openFiles')}
+        aria-label={t('filePanel:openFiles')}
         ref={listRef}
+        // A basis, not a floor: the row still yields when the strip has less
+        // room than it held (the panel resized, a header button appeared), so
+        // the buttons at the strip's end never leave the panel.
+        style={heldWidth != null ? { flexBasis: heldWidth } : undefined}
         data-more-start={overflow.start || undefined}
         data-more-end={overflow.end || undefined}
       >
         {tabs.map((tab, i) => {
-          const { name, Glyph, detail, failed } = describe(tab, t, sources[i], root);
+          const { name, Glyph, detail, failed } = describe(tab, t, sources[i], root, laNames);
           const hasHint = detail != null || tab.kind === 'file';
           const active = tab.id === activeId;
           const onLoan = isOnLoan(tab);
@@ -361,40 +519,50 @@ export function TabStrip({
               tabIndex={active ? 0 : -1}
               aria-selected={active}
               className={`file-panel-tab${onLoan ? ' is-preview' : ''}`}
-              onClick={() => onActivate(tab.id)}
+              onClick={() => { if (menuTab !== tab.id) onActivate(tab.id); }}
               onDoubleClick={() => onPin(tab.id)}
               onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeFrom(tab.id, false); } }}
               onKeyDown={(e) => onKeyDown(e, tab)}
             >
-              <Glyph className="h-3.5 w-3.5 shrink-0" />
+              <Glyph className="h-3.5 w-3.5 shrink-0 file-panel-tab-glyph" />
               <span className="file-panel-tab-name">{name}</span>
               {failed && (
-                <XCircle className="h-3.5 w-3.5 shrink-0 file-panel-tab-failed" role="img" aria-label={t('toolArtifact.a11y.toolCallFailed')} />
+                <XCircle className="h-3.5 w-3.5 shrink-0 file-panel-tab-failed" role="img" aria-label={t('toolArtifact:a11y.toolCallFailed')} />
               )}
               {tab.kind === 'file' && hasChanged(tab.path) && (
-                <span className="file-panel-tab-dot" title={t('filePanel.changedSinceRead')} aria-hidden="true" />
+                <span className="file-panel-tab-dot" title={t('filePanel:changedSinceRead')} aria-hidden="true" />
               )}
               {tab.kind === 'file' && isHtmlFile(tab.path) && <ArtifactUnreadDot path={tab.path} />}
               <button
                 type="button"
                 className="file-panel-tab-close"
-                aria-label={t('filePanel.closeTab', { name })}
-                onClick={(e) => { e.stopPropagation(); closeFrom(tab.id, e.detail === 0); }}
+                aria-label={t('filePanel:closeTab', { name })}
+                onClick={(e) => { e.stopPropagation(); if (menuTab !== tab.id) closeFrom(tab.id, e.detail === 0); }}
                 onMouseDown={(e) => e.stopPropagation()}
               >
                 <X className="h-3 w-3" />
               </button>
             </div>
           );
-          if (!hasHint) return pill;
+          // The two triggers wrap the pill directly, since a Root renders no
+          // element to carry the other's handlers. The hint is always mounted
+          // and only held shut where there is nothing to say, so a tab gaining
+          // a detail keeps its element (and the observers on it).
           return (
-            <Tooltip key={tab.id}>
-              <TooltipTrigger asChild>{pill}</TooltipTrigger>
-              <TooltipContent side="bottom" align="start" className="file-panel-tab-hint">
-                <div className="file-panel-tab-hint-name">{name}</div>
-                {detail && <div className="file-panel-tab-hint-detail">{detail}</div>}
-              </TooltipContent>
-            </Tooltip>
+            <ContextMenu key={tab.id} onOpenChange={(open) => setMenuTab((was) => (open ? tab.id : was === tab.id ? null : was))}>
+              <TabHint shut={!hasHint}>
+                <TooltipTrigger asChild>
+                  <ContextMenuTrigger asChild>{pill}</ContextMenuTrigger>
+                </TooltipTrigger>
+                {hasHint && (
+                  <TooltipContent side="bottom" align="start" className="file-panel-tab-hint">
+                    <div className="file-panel-tab-hint-name">{name}</div>
+                    {detail && <div className="file-panel-tab-hint-detail">{detail}</div>}
+                  </TooltipContent>
+                )}
+              </TabHint>
+              <TabMenuContent tabs={tabs} at={i} onClose={onClose} onCloseAutoFocus={(event) => focusAfterMenu(event, tab.id)} />
+            </ContextMenu>
           );
         })}
       </div>
@@ -405,7 +573,7 @@ export function TabStrip({
       {onNewTab && (
         <ContextMenu onOpenChange={setNewTabMenuOpen}>
           <ContextMenuTrigger asChild disabled={!newTabMenu}>
-            <button type="button" onClick={() => { if (!newTabMenuOpen) onNewTab(); }} className="file-panel-icon-btn shrink-0" title={t('filePanel.newTab')} aria-label={t('filePanel.newTab')}>
+            <button type="button" onClick={() => { if (!newTabMenuOpen) onNewTab(); }} className="file-panel-icon-btn shrink-0" title={t('filePanel:newTab')} aria-label={t('filePanel:newTab')}>
               <Plus className="h-4 w-4" />
             </button>
           </ContextMenuTrigger>
@@ -422,21 +590,21 @@ export function TabStrip({
       <div className="file-panel-strip-right">
         {history && (
           <>
-            <button type="button" onClick={history.onBack ?? undefined} disabled={!history.onBack} className="file-panel-icon-btn" title={t('filePanel.back')} aria-label={t('filePanel.back')}>
+            <button type="button" onClick={history.onBack ?? undefined} disabled={!history.onBack} className="file-panel-icon-btn" title={t('filePanel:back')} aria-label={t('filePanel:back')}>
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <button type="button" onClick={history.onForward ?? undefined} disabled={!history.onForward} className="file-panel-icon-btn" title={t('filePanel.forward')} aria-label={t('filePanel.forward')}>
+            <button type="button" onClick={history.onForward ?? undefined} disabled={!history.onForward} className="file-panel-icon-btn" title={t('filePanel:forward')} aria-label={t('filePanel:forward')}>
               <ChevronRight className="h-4 w-4" />
             </button>
           </>
         )}
         {onOpenMemory && (
-          <button type="button" onClick={onOpenMemory} className="file-panel-icon-btn" title={t('filePanel.tabs.memory')} aria-label={t('filePanel.tabs.memory')}>
+          <button type="button" onClick={onOpenMemory} className="file-panel-icon-btn" title={t('filePanel:tabs.memory')} aria-label={t('filePanel:tabs.memory')}>
             <BookMarked className="h-4 w-4" />
           </button>
         )}
         {onOpenMemo && (
-          <button type="button" onClick={onOpenMemo} className="file-panel-icon-btn" title={t('filePanel.tabs.memo')} aria-label={t('filePanel.tabs.memo')}>
+          <button type="button" onClick={onOpenMemo} className="file-panel-icon-btn" title={t('filePanel:tabs.memo')} aria-label={t('filePanel:tabs.memo')}>
             <ScrollText className="h-4 w-4" />
           </button>
         )}
@@ -445,8 +613,8 @@ export function TabStrip({
             type="button"
             onClick={onToggleExpanded}
             className="file-panel-icon-btn"
-            title={expanded ? t('filePanel.collapsePanel') : t('filePanel.expandPanel')}
-            aria-label={expanded ? t('filePanel.collapsePanel') : t('filePanel.expandPanel')}
+            title={expanded ? t('filePanel:collapsePanel') : t('filePanel:expandPanel')}
+            aria-label={expanded ? t('filePanel:collapsePanel') : t('filePanel:expandPanel')}
           >
             {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
@@ -460,8 +628,8 @@ export function TabStrip({
             onClick={onToggleTree}
             aria-pressed={treeOpen}
             className="file-panel-icon-btn"
-            title={t('filePanel.toggleTree')}
-            aria-label={t('filePanel.toggleTree')}
+            title={t('filePanel:toggleTree')}
+            aria-label={t('filePanel:toggleTree')}
           >
             <FolderTree className="h-4 w-4" />
           </button>
@@ -479,7 +647,7 @@ export function TabStrip({
             <PanelRight className="h-4 w-4" />
           </button>
         ) : (
-          <button type="button" onClick={() => onPanelClose()} className="file-panel-icon-btn" title={t('filePanel.close')} aria-label={t('filePanel.close')}>
+          <button type="button" onClick={() => onPanelClose()} className="file-panel-icon-btn" title={t('filePanel:close')} aria-label={t('filePanel:close')}>
             {backArrow ? <ArrowLeft className="h-4 w-4" /> : <X className="h-4 w-4" />}
           </button>
         ))}

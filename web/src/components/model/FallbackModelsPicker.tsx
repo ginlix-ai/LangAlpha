@@ -94,7 +94,7 @@ export function FallbackModelsPicker({
         className="text-sm font-medium"
         style={{ color: "var(--color-text-primary)" }}
       >
-        {t("settings.fallbackModels")}
+        {t("settings:fallbackModels")}
       </label>
       <p
         className="text-xs leading-relaxed"
@@ -124,7 +124,7 @@ export function FallbackModelsPicker({
               onClick={() => handleRemove(m)}
               className="ml-0.5 hover:opacity-70"
               style={{ color: "var(--color-text-tertiary)" }}
-              aria-label={t("settings.removeModel", { model: modelLabel(m, metadata) })}
+              aria-label={t("settings:removeModel", { model: modelLabel(m, metadata) })}
             >
               &times;
             </button>
@@ -141,7 +141,7 @@ export function FallbackModelsPicker({
             color: "var(--color-accent-primary)",
           }}
         >
-          + {t("settings.addModels")}
+          + {t("settings:addModels")}
         </button>
       </div>
 
@@ -193,21 +193,8 @@ export function FallbackModelsPicker({
                       key={m}
                       type="button"
                       onClick={() => handleToggle(m)}
-                      className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs transition-colors"
-                      style={{
-                        color: isSelected
-                          ? "var(--color-accent-light)"
-                          : "var(--color-text-primary)",
-                        backgroundColor: isSelected
-                          ? "var(--color-accent-soft)"
-                          : "transparent",
-                      }}
-                      onMouseEnter={(e) => {
-                        if (!isSelected) e.currentTarget.style.backgroundColor = "var(--color-bg-elevated)"
-                      }}
-                      onMouseLeave={(e) => {
-                        if (!isSelected) e.currentTarget.style.backgroundColor = "transparent"
-                      }}
+                      data-selected={isSelected || undefined}
+                      className="w-full flex items-center justify-between gap-2 px-2 row-inset rounded-md text-xs transition-colors text-(--color-text-primary) data-selected:text-(--color-accent-light) data-selected:bg-(--color-accent-soft) not-data-selected:hover:bg-(--color-bg-elevated)"
                     >
                       <span>{modelLabel(m, metadata)}</span>
                       <PayerBadge payer={payers?.[m]} className="ml-auto" />
@@ -224,7 +211,7 @@ export function FallbackModelsPicker({
             ))}
             {filteredGroups.length === 0 && (
               <p className="px-3 py-2 text-xs" style={{ color: "var(--color-text-tertiary)" }}>
-                {t("settings.fallbackModelsEmpty")}
+                {t("settings:fallbackModelsEmpty")}
               </p>
             )}
           </div>

@@ -1,9 +1,10 @@
 """Middleware for providing subagents to an agent via a `Task` tool."""
 
 import time
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
-from typing import Annotated, Any, NotRequired, TypedDict, cast
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import aclosing, contextmanager
+from functools import partial
+from typing import Any, NotRequired, TypedDict, cast
 
 import structlog
 from langchain.agents import create_agent
@@ -38,6 +39,10 @@ from ptc_agent.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
     TransportLostError,
 )
+from ptc_agent.agent.middleware.background_subagent.task import (
+    BackgroundTask,
+    TaskAction,
+)
 from ptc_agent.agent.middleware.background_subagent.token_forwarder import (
     _SubagentTokenForwarder,
 )
@@ -47,9 +52,13 @@ from ptc_agent.agent.middleware.runtime_context.turn import (
     TURN_TIME_LIMIT_KEY,
 )
 from ptc_agent.agent.state import DeltaAgentState
+from ptc_agent.config.agent import Admitted, RunOn, RunModel, TaskModel
+from src.llms.claude_code import ClaudeCodeTarget
 from src.llms.llm import narrow_prompt_cache_key
+from src.llms.reasoning import DelegatedEffort
 from src.observability.langsmith_tracer import with_run_tracer
-from src.utils.concurrency import aclose_within
+from src.tools.turn_tool import input_schema
+from src.utils.concurrency import iterate_until
 from src.utils.stream_coalescing import HEARTBEAT_EVENT_TYPE
 
 logger = structlog.get_logger(__name__)
@@ -63,12 +72,19 @@ SUBAGENT_STOP_GRACE_S = 60.0
 # does: LangGraph awaits its cancelled node tasks with no bound.
 SUBAGENT_CLOSE_TIMEOUT_S = 30.0
 
-# The launching run's resume and replay flags, which LangGraph hands every task
-# of that run. A subagent takes both from its own input: inherited from a turn
-# that answered an interrupt, ``__pregel_resuming`` skips the prompt of a
+# The launching run's state, which LangGraph hands every task of that run. A
+# subagent takes its resume and replay from its own input: inherited from a
+# turn that answered an interrupt, ``__pregel_resuming`` skips the prompt of a
 # follow-up to a task that already has state, and from a retried turn,
 # ``__pregel_replay_state`` loads the task's state from before the retry point.
-PARENT_RUN_STATE_KEYS = frozenset({"__pregel_resuming", "__pregel_replay_state"})
+# Its namespace is its own too: every child run off one ``__pregel_scratchpad``
+# after the first gets ``|N`` appended to its ``task:<id>``, which history
+# never reads and whose tokens the messages stream drops. Tasks share one
+# wherever a single graph task makes several calls, as a Claude Code batch
+# does.
+PARENT_RUN_STATE_KEYS = frozenset(
+    {"__pregel_resuming", "__pregel_replay_state", "__pregel_scratchpad"}
+)
 
 
 
@@ -169,17 +185,19 @@ DEFAULT_SUBAGENT_PROMPT = "In order to complete the objective that the user asks
 #    and no clear meaning for returning them from a subagent to the main agent.
 _EXCLUDED_STATE_KEYS = {"messages", "todos", "structured_response"}
 
-TASK_TOOL_DESCRIPTION = """Launch a subagent for complex, multi-step tasks.
+TASK_TOOL_DESCRIPTION = """Launch a subagent for complex, multi-step tasks, and message, resume or stop one you launched.
 
 Use for: Complex tasks, isolated research, context-heavy operations.
 NOT for: Simple 1-2 tool operations (do directly).
 
 Args:
-    description: Short 1-2 sentence title shown on the task card. Think commit subject line.
-    prompt: The subagent's complete instructions. It sees nothing of this conversation, so include all the context, data and expected output format it needs.
+    description: Short 1-2 sentence title shown on the task card. Think commit subject line. Required for "init".
+    prompt: The subagent's complete instructions. It sees nothing of this conversation, so include all the context, data and expected output format it needs. Required for "init", "update" and "resume".
     subagent_type: Which subagent to use (e.g. "general-purpose"). Required for "init".
-    action: "init" (new task, default), "update" (instruct a running task), "resume" (continue a completed or stopped task from its checkpoint, with its prior context intact)
-    task_id: The target task's short alphanumeric ID. Required for "update" and "resume".
+    action: "init" (new task, default), "update" (message a running task), "resume" (continue a finished or stopped task from its checkpoint, with its prior context intact), "stop" (end a running task; "resume" can continue it later)
+    task_id: The target task's short alphanumeric ID. Required for "update", "resume" and "stop".
+    model: Run this task on another model instead of the subagent's own, named as in `la models list`. Pass it only when the user asks for a model or a skill's procedure names one. On resume, omitted keeps the model the task last ran on.
+    effort: How much work the subagent puts in: low, medium, high, xhigh or max. More than thinking: lower levels make fewer tool calls, keep to what was asked and may skip a search or a check; higher ones explore further, verify their work and persist longer, at more time and cost. Omitted, it runs at its own. Low to high covers most work, and medium is a good default where the model offers it; xhigh only when a task needs more than high gives. Frontier models offer every level; some open models, DeepSeek among them, have no medium. A level the model lacks runs at the next one below, and the reply says which. On resume, omitted keeps the effort the task last ran at.
 
 Returns:
     A task ID immediately, not the subagent's work. The subagent runs
@@ -190,6 +208,39 @@ You are notified when the task finishes. TaskOutput then returns its
 result."""
 
 
+#: Builds the graph a subagent on a Claude Code row runs: from its compiled
+#: agent, its spec and the row's target.
+ClaudeCodeSubagent = Callable[[Any, "SubAgent", ClaudeCodeTarget], Any]
+
+
+class SubagentGraphs(Mapping[str, Any]):
+    """The roster's graphs by type, each compiled the first time a run asks for it.
+
+    Compiling a graph is most of the garbage a turn's setup leaves:
+    ``create_agent``'s closures, signatures and tracing wrappers form reference
+    cycles that only a full collection frees, and most turns start no subagent.
+    A graph is kept once built, so the Task tool and a direct dispatch run the
+    same instance. Membership and the type names never build one."""
+
+    def __init__(self, builds: dict[str, Callable[[], Any]]) -> None:
+        self._builds = builds
+        self._built: dict[str, Any] = {}
+
+    def __getitem__(self, name: str) -> Any:
+        if name not in self._built:
+            self._built[name] = self._builds[name]()
+        return self._built[name]
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._builds
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._builds)
+
+    def __len__(self) -> int:
+        return len(self._builds)
+
+
 def _get_subagents(
     *,
     default_model: str | BaseChatModel,
@@ -198,17 +249,15 @@ def _get_subagents(
     default_interrupt_on: dict[str, bool | InterruptOnConfig] | None,
     subagents: list[SubAgent | CompiledSubAgent],
     general_purpose_agent: bool,
+    build: Callable[[SubAgent], Any],
     checkpointer: Any | None = None,
-) -> tuple[dict[str, Any], list[str]]:
-    """Build compiled subagent instances from specs.
-
-    Returns ``(agent_dict, description_list)`` where ``agent_dict`` maps
-    agent names to runnable instances.
-    """
+) -> tuple[SubagentGraphs, list[str]]:
+    """The roster's graphs, each spec compiled through ``build`` when first
+    used, and its descriptions."""
     # Use empty list if None (no default middleware)
     default_subagent_middleware = default_middleware or []
 
-    agents: dict[str, Any] = {}
+    builds: dict[str, Callable[[], Any]] = {}
     subagent_descriptions = []
 
     # Create general-purpose agent if enabled
@@ -218,7 +267,8 @@ def _get_subagents(
             general_purpose_middleware.append(
                 HumanInTheLoopMiddleware(interrupt_on=default_interrupt_on)
             )
-        general_purpose_subagent = create_agent(
+        builds["general-purpose"] = partial(
+            create_agent,
             narrow_prompt_cache_key(default_model, "general-purpose"),
             system_prompt=DEFAULT_SUBAGENT_PROMPT,
             tools=default_tools,
@@ -227,7 +277,6 @@ def _get_subagents(
             checkpointer=checkpointer,
             state_schema=DeltaAgentState,
         )
-        agents["general-purpose"] = general_purpose_subagent
         subagent_descriptions.append(
             "- general-purpose: General-purpose agent with access to all tools."
         )
@@ -236,33 +285,77 @@ def _get_subagents(
     for agent_ in subagents:
         subagent_descriptions.append(f"- {agent_['name']}: {agent_['description']}")
         if "runnable" in agent_:
-            custom_agent = cast("CompiledSubAgent", agent_)
-            agents[custom_agent["name"]] = custom_agent["runnable"]
+            runnable = cast("CompiledSubAgent", agent_)["runnable"]
+            builds[agent_["name"]] = lambda runnable=runnable: runnable
             continue
-        _tools = agent_.get("tools", list(default_tools))
+        builds[agent_["name"]] = partial(build, cast("SubAgent", agent_))
+    return SubagentGraphs(builds), subagent_descriptions
 
-        subagent_model = agent_.get("model", default_model)
 
-        _middleware = (
-            [*default_subagent_middleware, *agent_["middleware"]]
-            if "middleware" in agent_
-            else [*default_subagent_middleware]
+def claude_code_target(spec: SubAgent, default_model: Any) -> ClaudeCodeTarget | None:
+    """The Claude Code row a spec runs on, None where it runs another model."""
+    model = spec.get("model", default_model)
+    return model if isinstance(model, ClaudeCodeTarget) else None
+
+
+def run_on_by_type(
+    specs: Iterable[SubAgent | CompiledSubAgent],
+    *,
+    default_model: Any,
+    models: Mapping[str, RunModel],
+    claude_code: Admitted | None,
+) -> dict[str, RunOn]:
+    """What each type's runs are admitted on: the model ``models`` gives it,
+    and for a spec ``build_subagent_graph`` runs on Claude Code (a CLI can
+    run here, ``claude_code``, and its model is a Claude Code row) where its
+    CLI was placed and the model it runs."""
+    targets = {
+        spec["name"]: target
+        for spec in specs
+        if claude_code is not None
+        and "runnable" not in spec
+        and (target := claude_code_target(cast("SubAgent", spec), default_model)) is not None
+    }
+    return {
+        name: RunOn(
+            model=models.get(name),
+            claude_code=claude_code if name in targets else None,
+            claude_code_model=targets[name].model if name in targets else None,
         )
+        for name in {*models, *targets}
+    }
 
-        interrupt_on = agent_.get("interrupt_on", default_interrupt_on)
-        if interrupt_on:
-            _middleware.append(HumanInTheLoopMiddleware(interrupt_on=interrupt_on))
 
-        agents[agent_["name"]] = create_agent(
-            narrow_prompt_cache_key(subagent_model, agent_["name"]),
-            system_prompt=agent_["system_prompt"],
-            tools=_tools,
-            middleware=_middleware,
-            name=agent_["name"],
-            checkpointer=checkpointer,
-            state_schema=DeltaAgentState,
-        )
-    return agents, subagent_descriptions
+def build_subagent_graph(
+    spec: SubAgent,
+    *,
+    default_model: str | BaseChatModel,
+    default_tools: Sequence[BaseTool | Callable | dict[str, Any]] = (),
+    default_middleware: list[AgentMiddleware] | None = None,
+    default_interrupt_on: dict[str, bool | InterruptOnConfig] | None = None,
+    checkpointer: Any | None = None,
+    claude_code: ClaudeCodeSubagent | None = None,
+) -> Any:
+    """One spec's graph: ``create_agent`` on its model, wrapped by
+    ``claude_code`` when that model is a Claude Code row."""
+    subagent_model = spec.get("model", default_model)
+    target = claude_code_target(spec, default_model)
+    middleware = [*(default_middleware or []), *spec.get("middleware", [])]
+    interrupt_on = spec.get("interrupt_on", default_interrupt_on)
+    if interrupt_on:
+        middleware.append(HumanInTheLoopMiddleware(interrupt_on=interrupt_on))
+    compiled = create_agent(
+        narrow_prompt_cache_key(subagent_model, spec["name"]),
+        system_prompt=spec["system_prompt"],
+        tools=spec.get("tools", list(default_tools)),
+        middleware=middleware,
+        name=spec["name"],
+        checkpointer=checkpointer,
+        state_schema=DeltaAgentState,
+    )
+    if claude_code is not None and target is not None:
+        compiled = claude_code(compiled, spec, target)
+    return compiled
 
 
 def _without_stream_tee(config: dict) -> dict:
@@ -377,11 +470,8 @@ async def arun_subagent_streaming(
     # where langchain_core's own tracer would put it, without that tracer
     # holding the subagent's whole tree until it ends.
     config = with_run_tracer(config)
-    # The clock's own end, checked on every event: a model call beats about
-    # ten times a second, so a run is stopped within the grace of it unless a
-    # tool runs silent past it, which that tool's own timeout bounds. Checked
-    # here rather than under an ``asyncio.timeout``, whose cancel could land in
-    # this loop's own spill and tear the task's event stream.
+    # The clock's own end bounds every wait for the graph's next event, so a
+    # run stops at it even inside a tool that never returns.
     configurable = config.get("configurable") or {}
     deadline = configurable.get(TURN_DEADLINE_KEY)
     stop_at = (
@@ -389,6 +479,8 @@ async def arun_subagent_streaming(
         if isinstance(deadline, int | float)
         else None
     )
+    if bg_task is not None:
+        bg_task.stop_at = stop_at
     try:
         with _detached_from_launcher():
             # Sync, as the main graph runs: a model call confirms the steers
@@ -399,13 +491,20 @@ async def arun_subagent_streaming(
                 stream_mode=["values", "messages", "custom"],
                 durability="sync",
             )
-            try:
-                async for mode, data in stream:
-                    if stop_at is not None and time.time() >= stop_at:
-                        raise SubagentTimeLimitError(
-                            f"Timed out after "
-                            f"{int(configurable.get(TURN_TIME_LIMIT_KEY) or 0)}s"
-                        )
+            async with aclosing(
+                iterate_until(
+                    stream,
+                    stop_at,
+                    on_deadline=lambda: SubagentTimeLimitError(
+                        f"Timed out after "
+                        f"{int(configurable.get(TURN_TIME_LIMIT_KEY) or 0)}s"
+                    ),
+                    close_timeout=SUBAGENT_CLOSE_TIMEOUT_S,
+                    label=f"the subagent stream for {tool_call_id}",
+                    track=None if bg_task is None else bg_task.keep_straggler,
+                )
+            ) as events:
+                async for mode, data in events:
                     # Root symmetry (retention contract): once the spill circuit
                     # opens, every further frame widens the hole in the replay
                     # archive — abort the graph instead of completing a run
@@ -421,15 +520,12 @@ async def arun_subagent_streaming(
                             await registry.flush_held_delta(bg_task, due_only=True)
                         except Exception as exc:
                             logger.debug("Subagent delta flush failed", error=str(exc))
-                    # A beat wakes the flush above and tells the orphan
-                    # collector the model call it beats for is still running.
+                    # A beat only wakes the flush above.
                     if (
                         mode == "custom"
                         and isinstance(data, dict)
                         and data.get("type") == HEARTBEAT_EVENT_TYPE
                     ):
-                        if bg_task is not None:
-                            await registry.note_alive(bg_task)
                         continue
                     if mode == "values":
                         last_state = data
@@ -466,16 +562,6 @@ async def arun_subagent_streaming(
                                 "Subagent custom-event forwarding failed",
                                 error=str(exc),
                             )
-            finally:
-                # Leaving the loop early leaves the graph suspended mid-step,
-                # its model call or tools running on until the garbage
-                # collector closes it. Closed here, within a bound, a stop
-                # ends the work it stops before the run settles.
-                await aclose_within(
-                    stream,
-                    SUBAGENT_CLOSE_TIMEOUT_S,
-                    label=f"the subagent stream for {tool_call_id}",
-                )
     except Exception as exc:
         # Every subagent run is nested, so LangGraph raises an interrupt here
         # instead of ending the stream. Task HITL is unsupported, and this is
@@ -597,16 +683,20 @@ def return_command_with_state_update(result: dict, tool_call_id: str) -> Command
 
 def _create_task_tool(
     *,
-    subagent_graphs: dict[str, Any],
+    subagent_graphs: Mapping[str, Any],
     task_description: str = TASK_TOOL_DESCRIPTION,
     registry: BackgroundTaskRegistry | None = None,
     checkpointer: Any | None = None,
+    graph_on: Callable[[str, TaskModel], Runnable] | None = None,
 ) -> BaseTool:
     """Build a StructuredTool that dispatches Task tool calls to compiled subagents.
 
-    ``subagent_graphs`` are pre-compiled via ``_get_subagents`` by the caller
-    (``SubAgentMiddleware``) so the Task tool and any direct dispatch path
-    invoke the same graph instances.
+    ``subagent_graphs`` is the caller's roster (``SubAgentMiddleware``), shared
+    with any direct dispatch path so both invoke the same graph instances.
+    ``graph_on`` is the graph of a task on the model its call named
+    (``BackgroundTask.runs_on``), which the background middleware resolved and
+    gated before admitting the run; the call's own ``model`` argument is only
+    ever read there.
     """
 
     async def _arun_subagent_streaming(
@@ -618,10 +708,23 @@ def _create_task_tool(
             subagent, state, config, registry=registry
         )
 
+    def _background_task() -> BackgroundTask | None:
+        bg_tool_call_id = current_background_tool_call_id.get()
+        if not bg_tool_call_id or registry is None:
+            return None
+        return registry.get_by_tool_call_id(bg_tool_call_id)
+
+    def _graph(subagent_type: str) -> Runnable:
+        bg_task = _background_task()
+        runs_on = bg_task.runs_on if bg_task is not None else None
+        if runs_on is not None and graph_on is not None:
+            return graph_on(subagent_type, runs_on)
+        return subagent_graphs[subagent_type]
+
     def _validate_and_prepare_state(
         subagent_type: str, prompt: str, runtime: ToolRuntime
     ) -> tuple[Runnable, dict]:
-        subagent = subagent_graphs[subagent_type]
+        subagent = _graph(subagent_type)
         # Create a new state dict to avoid mutating the original
         subagent_state = {
             k: v for k, v in runtime.state.items() if k not in _EXCLUDED_STATE_KEYS
@@ -649,39 +752,22 @@ def _create_task_tool(
             "subagent_type": effective_type,
             "description": prompt[:200],
         }
-        bg_tool_call_id = current_background_tool_call_id.get()
-        bg_task = (
-            registry.get_by_tool_call_id(bg_tool_call_id)
-            if bg_tool_call_id and registry
-            else None
-        )
+        bg_task = _background_task()
         if bg_task is not None and bg_task.task_run_id:
             md["task_run_id"] = bg_task.task_run_id
         return md
 
     def task(
-        description: Annotated[
-            str,
-            "Short 1-2 sentence summary of the task (displayed as title)",
-        ],
-        prompt: Annotated[
-            str,
-            "Detailed instructions for the subagent to execute",
-        ],
-        subagent_type: Annotated[
-            str | None,
-            "The type of subagent to use. Required for init action.",
-        ] = None,
-        action: Annotated[
-            str,
-            "'init' (default), 'update', or 'resume'",
-        ] = "init",
-        task_id: Annotated[
-            str | None,
-            "Task ID. Required for update and resume actions.",
-        ] = None,
+        description: str | None = None,
+        prompt: str | None = None,
+        subagent_type: str | None = None,
+        action: TaskAction = "init",
+        task_id: str | None = None,
+        model: str | None = None,
+        effort: DelegatedEffort | None = None,
         runtime: ToolRuntime = None,  # type: ignore[assignment]
     ) -> str | ToolMessage | Command:
+        prompt = prompt or ""
         # Resolve subagent_type based on action
         effective_type = subagent_type
         if action == "update" or action == "resume":
@@ -759,28 +845,16 @@ def _create_task_tool(
         return return_command_with_state_update(result, runtime.tool_call_id)
 
     async def atask(
-        description: Annotated[
-            str,
-            "Short 1-2 sentence summary of the task (displayed as title)",
-        ],
-        prompt: Annotated[
-            str,
-            "Detailed instructions for the subagent to execute",
-        ],
-        subagent_type: Annotated[
-            str | None,
-            "The type of subagent to use. Required for init action.",
-        ] = None,
-        action: Annotated[
-            str,
-            "'init' (default), 'update', or 'resume'",
-        ] = "init",
-        task_id: Annotated[
-            str | None,
-            "Task ID. Required for update and resume actions.",
-        ] = None,
+        description: str | None = None,
+        prompt: str | None = None,
+        subagent_type: str | None = None,
+        action: TaskAction = "init",
+        task_id: str | None = None,
+        model: str | None = None,
+        effort: DelegatedEffort | None = None,
         runtime: ToolRuntime = None,  # type: ignore[assignment]
     ) -> str | ToolMessage | Command:
+        prompt = prompt or ""
         # Resolve subagent_type based on action
         effective_type = subagent_type
 
@@ -810,7 +884,7 @@ def _create_task_tool(
                     runtime,
                 )
 
-        subagent = subagent_graphs[effective_type]
+        subagent = _graph(effective_type)
 
         # Start from the parent config for its configurable and tags, minus
         # its callbacks: the run names only its own tracker, and
@@ -902,6 +976,7 @@ def _create_task_tool(
     return StructuredTool.from_function(
         name="Task",
         func=task,
+        args_schema=input_schema("Task", task),
         coroutine=atask,
         description=task_description,
     )
@@ -941,6 +1016,12 @@ class SubAgentMiddleware(AgentMiddleware):
             the agent's system message via middleware.
         general_purpose_agent: Whether to include the general-purpose agent.
         task_description: Description for the Task tool.
+        claude_code: Builds the graph of a subagent whose model is a Claude
+            Code row; without it every subagent runs on ``create_agent``.
+        compile_on: Compiles a subagent type's spec on the model a Task
+            named for it; without it a Task names none.
+        claude_code_on: ``claude_code`` for a task on a Claude Code row a
+            Task named, from where its admission placed the CLI.
 
     Example:
         ```python
@@ -985,11 +1066,24 @@ class SubAgentMiddleware(AgentMiddleware):
         task_description: str = TASK_TOOL_DESCRIPTION,
         registry: BackgroundTaskRegistry | None = None,
         checkpointer: Any | None = None,
+        claude_code: ClaudeCodeSubagent | None = None,
+        compile_on: Callable[[str, TaskModel], SubAgent] | None = None,
+        claude_code_on: Callable[[Admitted], ClaudeCodeSubagent] | None = None,
     ) -> None:
         super().__init__()
         self.system_prompt = system_prompt
-        # Compiled once and shared: the Task tool and any direct dispatch
-        # path (e.g. the workflow driver) must invoke the SAME graph
+        # One assembly for every subagent graph, the roster's and a task's on
+        # a model its call names, so the two differ only in their spec.
+        self._build_graph = partial(
+            build_subagent_graph,
+            default_model=default_model,
+            default_tools=default_tools or [],
+            default_middleware=default_middleware,
+            default_interrupt_on=default_interrupt_on,
+            checkpointer=checkpointer,
+        )
+        # Compiled on first use and shared: the Task tool and any direct
+        # dispatch path (e.g. the workflow driver) must invoke the SAME graph
         # instances so model resolution and middleware wiring are identical.
         self.subagent_graphs, _ = _get_subagents(
             default_model=default_model,
@@ -998,15 +1092,39 @@ class SubAgentMiddleware(AgentMiddleware):
             default_interrupt_on=default_interrupt_on,
             subagents=subagents or [],
             general_purpose_agent=general_purpose_agent,
+            build=partial(self._build_graph, claude_code=claude_code),
             checkpointer=checkpointer,
         )
+        # A task's graph on a model or effort its call names, built once per
+        # type, model and effort. This middleware is built per turn, on the
+        # turn's worker, so these are that turn's execution context and
+        # nothing else reads them.
+        self._compile_on = compile_on
+        self._claude_code_on = claude_code_on
+        self._model_graphs: dict[tuple[str, str, str | None, Admitted | None], Runnable] = {}
         task_tool = _create_task_tool(
             subagent_graphs=self.subagent_graphs,
             task_description=task_description,
             registry=registry,
             checkpointer=checkpointer,
+            graph_on=self._graph_on if compile_on is not None else None,
         )
         self.tools = [task_tool]
+
+    def _graph_on(self, subagent_type: str, on: TaskModel) -> Runnable:
+        # Where Claude Code was placed too: two Tasks resolving at once can be
+        # placed apart, and the graph keeps the computer it was built for.
+        key = (subagent_type, on.name, on.effort, on.claude_code)
+        if key not in self._model_graphs:
+            claude_code = (
+                self._claude_code_on(on.claude_code)
+                if on.claude_code is not None and self._claude_code_on is not None
+                else None
+            )
+            self._model_graphs[key] = self._build_graph(
+                self._compile_on(subagent_type, on), claude_code=claude_code
+            )
+        return self._model_graphs[key]
 
     def wrap_model_call(
         self,

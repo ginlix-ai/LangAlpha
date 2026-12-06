@@ -11,18 +11,37 @@
 // local URL handed out rather than any credential taken in.
 const { contextBridge, ipcRenderer } = require('electron')
 
-// A sandboxed preload has a restricted module resolver: it can require a few
-// Electron built-ins and nothing else, so reading package.json here throws and
-// takes the whole bridge down with it. Main passes the version as a switch
-// instead (webPreferences.additionalArguments).
-const flag = (name) => {
-  const prefix = `--langalpha-${name}=`
-  const found = process.argv.find((a) => a.startsWith(prefix))
-  return found ? found.slice(prefix.length) : ''
+// What main says about this window: version, frame, scheme, console returns.
+// Asked of main rather than read from `process.argv`, because switches belong to
+// the renderer process and this page is not always in one launched with this
+// window's (see `recordWindowFacts` in pageFacts.js). A sandboxed preload cannot read
+// package.json either, so the version comes the same way. Anything that goes
+// wrong reads as an old, framed shell that can do nothing extra, rather than
+// taking the whole bridge down with a throw.
+const facts = (() => {
+  try {
+    return ipcRenderer.sendSync('shell:window-facts') || {}
+  } catch {
+    return {}
+  }
+})()
+
+const ROLES = ['main', 'menubar', 'other']
+
+/**
+ * Listen on a channel main sends to, handing `callback` the payload alone, never
+ * the event, whose `sender` is a handle back into this process. Answers the way
+ * to stop.
+ */
+function subscribe(channel, callback) {
+  if (typeof callback !== 'function') return () => {}
+  const listener = (_event, payload) => callback(payload)
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
 }
 
 contextBridge.exposeInMainWorld('langalphaDesktop', {
-  version: flag('shell-version') || '0.0.0',
+  version: facts.version || '0.0.0',
   platform: process.platform,
 
   /**
@@ -34,7 +53,7 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    * page guessing from macOS is what put a reserved strip under a titlebar that
    * was really there.
    */
-  windowChrome: flag('window-chrome') === 'hidden' ? 'hidden' : 'native',
+  windowChrome: facts.windowChrome === 'hidden' ? 'hidden' : 'native',
 
   /**
    * The custom scheme this edition registers, so a link that has to come back
@@ -45,7 +64,16 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    * reverse. Empty on a shell too old to pass it, which reads as "no handoff"
    * rather than as a wrong one. Added in shell 0.2.1.
    */
-  scheme: flag('shell-scheme'),
+  scheme: typeof facts.scheme === 'string' ? facts.scheme : '',
+
+  /**
+   * Which of the shell's windows this page is in: `main`, the app's window;
+   * `menubar`, the hidden window behind the menu bar icon, which is the one page
+   * that posts notifications and reports what needs the user; `other`, any
+   * other (the console in a window of its own). Absent on a shell older than the
+   * menu bar.
+   */
+  windowRole: ROLES.includes(facts.windowRole) ? facts.windowRole : undefined,
 
   /**
    * What this shell does that a page cannot detect by looking for a method,
@@ -74,15 +102,35 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    * on it hands the page a way to drive anything.
    */
   capabilities: Object.freeze(
-    flag('console-returns') === '1' ? ['integration-login', 'integration-install', 'console-return'] : [],
+    facts.consoleReturns === true ? ['integration-login', 'integration-install', 'console-return'] : [],
   ),
+
+  // The app shows the console's pages in a frame of its own Settings, where
+  // this bridge does not reach: the console hands each way out to the app,
+  // and a return the browser hands back goes to that frame. Only in an
+  // edition with a console.
+  ...(facts.consoleReturns === true
+    ? {
+        /**
+         * Whether this page now shows the console in a frame of its own. A
+         * console return the browser hands back while it does goes to the
+         * page (`onConsoleReturn`), not to a console window. Forgotten when
+         * the page loads again.
+         */
+        setConsoleFramed: (framed) => ipcRenderer.send('shell:console-framed', framed === true),
+        /** A console return for the page's frame: the console URL the link named. */
+        onConsoleReturn: (callback) => subscribe('shell:console-return', callback),
+      }
+    : {}),
 
   /**
    * Tell the shell which theme the page settled on, so the window background
    * matches the page. A mismatch shows as a coloured band during a live resize,
    * because the frame outruns the paint and the window colour fills the gap.
+   * `preference` is the user's choice behind it (`auto` follows the OS), which
+   * the menu bar panel's system material follows.
    */
-  setTheme: (value) => ipcRenderer.sendSync('shell:set-theme', value),
+  setTheme: (value, preference) => ipcRenderer.sendSync('shell:set-theme', value, preference),
 
   /** Open a URL in the user's real browser. */
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
@@ -144,6 +192,163 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
 
   /** Turn the helper off and delete its folder, keys and tunnel with it. Safe to repeat. */
   disableRemoteControl: () => ipcRenderer.invoke('shell:remote-control-disable'),
+
+  // --- Menu bar window only. Main answers these for the menu bar window's page
+  // and ignores them from any other, so the app's main window cannot post a
+  // notification or move the icon's text.
+
+  /**
+   * Post a notification about a thread. `id` is the thread id, so a later one
+   * for the same thread replaces it. Answers `{ shown }`, and a `reason` when
+   * not: `disabled` by the user's settings, `watching` because the main window
+   * has that thread open and in focus, `unsupported` on this system. A click,
+   * or its Open button, opens `path` in the main window; Mark as read comes back
+   * through `onNotificationAction`.
+   */
+  notify: (notification) => ipcRenderer.invoke('shell:notify', notification),
+
+  /** Take these threads' notifications down: they were read somewhere. */
+  clearNotifications: (ids) => ipcRenderer.send('shell:clear-notifications', ids),
+
+  /**
+   * What needs the user: `count` badges the Dock or taskbar, and up to five
+   * `threads` head the Dock menu.
+   */
+  setAttention: (attention) => ipcRenderer.send('shell:set-attention', attention),
+
+  /** A notification's Mark as read: `{ id, action: 'mark-read', path }`. Answers the way to stop listening. */
+  onNotificationAction: (callback) => subscribe('shell:notification-action', callback),
+
+  /**
+   * The lines beside the menu bar icon, each `{ text }` as the page formatted
+   * it, an empty array for the icon alone. The layout is the desktop settings'
+   * (`menubar.style`, `menubar.rotateSeconds`): on macOS `rotate` turns one slot
+   * at a time and `side` shows the first three; Windows lists them in the
+   * tooltip and Linux atop the icon's menu. `{ refreshMs }` (10 s to 10 min) is
+   * how often `onTrayRefresh` asks for new ones.
+   */
+  setTrayItems: (items, options) => ipcRenderer.send('shell:set-tray-items', items, options),
+
+  /**
+   * Time to send fresh lines. Sent every `refreshMs` while there are lines and
+   * an icon to show them, because this hidden page's own timers fire at most
+   * once a minute. Answers the way to stop listening.
+   */
+  onTrayRefresh: (callback) => subscribe('shell:tray-refresh', callback),
+
+  /** Open an app path in the main window and close the panel. */
+  openInMain: (path) => ipcRenderer.send('shell:open-in-main', path),
+
+  /** Close the panel. */
+  hideMenubar: () => ipcRenderer.send('shell:hide-menubar'),
+
+  // --- Main window.
+
+  /**
+   * Say which menu commands this page carries out. The menus enable exactly
+   * these; a command this page has not declared is greyed out, except `open`,
+   * which the shell carries out itself by loading the path when the page does
+   * not. Main window only.
+   */
+  setMenuCommands: (commands) => ipcRenderer.send('shell:set-menu-commands', commands),
+
+  /** A menu command for this page: `{ command, path? }`. Answers the way to stop listening. */
+  onMenuCommand: (callback) => subscribe('shell:menu-command', callback),
+
+  // The agent's browser, when this Mac hosts it: native tabs the shell draws
+  // over part of this page. Main window only.
+
+  /**
+   * Draw the active tab over `bounds` (`{ x, y, width, height }`, CSS pixels in
+   * this page's viewport), above the page, until `hideBrowser`. Call again when
+   * the bounds move. Answers whether the placement was taken, not whether a
+   * tab is on show: with none yet, the first to come to the front is drawn there.
+   */
+  showBrowser: (bounds) => ipcRenderer.invoke('shell:browser-show', bounds),
+
+  /** Take the tab off this window; the agent's browser keeps running. */
+  hideBrowser: () => ipcRenderer.invoke('shell:browser-hide'),
+
+  /**
+   * While on, the tab is lifted off the window so this page's own overlays can
+   * draw where it was, since nothing in the page can draw above a native view.
+   * Turning it on answers a still of the tab as an image data URL (or null), for
+   * the page to draw in the tab's place under its overlay.
+   */
+  coverBrowser: (on) => ipcRenderer.invoke('shell:browser-cover', on),
+
+  /**
+   * The browser as the person sees it, on every navigation, title or tab change:
+   * `{ url, title, canGoBack, canGoForward, tabs: [{ id, url, title, active }],
+   * needsChrome, chromeSignin }`, `needsChrome` while the tab is on a Google
+   * sign-in page, which refuses an embedded browser, and `chromeSignin` `'open'`
+   * while the person signs in in Chrome instead. Answers the way to stop listening.
+   */
+  onBrowserPage: (callback) => subscribe('shell:browser-page', callback),
+
+  /**
+   * Whether the person holds the page now: say so on every placing and every
+   * change. Once this page has said, the shell keeps their input off a page they
+   * do not hold, and their first click or key there only reaches `onBrowserTouched`.
+   */
+  setBrowserHeld: (on) => ipcRenderer.send('shell:browser-held', on === true),
+
+  /** The person's first click or key in the shown tab, once per `showBrowser`. Answers the way to stop listening. */
+  onBrowserTouched: (callback) => subscribe('shell:browser-touched', callback),
+
+  /**
+   * The person using the shown tab, any input of theirs, at most every ten
+   * seconds: their hold on the page stays alive while they use it. Answers the
+   * way to stop listening.
+   */
+  onBrowserActive: (callback) => subscribe('shell:browser-active', callback),
+
+  /** Shift+Esc in the shown tab: the person hands the page back. Answers the way to stop listening. */
+  onBrowserHandBack: (callback) => subscribe('shell:browser-hand-back', callback),
+
+  /** The browser as it is now, the same shape `onBrowserPage` pushes; null with no browser here. */
+  getBrowserPage: () => ipcRenderer.invoke('shell:browser-page-now'),
+
+  /**
+   * Sign in to Google in the person's own Chrome, which Google accepts, for the
+   * tab on its sign-in page: `{ ok }`, or `{ ok: false, reason: 'no_chrome' }`
+   * on a Mac with none. The page's `chromeSignin` is `'open'` until it is done,
+   * when the tab goes on signed in.
+   */
+  openChromeSignin: () => ipcRenderer.invoke('shell:browser-chrome-signin'),
+
+  // --- Any window showing the app.
+
+  /**
+   * The desktop settings, with what this platform supports (`support`) and,
+   * when the shortcut would not register, why (`shortcutError`). Null to a page
+   * that is not the app's.
+   */
+  getDesktopSettings: () => ipcRenderer.invoke('shell:get-desktop-settings'),
+
+  /** Change some of them; each group may be given in part. Answers the settings as they now are. */
+  setDesktopSettings: (patch) => ipcRenderer.invoke('shell:set-desktop-settings', patch),
+
+  /** The settings, each time they change from anywhere. Answers the way to stop listening. */
+  onDesktopSettings: (callback) => subscribe('shell:desktop-settings', callback),
+
+  /**
+   * The app's own update: `status` is `idle`, `available` (found, to download:
+   * from `mode: 'notify'`'s page, or here with `automatic` off), `downloading`
+   * or `ready` (downloaded, installed by a restart, and on quit when
+   * `installsOnQuit`), with what a restart stops (`stopsServer`). Asking also
+   * tells the shell this page shows it, so the shell holds back its own prompt.
+   */
+  getUpdateState: () => ipcRenderer.invoke('shell:get-update-state'),
+
+  /** Restart into the ready update, download an available one, or in notify mode open the download page. */
+  installUpdate: () => ipcRenderer.invoke('shell:install-update'),
+
+  /** The update state, each time it changes. Answers the way to stop listening. */
+  onUpdateState: (callback) => subscribe('shell:update-state', callback),
+
+  /** This page no longer shows the update, so the shell offers it again itself. */
+  hideUpdates: () => ipcRenderer.invoke('shell:hide-updates'),
 })
 
 // The outage page is a local file loaded into this same window, so it shares

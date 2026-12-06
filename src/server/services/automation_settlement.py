@@ -24,269 +24,102 @@ import asyncio
 import functools
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from datetime import datetime, timezone
-from enum import StrEnum
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, Optional
 
 from src.observability import automation_executions, safe_add
-from src.server.contracts.status import INTERRUPT_REASON_CREDIT_PAUSE, is_user_stop
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database.pool import get_db_connection
 from src.server.database.runs import outbox as outbox_db
-from src.server.models.automation import (
-    ExecutionStatus,
-    FailureReason,
-    PriceTriggerConfig,
-    RetriggerMode,
-    SkipReason,
-)
+from src.server.models.automation import FailureReason, SkipReason
 from src.server.services import automation_delivery
+from src.server.services.account import read_standing
 from src.server.services.automation_excerpt import RunAnswer, plain_excerpt, read_run_answer
+from src.server.services.automation_outcomes import (
+    LIMITS,
+    POLICIES,
+    RUN_FAILURES,
+    SUSPENSION_ENDS,
+    Outcome,
+    OutcomePolicy,
+    clean_error_text,
+    ledger_outcome,
+    run_failure_message,
+    schedule_action,
+)
 from src.server.services.thread_lifecycle_feed import publish_automation_wait
 from src.server.services.webhook_client import WebhookClient
-from src.server.utils.error_sanitization import sanitize_error_text
 
 logger = logging.getLogger(__name__)
 
-INTERRUPTED_ERROR = "The server restarted during the run"
-STOPPED_ERROR = "Stopped by the user"
 
-_ERROR_MAX_CHARS = 500
-
-# A provider's refusal of the credential that made the model call. Only a
-# 401 says the credential itself is bad; a 403 is a working key refused one
-# model or region, which the next run may not meet.
-_KEY_REFUSED = 401
-_AUTH_STATUSES = (401, 403)
-
-
-class Outcome(StrEnum):
-    COMPLETED = "completed"
-    # The automation's own failure, which counts toward auto-disable.
-    FAILED = "failed"
-    # The provider rejected the user's own key. Every run fails the same way
-    # until they replace it, so the automation switches off now rather than
-    # at its limit.
-    KEY_REJECTED = "key_rejected"
-    # A usage limit refused the firing or paused its run. What to do about it
-    # is the user's call (retry, pause, or change their plan), so it never
-    # counts toward auto-disable and a schedule carries on. A one-shot price
-    # alert ends instead: re-armed, it would fire into the same limit every
-    # few minutes for as long as its condition holds.
-    LIMITED = "limited"
-    # Our outage, such as the credit gate's 503 when the quota service gives
-    # no verdict, or a provider refusing the platform's own key. A restart
-    # landing on a schedule window must not quietly switch off a user's
-    # automation.
-    FAILED_OURS = "failed_ours"
-    # A restart cut the firing off: not the automation's failure either.
-    INTERRUPTED = "interrupted"
-    # The reader pressed Stop on the run. Their choice, so it reads like a
-    # skip they made: no strike, and it counts as the firing. The failure
-    # event still goes out, since it is the one terminal event a channel
-    # clears its "started" notice on.
-    STOPPED = "stopped"
-    SKIPPED = "skipped"
-
-
-@dataclass(frozen=True)
-class _Policy:
-    status: ExecutionStatus
-    from_statuses: tuple[ExecutionStatus, ...]
-    metric: str
-    # "fuse": disable at once, whatever the count.
-    strike: Optional[Literal["count", "fuse", "reset"]] = None
-    # "close": the firing counts as the schedule's run.
-    # "close_alert": it counts only for a price alert; a one-time automation
-    #   keeps its schedule, so the reader can still give it a new time.
-    # "rearm_price": a price alert goes back to watching; nothing else moves.
-    schedule: Optional[Literal["close", "close_alert", "rearm_price"]] = None
-    webhook: Optional[str] = None
-    # How a run delivering through the messaging service ends there, in
-    # place of the webhook: its answer to the chats the agent didn't reach,
-    # or a notice to every chat.
-    finish: Optional[automation_delivery.FinishStatus] = None
-    error: Optional[str] = None
-    skip_reason: Optional[SkipReason] = None
-    failure_reason: Optional[FailureReason] = None
-
-
-_POLICIES: Dict[Outcome, _Policy] = {
-    Outcome.COMPLETED: _Policy(
-        status="completed",
+async def take_over_firing(execution_id: str, run_id: str) -> None:
+    """Point the firing of a turn a restart stopped at the turn that took it
+    over (``carry.carried_firing``), so the live run opens from the firing
+    and a sweep settles it by this run, not the stopped one."""
+    await exec_db.transition_execution(
+        execution_id,
         from_statuses=("running",),
-        metric="success",
-        strike="reset",
-        schedule="close",
-        webhook="automation.completed",
-        finish="completed",
-    ),
-    Outcome.FAILED: _Policy(
-        status="failed",
-        from_statuses=("pending", "waiting", "running"),
-        metric="failure",
-        strike="count",
-        schedule="rearm_price",
-        webhook="automation.failed",
-        finish="failed",
-    ),
-    Outcome.KEY_REJECTED: _Policy(
-        status="failed",
-        from_statuses=("pending", "waiting", "running"),
-        metric="failure",
-        strike="fuse",
-        schedule="rearm_price",
-        webhook="automation.failed",
-        finish="failed",
-        failure_reason="provider_auth",
-    ),
-    Outcome.LIMITED: _Policy(
-        status="failed",
-        from_statuses=("pending", "waiting", "running"),
-        metric="limited",
-        schedule="close_alert",
-        webhook="automation.failed",
-        finish="failed",
-        failure_reason="usage_limit",
-    ),
-    Outcome.FAILED_OURS: _Policy(
-        status="failed",
-        from_statuses=("pending", "waiting", "running"),
-        metric="failure",
-        schedule="rearm_price",
-        webhook="automation.failed",
-        finish="failed",
-        failure_reason="server_error",
-    ),
-    # A wait the server stopped is skipped by its own wait loop, or by the
-    # sweep, never failed.
-    Outcome.INTERRUPTED: _Policy(
-        status="failed",
-        from_statuses=("pending", "running"),
-        metric="interrupted",
-        schedule="rearm_price",
-        webhook="automation.failed",
-        finish="failed",
-        error=INTERRUPTED_ERROR,
-        failure_reason="interrupted",
-    ),
-    Outcome.STOPPED: _Policy(
-        status="skipped",
-        from_statuses=("running",),
-        metric="stopped",
-        schedule="close",
-        webhook="automation.failed",
-        finish="stopped",
-        error=STOPPED_ERROR,
-        skip_reason="user",
-    ),
-    # Not a failure: no strike, no webhook. It still counts as the firing,
-    # so the schedule moves on as it would after a run.
-    Outcome.SKIPPED: _Policy(
-        status="skipped",
-        from_statuses=("waiting",),
-        metric="skipped",
-        schedule="close",
-    ),
-}
-
-
-# The outcomes a run's own ledger row explains, in ``run_failure_message``.
-RUN_FAILURES = frozenset(
-    {Outcome.FAILED, Outcome.KEY_REJECTED, Outcome.LIMITED, Outcome.FAILED_OURS}
-)
-
-
-def ledger_outcome(run: Optional[Dict[str, Any]]) -> Optional[Outcome]:
-    """How a firing ended, by its admitted run's ledger row; None while the
-    run is still going.
-
-    A cancel the reader did not ask for is a server stopping, and an error
-    written by the ledger's recovery is a worker lost: both are ours. A run
-    the credit gate paused hit a usage limit. A model call refused 401/403
-    is our outage when the key was the platform's; a row that does not say
-    whose it was is treated as ours, so no disable rests on a guess. On the
-    user's own key a 401 is the key rejected and a 403 an ordinary failure. A run paused on any other
-    question counts as a failure, as it does when the executor reads it.
-    """
-    if run is None:
-        return Outcome.INTERRUPTED
-    status = run["status"]
-    if status == "in_progress":
-        return None
-    if status == "completed":
-        return Outcome.COMPLETED
-    metadata = run.get("metadata") or {}
-    if status == "cancelled":
-        return Outcome.STOPPED if is_user_stop(run) else Outcome.INTERRUPTED
-    if status == "interrupted" and run.get("interrupt_reason") == INTERRUPT_REASON_CREDIT_PAUSE:
-        return Outcome.LIMITED
-    if status == "error":
-        if metadata.get("recovery"):
-            return Outcome.INTERRUPTED
-        code = metadata.get("error_status_code")
-        if code in _AUTH_STATUSES:
-            if metadata.get("error_credential_owned") is not True:
-                return Outcome.FAILED_OURS
-            if code == _KEY_REFUSED:
-                return Outcome.KEY_REJECTED
-    return Outcome.FAILED
-
-
-def clean_error_text(text: str) -> str:
-    """Error text fit to persist and send: credential-shaped values scrubbed
-    first, so a cut can never leave half a secret behind, then cut."""
-    return sanitize_error_text(text)[:_ERROR_MAX_CHARS]
-
-
-def run_failure_message(run: Dict[str, Any]) -> Optional[str]:
-    """What the user reads about a run that did not complete: its own last
-    error, else a line naming it.
-
-    A credit pause records no error. Its words are the quota service's
-    denial, which every finalize stamps into the row's metadata, and they
-    are relayed verbatim or not at all.
-    """
-    if run.get("interrupt_reason") == INTERRUPT_REASON_CREDIT_PAUSE:
-        stamped = (run.get("metadata") or {}).get("credit_pause_message")
-        return stamped if isinstance(stamped, str) else None
-    errors = run.get("errors")
-    if errors:
-        return clean_error_text(str(errors[-1]))
-    return (
-        f"workflow run finished as '{run['status']}' "
-        f"(run_id={run['conversation_response_id']})"
+        to="running",
+        conversation_response_id=run_id,
     )
 
 
-def _one_shot_price(automation: Dict[str, Any]) -> bool:
+async def settle_unresumed(run_id: str) -> None:
+    """Settle as interrupted the firing a restart stopped that still points
+    at the stopped run, once a user's newer turn took the resume's place. A
+    firing a newer turn took over (``carry.carried_firing``) is that turn's
+    to settle, even before it relinked the firing: its START stamp says so."""
+    from src.server.database.runs import lifecycle as tl_db
+
+    row = await exec_db.get_running_execution_for_run(run_id)
+    if row is None:
+        return
+    latest = await tl_db.get_latest_attempt(str(row["conversation_thread_id"]))
+    if latest is not None and str(latest["conversation_response_id"]) != run_id and (
+        (latest.get("metadata") or {}).get("automation_execution_id")
+        == str(row["automation_execution_id"])
+    ):
+        return
+    automation = await auto_db.get_automation(str(row["automation_id"]), row["user_id"])
+    if automation is None:
+        return
+    execution_id = str(row["automation_execution_id"])
+    thread_id = str(row["conversation_thread_id"])
+    workspace_id = row.get("workspace_id") or automation.get("workspace_id")
+    await settle(
+        automation, execution_id, Outcome.INTERRUPTED,
+        thread_id=thread_id, run_id=run_id, workspace_id=workspace_id,
+        delivery=automation_delivery.delivery_of_run(
+            await exec_db.get_settling_run(run_id), execution_id
+        ),
+    )
+
+
+
+
+async def plan_message(
+    detail: Dict[str, Any], user_id: str, reword: Optional[Callable[[Dict[str, Any], Optional[str]], str]] = None,
+) -> Optional[str]:
+    """A plan's used-up limit in words, with its reset on the automation
+    owner's clock, since its report and delivery are theirs to read; None
+    where the stamp can't be worded. ``reword`` words ``detail``: the Claude
+    plan's refusal (``reword_plan``) unless given another subscription's."""
+    from src.server.database.automation import get_user_timezone
+    from src.server.services.llm.claude_code import reword_plan
+
     try:
-        config = PriceTriggerConfig(**(automation.get("trigger_config") or {}))
-    except Exception as e:
-        # Re-arming is the move that loses nothing if the config is wrong.
-        logger.warning(
-            f"[AUTOMATION_SETTLE] Unreadable price trigger on "
-            f"automation_id={automation['automation_id']}, re-arming: {e}"
-        )
-        return False
-    return config.retrigger.mode == RetriggerMode.ONE_SHOT
+        zone = await get_user_timezone(user_id) if user_id else None
+    except Exception:
+        zone = None
+    try:
+        return clean_error_text((reword or reword_plan)(detail, zone))
+    except Exception:
+        logger.warning("[AUTOMATION_SETTLE] Unreadable plan stamp", exc_info=True)
+        return None
 
 
-def _schedule_action(
-    policy: _Policy, automation: Dict[str, Any]
-) -> Optional[exec_db.ScheduleAction]:
-    """What the firing leaves on the schedule: a one-time automation is
-    done, and a price alert is either done or watching again."""
-    trigger = automation.get("trigger_type")
-    if trigger == "price" and policy.schedule is not None:
-        if policy.schedule != "rearm_price" and _one_shot_price(automation):
-            return "close_price"
-        return "rearm_price"
-    if trigger == "once" and policy.schedule == "close":
-        return "close_once"
-    return None
 
 
 async def settle(
@@ -301,6 +134,7 @@ async def settle(
     skip_reason: Optional[SkipReason] = None,
     excerpt: Optional[str] = None,
     quiet_for: Optional[int] = None,
+    parked: bool = False,
     delivery: Optional[automation_delivery.Delivery] = None,
     final_text: Optional[str] = None,
 ) -> bool:
@@ -309,7 +143,8 @@ async def settle(
 
     The execution must belong to ``automation``, which keeps the skip
     endpoint to its own automation's firings. ``quiet_for`` is the sweep's:
-    settle only while the heartbeat is still that many seconds quiet.
+    settle only while the heartbeat is still that many seconds quiet, and
+    ``parked`` the parked sweep's: only while still parked for its computer.
     ``delivery`` is how the firing's start left its delivery: one the
     messaging service holds ends there instead of firing the webhook, and
     ``final_text`` is the result a completed one hands over; one the service
@@ -320,7 +155,7 @@ async def settle(
     its turn's run row carried the stamp. What follows the settled row never
     raises.
     """
-    policy = _POLICIES[outcome]
+    policy = POLICIES[outcome]
     error = error or policy.error
     finish_left = False
 
@@ -338,8 +173,9 @@ async def settle(
         from_statuses=policy.from_statuses,
         to=policy.status,
         strike=policy.strike,
-        schedule=_schedule_action(policy, automation),
+        schedule=schedule_action(policy, automation),
         quiet_for=quiet_for,
+        parked=parked,
         in_transaction=leave_finish,
         conversation_thread_id=thread_id,
         conversation_response_id=run_id,
@@ -447,7 +283,7 @@ async def _after_settling(
     is asked by whichever worker claims the job, this one's drainer woken for
     it. Any other held run is finished from here.
     """
-    policy = _POLICIES[outcome]
+    policy = POLICIES[outcome]
     if policy.webhook and not _repeats_a_refusal(policy.failure_reason, run_id, row):
         if delivery is not None and delivery.held and policy.finish is not None:
             if finish_left:
@@ -504,7 +340,7 @@ def _replaces_record(finish: automation_delivery.Finish, answered: bool) -> bool
 
 async def _leave_finish(
     conn: Any,
-    policy: _Policy,
+    policy: OutcomePolicy,
     automation: Dict[str, Any],
     execution_id: str,
     thread_id: Optional[str],
@@ -700,7 +536,7 @@ async def _finish_again(
 
 # Reasons that refuse firing after firing until something outside the
 # automation changes: a usage limit until it resets, our outage until it ends.
-_STREAK_REASONS = frozenset({"usage_limit", "server_error"})
+_STREAK_REASONS = frozenset(POLICIES[outcome].failure_reason for outcome in (*LIMITS, Outcome.FAILED_OURS))
 
 
 def _repeats_a_refusal(
@@ -721,6 +557,18 @@ def _repeats_a_refusal(
         and row.get("previous_failure_reason") == reason
         and not (delivered and not any(d.get("success") for d in delivered))
     )
+
+
+async def _as_suspended(outcome: Outcome, owner: str) -> Outcome:
+    """A suspended account's firing cut short tells no channel, takes no
+    strike, and is put off rather than used up."""
+    if (
+        outcome in SUSPENSION_ENDS
+        and owner
+        and (await read_standing(owner, unknown_on_cache_error=True)).suspended
+    ):
+        return Outcome.SUSPENDED
+    return outcome
 
 
 async def settle_by_run(
@@ -756,11 +604,21 @@ async def settle_by_run(
             f"execution_id={execution_id} run_id={run_id}"
         )
         return None
+    owner = str(automation.get("user_id") or "")
+    outcome = await _as_suspended(outcome, owner)
     delivery = automation_delivery.delivery_of_run(run, execution_id)
     error = excerpt = final_text = None
     if outcome in RUN_FAILURES:
         error = run_failure_message(run)
-        log = logger.warning if outcome is Outcome.LIMITED else logger.error
+        if outcome is Outcome.PLAN_LIMITED:
+            error = await plan_message(run["metadata"]["claude_plan"], owner) or error
+        elif outcome is Outcome.SUBSCRIPTION_LIMITED and (
+            limit := (run["metadata"].get("upstream") or {}).get("plan_limit")
+        ):
+            from src.server.services.llm.claude_code import reword_subscription_limit
+
+            error = await plan_message(limit, owner, reword_subscription_limit) or error
+        log = logger.warning if outcome in LIMITS else logger.error
         log(
             f"[AUTOMATION_SETTLE] Run ended as {outcome}: "
             f"execution_id={execution_id} run_id={run_id} error={error}"

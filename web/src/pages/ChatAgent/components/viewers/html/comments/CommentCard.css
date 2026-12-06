@@ -33,12 +33,18 @@
   --pin-ground: var(--color-bg-popover);
 }
 
-.page-comment-card-toggle {
+/* The writer and time, as the toggle in the list and as a plain row over a
+   pin. Unclipped, so the badge's keyline shows; the outdated note beside it
+   gives way first (see below). */
+.page-comment-card-toggle,
+.page-comment-card-who {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   align-items: center;
   gap: 7px;
   min-width: 0;
+}
+.page-comment-card-toggle {
   border-radius: 4px;
   text-align: left;
   cursor: pointer;
@@ -137,4 +143,119 @@
   font-size: 10.5px;
   line-height: 16px;
   color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+/* The pill and the version link: a box of their own beside the writer row.
+   It starts as wide as the wider of the two, the link under the pill, and
+   takes the room the row has left until both fit on one line. Growing from
+   its least rather than shrinking from its most, it takes nothing from the
+   writer row: a share of a shrink, however small, cut "You" to "Y...". */
+.page-comment-outdated-note {
+  display: flex;
+  flex: 1000 0 min-content;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px 8px;
+  max-width: max-content;
+}
+/* Beside the Outdated pill: the version the comment can be seen on as made. */
+.page-comment-see-version {
+  border-radius: 4px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-default);
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+.page-comment-see-version:hover { color: var(--color-text-primary); text-decoration-color: currentColor; }
+.page-comment-see-version:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
+
+/* The parts a new comment is on, where it lists every one: one quiet chip
+   each, in the quote's ground, wrapping and scrolling past about three rows.
+   The ×'s 28 px reach past the chip's 24, so the row keeps its height. */
+.page-comment-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: calc(3 * 24px + 2 * 4px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+.page-comment-part {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 24px;
+  padding-left: 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-elevated);
+}
+.page-comment-part:not(:has(.page-comment-part-drop)) {
+  padding-right: 8px;
+}
+.page-comment-part-drop {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: color var(--motion-quick) var(--ease-out);
+}
+/* A finger gets taller chips rather than a tap-target box, which would spill
+   past the row and scroll it. */
+@media (pointer: coarse) {
+  .page-comment-parts {
+    max-height: calc(3 * 32px + 2 * 4px);
+  }
+  .page-comment-part {
+    height: 32px;
+  }
+  .page-comment-part-drop {
+    width: 32px;
+    height: 32px;
+  }
+}
+.page-comment-part-drop:hover {
+  color: var(--color-text-primary);
+}
+.page-comment-part-drop:focus-visible {
+  outline: 2px solid var(--color-accent-primary);
+  outline-offset: -4px;
+}
+
+/* "Add a part", on a touch screen: a quiet row button that, pressed, waits
+   in the pick blue for the tap that adds the part. */
+.page-comment-add-part {
+  align-self: flex-start;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  background: transparent;
+  transition: color var(--motion-quick) var(--ease-out), border-color var(--motion-quick) var(--ease-out), background-color var(--motion-quick) var(--ease-out);
+}
+.page-comment-add-part[aria-pressed='true'] {
+  color: var(--color-info);
+  border-color: color-mix(in srgb, var(--color-info) 45%, transparent);
+  background: color-mix(in srgb, var(--color-info) 10%, transparent);
+}
+.page-comment-add-part:focus-visible {
+  outline: 2px solid var(--color-accent-primary);
+  outline-offset: 2px;
 }

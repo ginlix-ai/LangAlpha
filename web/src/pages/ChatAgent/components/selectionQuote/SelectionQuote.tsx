@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { useTranslation } from 'react-i18next';
-import { Check, Copy, MessageSquarePlus, MoreHorizontal, Quote } from 'lucide-react';
+import { Check, Copy, MessageCircle, MessageSquarePlus, MoreHorizontal, Quote } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -32,15 +32,19 @@ function useOutsidePress(onPress: () => void, enabled = true) {
 }
 
 export function SelectionToolbar<A extends TextAnchor>({
-  anchor, boundsRef, place, label, addLabel, onReply, onAdd, onLost,
+  anchor, boundsRef, place, label, addLabel, asks = false, onReply, onAdd, onComment, onLost,
 }: {
   anchor: A;
   boundsRef: RefObject<HTMLElement | null>;
   place: Place<A>;
   label: string;
   addLabel: string;
+  /** The reply is a question in the chat about words outside it (a file's), named so beside Comment. */
+  asks?: boolean;
   onReply: () => void;
   onAdd: () => void;
+  /** Opens a comment box on the words, where the viewer takes comments. */
+  onComment?: () => void;
   onLost: () => void;
 }) {
   const { t } = useTranslation();
@@ -55,50 +59,64 @@ export function SelectionToolbar<A extends TextAnchor>({
     return () => clearTimeout(timer);
   }, [copied]);
 
-  return createPortal(
-    <div
-      ref={ref}
-      {...surfaceProps}
-      role="toolbar"
-      aria-label={label}
-      className="selection-quote-toolbar pop-in"
-      style={{
-        left: position?.left ?? 0,
-        top: position?.top ?? 0,
-        visibility: position && !offscreen ? 'visible' : 'hidden',
-      }}
-      // Pressing a button must not collapse the selection it acts on.
-      onMouseDown={(e) => e.preventDefault()}
-    >
-      <button type="button" className="selection-quote-icon" title={t('context.quote.quoteAction')} aria-label={t('context.quote.quoteAction')} onClick={onReply}>
-        <Quote className="h-4 w-4" />
-      </button>
-      <button
-        type="button"
-        className="selection-quote-icon"
-        title={t('context.quote.copy')}
-        aria-label={copied ? t('context.quote.copied') : t('context.quote.copy')}
-        onClick={() => {
-          copyText(anchor.text).then(
-            () => setCopied(true),
-            () => toast({ variant: 'destructive', title: t('context.quote.copyFailed') }),
-          );
+  return (
+    <OverlayPortal>
+      <div
+        ref={ref}
+        {...surfaceProps}
+        role="toolbar"
+        aria-label={label}
+        className="selection-quote-toolbar pop-in"
+        style={{
+          left: position?.left ?? 0,
+          top: position?.top ?? 0,
+          visibility: position && !offscreen ? 'visible' : 'hidden',
         }}
+        // Pressing a button must not collapse the selection it acts on.
+        onMouseDown={(e) => e.preventDefault()}
       >
-        {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-      </button>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <button type="button" className="selection-quote-icon" title={t('context.quote.more')} aria-label={t('context.quote.more')}>
-            <MoreHorizontal className="h-4 w-4" />
+        {onComment && (
+          <button type="button" className="selection-quote-action tap-target" onClick={onComment}>
+            <MessageSquarePlus className="h-4 w-4" />
+            {t('pageViewer:comments.comment')}
           </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent {...surfaceProps} align="start" onCloseAutoFocus={(e) => e.preventDefault()}>
-          <DropdownMenuItem onSelect={onAdd}>{addLabel}</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>,
-    document.body,
+        )}
+        {asks ? (
+          <button type="button" className="selection-quote-action tap-target" onClick={onReply}>
+            <MessageCircle className="h-4 w-4" />
+            {t('context.quote.askInChat')}
+          </button>
+        ) : (
+          <button type="button" className="selection-quote-icon" title={t('context.quote.quoteAction')} aria-label={t('context.quote.quoteAction')} onClick={onReply}>
+            <Quote className="h-4 w-4" />
+          </button>
+        )}
+        <button
+          type="button"
+          className="selection-quote-icon"
+          title={t('context.quote.copy')}
+          aria-label={copied ? t('context.quote.copied') : t('context.quote.copy')}
+          onClick={() => {
+            copyText(anchor.text).then(
+              () => setCopied(true),
+              () => toast({ variant: 'destructive', title: t('context.quote.copyFailed') }),
+            );
+          }}
+        >
+          {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+        </button>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="selection-quote-icon" title={t('context.quote.more')} aria-label={t('context.quote.more')}>
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent {...surfaceProps} align="start" onCloseAutoFocus={(e) => e.preventDefault()}>
+            <DropdownMenuItem onSelect={onAdd}>{addLabel}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </OverlayPortal>
   );
 }
 
@@ -161,72 +179,73 @@ export function QuoteComposer({ anchor, boundsRef, label, placeholder, hidden = 
     }
   }, [reply]);
 
-  return createPortal(
-    <div
-      ref={ref}
-      {...surfaceProps}
-      role="dialog"
-      aria-label={label}
-      className="selection-quote-popover owns-its-edge pop-in"
-      style={{
-        display: hidden ? 'none' : undefined,
-        left: position?.left ?? 0,
-        top: position?.top ?? 0,
-        visibility: position ? 'visible' : 'hidden',
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          onDismiss();
-        }
-      }}
-    >
-      {/* The quote is highlighted right beside this box, so saying it again only
-          makes the box bigger. Reading by ear, or with no way to highlight it,
-          nothing else says what is quoted. An image has no highlight to show. */}
-      {anchor.kind === 'image'
-        ? <img src={anchor.image.currentSrc || anchor.image.src} alt={anchor.image.alt} className="selection-quote-thumb mb-2" />
-        : <blockquote className={range && !canHighlight() ? 'selection-quote-text mb-2' : 'sr-only'}>{anchor.text.slice(0, QUOTE_PREVIEW_CHARS).replace(/\s+/g, ' ').trim()}</blockquote>}
-      <div className="flex items-end gap-2">
-        <textarea
-          ref={textareaRef}
-          value={reply}
-          rows={1}
-          aria-label={placeholder}
-          placeholder={placeholder}
-          className="font-content block min-w-0 flex-1 resize-none self-center overflow-y-auto border-0 bg-transparent text-sm leading-relaxed text-(--color-text-primary) placeholder:text-(--color-text-tertiary)"
-          onChange={(e) => setReply(e.target.value)}
-          onKeyDown={(e) => {
-            if (isImeComposing(e) || e.key !== 'Enter') return;
-            if (e.metaKey || e.ctrlKey) {
-              e.preventDefault();
-              const { selectionStart: start, selectionEnd: end } = e.currentTarget;
-              pendingCaret.current = start + 1;
-              setReply(`${reply.slice(0, start)}\n${reply.slice(end)}`);
-            } else if (!e.shiftKey) {
-              e.preventDefault();
-              onAdd(trimmed || undefined);
-            }
-          }}
-        />
-        <button
-          type="button"
-          className="selection-quote-icon selection-quote-icon-sm"
-          title={addTitle}
-          aria-label={addTitle}
-          onClick={() => onAdd(trimmed || undefined)}
-        >
-          <MessageSquarePlus className="h-4 w-4" />
-        </button>
+  return (
+    <OverlayPortal>
+      <div
+        ref={ref}
+        {...surfaceProps}
+        role="dialog"
+        aria-label={label}
+        className="selection-quote-popover owns-its-edge pop-in"
+        style={{
+          display: hidden ? 'none' : undefined,
+          left: position?.left ?? 0,
+          top: position?.top ?? 0,
+          visibility: position ? 'visible' : 'hidden',
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            onDismiss();
+          }
+        }}
+      >
+        {/* The quote is highlighted right beside this box, so saying it again only
+            makes the box bigger. Reading by ear, or with no way to highlight it,
+            nothing else says what is quoted. An image has no highlight to show. */}
+        {anchor.kind === 'image'
+          ? <img src={anchor.image.currentSrc || anchor.image.src} alt={anchor.image.alt} className="selection-quote-thumb mb-2" />
+          : <blockquote className={range && !canHighlight() ? 'selection-quote-text mb-2' : 'sr-only'}>{anchor.text.slice(0, QUOTE_PREVIEW_CHARS).replace(/\s+/g, ' ').trim()}</blockquote>}
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={textareaRef}
+            value={reply}
+            rows={1}
+            aria-label={placeholder}
+            placeholder={placeholder}
+            className="font-content block min-w-0 flex-1 resize-none self-center overflow-y-auto border-0 bg-transparent text-sm leading-relaxed text-(--color-text-primary) placeholder:text-(--color-text-tertiary)"
+            onChange={(e) => setReply(e.target.value)}
+            onKeyDown={(e) => {
+              if (isImeComposing(e) || e.key !== 'Enter') return;
+              if (e.metaKey || e.ctrlKey) {
+                e.preventDefault();
+                const { selectionStart: start, selectionEnd: end } = e.currentTarget;
+                pendingCaret.current = start + 1;
+                setReply(`${reply.slice(0, start)}\n${reply.slice(end)}`);
+              } else if (!e.shiftKey) {
+                e.preventDefault();
+                onAdd(trimmed || undefined);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="selection-quote-icon selection-quote-icon-sm"
+            title={addTitle}
+            aria-label={addTitle}
+            onClick={() => onAdd(trimmed || undefined)}
+          >
+            <MessageSquarePlus className="h-4 w-4" />
+          </button>
+        </div>
       </div>
-    </div>,
-    document.body,
+    </OverlayPortal>
   );
 }
 
 /** The floating controls for a text selection: a small toolbar over the text, then the reply popover. */
 export function SelectionQuote({
-  anchor, composing, hidden = false, boundsRef, label, placeholder, addLabel, onReply, onAdd, onDismiss,
+  anchor, composing, hidden = false, boundsRef, label, placeholder, addLabel, asks, onReply, onAdd, onComment, onDismiss,
 }: {
   anchor: TextAnchor;
   composing: boolean;
@@ -239,8 +258,12 @@ export function SelectionQuote({
   placeholder: string;
   /** The menu's way of adding the quote with no reply. */
   addLabel: string;
+  /** The toolbar's reply reads Ask in chat (`SelectionToolbar`). */
+  asks?: boolean;
   onReply: () => void;
   onAdd: (reply?: string) => void;
+  /** The toolbar offers a comment on the words. */
+  onComment?: () => void;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
@@ -273,8 +296,10 @@ export function SelectionQuote({
       place={placeBeside}
       label={t('context.quote.toolbar')}
       addLabel={addLabel}
+      asks={asks}
       onReply={onReply}
       onAdd={() => onAdd()}
+      onComment={onComment}
       onLost={onDismiss}
     />
   );

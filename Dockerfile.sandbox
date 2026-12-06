@@ -1,7 +1,8 @@
 # Dockerfile.sandbox -- Local Docker sandbox image for langalpha.
 #
 # Mirrors the Daytona snapshot built by DaytonaProvider._create_snapshot_image()
-# so that both providers offer an identical execution environment.
+# so that both providers offer an identical execution environment. The build
+# context is the repository root, for the toolset runtime it copies in.
 #
 # Build:
 #   docker build -f Dockerfile.sandbox -t langalpha-sandbox:latest .
@@ -115,23 +116,23 @@ ENV NUMEXPR_NUM_THREADS=${SANDBOX_CPUS}
 # ---------- Python packages ----------
 # Mirrors DEFAULT_DEPENDENCIES in src/ptc_agent/core/sandbox/_defaults.py
 # (the list the Daytona snapshot installs). Keep both in sync.
-# yfinance is pinned to the version the server locks, so a rebuild cannot move
-# the sandbox's Yahoo client ahead of it.
+# yfinance and edgartools are pinned to the versions the server locks, so a
+# rebuild cannot move the sandbox's Yahoo or EDGAR client ahead of them.
 # --compile-bytecode: uv writes none by default, so each new container would
 # compile these packages on its first import.
 RUN uv pip install --system --compile-bytecode \
     mcp==2.0.0 fastapi \
     pandas requests aiohttp "httpx[http2]" \
     numpy scipy scikit-learn statsmodels \
-    yfinance==1.8.0 exchange-calendars==4.13.2 \
+    yfinance==1.8.0 exchange-calendars==4.13.2 edgartools==5.62.1 \
     matplotlib seaborn plotly \
     pillow opencv-python-headless scikit-image \
     openpyxl xlrd python-docx pypdf \
     beautifulsoup4 lxml pyyaml \
     defusedxml pdfplumber reportlab python-pptx ironcalc firecrawl-anydoc "markitdown[docx,pptx,xlsx]" \
-    "scrapling[all]==0.4.15" html-to-markdown trafilatura youtube-transcript-api \
+    "scrapling[all]==0.4.15" "html-to-markdown>=3.5,<4" trafilatura youtube-transcript-api \
     "playwright==${PLAYWRIGHT_VERSION}" \
-    tqdm tabulate \
+    cryptography tqdm tabulate \
     && uv cache clean \
     && rm -rf /root/.cache/pip
 
@@ -147,6 +148,16 @@ RUN scrapling install \
 
 # ---------- Matplotlib CJK font config ----------
 RUN python3 -c "import matplotlib as mpl; import os; mpl_dir = mpl.get_configdir(); os.makedirs(mpl_dir, exist_ok=True); open(os.path.join(mpl_dir, 'matplotlibrc'), 'w').write('font.sans-serif: Noto Sans CJK SC, DejaVu Sans\n'); import matplotlib.font_manager; matplotlib.font_manager._load_fontmanager(try_read_cache=False)"
+
+# ---------- The toolset ----------
+# The units of toolset_runtime/units.json (the agent's browser binary, a stable
+# name for the Chrome Playwright baked in above, and that Chrome's policy),
+# installed by the same runtime and command as the Daytona and E2B images
+# (toolset_steps in providers/_image_recipe.py), so every image ends with the same
+# paths and the same state file. A running computer converges to the table on
+# its own, so a new tool version does not wait for this image.
+COPY src/ptc_agent/core/sandbox/toolset_runtime/*.py src/ptc_agent/core/sandbox/toolset_runtime/*.json /opt/langalpha/toolset_runtime/
+RUN python3 -I /opt/langalpha/toolset_runtime converge --strict
 
 # ---------- User & working directory ----------
 # Default user and working directory.

@@ -1,12 +1,14 @@
 /* The Settings page shell: a rail of sections beside one scrolling content
-   column, laid out as the Plugins page is. The scroll port is the column
-   rather than the root, so the desktop shell's drag strip can sit above both
-   and stay put while the page scrolls, and the rail keeps its place. */
+   column, drawn as the Plugins page is (styles/pageRail.css). The scroll
+   port is the column rather than the root, so the desktop shell's drag strip
+   can sit above both and stay put while the page scrolls, and the rail keeps
+   its place. */
 .settings-page {
   height: 100%;
   display: flex;
   flex-direction: column;
   background-color: var(--color-bg-page);
+  container: settings-page / inline-size;
 }
 
 .settings-body {
@@ -16,62 +18,12 @@
 }
 
 /* ---------- Rail ---------- */
-.settings-rail {
-  width: 240px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 14px 10px 16px;
-  overflow-y: auto;
-  border-right: 1px solid var(--color-border-subtle);
-  scrollbar-width: thin;
-}
-
 .settings-rail-nav { display: flex; flex-direction: column; }
 /* A sliver between rows, so a hovered row never runs into the selected one. */
 .settings-rail-group { display: flex; flex-direction: column; gap: 2px; }
 
-.settings-rail-label {
-  margin: 18px 8px 4px;
-  font-size: 0.71875rem;
-  font-weight: 500;
-  color: var(--color-text-quaternary);
-}
-
-.settings-rail-link,
-.settings-result {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 6px;
-  color: var(--color-text-tertiary);
-  font-size: 0.8125rem;
-  text-decoration: none;
-  cursor: pointer;
-  transition: background-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out);
-}
-.settings-rail-link:hover { background: var(--color-bg-subtle); color: var(--color-text-primary); }
-.settings-rail-link.is-active { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.settings-rail-link:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--color-focus-ring); }
-
-.settings-rail-icon { width: 15px; height: 15px; flex-shrink: 0; opacity: 0.85; }
-.settings-rail-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ---------- Search ---------- */
-.settings-search {
-  position: relative;
-  display: flex;
-  align-items: center;
-  margin: 2px 0 4px;
-}
+.settings-search { margin: 2px 0 4px; }
 .settings-search-icon {
   position: absolute;
   left: 9px;
@@ -83,20 +35,8 @@
 .settings-search input {
   width: 100%;
   height: 32px;
-  padding: 0 28px 0 30px;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius);
-  background: var(--color-bg-input);
-  color: var(--color-text-primary);
-  font: inherit;
+  border-radius: var(--cs-radius-control, var(--radius));
   font-size: 0.8125rem;
-  outline: none;
-}
-.settings-search input::placeholder { color: var(--color-text-quaternary); }
-.settings-search input::-webkit-search-cancel-button { display: none; }
-.settings-search input:focus-visible {
-  border-color: var(--color-border-elevated);
-  box-shadow: 0 0 0 1px var(--color-focus-ring);
 }
 .settings-search-clear {
   position: absolute;
@@ -131,9 +71,22 @@
 .settings-search-clear:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
 
 .settings-results { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-/* Two lines, the setting and the section it opens. */
-.settings-result { height: auto; min-height: 40px; padding: 5px 8px; align-items: flex-start; }
-.settings-result .settings-rail-icon { margin-top: 2px; }
+/* Two lines, the setting and the section it opens, in the rail's row. */
+.settings-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--color-text-tertiary);
+  font-size: 0.8125rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out);
+}
+.settings-result .page-rail-icon { margin-top: 2px; }
 .settings-result.is-active { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .settings-result-name {
   display: block;
@@ -184,18 +137,9 @@
 }
 
 .settings-head { margin-bottom: 28px; }
-.settings-head-title {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: 1.375rem;
-  font-weight: 600;
-  line-height: 30px;
-  letter-spacing: -0.015em;
-  color: var(--color-text-primary);
-}
 .settings-head-def {
   margin: 4px 0 0;
-  font-size: 0.8125rem;
+  font-size: var(--cs-text-label, 0.8125rem);
   line-height: 18px;
   color: var(--color-text-secondary);
 }
@@ -204,13 +148,6 @@
   display: flex;
   flex-direction: column;
   gap: 28px;
-  /* `backwards`, not `both`: a fill that outlives the fade keeps this a
-     stacking context for good, and dialogs render inside it. */
-  animation: settings-section-in var(--motion-quick) var(--ease-out) backwards;
-}
-@keyframes settings-section-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
 }
 
 /* ---------- Groups and rows ---------- */
@@ -222,27 +159,29 @@
   gap: 8px 16px;
   margin: 0 2px 8px;
 }
+/* In the open card styles' voice (open-style:label-voice) at a group title's own size and weight. */
 .settings-group-title {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--cs-text-label, 0.8125rem);
   font-weight: 600;
   line-height: 18px;
-  color: var(--color-text-primary);
+  color: var(--color-shell-label, var(--color-text-primary));
 }
 .settings-group-desc {
   margin: 2px 0 0;
-  font-size: 0.75rem;
+  font-size: var(--cs-text-label, 0.75rem);
   line-height: 17px;
   color: var(--color-text-tertiary);
 }
 
+/* An open box in the open card styles, its rows parted by a card's divider. */
 .settings-card {
-  border: 1px solid var(--color-border-muted);
-  border-radius: var(--radius);
-  background: var(--color-bg-card);
+  border: 1px solid var(--color-shell-edge, var(--color-border-muted));
+  border-radius: var(--cs-radius-box, var(--radius));
+  background: var(--color-shell-fill, var(--color-bg-card));
   container-type: inline-size;
 }
-.settings-card > * + * { border-top: 1px solid var(--color-border-muted); }
+.settings-card > * + * { border-top: 1px var(--cs-rule-style, solid) var(--color-shell-divider, var(--color-border-muted)); }
 
 .settings-row {
   display: flex;
@@ -257,23 +196,147 @@
 .settings-row-text { flex: 1 1 260px; min-width: 0; }
 .settings-row-label {
   display: block;
-  font-size: 0.8125rem;
+  font-size: var(--cs-text-row, 0.8125rem);
   font-weight: 500;
   line-height: 18px;
   color: var(--color-text-primary);
 }
 label.settings-row-label { cursor: pointer; }
+
+/* A profile's answers: the keys in the label voice, on the value's
+   baseline in Terminal, as a card's facts are set. */
+.settings-facts dt {
+  font-size: var(--cs-text-label, 0.8125rem);
+  text-transform: var(--term-case);
+  letter-spacing: calc(0.08em * var(--term-track));
+}
+:root:not([data-card-style]) .settings-facts :is(dt, dd) { align-self: baseline; }
 .settings-row-desc {
   margin: 2px 0 0;
-  font-size: 0.75rem;
+  font-size: var(--cs-text-label, 0.75rem);
   line-height: 17px;
   color: var(--color-text-tertiary);
+}
+/* Terminal's smaller descriptions keep a looser line. */
+:root:not([data-card-style]) :is(.settings-row-desc, .settings-group-desc, .settings-head-def) {
+  line-height: 1.5;
 }
 .settings-row-control { display: flex; flex-shrink: 0; max-width: 100%; }
 .settings-row.is-wide .settings-row-control { flex: 0 1 280px; }
 .settings-row.is-wide .settings-row-control > * { width: 100%; }
 
 .settings-card-body { padding: 14px 16px; scroll-margin: 24px; }
+
+/* A feature in Experiments. The whole row opens the case for each side in
+   a dialog, as a computer's row opens its details: the name is the button,
+   its hit area stretched over the row, with the hover tint and the chevron
+   saying so. The switch sits above that area, so it still toggles on its own.
+   A feature that needs another is indented under it. */
+.settings-row.is-feature {
+  position: relative;
+  align-items: flex-start;
+  cursor: pointer;
+  transition: background-color var(--motion-quick) var(--ease-out);
+}
+.settings-row.is-feature:hover { background: var(--color-bg-hover); }
+.settings-card > .settings-row.is-feature:first-child { border-top-left-radius: inherit; border-top-right-radius: inherit; }
+.settings-card > .settings-row.is-feature:last-child { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
+/* A ring a mouse click lights too, so it reads the pointer record as the
+   other stretched hit areas do (TurnFileCards.css). */
+:root:not([data-pointer-focus]) .settings-row.is-feature:has(.feature-open:focus-visible) { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
+.feature-open { text-align: left; cursor: pointer; }
+.feature-open:focus-visible { outline: none; }
+.feature-open::after { content: ""; position: absolute; inset: 0; }
+.settings-row.is-feature .settings-row-control { align-items: center; gap: 10px; margin-top: -1px; }
+.settings-row.is-feature [role='switch'] { position: relative; z-index: 1; }
+.settings-row.is-nested { padding-left: 40px; }
+.feature-facts { margin-top: 4px; }
+.feature-facts-dot { margin: 0 6px; }
+.feature-caution {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--color-text-secondary);
+}
+.feature-caution svg { color: var(--color-warning); }
+/* In the dialog it sets its own size, as the dialog's other lines do: there
+   is no row description to inherit it from. */
+.feature-dialog .feature-caution { margin-top: 0; font-size: 0.8125rem; line-height: 1.55; }
+
+.feature-dialog-lede {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+.feature-side {
+  border: 1px solid var(--color-border-muted);
+  border-radius: var(--radius);
+  background: var(--color-bg-card);
+  padding: 12px 14px;
+}
+.feature-side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.feature-side p {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+/* A switch in miniature: filled with the knob right for on, an open track
+   with the knob left for off, as the real switch draws them. */
+.feature-switch-glyph {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1.5px solid var(--color-border-muted);
+}
+.feature-switch-glyph::after {
+  content: "";
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-text-tertiary);
+}
+.feature-switch-glyph.is-on {
+  border-color: var(--color-accent-primary);
+  background: var(--color-accent-primary);
+}
+.feature-switch-glyph.is-on::after { left: auto; right: 1.5px; background: var(--color-text-on-accent); }
+.feature-dialog-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.feature-dialog-facts dt { color: var(--color-text-tertiary); }
+.feature-dialog-facts dd { margin: 0; color: var(--color-text-primary); }
+.feature-dialog-know {
+  display: flex;
+  gap: 8px;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--color-text-secondary);
+}
+.feature-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border-muted);
+}
 
 /* A card too narrow for a name, its line and a choice side by side gives
    every row one shape: the name with its control beside it whenever the two
@@ -287,10 +350,79 @@ label.settings-row-label { cursor: pointer; }
   .settings-row-control { order: 2; }
   .settings-row.is-wide .settings-row-control { flex: 1 1 180px; }
   .settings-row-desc { order: 3; flex: 1 0 100%; margin: 0; }
+  .settings-row.is-nested { padding-left: 28px; }
 }
+
+/* A computer in the Computers section: the whole row opens its details, so
+   it is one button, laid out as a row with the machine's glyph ahead of the
+   name and a chevron at the end. Its own shape and text classes rather than
+   .settings-row's, whose narrow layout reorders them around a control. */
+.settings-machine {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  scroll-margin: 24px;
+  transition: background-color var(--motion-quick) var(--ease-out);
+}
+.settings-machine:hover { background: var(--color-bg-hover); }
+/* Inside the card's edge: outside it, the ring would cross the rows either side. */
+.settings-machine:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: -2px; }
+.settings-machine.is-static { cursor: default; }
+.settings-machine.is-static:hover { background: transparent; }
+.settings-card > .settings-machine:first-child { border-top-left-radius: inherit; border-top-right-radius: inherit; }
+.settings-card > .settings-machine:last-child { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
+.settings-machine-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 7px;
+  color: var(--color-text-secondary);
+}
+.settings-machine-icon svg { width: 15px; height: 15px; }
+.settings-machine-icon.is-add { border-style: dashed; }
+.settings-machine-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.settings-machine-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.settings-machine-label {
+  font-size: var(--cs-text-row, 0.8125rem);
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--color-text-primary);
+}
+.settings-machine-desc {
+  margin-top: 2px;
+  font-size: var(--cs-text-label, 0.75rem);
+  line-height: 17px;
+  color: var(--color-text-tertiary);
+}
+.settings-machine.is-static .settings-machine-desc { margin-top: 0; }
+.settings-machine-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+/* The mark that a row opens something: a computer's details, a feature's case. */
+.settings-row-chevron { width: 14px; height: 14px; flex-shrink: 0; color: var(--color-text-quaternary); }
+
+/* The theme's style choices stand as tiles: the preview across the top, the
+   name and its line under it, the check 7px inside the preview's corner
+   (the card's own padding, py-3.5 and px-4, plus 7). A row's layout would
+   squeeze the line into a column beside the preview at a third of the card. */
+.settings-style-tiles > [data-slot='option-card'] { flex-direction: column; gap: 8px; }
+.settings-style-tiles [data-slot='option-media'] { align-self: stretch; justify-content: center; padding: 6px 0; }
+.settings-style-tiles [data-slot='option-media'] svg { width: 84px; height: 60px; }
+.settings-style-tiles [data-slot='option-check'] { position: absolute; top: calc(0.875rem + 7px); right: calc(1rem + 7px); margin: 0; }
 
 /* The setting the search opened on, marked until the eye has found it. */
 .settings-row[data-found],
+.settings-machine[data-found],
 .settings-card-body[data-found],
 .settings-group[data-found] {
   /* motion-exempt: the hold is a wait, not motion */
@@ -311,24 +443,16 @@ label.settings-row-label { cursor: pointer; }
 .settings-card > :first-child[data-found] { border-top-left-radius: inherit; border-top-right-radius: inherit; }
 .settings-card > :last-child[data-found] { border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
 
-@media (prefers-reduced-motion: reduce) {
-  .settings-content { animation: none; }
-}
-
 @media (max-width: 1199px) {
   .settings-column { padding-left: 28px; padding-right: 28px; }
 }
 
-/* ---------- Phone: the rail becomes the search over a row of pills ---------- */
-@media (max-width: 767px) {
+/* ---------- Phone: the rail becomes the search over a row of pills ----------
+   By the page's own width, not the viewport's: beside the app sidebar a
+   768px window leaves the page about 500px, too little for the rail. */
+@container settings-page (max-width: 767px) {
   .settings-body { flex-direction: column; }
-  .settings-rail {
-    width: auto;
-    padding: 8px 0;
-    overflow: visible;
-    border-right: 0;
-    border-bottom: 1px solid var(--color-border-subtle);
-  }
+  .page-rail.settings-rail { padding: 8px 0; overflow: visible; }
   /* One row: the search is an icon at the head of the pills until it is
      opened, and then takes the row until it is closed. */
   .settings-rail:not(.is-searching) .settings-search { display: none; }
@@ -356,20 +480,7 @@ label.settings-row-label { cursor: pointer; }
     box-shadow: -12px 0 0 var(--color-bg-page), 6px 0 0 var(--color-bg-page);
   }
   .settings-rail-group { display: contents; }
-  .settings-rail-label,
-  .settings-rail-link .settings-rail-icon { display: none; }
-  .settings-rail-link {
-    flex-shrink: 0;
-    height: 28px;
-    padding: 0 11px;
-    border: 1px solid var(--color-border-muted);
-    border-radius: 14px;
-  }
-  .settings-rail-link.is-active {
-    background: var(--color-bg-elevated);
-    border-color: var(--color-border-default);
-  }
-  .settings-rail-name { overflow: visible; }
+  .settings-rail .page-rail-link { height: 28px; padding: 0 11px; }
   .settings-search-key { display: none; }
   .settings-results { max-height: 50vh; overflow-y: auto; }
 
@@ -377,10 +488,54 @@ label.settings-row-label { cursor: pointer; }
      the title, and everything below sits closer. */
   .settings-column { padding: 14px 12px 48px; }
   .settings-head { margin-bottom: 14px; }
-  .settings-head-title { font-size: 1.1875rem; line-height: 26px; }
+  .settings-head .page-head-title { font-size: var(--cs-text-title, 1.1875rem); line-height: 26px; }
   .settings-head-def { display: none; }
   .settings-content { gap: 18px; }
   .settings-group-head { margin: 0 4px 6px; }
   .settings-row { min-height: 48px; padding: 9px 12px; }
   .settings-card-body { padding: 12px; }
+}
+
+/* The account portal's sections (components/AccountPortal/PortalHost): the frame takes the
+   whole scroll port and scrolls itself, and the portal draws its own head. */
+.settings-scroll--portal {
+  position: relative;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+/* Where the portal's frame is laid (components/AccountPortal/PortalHost):
+   the whole scroll port. The frame sits on the body, over this, and scrolls
+   itself; what is drawn here shows only until the portal is ready. */
+.settings-portal-slot {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.settings-portal-probe {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  visibility: hidden;
+}
+
+.settings-portal-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--color-text-secondary);
+}
+
+.settings-portal-status a {
+  color: var(--color-accent-light);
+  text-decoration: underline;
+  font-weight: 500;
 }

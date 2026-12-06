@@ -6,7 +6,7 @@
  * changes behaviour and not pixels.
  */
 import type React from 'react';
-import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Disclosure, PresenceFold } from '@/components/ui/Disclosure';
 import { AnimatePresence, MotionConfig, motion, type Transition } from '@/lib/framer';
 import { SPRING_INDICATOR, TWEEN } from '@/lib/motion';
@@ -62,12 +62,11 @@ function TreeRoot({ ids, onDragStart, onDragEnd, onDragCancel, clampOverlay, ove
             containing block and drift the chip off the cursor (the mount
             animation's fill mode did exactly that once). zIndex must clear
             the sidebar's 1000. */}
-        {createPortal(
+        <OverlayPortal>
           <DragOverlay dropAnimation={null} zIndex={1100} modifiers={[clampOverlay]}>
             {overlay}
-          </DragOverlay>,
-          document.body,
-        )}
+          </DragOverlay>
+        </OverlayPortal>
       </DndContext>
     </MotionConfig>
   );

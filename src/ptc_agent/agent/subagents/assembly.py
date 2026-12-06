@@ -1,19 +1,22 @@
-"""The subagent half of a PTC build: the compiled roster and the Task middleware.
+"""The subagent half of a PTC build: the roster's compiler and the Task middleware.
 
 Two steps, because the main agent's stack sits between them: the background
 middleware is built with the compiled roster's names, and the Task middleware
-takes a snapshot of the main tools that middleware adds to.
+takes a snapshot of the main tools that middleware adds to. The compiler
+outlives the first, since a Task that names a model compiles its subagent
+again on that model.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from ptc_agent.agent.context_stack import SubagentContext
 from ptc_agent.agent.middleware import SubAgentMiddleware
-from ptc_agent.agent.subagents import SubagentCompiler, create_subagents
-from ptc_agent.agent.subagents.merge import turn_roster
+from ptc_agent.agent.middleware.background_subagent.subagent import ClaudeCodeSubagent
+from ptc_agent.agent.subagents import SubagentCompiler
+from ptc_agent.agent.subagents.compiler import SandboxTools
 from ptc_agent.agent.tools import think_tool
 
 if TYPE_CHECKING:
@@ -23,14 +26,12 @@ if TYPE_CHECKING:
         TurnContext,
     )
     from ptc_agent.agent.middleware.skills.registry import SkillDefinition
-    from ptc_agent.agent.roles import AgentRole
-    from ptc_agent.config.agent import AgentConfig
+    from ptc_agent.config.agent import Admitted, AgentConfig, TaskModel
     from ptc_agent.core.project_context import ProjectContext
 
 
-def compile_subagents(
+def subagent_compiler(
     config: AgentConfig,
-    role: AgentRole,
     *,
     sandbox: Any,
     mcp_registry: Any,
@@ -39,9 +40,8 @@ def compile_subagents(
     filesystem: list[Any],
     web: list[Any],
     finance: list[Any],
-    todo: list[Any],
     search_tool: Callable[..., Any],
-    sandbox_tools: Callable[[frozenset[str]], list[Any]],
+    sandbox_tools: SandboxTools,
     turn_context: TurnContext | None,
     user_profile: dict[str, Any] | None,
     user_data_counts: dict[str, Any] | None,
@@ -52,14 +52,26 @@ def compile_subagents(
     skills: BlockReader,
     skill_registry: dict[str, SkillDefinition],
     scratchpad: str | None,
-) -> list[dict[str, Any]]:
-    """The turn's roster for ``role``, as the specs ``SubAgentMiddleware`` takes.
+    model: str = "",
+    prompt_vars: Mapping[str, bool] | None = None,
+    shared: bool = False,
+    drive: bool = False,
+) -> SubagentCompiler:
+    """What compiles the turn's subagents into the specs ``SubAgentMiddleware``
+    takes (``create_subagents``), and one of them again on a model a Task
+    names (``SubagentCompiler.compile``).
 
     The tools are the main agent's own instances, which a subagent shares
     unless its settings call for a copy (``search_tool``, ``sandbox_tools``).
     ``sources``, ``skills`` and ``scratchpad`` are the main agent's, which
     each subagent's baseline narrows to what its definition reaches.
     ``skill_registry`` is the build's, less the skills no subagent gets.
+    ``model`` is the turn's model label, stated by a subagent that runs it.
+    ``prompt_vars`` are the main agent's (``IdentityGates.prompt_vars``), so
+    a subagent's prompt points at no more of the person's own than the main
+    agent's does. ``shared`` is a shared workspace's build, whose baselines
+    name nobody (``SubagentContext``).
+    ``drive`` is whether the build has the Drive route.
     """
     tool_sets: dict[str, list[Any]] = {
         "execute_code": [execute_code],
@@ -68,9 +80,11 @@ def compile_subagents(
         "web_search": web,
         "finance": finance,
         "think": [think_tool],
-        "todo": todo,
+        # Binds nothing: the plan is the main agent's, and the name stays so
+        # an operator's subagent that still lists it is not an unknown set.
+        "todo": [],
     }
-    compiler = SubagentCompiler(
+    return SubagentCompiler(
         sandbox=sandbox,
         mcp_registry=mcp_registry,
         tool_sets=tool_sets,
@@ -83,6 +97,8 @@ def compile_subagents(
         project=project,
         search_tool=search_tool,
         sandbox_tools=sandbox_tools,
+        prompt_vars=prompt_vars,
+        drive=drive,
         context=SubagentContext.build(
             turn_context=turn_context,
             user_profile=user_profile,
@@ -90,9 +106,10 @@ def compile_subagents(
             sources=sources,
             skills=skills,
             scratchpad=scratchpad,
+            model=model,
+            shared=shared,
         ),
     )
-    return create_subagents(turn_roster(config.subagents), compiler, role)
 
 
 def task_middleware(
@@ -103,11 +120,17 @@ def task_middleware(
     middleware: list[Any],
     registry: Any,
     checkpointer: Any | None,
+    claude_code: ClaudeCodeSubagent | None = None,
+    compile_on: Callable[[str, TaskModel], Any] | None = None,
+    claude_code_on: Callable[[Admitted], ClaudeCodeSubagent] | None = None,
 ) -> SubAgentMiddleware:
-    """The Task tool's middleware, which compiles one graph per spec.
+    """The Task tool's middleware, which compiles one graph per spec, a
+    spec on a Claude Code row through ``claude_code``.
 
     ``tools`` is copied, so a tool the main agent binds afterwards never
-    reaches a subagent.
+    reaches a subagent. ``compile_on`` compiles a type's spec on a model a
+    Task names, and ``claude_code_on`` wraps it where that model is a Claude
+    Code row.
     """
     return SubAgentMiddleware(
         default_model=model,
@@ -119,4 +142,7 @@ def task_middleware(
         general_purpose_agent=False,
         registry=registry,
         checkpointer=checkpointer,
+        claude_code=claude_code,
+        compile_on=compile_on,
+        claude_code_on=claude_code_on,
     )

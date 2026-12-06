@@ -125,7 +125,7 @@ def _patched(watchlist, snaps=_SNAPS, phase=MarketPhase.REGULAR, cfg=_CFG):
         stack.enter_context(
             patch(f"{_MOD}.clock_for_ref", return_value=_fake_clock(phase))
         )
-        stack.enter_context(patch(f"{_MOD}.get_config", MagicMock(return_value=cfg)))
+        stack.enter_context(patch("ptc_agent.agent.middleware._utils.get_config", MagicMock(return_value=cfg)))
         yield SimpleNamespace(provider=provider)
 
 
@@ -151,7 +151,7 @@ def _assert_stamped(original, injected):
     assert is_runtime_update_message(message)
     row = runtime_update_from_message(message)
     assert row.kind == "market_watch"
-    assert row.schema_version == 2
+    assert row.schema_version == 3
     assert "<market-watch>\n" in row.text
     assert "\n</market-watch>" in row.text
     # Self-identifies as feed output so it can't be mistaken for the user.
@@ -215,7 +215,7 @@ async def test_noop_without_thread_id(recording_handler):
     mw = _mw()
     request = _human_request()
 
-    with patch(f"{_MOD}.get_config", MagicMock(return_value={"configurable": {}})):
+    with patch("ptc_agent.agent.middleware._utils.get_config", MagicMock(return_value={"configurable": {}})):
         await _call(mw, request, recording_handler)
 
     assert recording_handler.seen[0] is request
@@ -227,7 +227,7 @@ async def test_noop_outside_runnable_context(recording_handler):
     mw = _mw()
     request = _human_request()
 
-    with patch(f"{_MOD}.get_config", MagicMock(side_effect=RuntimeError("no ctx"))):
+    with patch("ptc_agent.agent.middleware._utils.get_config", MagicMock(side_effect=RuntimeError("no ctx"))):
         await _call(mw, request, recording_handler)
 
     assert recording_handler.seen[0] is request
@@ -246,12 +246,30 @@ async def test_throttle_restamps_cached_block_without_refetch(recording_handler)
         second = _human_request()
         await _call(mw, second, recording_handler)
 
-    # Both calls got a stamp, but the provider was only hit once — the second
-    # call re-stamped the cached block (watchlist unchanged, still in window).
+    # Each request holds no stamp (as after a summary took it), so both calls
+    # got one, but the provider was only hit once: the second call re-stamped
+    # the cached block (watchlist unchanged, still in window).
     seen = recording_handler.seen
     tail_1 = _assert_stamped(first, seen[0])
     tail_2 = _assert_stamped(second, seen[1])
     assert tail_1.content == tail_2.content
+    assert ctx.provider.get_snapshots.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_stamp_in_view_is_not_written_again_inside_the_window(recording_handler):
+    mw = _mw(interval=9999)
+    tools = [ToolMessage(content="ok", tool_call_id="tc-1", name="web_search", id="tm-1")]
+
+    with _patched(["NVDA"]) as ctx:
+        await _call(mw, _human_request(), recording_handler)
+        first = recording_handler.seen[0]
+        history = [*first.messages, AIMessage(content="", id="ai-1"), *tools]
+        later = _FakeRequest(history, runtime=first.runtime, state={"messages": history})
+        await _call(mw, later, recording_handler)
+
+    # The model still reads the one stamp, so the second call adds nothing.
+    assert recording_handler.seen[1].messages == history
     assert ctx.provider.get_snapshots.await_count == 1
 
 
@@ -339,7 +357,7 @@ async def test_watchlist_change_mid_window_refetches(recording_handler):
          patch("src.tools.market_data.quote_format.get_market_session",
                return_value=("REGULAR_HOURS", _FIXED_ET)), \
          patch(f"{_MOD}.clock_for_ref", return_value=_fake_clock(MarketPhase.REGULAR)), \
-         patch(f"{_MOD}.get_config", MagicMock(return_value=_CFG)):
+         patch("ptc_agent.agent.middleware._utils.get_config", MagicMock(return_value=_CFG)):
         first = _human_request()
         await _call(mw, first, recording_handler)
         second = _human_request()
@@ -367,7 +385,7 @@ async def test_venue_close_mid_window_stops_injection(recording_handler):
          patch(f"{_MOD}.clock_for_ref",
                side_effect=[_fake_clock(MarketPhase.REGULAR),
                             _fake_clock(MarketPhase.CLOSED)]), \
-         patch(f"{_MOD}.get_config", MagicMock(return_value=_CFG)):
+         patch("ptc_agent.agent.middleware._utils.get_config", MagicMock(return_value=_CFG)):
         first = _human_request()
         await _call(mw, first, recording_handler)
         second = _human_request()
@@ -417,7 +435,7 @@ async def test_stamps_when_hk_open_while_us_closed(recording_handler):
          patch("src.tools.market_data.quote_format.get_market_session",
                return_value=("CLOSED", _FIXED_ET)), \
          patch(f"{_MOD}.clock_for_ref", side_effect=_by_venue), \
-         patch(f"{_MOD}.get_config", MagicMock(return_value=_CFG)):
+         patch("ptc_agent.agent.middleware._utils.get_config", MagicMock(return_value=_CFG)):
         await _call(mw, request, recording_handler)
 
     _assert_stamped(request, recording_handler.seen[0])
@@ -450,7 +468,7 @@ async def test_provider_failure_is_silent(recording_handler):
     with patch(f"{_MOD}.get_watchlist", AsyncMock(return_value=["NVDA"])), \
          patch(f"{_MOD}.get_market_data_provider", return_value=provider), \
          patch(f"{_MOD}.clock_for_ref", return_value=_fake_clock(MarketPhase.REGULAR)), \
-         patch(f"{_MOD}.get_config", MagicMock(return_value=_CFG)):
+         patch("ptc_agent.agent.middleware._utils.get_config", MagicMock(return_value=_CFG)):
         result = await _call(mw, request, recording_handler)
 
     assert result == "MODEL_RESPONSE"
@@ -466,7 +484,7 @@ async def test_post_throttle_failure_is_silent(recording_handler):
 
     with patch(f"{_MOD}.get_watchlist", AsyncMock(return_value=["NVDA"])), \
          patch(f"{_MOD}.clock_for_ref", side_effect=RuntimeError("boom")), \
-         patch(f"{_MOD}.get_config", MagicMock(return_value=_CFG)):
+         patch("ptc_agent.agent.middleware._utils.get_config", MagicMock(return_value=_CFG)):
         result = await _call(mw, request, recording_handler)
 
     assert result == "MODEL_RESPONSE"
@@ -544,7 +562,7 @@ async def test_provenance_emitted_per_symbol_with_provider_attribution(recording
     runtime, request = _runtime_request()
 
     snaps = [
-        {**_SNAPS[0], "source": "ginlix-data"},
+        {**_SNAPS[0], "source": "langalpha-data"},
         {"symbol": "TSLA", "price": 310.0, "change_percent": -1.2,
          "volume": 900_000, "last_trade_price": 309.10, "market_status": "open"},
     ]
@@ -553,7 +571,7 @@ async def test_provenance_emitted_per_symbol_with_provider_attribution(recording
 
     prov = _events(runtime, "provenance")
     assert [(e["identifier"], e["provider"]) for e in prov] == [
-        ("NVDA", "ginlix-data"),
+        ("NVDA", "langalpha-data"),
         ("TSLA", "market_data_proxy"),  # no per-snap source → generic fallback
     ]
     stamp = _stamp_of(recording_handler.seen[0])

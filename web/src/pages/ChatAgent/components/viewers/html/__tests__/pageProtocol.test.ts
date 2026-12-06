@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { MAX_DOC_PATH, parsePageMessage, type PageToViewer } from '../pageProtocol';
+import { MAX_AREA_ELEMENTS, MAX_DOC_PATH, parseDraftSpot, parsePageMessage, type PageToViewer } from '../pageProtocol';
 
 const RECT = { x: 10, y: 20, width: 30, height: 40 };
 
@@ -91,6 +91,14 @@ describe('an element or text anchor', () => {
     expect(pick({ kind: 'element', path: '#a', label })?.anchor.label).toBe(`${'x'.repeat(298)}…`);
   });
 
+  it('keeps where words sat on their PDF page, and drops a place off it', () => {
+    const rect = { x: 0.18, y: 0.34, w: 0.2, h: 0.016 };
+    expect(selection({ anchor: { kind: 'text', page: 3, quote: 'revenue growth', rect }, rect: RECT })?.anchor)
+      .toEqual({ kind: 'text', page: 3, quote: 'revenue growth', rect });
+    expect(selection({ anchor: { kind: 'text', page: 3, quote: 'revenue growth', rect: { ...rect, y: 1.4 } }, rect: RECT })?.anchor)
+      .toEqual({ kind: 'text', page: 3, quote: 'revenue growth' });
+  });
+
   it('drops a point outside the element', () => {
     expect(pick({ kind: 'element', path: '#a', point: { x: 1.5, y: 0.5 } })?.anchor).toEqual({ kind: 'element', path: '#a' });
   });
@@ -112,9 +120,12 @@ describe('an area anchor', () => {
     expect(area({ ...anchor, point: { x: 1.5, y: 1 } })?.anchor.point).toBeUndefined();
   });
 
-  it('refuses an area of fewer than two parts or more than eight, or one counting fewer than it lists', () => {
+  it('refuses an area of fewer than two parts or more than the API lists, or one counting fewer than it lists', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `#p${i}` }));
     expect(area({ ...anchor, elements: parts.slice(0, 1), count: 1 })).toBeNull();
-    expect(area({ ...anchor, elements: Array.from({ length: 9 }, (_, i) => ({ path: `#p${i}` })), count: 9 })).toBeNull();
+    expect(area({ ...anchor, elements: many(MAX_AREA_ELEMENTS + 1), count: MAX_AREA_ELEMENTS + 1 })).toBeNull();
+    // Parts picked one by one are each listed, past the 8 a drag lists.
+    expect(area({ ...anchor, elements: many(MAX_AREA_ELEMENTS), count: MAX_AREA_ELEMENTS })?.anchor.elements).toHaveLength(MAX_AREA_ELEMENTS);
     for (const count of [1, 501, 2.5]) expect(area({ ...anchor, count })).toBeNull();
     expect(area({ ...anchor, elements: 'two' })).toBeNull();
   });
@@ -144,7 +155,10 @@ describe('page:area and page:area-drag', () => {
   const anchor = { kind: 'area', elements: [{ path: '#a' }, { path: '#b' }], count: 2 };
 
   it('read an area like a pick, with the press it began with', () => {
-    expect(read('page:area', { anchor, rect: RECT, press: 4 })).toEqual({ type: 'page:area', anchor, rect: RECT, title: null, press: 4 });
+    expect(read('page:area', { anchor, rect: RECT, press: 4 })).toEqual({ type: 'page:area', anchor, rect: RECT, title: null, press: 4, extend: false });
+    // A modifier click's parts replace the draft's rather than open a new box; only a true flag says so.
+    expect(read('page:area', { anchor, rect: RECT, extend: true })?.extend).toBe(true);
+    expect(read('page:area', { anchor, rect: RECT, extend: 'yes' })?.extend).toBe(false);
     expect(read('page:area', { anchor })).toBeNull();
     expect(area({ kind: 'element', path: '#a' })).toBeNull();
   });
@@ -172,7 +186,9 @@ describe('page:hover', () => {
 
 describe('page:pick and page:selection', () => {
   it('need both a trusted anchor and a box', () => {
-    expect(pick({ kind: 'element', path: '#a' })).toEqual({ type: 'page:pick', anchor: { kind: 'element', path: '#a' }, rect: RECT, title: null, press: null });
+    expect(pick({ kind: 'element', path: '#a' })).toEqual({
+      type: 'page:pick', anchor: { kind: 'element', path: '#a' }, rect: RECT, title: null, press: null, extend: false,
+    });
     expect(read('page:pick', { anchor: { kind: 'element', path: '#a' } })).toBeNull();
   });
 
@@ -221,6 +237,28 @@ describe('page:positions', () => {
 
   it('refuses a message without a list', () => {
     expect(read('page:positions', { items: { a: RECT } })).toBeNull();
+  });
+
+  it('keeps where a spot\'s pin goes, and drops one it cannot trust or one with no spot', () => {
+    const pin = { x: 120, y: 40 };
+    expect(read('page:positions', { items: [{ id: 'a', rect: { ...RECT, pin } }] })?.items).toEqual([{ id: 'a', rect: { ...RECT, pin } }]);
+    expect(read('page:positions', { items: [{ id: 'a', rect: { ...RECT, pin: { x: 'bad' } } }] })?.items).toEqual([{ id: 'a', rect: RECT }]);
+    expect(read('page:positions', { items: [{ id: 'a', rect: null }] })?.items).toEqual([{ id: 'a', rect: null }]);
+  });
+
+  it('keeps where the pin on selected words goes from the start, which a kept draft keeps too', () => {
+    const pin = { x: 120, y: 40 };
+    const words = { kind: 'text', quote: 'market platform' };
+    expect(read('page:selection', { anchor: words, rect: { ...RECT, pin }, compose: true, press: 1 })?.selection?.rect).toEqual({ ...RECT, pin });
+    expect(parseDraftSpot({ anchor: words, rect: { ...RECT, pin } })?.rect).toEqual({ ...RECT, pin });
+  });
+
+  it('keeps where each part of an area shows, and drops parts it cannot trust rather than the spot', () => {
+    const parts = [RECT, { ...RECT, x: 50 }];
+    expect(read('page:positions', { items: [{ id: 'a', rect: RECT, parts }] })?.items).toEqual([{ id: 'a', rect: RECT, parts }]);
+    for (const bad of [[{ x: 'bad' }], 'junk', []]) {
+      expect(read('page:positions', { items: [{ id: 'a', rect: RECT, parts: bad }] })?.items).toEqual([{ id: 'a', rect: RECT }]);
+    }
   });
 });
 
@@ -278,5 +316,48 @@ describe('page:ground', () => {
     for (const color of ['red', 'rgb(0, 0, 0); background-image: url(x)', 'url(https://example.com/x.png)', undefined]) {
       expect(read('page:ground', { color })).toBeNull();
     }
+  });
+});
+
+describe('lines and cells, as the API takes them', () => {
+  it('keeps lines that start at 1 and run forwards, and refuses the rest', () => {
+    expect(pick({ kind: 'block', lines: '7-9' })?.anchor).toMatchObject({ lines: '7-9' });
+    for (const lines of ['0', '0-3', '14-7']) expect(pick({ kind: 'block', lines })).toBeNull();
+  });
+
+  it('keeps a range within a sheet, and refuses one past its last column or row', () => {
+    expect(pick({ kind: 'cells', ranges: [{ range: 'XFD1048576' }] })?.anchor).toMatchObject({ ranges: [{ range: 'XFD1048576' }] });
+    for (const range of ['A0', 'XFE1', 'A1:A1048577']) expect(pick({ kind: 'cells', ranges: [{ range }] })).toBeNull();
+  });
+});
+
+describe('boxes on a picture, as the API takes them', () => {
+  const box = { x: 0.1, y: 0.2, w: 0.3, h: 0.4 };
+
+  it('keeps boxes and points, on pages or on none', () => {
+    expect(pick({ kind: 'region', boxes: [box, { x: 0.5, y: 0.5, w: 0, h: 0 }] })?.anchor).toEqual({
+      kind: 'region', boxes: [box, { x: 0.5, y: 0.5, w: 0, h: 0 }],
+    });
+    expect(pick({ kind: 'region', boxes: [{ page: 2, ...box }, { page: 3, ...box }] })?.anchor).toMatchObject({ boxes: [{ page: 2 }, { page: 3 }] });
+  });
+
+  it('keeps the words a picked block holds, cut to the limit, and none on a point', () => {
+    expect(pick({ kind: 'region', boxes: [{ page: 1, ...box, quote: '  Revenue rose 12%.  ' }] })?.anchor).toEqual({
+      kind: 'region', boxes: [{ page: 1, ...box, quote: 'Revenue rose 12%.' }],
+    });
+    const long = pick({ kind: 'region', boxes: [{ ...box, quote: 'x'.repeat(2500) }] })?.anchor;
+    expect(long?.kind === 'region' && long.boxes[0]?.quote).toHaveLength(2000);
+    expect(pick({ kind: 'region', boxes: [{ x: 0.5, y: 0.5, w: 0, h: 0, quote: 'words' }] })).toBeNull();
+  });
+
+  it('never takes a picture from the page: the app writes it', () => {
+    expect(pick({ kind: 'region', boxes: [{ ...box, picture: '../secret.png' }] })?.anchor).toEqual({ kind: 'region', boxes: [box] });
+  });
+
+  it('refuses a box past its edge, half a point, and boxes on pages and off them', () => {
+    expect(pick({ kind: 'region', boxes: [{ x: 0.9, y: 0, w: 0.2, h: 0.1 }] })).toBeNull();
+    expect(pick({ kind: 'region', boxes: [{ x: 0.1, y: 0.1, w: 0.2, h: 0 }] })).toBeNull();
+    expect(pick({ kind: 'region', boxes: [{ page: 1, ...box }, box] })).toBeNull();
+    expect(pick({ kind: 'region', boxes: [] })).toBeNull();
   });
 });

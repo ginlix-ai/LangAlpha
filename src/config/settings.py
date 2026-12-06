@@ -9,25 +9,29 @@ agent_config.yaml via AgentConfig (ptc_agent.config).
 import logging
 import math
 import os
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 from src.config.core import get_infrastructure_config
 from src.config.models import (
     ClaudeCodeConfig,
+    CliApprovalsConfig,
     McpDescriptionsConfig,
     NewsPollConfig,
     OrderReconcileConfig,
+    ThreadSearchConfig,
     WorkflowOrchestrationConfig,
 )
 
 # Re-export env-var constants for backward compatibility
 from src.config.env import (  # noqa: F401
-    AUTH_SERVICE_URL,
+    PLATFORM_SERVICE_URL,
     AUTOMATION_WEBHOOK_SECRET,
     AUTOMATION_WEBHOOK_URL,
-    GINLIX_DATA_ENABLED,
-    GINLIX_DATA_URL,
-    GINLIX_DATA_WS_URL,
+    LANGALPHA_DATA_ENABLED,
+    LANGALPHA_DATA_SEC_ENABLED,
+    LANGALPHA_DATA_URL,
+    LANGALPHA_DATA_WS_URL,
     HOST_MODE,
     LOCAL_DEV_USER_ID,
     SEARCH_PROVIDER_MIN_TIER,
@@ -215,6 +219,11 @@ def get_order_reconcile_config() -> OrderReconcileConfig:
     return get_infrastructure_config().order_reconcile
 
 
+def get_thread_search_config() -> ThreadSearchConfig:
+    """Conversation search index sweep config (enabled / cadence / batch)."""
+    return get_infrastructure_config().thread_search
+
+
 def get_redis_max_connections() -> int:
     """Get Redis connection pool max connections.
 
@@ -385,6 +394,26 @@ def get_claude_code_config() -> ClaudeCodeConfig:
     return get_infrastructure_config().claude_code
 
 
+def get_cli_approvals_config() -> CliApprovalsConfig:
+    return get_infrastructure_config().cli_approvals
+
+
+def get_cli_approval_hold_seconds() -> float:
+    return get_cli_approvals_config().hold_seconds
+
+
+def get_cli_approval_pending_ttl() -> timedelta:
+    return timedelta(minutes=get_cli_approvals_config().pending_minutes)
+
+
+def get_cli_approval_approved_ttl() -> timedelta:
+    return timedelta(minutes=get_cli_approvals_config().approved_minutes)
+
+
+def get_cli_approval_max_pending() -> int:
+    return get_cli_approvals_config().max_pending
+
+
 def get_redis_ttl_market_watch() -> int:
     return get_infrastructure_config().redis.ttl.market_watch
 
@@ -397,10 +426,6 @@ def get_redis_ttl_memo_metadata_inflight() -> int:
 def get_redis_ttl_memo_metadata_cancel() -> int:
     """Cooperative cross-worker memo metadata cancel flag TTL (seconds)."""
     return get_infrastructure_config().redis.ttl.memo_metadata_cancel
-
-
-def is_cache_invalidate_on_write_enabled() -> bool:
-    return get_infrastructure_config().redis.cache_invalidate_on_write
 
 
 # Fallback TTLs matching config.yaml defaults (interval_seconds × 1.5)
@@ -459,11 +484,6 @@ def get_max_stream_bytes_per_run() -> int:
 
 def get_subagent_collector_timeout() -> float:
     return get_infrastructure_config().background_execution.subagent_collector_timeout
-
-
-def get_subagent_orphan_collector_timeout() -> float:
-    """Orphan collector idle timeout; resets on any subagent progress."""
-    return get_infrastructure_config().background_execution.subagent_orphan_collector_timeout
 
 
 def get_event_storage_backend() -> str:

@@ -160,6 +160,21 @@ const motionSelectors = [
   },
 ];
 
+// Every overlay counts on the overlay layer (src/lib/overlayLayer.ts), which is
+// how an area the page cannot draw over, the desktop app's native browser, gets
+// out of its way. One portaled to the body goes through OverlayPortal, and a
+// Radix portal lives only in the ui primitives, whose content counts itself.
+const overlaySelectors = [
+  {
+    selector: "CallExpression[callee.name='createPortal'][arguments.1.object.name='document'][arguments.1.property.name='body']",
+    message: 'An overlay on the body goes through OverlayPortal from @/components/ui/overlay-portal, so it counts where the page cannot draw.',
+  },
+  {
+    selector: "JSXMemberExpression[property.name='Portal']",
+    message: 'A Radix portal belongs in components/ui, whose content counts on @/lib/overlayLayer.',
+  },
+];
+
 export default [
   // Skip what git ignores. Flat config never reads .gitignore itself, so build
   // output or local tooling in a checkout would fail lint where a fresh clone
@@ -287,6 +302,14 @@ export default [
       '**/__tests__/**',
       '**/*.test.{ts,tsx}',
     ],
+    rules: {
+      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors],
+    },
+  },
+  // Where overlays are made: the motion rules still hold.
+  {
+    files: ['src/components/ui/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}'],
     rules: {
       'no-restricted-syntax': ['error', ...motionSelectors],
     },

@@ -15,12 +15,14 @@
  *     the package. Without it there is simply no update metadata, which is a
  *     quiet way to ship a build that can never update itself.
  */
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { helperProblem, macHelperConfigLines } from './helper-bundle.mjs'
+import { helperExtraFiles, helperProblem } from './helper-bundle.mjs'
 import { HELPER_BINARY, launchAgentPlist } from './launch-agent.mjs'
+import { notarize, notarizeAuth as findNotarizeAuth, staple } from './notarize.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.join(here, '..')
@@ -39,16 +41,10 @@ const signing = !!((process.env.CSC_LINK || '').trim() || (process.env.CSC_NAME 
 // unsigned one is, so getting a certificate without turning this on buys
 // nothing a user can see.
 //
-// electron-builder reads the credentials itself; what has to be decided here is
-// whether a complete set exists, because asking it to notarize with none is a
-// twenty-minute package that fails at the submission. Three ways to authenticate
-// notarytool, and a partial set is not one of them.
+// scripts/notarize.mjs does the submitting, for the app and the disk image;
+// what has to be decided here is whether a complete set of credentials exists.
 const env = (name) => (process.env[name] || '').trim()
-const notarizeAuth =
-  (env('APPLE_ID') && env('APPLE_APP_SPECIFIC_PASSWORD') && env('APPLE_TEAM_ID') && 'APPLE_ID') ||
-  (env('APPLE_API_KEY') && env('APPLE_API_KEY_ID') && env('APPLE_API_ISSUER') && 'APPLE_API_KEY') ||
-  (env('APPLE_KEYCHAIN_PROFILE') && 'APPLE_KEYCHAIN_PROFILE') ||
-  null
+const notarizeAuth = findNotarizeAuth()
 // Only on macOS: notarytool ships with Xcode, and the mac block is not read on
 // the runners that build the other two platforms anyway.
 const notarizing = signing && !!notarizeAuth && process.platform === 'darwin'
@@ -65,9 +61,10 @@ const args = [...passthrough, '--publish', 'never']
 // Both edits rewrite the committed config rather than passing `-c.…` overrides:
 // the CLI form does not override an explicit `null`, and it fails by producing a
 // wrong-but-successful build instead of erroring.
+// A marker with the `g` flag replaces every line it matches.
 let config = readFileSync(BASE, 'utf8')
 const replace = (marker, replacement, what) => {
-  if (!marker.test(config)) {
+  if (config.search(marker) === -1) {
     console.error(`[build] electron-builder.yml no longer has the \`${what}\` line to replace`)
     process.exit(1)
   }
@@ -102,7 +99,7 @@ if (signing) {
 }
 
 if (notarizing) {
-  replace(/^ {2}notarize: false\r?$/m, '  notarize: true', 'notarize: false')
+  replace(/^afterSign: null\r?$/m, () => `afterSign: ${JSON.stringify(path.join(here, 'notarize.mjs'))}`, 'afterSign: null')
   console.log(`[build] notarization enabled (${notarizeAuth})`)
 } else if (signing && process.platform === 'darwin') {
   // Loud, because this is the shape of a release that looks finished in every
@@ -231,6 +228,10 @@ if (!outputDir.includes(edition)) {
 const dist = path.resolve(root, outputDir)
 console.log(`[build] output: ${path.relative(root, dist)}`)
 
+// What goes under `mac:`, gathered from the helper and the bundled backend and
+// rendered once below, so no addition depends on another having gone first.
+let helperLines = []
+
 // Remote control of this Mac. The helper is a Rust binary built outside this
 // directory, by helper/scripts/build-macos.sh, and a mac build without it is
 // still a whole app: one that reports remote control as unsupported. So its
@@ -258,11 +259,49 @@ if (process.platform === 'darwin') {
     const plist = path.join(dist, 'launch-agent', `${helperLabel}.plist`)
     mkdirSync(path.dirname(plist), { recursive: true })
     writeFileSync(plist, launchAgentPlist({ label: helperLabel, productName: identity.productName }))
-    const signer = path.join(here, 'sign-mac.mjs')
-    replace(/^mac:\r?$/m, () => macHelperConfigLines({ label: helperLabel, source, plist, signer }).join('\n'), 'mac:')
+    helperLines = helperExtraFiles({ label: helperLabel, source, plist })
     console.log(`[build] remote control: ${path.relative(root, source)} as ${helperLabel}`)
   }
 }
+
+// The self-hosted edition carries its own stack, so it can run with no server.
+// The hosted edition's package must not grow by a byte for that, down to the
+// supervisor's source, which only the self-hosted edition's code path requires.
+if (edition !== 'oss') {
+  replace(/^ {2}- src\/\*\*\/\*\r?$/m, () => '  - src/**/*\n  - "!src/stack/**"', 'src files')
+}
+
+// DESKTOP_BUNDLE_BACKEND=0 keeps the thin build, which only ever talks to a server.
+// `--dir` skips it too unless asked for with =1, since that is the fast packaging
+// check, and this adds minutes and over a gigabyte to it. Windows has no bundle yet.
+const bundleSwitch = env('DESKTOP_BUNDLE_BACKEND')
+const bundling = edition === 'oss' && process.platform !== 'win32'
+  && bundleSwitch !== '0' && (bundleSwitch === '1' || !passthrough.includes('--dir'))
+let bundledTree = null
+let bundleMac = []
+if (bundling) {
+  const { bundleBackend, bundleConfigEdits } = await import('./bundle-backend.mjs')
+  const hostArch = process.arch === 'arm64' ? 'arm64' : 'x64'
+  bundledTree = await bundleBackend().catch((err) => {
+    console.error(`[build] bundling the backend failed: ${err.message}`)
+    process.exit(1)
+  })
+  const { edits, mac } = bundleConfigEdits({ tree: bundledTree, hostArch, feed })
+  for (const { marker, replacement, what } of edits) replace(marker, () => replacement, what)
+  bundleMac = mac
+  console.log(`[build] bundled backend: ${path.relative(root, bundledTree)} (${hostArch})`)
+}
+
+// scripts/sign-mac.mjs signs what electron-builder's own signer would get wrong:
+// the helper, with none of the JIT entitlements, and the bundled tree, where it
+// would sign every binary file rather than only the Mach-O ones.
+const ownSigner = process.platform === 'darwin' && (helperLines.length > 0 || bundling)
+const macLines = [
+  ...bundleMac,
+  ...(ownSigner ? [`  sign: ${JSON.stringify(path.join(here, 'sign-mac.mjs'))}`] : []),
+  ...helperLines,
+]
+if (macLines.length > 0) replace(/^mac:\r?$/m, () => ['mac:', ...macLines].join('\n'), 'mac:')
 
 writeFileSync(RESOLVED, config)
 args.push('--config', path.basename(RESOLVED))
@@ -290,13 +329,47 @@ if (!feed) {
   }
 }
 
-const result = spawnSync(bin, args, { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' })
+// Only where graceful-fs is installed, which a real build always has; a copy of
+// these scripts run without dependencies, as the config test does, goes without.
+// Quoted, since NODE_OPTIONS splits on spaces and a checkout path may hold one.
+let preload = ''
+try {
+  createRequire(path.join(root, 'package.json')).resolve('graceful-fs')
+  preload = `--require ${JSON.stringify(path.join(root, 'scripts', 'graceful-fs-preload.cjs'))}`
+} catch {
+  console.log('[build] graceful-fs is not installed; electron-builder runs with the plain open-file limit')
+}
+const result = spawnSync(bin, args, {
+  cwd: root,
+  stdio: 'inherit',
+  shell: process.platform === 'win32',
+  env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, preload].filter(Boolean).join(' ') },
+})
 rmSync(RESOLVED, { force: true })
 if (result.error) {
   console.error(`[build] could not run ${bin}: ${result.error.message}`)
   process.exit(1)
 }
 if (result.status !== 0) process.exit(result.status ?? 1)
+
+// What came out, checked rather than what went in (verifyPackedTrees).
+if (bundledTree) {
+  const { verifyPackedTrees } = await import('./bundle-backend.mjs')
+  const packed = process.platform === 'darwin'
+    ? findApps(dist).map((app) => path.join(app, 'Contents', 'Resources', 'backend'))
+    : readdirSync(dist).filter((d) => d.endsWith('-unpacked')).map((d) => path.join(dist, d, 'resources', 'backend'))
+  let files
+  try {
+    files = verifyPackedTrees(packed, bundledTree, { name: (dir) => path.relative(root, dir) })
+  } catch (err) {
+    console.error(`[build] ${err.message}`)
+    process.exit(1)
+  }
+  for (const dir of packed) console.log(`[build] bundled backend verified: ${path.relative(root, dir)} (${files} files, ${process.arch})`)
+  for (const artifact of readdirSync(dist).filter((f) => /\.(dmg|zip|AppImage|deb)$/.test(f))) {
+    console.log(`[build] ${artifact}: ${Math.round(lstatSync(path.join(dist, artifact)).size / 1e6)} MB`)
+  }
+}
 
 // Same shape as the manifest guard: a certificate that produced an unsigned
 // artifact is a green build that Squirrel.Mac will refuse to install from, and
@@ -307,7 +380,7 @@ if (signing && process.platform === 'darwin') {
     console.error('[build] signing was requested but no .app was produced')
     process.exit(1)
   }
-  // Every bundle, not just the first: a release builds both architectures and an
+  // Every bundle, not just the first: a thin build holds both architectures, and an
   // unsigned one among them is a build that half the users cannot update from.
   for (const app of apps) {
     const rel = path.relative(root, app)
@@ -344,8 +417,8 @@ if (signing && process.platform === 'darwin') {
   }
 }
 
-// electron-builder notarizes the .app and then builds the DMG around it, so the
-// disk image itself is never submitted. Gatekeeper assesses a downloaded image on
+// The .app is notarized in electron-builder's afterSign hook, before the DMG is
+// built around it, so the disk image itself is never submitted. Gatekeeper assesses a downloaded image on
 // its own signature and ticket rather than on the app inside, so an unstapled DMG
 // is refused on open however well notarized its contents are. That is the file
 // the download page serves, which makes it the one that has to pass.
@@ -365,60 +438,26 @@ if (notarizing && !passthrough.includes('--dir')) {
     // time this was measured, and serialising them adds that to every release
     // for every architecture.
     console.log(`[build] submitting ${dmgs.length} disk image(s) to Apple; this waits on their queue`)
-    const submissions = await Promise.all(dmgs.map(submitForNotarization))
+    const results = await Promise.allSettled(dmgs.map(async (dmg) => {
+      await notarize(dmg)
+      await staple(dmg)
+    }))
     let failed = false
-    for (const { artifact, code, output } of submissions) {
-      const rel = path.relative(root, artifact)
-      if (code !== 0) {
+    results.forEach((result, i) => {
+      const rel = path.relative(root, dmgs[i])
+      if (result.status === 'rejected') {
         console.error(`[build] notarization failed for ${rel}`)
-        console.error(output.trim())
+        console.error(result.reason.message)
         failed = true
-        continue
-      }
-      const staple = spawnSync('xcrun', ['stapler', 'staple', artifact], { encoding: 'utf8' })
-      if (staple.status !== 0) {
-        console.error(`[build] could not staple ${rel}`)
-        console.error(((staple.stdout || '') + (staple.stderr || '')).trim())
-        failed = true
-        continue
+        return
       }
       // `-t open` with the primary-signature context, not `-t exec`: that is the
       // assessment Gatekeeper runs against a quarantined disk image, and the one
       // that returned `rejected` on every DMG built before this block existed.
-      console.log(`[build] notarized: ${rel} (${spctlSource(artifact, 'open')})`)
-    }
+      console.log(`[build] notarized: ${rel} (${spctlSource(dmgs[i], 'open')})`)
+    })
     if (failed) process.exit(1)
   }
-}
-
-/** Resolves rather than rejects, so one bad artifact still reports the others. */
-function submitForNotarization(artifact) {
-  return new Promise((resolve) => {
-    const child = spawn('xcrun', ['notarytool', 'submit', artifact, ...notarytoolAuth(), '--wait'])
-    let output = ''
-    child.stdout.on('data', (d) => { output += d })
-    child.stderr.on('data', (d) => { output += d })
-    child.on('error', (err) => resolve({ artifact, code: 1, output: err.message }))
-    child.on('close', (code) => resolve({ artifact, code, output }))
-  })
-}
-
-/**
- * notarytool takes the same three credential shapes detected above and spells
- * each differently. Derived from `notarizeAuth` so the image is submitted with
- * whatever authenticated the app, rather than a second, independent guess.
- */
-function notarytoolAuth() {
-  if (notarizeAuth === 'APPLE_API_KEY') {
-    return ['--key', env('APPLE_API_KEY'), '--key-id', env('APPLE_API_KEY_ID'), '--issuer', env('APPLE_API_ISSUER')]
-  }
-  if (notarizeAuth === 'APPLE_ID') {
-    // notarytool offers no way to pass this off the command line, so it is
-    // visible to `ps` for the length of the submission. The API key path has no
-    // such exposure, which is one more reason CI uses it.
-    return ['--apple-id', env('APPLE_ID'), '--password', env('APPLE_APP_SPECIFIC_PASSWORD'), '--team-id', env('APPLE_TEAM_ID')]
-  }
-  return ['--keychain-profile', env('APPLE_KEYCHAIN_PROFILE')]
 }
 
 /**

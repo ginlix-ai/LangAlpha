@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { TickerLabel } from '@/components/TickerLogo';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Grid2x2 } from 'lucide-react';
@@ -29,6 +30,7 @@ import { SymbolListField } from '../framework/settings/SymbolListField';
 import { SettingsDoneButton } from '../framework/settings/SettingsDoneButton';
 import { grouped2 } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
+import { Sparkline } from '@/components/charts/Sparkline';
 import type { WidgetRenderProps, WidgetSettingsProps } from '../types';
 
 
@@ -48,7 +50,7 @@ interface CellData {
   closes: number[];
   last: number;
   prev: number;
-  currency: string;
+  currency: string | null;
 }
 
 // Per-symbol delta-poll state carried across React Query refetches. `bars` is
@@ -57,12 +59,12 @@ interface CellData {
 interface SparkState {
   bars: ChartBar[];
   watermark: number | null;
-  currency: string;
+  currency: string | null;
 }
 
 const BAR_CAP = SPARK_DAYS + 5;
 
-function barsToCell(symbol: string, bars: ChartBar[], currency: string): CellData | null {
+function barsToCell(symbol: string, bars: ChartBar[], currency: string | null): CellData | null {
   const tail = bars.slice(-SPARK_DAYS);
   const closes = tail.map((b) => b.close);
   if (closes.length < 2) return null;
@@ -107,35 +109,8 @@ async function loadSpark(
 }
 
 function MiniSparkline({ cell }: { cell: CellData }) {
-  const w = 110;
-  const h = 34;
-  const pad = 2;
-  const { closes } = cell;
-  let min = closes[0];
-  let max = closes[0];
-  for (const c of closes) {
-    if (c < min) min = c;
-    else if (c > max) max = c;
-  }
-  const range = max - min || 1;
-  const step = (w - pad * 2) / Math.max(1, closes.length - 1);
-  const pts = closes.map((c, i) => {
-    const x = pad + i * step;
-    const y = pad + (1 - (c - min) / range) * (h - pad * 2);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  const d = `M${pts[0]} L${pts.slice(1).join(' ')}`;
-  const lastX = pad + (closes.length - 1) * step;
-  const lastY = pad + (1 - (cell.last - min) / range) * (h - pad * 2);
-  const up = cell.last >= cell.prev;
-  const stroke = up ? 'var(--color-profit)' : 'var(--color-loss)';
-
-  return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden>
-      <path d={d} fill="none" stroke={stroke} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={lastX} cy={lastY} r={2} fill={stroke} />
-    </svg>
-  );
+  const stroke = cell.last >= cell.prev ? 'var(--color-profit)' : 'var(--color-loss)';
+  return <Sparkline values={cell.closes} color={stroke} width={110} height={34} stretch={false} fill={false} dot strokeWidth={1.5} />;
 }
 
 function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig>) {
@@ -255,7 +230,7 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
       return {
         widget_type: 'markets.miniChartGrid',
         widget_id: instance.id,
-        label: `${t('dashboard.widgets.miniChartGrid.title')} · ${rows.length}`,
+        label: `${t('dashboard:widgets.miniChartGrid.title')} · ${rows.length}`,
         description: rows.length ? `${rows.length} symbols, last ${SPARK_DAYS}d` : 'empty',
         captured_at: new Date().toISOString(),
         text,
@@ -267,7 +242,7 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
   return (
     <div className="flex flex-col h-full">
       <WidgetCardMeta>
-        {t('dashboard.widgets.miniChartGrid.summary', { count: effectiveSymbols.length, days: SPARK_DAYS })}
+        {t('dashboard:widgets.miniChartGrid.summary', { count: effectiveSymbols.length, days: SPARK_DAYS })}
       </WidgetCardMeta>
       <div className="flex-1 min-h-0 overflow-y-auto">
         {isLoading && !data ? (
@@ -285,7 +260,7 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
             className="text-center py-8 text-xs"
             style={{ color: 'var(--color-text-tertiary)' }}
           >
-            {t('dashboard.widgets.miniChartGrid.empty')}
+            {t('dashboard:widgets.miniChartGrid.empty')}
           </div>
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
@@ -312,7 +287,7 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
                       className="font-bold text-xs"
                       style={{ color: 'var(--color-text-primary)' }}
                     >
-                      {cell.symbol}
+                      <TickerLabel symbol={cell.symbol} />
                     </span>
                     <span
                       className="text-[0.6875rem] dashboard-mono"
@@ -360,10 +335,10 @@ function MiniChartGridSettings({
   return (
     <div className="space-y-4">
       <SymbolListField
-        label={t('dashboard.widgets.miniChartGrid.symbols')}
+        label={t('dashboard:widgets.miniChartGrid.symbols')}
         value={displayedSymbols}
         onChange={(next) => onChange({ symbols: next })}
-        placeholder={t('dashboard.widgets.miniChartGrid.symbolsPlaceholder')}
+        placeholder={t('dashboard:widgets.miniChartGrid.symbolsPlaceholder')}
         max={18}
       />
       <SettingsDoneButton onClick={onClose} />
@@ -373,9 +348,9 @@ function MiniChartGridSettings({
 
 registerWidget<MiniChartGridConfig>({
   type: 'markets.miniChartGrid',
-  titleKey: 'dashboard.widgets.miniChartGrid.title',
-  cardTitleKey: 'dashboard.widgets.miniChartGrid.header',
-  descriptionKey: 'dashboard.widgets.miniChartGrid.description',
+  titleKey: 'dashboard:widgets.miniChartGrid.title',
+  cardTitleKey: 'dashboard:widgets.miniChartGrid.header',
+  descriptionKey: 'dashboard:widgets.miniChartGrid.description',
   category: 'markets',
   icon: Grid2x2,
   component: MiniChartGridWidget,

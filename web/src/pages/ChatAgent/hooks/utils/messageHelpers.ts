@@ -13,7 +13,7 @@ import type {
 } from '@/types/chat';
 import type { ArtifactCommentsShown } from '@/types/api';
 import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
-import type { ChartSelectionSnapshot } from '@/pages/MarketView/stores/chartSelectionStore';
+import type { AttachmentMeta } from '../../utils/fileUpload';
 
 // Re-export types for consumers
 export type { ChatMessage, AssistantMessage, UserMessage, NotificationMessage, NotificationVariant };
@@ -21,12 +21,6 @@ export type { ChatMessage, AssistantMessage, UserMessage, NotificationMessage, N
 // Keeps ids made within the same millisecond apart: a message is updated by
 // id, so two sharing one are both updated.
 let _idSeq = 0;
-
-export interface AttachmentMeta {
-  file: File;
-  dataUrl: string;
-  type: string;
-}
 
 /**
  * `turnIndex` is the backend turn the bubble belongs to, or undefined for one
@@ -37,10 +31,9 @@ export interface AttachmentMeta {
 export function createUserMessage(
   message: string,
   turnIndex: number | undefined,
-  { attachments, widgetSnapshots, chartSelections, artifactComments, id }: {
+  { attachments, widgetSnapshots, artifactComments, id }: {
     attachments?: AttachmentMeta[] | null;
     widgetSnapshots?: WidgetContextSnapshot[] | null;
-    chartSelections?: ChartSelectionSnapshot[] | null;
     artifactComments?: ArtifactCommentsShown | null;
     id?: string;
   } = {},
@@ -57,16 +50,11 @@ export function createUserMessage(
     sentHere: true,
   };
   if (attachments && attachments.length > 0) {
-    // AttachmentMeta is the upload-time shape (file, dataUrl, type).
-    // Attachment from sse.ts has a different shape (name, size, url).
-    // At send time only AttachmentMeta fields are used, so store as-is.
-    msg.attachments = attachments as any;
+    // The send-time record; history's carries a url instead. The bubble reads either.
+    msg.attachments = attachments;
   }
   if (widgetSnapshots && widgetSnapshots.length > 0) {
     msg.widgetSnapshots = widgetSnapshots;
-  }
-  if (chartSelections && chartSelections.length > 0) {
-    msg.chartSelections = chartSelections;
   }
   if (artifactComments && artifactComments.comments.length > 0) {
     msg.artifactComments = artifactComments;
@@ -94,7 +82,6 @@ export function createAssistantMessage(id: string, turnIndex: number | undefined
     contentSegments: [],
     reasoningProcesses: {},
     toolCallProcesses: {},
-    todoListProcesses: {},
     turnIndex,
   };
 }

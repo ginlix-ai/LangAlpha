@@ -15,8 +15,8 @@ import {
    app's chart theme. Candles over a volume histogram in the bottom fifth of
    the price pane, MA20 and MA50, an RSI pane beneath, the price axis on the
    right with the last price on it, the time axis below. Over it go the
-   agent's event badges, each pinned to the bar its news hit, and the user's
-   selection (chartTools.tsx). The series and its scale are nvdaSeries.ts. */
+   agent's chart layer, a label on the bar each piece of news hit, and the
+   user's comments (chartTools.tsx). The series and its scale are nvdaSeries.ts. */
 
 /* ── the chart ─────────────────────────────────────────────────────────── */
 
@@ -205,136 +205,60 @@ export function Candles({
   );
 }
 
-/* ── the agent's event badges ──────────────────────────────────────────── */
+/* ── the agent's layer ─────────────────────────────────────────────────── */
 
-/** An event's color when the agent names none (`DEFAULT_EVENT_COLOR`): the
-    annotation amber, apart from the slate blue of technical marks. */
-const EVENT_COLOR = '#E9954A';
-/** A badge's center keeps this far from the pane's edges (`EDGE_X`). */
+/** A layer element's color when the agent names none: the layer theme's
+    neutral. */
+const LAYER_COLOR = 'var(--color-info)';
+/** A label's center keeps this far from the pane's edges. */
 const EDGE_X = 15;
-/** An anchor higher than this hangs its badge under it (`FLIP_Y`). */
-const FLIP_Y = 22;
-
-/** Where a click lands on an event's badge, in chart px: over its bar, at
-    the middle of a badge hung above its dot (the 4.5px gap and half the
-    badge's height). The badges the scenes click sit clear of the pane's
-    edges and its top, so neither clamp nor flip applies. */
-// eslint-disable-next-line react-refresh/only-export-components -- the anchor travels with the badge's geometry
-export function badgeAnchor(k: ChartScale, ev: ChartEvent): [number, number] {
-  return [k.x(ev.i), k.y(ev.price) - 10.5];
-}
+/** A label's chip sits this far above its point, center to point. */
+const CHIP_RISE = 7;
 
 /**
- * An event annotation as `AgentEventOverlay` draws it, at half the app's
- * size: a dot ringed in the card color on the bar and price, and the
- * headline on an elevated badge whose caret points down at the dot (or up,
- * hung under a dot near the pane's top). Pops in at `at`. `hover` gives it
- * the accent edge; `open` shows the detail in a popover beside it.
+ * A label in the agent's chart layer as the layer renderer paints it
+ * (`chartLayer/kinds/label`), at half the app's size: a dot on the bar and
+ * price, and the text on a pill chip above it with the element's color as its
+ * dot. Pops in at `at`.
  */
-export function EventBadge({
+export function LayerLabel({
   scale: k,
-  ev,
+  el,
   at = PAST,
-  hover = false,
-  open = false,
 }: {
   scale: ChartScale;
-  ev: ChartEvent;
+  el: ChartEvent;
   at?: number;
-  hover?: boolean;
-  open?: boolean;
 }) {
   if (useSceneTime() < at) return null;
-  const x = Math.max(EDGE_X, Math.min(k.x(ev.i), k.paneW - EDGE_X));
-  const y = k.y(ev.price);
-  const below = y < FLIP_Y;
-  const edge = hover || open ? 'var(--color-accent-primary)' : 'var(--color-border-muted)';
+  const x = Math.max(EDGE_X, Math.min(k.x(el.i), k.paneW - EDGE_X));
+  const y = k.y(el.price);
   return (
-    <span className="absolute" style={{ left: x, top: y, zIndex: open ? 1 : undefined }}>
+    <span className="absolute" style={{ left: x, top: y }}>
       <span
-        className="intro-pop absolute block h-[3.5px] w-[3.5px] rounded-full"
-        style={{
-          left: -1.75,
-          top: -1.75,
-          background: EVENT_COLOR,
-          boxShadow: '0 0 0 1px var(--color-bg-card)',
-        }}
+        className="intro-pop absolute block h-[2.5px] w-[2.5px] rounded-full"
+        style={{ left: -1.25, top: -1.25, background: LAYER_COLOR }}
       />
-      {/* centered on the anchor; the pop animates the badge's own transform */}
+      {/* centered on the anchor; the pop animates the chip's own transform */}
       <span
-        className="absolute left-0 -translate-x-1/2"
-        style={below ? { top: 4.5 } : { bottom: 4.5 }}
+        className="absolute left-0 -translate-x-1/2 -translate-y-1/2"
+        style={{ top: -CHIP_RISE }}
       >
         <span
-          className="intro-pop relative flex items-center gap-[3px] whitespace-nowrap rounded-[3px] border px-[4.5px] py-[1.5px] text-[5.5px] font-semibold leading-[1.3]"
+          className="intro-pop flex h-[9.5px] items-center gap-[2.5px] whitespace-nowrap rounded-full border px-[4px] text-[5.5px] font-semibold leading-none"
           style={{
             background: 'var(--color-bg-elevated)',
-            borderColor: edge,
+            borderColor: 'var(--color-border-elevated)',
             color: 'var(--color-text-primary)',
-            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.18)',
+            boxShadow: '0 0.5px 3px rgba(0, 0, 0, 0.18)',
           }}
         >
           <span
-            className="h-[3.5px] w-[3.5px] shrink-0 rounded-full"
-            style={{ background: EVENT_COLOR }}
+            className="h-[3px] w-[3px] shrink-0 rounded-full"
+            style={{ background: LAYER_COLOR }}
           />
-          {ev.title}
-          <span
-            className="absolute left-1/2 h-[3.5px] w-[3.5px] -translate-x-1/2 rotate-45"
-            style={{
-              ...(below ? { top: -2 } : { bottom: -2 }),
-              background: 'var(--color-bg-elevated)',
-              borderColor: edge,
-              borderStyle: 'solid',
-              borderWidth: below ? '1px 0 0 1px' : '0 1px 1px 0',
-            }}
-          />
+          {el.title}
         </span>
-        {open && ev.detail && (
-          <EventDetail
-            ev={ev}
-            below={below}
-            // kept inside the chart, as the popover's collision padding keeps it on screen
-            shift={Math.max(DETAIL_W / 2 + 2, Math.min(x, k.width - DETAIL_W / 2 - 2)) - x}
-          />
-        )}
-      </span>
-    </span>
-  );
-}
-
-const DETAIL_W = 140;
-
-/** The badge's detail (`agent-event-pop`, a popover on its far side from the
-    dot): the dot and headline, then the story in a few sentences. `shift`
-    moves it off center. */
-function EventDetail({ ev, below, shift }: { ev: ChartEvent; below: boolean; shift: number }) {
-  return (
-    <span
-      className="intro-pop absolute left-1/2 z-10 flex flex-col gap-[3.5px] whitespace-normal rounded-[3px] border px-[7px] py-[6px]"
-      style={{
-        ...(below ? { top: 'calc(100% + 5px)' } : { bottom: 'calc(100% + 5px)' }),
-        width: DETAIL_W,
-        marginLeft: shift - DETAIL_W / 2,
-        background: 'var(--color-bg-popover)',
-        borderColor: 'var(--color-border-default)',
-        boxShadow: '0 2px 6px rgba(0, 0, 0, 0.12)',
-      }}
-    >
-      <span className="flex items-center gap-[3.5px]">
-        <span className="h-1 w-1 shrink-0 rounded-full" style={{ background: EVENT_COLOR }} />
-        <span
-          className="text-[6.5px] font-bold leading-none"
-          style={{ color: 'var(--color-text-primary)' }}
-        >
-          {ev.title}
-        </span>
-      </span>
-      <span
-        className="text-[6.25px] font-normal leading-[1.55]"
-        style={{ color: 'var(--color-text-secondary)' }}
-      >
-        {ev.detail}
       </span>
     </span>
   );

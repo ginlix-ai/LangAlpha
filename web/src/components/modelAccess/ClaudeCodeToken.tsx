@@ -1,20 +1,25 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
-import { ExternalLink, MoreHorizontal, Shield } from 'lucide-react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, ExternalLink, MoreHorizontal, Shield } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
+import { Disclosure } from '@/components/ui/Disclosure';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { useNow } from '@/hooks/useNow';
 import { apiErrorStatus } from '@/api/errors';
 import { readOAuthError } from '@/api/oauth';
 import { useClaudeCodeComputers, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
-import { CLAUDE_CODE_UNRUNNABLE } from '@/lib/claudeCode';
+import { CLAUDE_CODE, CLAUDE_CODE_CONNECTION, CLAUDE_CODE_DOCS, CLAUDE_CODE_UNRUNNABLE } from '@/lib/claudeCode';
+import { cn } from '@/lib/utils';
 import { countdown } from './countdown';
-import { CopyButton, OpenProviderLink, ROW_BUTTON } from './parts';
+import { ProviderTitle } from './KeyProviderPicker';
+import { CopyButton, OpenProviderLink, ROW_BUTTON, StepBadge } from './parts';
+import { ConsentForm } from './ClaudeCodeConsentDialog';
 import { TOKEN_ACTIONS, type TokenAction } from './tokenLine';
 import { SAVED_TOKEN, tokenCopy, tokenSheetTitle, useTokenRoutes, type SheetAction, type TokenRoutes, type TokenTarget } from './tokenTarget';
+import { useTokenConsent } from './useTokenConsent';
 
 /** Claude Code's install page, where step one sends anyone without it. */
 const INSTALL_URL = 'https://code.claude.com/docs/en/setup';
@@ -66,45 +71,103 @@ const sayRemoveFailed = (t: (key: string) => string, r: Refusal) => {
 const FALLBACK_LIFETIME_MS = 10 * 60_000;
 
 /**
- * Adds or replaces the setup token Claude Code signs in with: what the token
- * is, then each way to get one in, top to bottom: signing in to Claude, which
- * makes the token here, or pasting one made with the CLI. Each way is a
- * section that saves on its own and calls `onSaved`. For one of the user's
- * own computers the token goes onto that computer, and the copy says so.
+ * Adds or replaces the setup token Claude Code signs in with: one line on
+ * what the token is, with the rest in the docs, then each way to get one in:
+ * signing in to Claude, which makes the token here, or pasting one made
+ * with the CLI, folded every time the sheet opens until the user asks for it. Each way saves on its own and calls
+ * `onSaved`. For one of the user's own computers the token goes onto that
+ * computer, and the copy says so.
+ *
+ * Where storing the token needs the user's agreement (`askConsent`), what
+ * they agree to and the box they tick stand in place of the line on how the
+ * token is kept, and every way in, the sign-in's code included, waits on it
+ * (`useTokenConsent`).
  */
-export function ClaudeCodeTokenSheet({ target = SAVED_TOKEN, onSaved, onCancel }: {
+export function ClaudeCodeTokenSheet({ target = SAVED_TOKEN, onSaved, onCancel, onSavingChange, askConsent = false }: {
   target?: TokenTarget;
   onSaved: () => void;
-  onCancel: () => void;
+  /** Puts the sheet away: the paste form's Cancel, absent where there is nothing to go back to. */
+  onCancel?: () => void;
+  /** Told while a save is in flight, either way in, for a way out drawn outside the sheet. */
+  onSavingChange?: (saving: boolean) => void;
+  /** The user's agreement asked for before a token is stored. */
+  askConsent?: boolean;
 }) {
   const { t } = useTranslation();
-  const routes = useTokenRoutes(target);
+  const { routes, form, waiting } = useTokenConsent(useTokenRoutes(target), askConsent);
   const { keys, values } = tokenCopy(target);
+  const pasteId = useId();
+  const [pasting, setPasting] = useState(false);
+  const [pasteSaving, setPasteSaving] = useState(false);
+  const [signInSaving, setSignInSaving] = useState(false);
+  const saving = pasteSaving || signInSaving;
+  useEffect(() => {
+    if (!saving || !onSavingChange) return;
+    onSavingChange(true);
+    return () => onSavingChange(false);
+  }, [saving, onSavingChange]);
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{t(keys.intro, values)}</p>
+      {form ? <ConsentForm {...form} /> : (
         <p className="flex items-start gap-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           <Shield aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{t(keys.separate, values)}</span>
+          <span>
+            {t(keys.separate, values)}{' '}
+            <a
+              href={CLAUDE_CODE_DOCS.setUp}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:opacity-80"
+            >
+              {t('modelAccess.claudeCode.setup.learnMore')}
+              <ExternalLink aria-hidden="true" className="h-3 w-3" />
+            </a>
+          </span>
         </p>
-      </div>
-      <SignInSection routes={routes} intro={t(keys.signInIntro, values)} onSaved={onSaved} />
-      <section className="flex flex-col gap-3">
-        <h3 className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{t('modelAccess.claudeCode.pasteHeading')}</h3>
-        <PastedTokenForm routes={routes} onSaved={onSaved} onCancel={onCancel} />
+      )}
+      <SignInSection
+        routes={routes}
+        intro={t(keys.signInIntro, values)}
+        onSaved={onSaved}
+        submitting={signInSaving}
+        setSubmitting={setSignInSaving}
+        waiting={waiting}
+      />
+      <section className="flex flex-col">
+        <button
+          type="button"
+          aria-expanded={pasting}
+          aria-controls={pasteId}
+          disabled={pasteSaving}
+          onClick={() => setPasting((v) => !v)}
+          className="tap-target inline-flex items-center gap-1 self-start text-sm font-medium hover:opacity-80"
+          style={{ color: 'var(--color-text-primary)' }}
+        >
+          <ChevronDown aria-hidden="true" className={cn('h-4 w-4 transition-transform', pasting && 'rotate-180')} />
+          {t('modelAccess.claudeCode.pasteHeading')}
+        </button>
+        <Disclosure open={pasting} id={pasteId}>
+          <div className="pt-3">
+            <PastedTokenForm routes={routes} onSaved={onSaved} onCancel={onCancel} saving={pasteSaving} setSaving={setPasteSaving} waiting={waiting} />
+          </div>
+        </Disclosure>
       </section>
     </div>
   );
 }
 
+/** The token sheet's title beside Claude Code's mark, as its view's title is. */
+export function ClaudeCodeTokenTitle({ target, action }: { target: TokenTarget; action: SheetAction }) {
+  const { t } = useTranslation();
+  return <ProviderTitle name={CLAUDE_CODE_CONNECTION.display_name} markProvider={CLAUDE_CODE} title={tokenSheetTitle(t, target, action)} />;
+}
+
 /** The sheet in a dialog of its own, for a surface with no sheet to open it
  *  in, stacked over the dialog it was opened from. */
 export function ClaudeCodeTokenModal({ target, action, onClose }: { target: TokenTarget; action: SheetAction; onClose: () => void }) {
-  const { t } = useTranslation();
   const titleId = useId();
   return (
-    <ModalShell labelId={titleId} title={tokenSheetTitle(t, target, action)} onClose={onClose} stacked>
+    <ModalShell labelId={titleId} title={<ClaudeCodeTokenTitle target={target} action={action} />} onClose={onClose} stacked>
       <ClaudeCodeTokenSheet target={target} onSaved={onClose} onCancel={onClose} />
     </ModalShell>
   );
@@ -113,10 +176,12 @@ export function ClaudeCodeTokenModal({ target, action, onClose }: { target: Toke
 /** A token line's buttons, each as `TOKEN_ACTIONS` says: the first as a
  *  button, any after it (Remove beside a Replace or an Add) in a menu of
  *  their own, so a line's controls keep one width on one line. */
-export function TokenActions({ actions, onOpen, onRemove }: {
+export function TokenActions({ actions, onOpen, onRemove, menuItems }: {
   actions: TokenAction[];
   onOpen: (action: SheetAction) => void;
   onRemove: () => void;
+  /** Items the More actions menu holds before the actions, which open it even beside one action. */
+  menuItems?: ReactNode;
 }) {
   const { t } = useTranslation();
   if (actions.length === 0) return null;
@@ -126,19 +191,37 @@ export function TokenActions({ actions, onOpen, onRemove }: {
     else onRemove();
   };
   const [first, ...more] = actions;
+  const hasMenu = more.length > 0 || !!menuItems;
+  // With a menu, the action and its More actions are one bordered control,
+  // the menu a square end of it: a bare icon beside a bordered button reads
+  // as loose, and the pair ends where a row's single button would.
   return (
-    <div className="flex items-center gap-1">
-      <Button type="button" variant="outline" size="sm" className={ROW_BUTTON} onClick={() => run(first)}>
+    <div className="flex items-center">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={cn(ROW_BUTTON, hasMenu && 'rounded-r-none')}
+        onClick={() => run(first)}
+      >
         {t(TOKEN_ACTIONS[first].label)}
       </Button>
-      {more.length > 0 && (
+      {hasMenu && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="tap-target h-9 w-9" aria-label={t('modelAccess.claudeCode.moreActions')}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              // Its touch box starts at its own edge, off the action it joins.
+              className={cn(ROW_BUTTON, '-ml-px w-9 rounded-l-none px-0 focus-visible:z-10 [--tap-target-x:4px]')}
+              aria-label={t('modelAccess.claudeCode.moreActions')}
+            >
               <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {menuItems}
             {more.map((action) => (
               <DropdownMenuItem key={action} variant={action === 'remove' ? 'destructive' : 'default'} onSelect={() => run(action)}>
                 {t(TOKEN_ACTIONS[action].label)}
@@ -166,14 +249,22 @@ const EXPIRED: Refusal = { code: 'no_pending_flow', message: '', retryable: fals
  * checks before saving. A refusal the same code cannot get past starts the sign-in over,
  * since the code is spent; any other leaves the code to fix or send again.
  */
-function SignInSection({ routes, intro, onSaved }: { routes: TokenRoutes; intro: string; onSaved: () => void }) {
+function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, waiting = false }: {
+  routes: TokenRoutes;
+  intro: string;
+  onSaved: () => void;
+  /** Whether the code is being saved, held by the sheet. */
+  submitting: boolean;
+  setSubmitting: (submitting: boolean) => void;
+  /** Held until the user agrees to the token being stored. */
+  waiting?: boolean;
+}) {
   const { t } = useTranslation();
   const fieldId = useId();
   const errorId = useId();
   const field = useRef<HTMLInputElement>(null);
   const [phase, setPhase] = useState<SignIn>({ kind: 'start', failure: null });
   const [code, setCode] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const run = useRef(0);
   useEffect(() => () => { run.current += 1; }, []);
@@ -251,7 +342,7 @@ function SignInSection({ routes, intro, onSaved }: { routes: TokenRoutes; intro:
         {failure && (
           <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{say(t, 'modelAccess.claudeCode.signIn', failure)}</p>
         )}
-        <Button type="button" onClick={start} disabled={starting} aria-busy={starting} className="gap-1.5">
+        <Button type="button" onClick={start} disabled={starting || waiting} aria-busy={starting} className="gap-1.5">
           {starting && <Loader size={14} className="text-current" />}
           {starting ? t('modelAccess.claude.starting') : t('modelAccess.claudeCode.signIn.start')}
         </Button>
@@ -305,7 +396,7 @@ function SignInSection({ routes, intro, onSaved }: { routes: TokenRoutes; intro:
             spellCheck={false}
             disabled={submitting}
           />
-          <Button type="submit" disabled={!value || submitting} aria-busy={submitting} className="shrink-0 gap-1.5">
+          <Button type="submit" disabled={!value || submitting || waiting} aria-busy={submitting} className="shrink-0 gap-1.5">
             {submitting && <Loader size={14} className="text-current" />}
             {submitting ? t('modelAccess.claudeCode.checking') : t('modelAccess.claude.submit')}
           </Button>
@@ -324,12 +415,21 @@ function SignInSection({ routes, intro, onSaved }: { routes: TokenRoutes; intro:
  * Anthropic taking the token, so a refused one is never saved. The token
  * lives in this form's field alone, and leaves with it.
  */
-function PastedTokenForm({ routes, onSaved, onCancel }: { routes: TokenRoutes; onSaved: () => void; onCancel: () => void }) {
+function PastedTokenForm({ routes, onSaved, onCancel, saving, setSaving, waiting = false }: {
+  routes: TokenRoutes;
+  onSaved: () => void;
+  onCancel?: () => void;
+  /** Whether a save is in flight, held by the sheet, which keeps the form
+   *  from folding away while one is. */
+  saving: boolean;
+  setSaving: (saving: boolean) => void;
+  /** Held until the user agrees to the token being stored. */
+  waiting?: boolean;
+}) {
   const { t } = useTranslation();
   const fieldId = useId();
   const errorId = useId();
   const [token, setToken] = useState('');
-  const [saving, setSaving] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const run = useRef(0);
   useEffect(() => () => { run.current += 1; }, []);
@@ -404,13 +504,7 @@ function PastedTokenForm({ routes, onSaved, onCancel }: { routes: TokenRoutes; o
       <ol className="flex flex-col gap-3">
         {steps.map((step, i) => (
           <li key={i} className="flex items-start gap-2.5 text-sm" style={{ color: 'var(--color-text-primary)' }}>
-            <span
-              aria-hidden="true"
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-medium"
-              style={{ background: 'var(--color-bg-tag)', color: 'var(--color-text-secondary)', fontVariantNumeric: 'tabular-nums' }}
-            >
-              {i + 1}
-            </span>
+            <StepBadge>{i + 1}</StepBadge>
             <span className="min-w-0 pt-px">{step}</span>
           </li>
         ))}
@@ -446,10 +540,12 @@ function PastedTokenForm({ routes, onSaved, onCancel }: { routes: TokenRoutes; o
       </div>
 
       <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>
-          {t('common.cancel')}
-        </Button>
-        <Button type="submit" disabled={!value || saving} aria-busy={saving} className="gap-1.5">
+        {onCancel && (
+          <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>
+            {t('common.cancel')}
+          </Button>
+        )}
+        <Button type="submit" disabled={!value || saving || waiting} aria-busy={saving} className="gap-1.5">
           {saving && <Loader size={14} className="text-current" />}
           {saving ? t('modelAccess.claudeCode.checking') : t('modelAccess.claudeCode.save')}
         </Button>

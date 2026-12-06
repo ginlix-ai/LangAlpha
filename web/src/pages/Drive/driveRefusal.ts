@@ -1,0 +1,137 @@
+import type { TFunction } from 'i18next';
+import { driveErrorMessage, driveErrorType } from '@/api/drive';
+import { apiErrorStatus, edgeBlockOf } from '@/api/errors';
+import { formatBytes } from '@/lib/format';
+import type { DriveUsage } from '@/types/drive';
+
+export interface Refusal {
+  /** Why a name was refused, for the field it was typed in. */
+  field?: string;
+  /** What a toast says, or an upload row's line (`description` when there is one). */
+  toast: { title: string; description?: string };
+}
+
+export interface RefusalContext {
+  /** The entry acted on, by name. */
+  subject: string;
+  /** The title when nothing more particular fits ("Could not move it"). */
+  failed: string;
+  locale: string;
+  /** The space as the refusal was judged against: its limits and the room left. */
+  usage: DriveUsage | null;
+  /** The bytes the act needed, where it carried a file. */
+  size?: number | null;
+}
+
+/** The largest file one upload may carry; a server older than uploads in parts names only what one request carries. */
+export function uploadLimit(usage: DriveUsage): number {
+  return usage.max_upload_bytes ?? usage.max_file_bytes;
+}
+
+/**
+ * Every refusal the page shows, turned into words in one place, whether the
+ * server sent it or the page found it first: a file too large or a space
+ * without room reads the same either way, with the numbers. A name refused
+ * or in the way carries the server's own sentence (it names the entry in the
+ * way, under case folding, or the 1024-byte limit), which the caller shows by
+ * the field when there is one.
+ */
+export function driveRefusal(err: unknown, t: TFunction, ctx: RefusalContext): Refusal {
+  const type = driveErrorType(err);
+  const name = ctx.subject;
+  switch (type) {
+    case 'exists':
+    case 'is_folder':
+    case 'not_folder': {
+      const field = driveErrorMessage(err) ?? t('drive:errors.taken', { name });
+      return { field, toast: { title: ctx.failed, description: field } };
+    }
+    case 'invalid_path': {
+      const field = driveErrorMessage(err) ?? t('drive:errors.badName', { name });
+      return { field, toast: { title: ctx.failed, description: field } };
+    }
+    case 'not_found':
+      return { toast: { title: t('drive:errors.gone') } };
+    case 'over_quota': {
+      const { usage, size } = ctx;
+      if (usage?.max_bytes == null) return { toast: { title: t('drive:upload.full') } };
+      const left = formatBytes(Math.max(0, usage.max_bytes - usage.bytes), ctx.locale);
+      const max = formatBytes(usage.max_bytes, ctx.locale);
+      return {
+        toast: {
+          title: size
+            ? t('drive:errors.noRoomFile', { name, size: formatBytes(size, ctx.locale), left, max })
+            : t('drive:errors.noRoom', { name, left, max }),
+        },
+      };
+    }
+    case 'too_many_entries':
+      return { toast: { title: t('drive:upload.tooMany') } };
+    case 'unavailable':
+      return { toast: { title: t('drive:errors.busy', { name }) } };
+    case 'too_many_uploads':
+      return { toast: { title: t('drive:upload.tooManyUploads') } };
+    case 'mismatch':
+      return { toast: { title: t('drive:upload.mismatch') } };
+    case 'changed':
+      return { toast: { title: ctx.failed, description: t('drive:errors.changed', { name }) } };
+    case 'not_memo':
+      return { toast: { title: ctx.failed, description: t('drive:errors.notMemo', { name }) } };
+    case 'invalid':
+    case 'not_text': {
+      const said = driveErrorMessage(err);
+      return { toast: said ? { title: ctx.failed, description: said } : { title: ctx.failed } };
+    }
+    default:
+      break;
+  }
+  const edge = edgeBlockOf(err);
+  if (edge) {
+    return { toast: { title: ctx.failed, description: t(edge === 'content' ? 'drive:errors.blocked' : 'edgeBlock.challenge') } };
+  }
+  // A 413 with no Drive body came from something in front of the server,
+  // whose limit is its own: the Drive's would name the wrong one.
+  if (type === 'too_large' || apiErrorStatus(err) === 413) {
+    return {
+      toast: {
+        title: ctx.usage && type === 'too_large'
+          ? t('drive:upload.tooLarge', { limit: formatBytes(uploadLimit(ctx.usage), ctx.locale) })
+          : t('drive:upload.tooLargeNoLimit'),
+      },
+    };
+  }
+  return { toast: { title: ctx.failed } };
+}
+
+/** A refusal as one line, for a place with room for only one (an upload row). */
+export function refusalLine(refusal: Refusal): string {
+  return refusal.field ?? refusal.toast.description ?? refusal.toast.title;
+}
+
+/**
+ * A read that failed, in words: only a request that never got an answer
+ * points at the connection; one the server answered says it could not load.
+ */
+export function loadFailedLine(err: unknown, t: TFunction): string {
+  return apiErrorStatus(err) === null ? t('drive:errors.loadFailed') : t('drive:errors.notLoaded');
+}
+
+/** What a read's own refusals say, where the view has words for them. */
+export interface ReadCopy {
+  notText?: string;
+  notMemo?: string;
+  /** The server still at work (`unavailable`), after the read's own waits. */
+  busy: string;
+}
+
+/**
+ * A failed read of a memo view, in words and whether asking again can help:
+ * a refusal the view names, the server still at work, or a load failure.
+ */
+export function readProblem(err: unknown, t: TFunction, copy: ReadCopy): { line: string; retry: boolean } {
+  const type = driveErrorType(err);
+  if (type === 'not_text' && copy.notText) return { line: copy.notText, retry: false };
+  if (type === 'not_memo' && copy.notMemo) return { line: copy.notMemo, retry: false };
+  if (type === 'unavailable') return { line: copy.busy, retry: true };
+  return { line: loadFailedLine(err, t), retry: true };
+}

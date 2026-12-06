@@ -26,6 +26,7 @@ from ptc_agent.agent.filesystem_routes import (
     resolve_identity_gates,
 )
 from ptc_agent.core.paths import USER_DATA_DIRS, SandboxLayout, WorkspaceLayout, logged_path
+from ptc_agent.core.path_fold import ROOT_MOUNTED_AGENT_SUBDIRS
 from ptc_agent.core.sandbox.livefs_mount import CallContext
 from ptc_agent.core.sandbox.livefs_runtime.protocol import (
     INLINE_LISTING_MAX_BYTES,
@@ -37,6 +38,8 @@ from ptc_agent.core.sandbox.livefs_runtime.protocol import (
 )
 from src.observability.private_errors import failure
 from src.server.database import workspace as workspace_db
+from src.server.database.home_workspace import acting_for
+from src.server.database.shared_workspaces import is_holder
 from src.server.database.workspace_folders import is_top_level
 from src.server.services import transcripts
 from src.server.services.livefs.history import IndexRoute, TranscriptRoute
@@ -68,9 +71,6 @@ class MountPoint:
     target: str
     #: One per workspace (``workspaces/<id>/<name>``) instead of per computer.
     per_workspace: bool = False
-    #: Also linked in every workspace folder, where Bash and code run and
-    #: the prompts' relative paths land.
-    in_folders: bool = False
     #: The one file under ``target`` that is linked, when not all of it.
     only: str = ""
     #: The directories under ``target`` routes serve, when none serves it.
@@ -78,12 +78,18 @@ class MountPoint:
     #: The route of past threads, from (computer id, workspace id, layout).
     history: Callable[[str, str | None, WorkspaceLayout], MountRoute] | None = None
 
+    @property
+    def in_folders(self) -> bool:
+        """Also linked in every workspace folder, where Bash and code run and
+        the prompts' relative paths land. Read off the layout, which the file
+        tools' path folding reads too, so the two cannot disagree."""
+        return self.target in ROOT_MOUNTED_AGENT_SUBDIRS
+
 
 POINTS = (
     MountPoint(
         "user",
         SandboxLayout.USER_DIR,
-        in_folders=True,
         tiers=tuple(
             directory.removeprefix(SandboxLayout.USER_DIR + "/")
             for directory in (
@@ -93,7 +99,7 @@ POINTS = (
             )
         ),
     ),
-    MountPoint("workflows", SandboxLayout.WORKFLOWS_DIR, in_folders=True),
+    MountPoint("workflows", SandboxLayout.WORKFLOWS_DIR),
     MountPoint(
         "computer",
         SandboxLayout.AGENTS_DIR,
@@ -264,6 +270,7 @@ class LivefsTree:
         gates = resolve_identity_gates(
             store=self._store,
             user_id=user_id,
+            own_data=not is_holder(user_id),
             workspace_id=scope.workspace_id,
             disable_subagents=True,
         )
@@ -310,7 +317,11 @@ class LivefsTree:
     def _at(self, point: MountPoint, scope: _Scope, rest: tuple[str, ...]) -> _Dir | _Routed:
         path = scope.layout.join(point.target, *rest)
         if point.history is not None:
-            route = point.history(self._identity.computer_id, scope.workspace_id, scope.layout)
+            route = point.history(
+                self._identity.computer_id,
+                acting_for(self._identity.user_id, scope.workspace_id),
+                scope.layout,
+            )
             return _Routed(route, path)
         if point.tiers and not rest:
             tiers = tuple(

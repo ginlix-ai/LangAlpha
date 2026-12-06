@@ -4,7 +4,7 @@ import { CommentSendRefused } from '@/pages/ChatAgent/utils/api/artifacts';
 import type { CommentInWorkspace } from '../artifactCommentSend';
 import { nextMarks, type CommentSendWriter, type Marks } from '../commentSendStore';
 import type { ArtifactCommentSender } from '../sendContext';
-import { queuedBatches, refusalReason, sendBatches } from '../commentSends';
+import { queuedBatches, refusalNotice, refusalReason, sendBatches } from '../commentSends';
 import { commentDestinations } from '../destinations';
 
 function comment(id: string, over: Partial<CommentInWorkspace> = {}): CommentInWorkspace {
@@ -40,6 +40,16 @@ const toNew = commentDestinations(t, {
 }, null).targetFor;
 
 describe('queuedBatches', () => {
+  it("leaves out a comment waiting for a colleague's private thread, where the default would take it", () => {
+    const batches = queuedBatches([
+      comment('mine'),
+      comment('theirs', { thread_id: null, thread_title: null, thread_hidden: true }),
+    ], toNew);
+    expect(batches.map((b) => b.comments.map((c) => c.comment_id))).toEqual([['mine']]);
+    expect(toNew(comment('x', { thread_id: null, thread_hidden: true }), 'send')).toBeNull();
+    expect(toNew(comment('x', { thread_id: null, thread_hidden: true }), 'queue')).toBeNull();
+  });
+
   it('starts another send each time one is as full as the server takes', () => {
     const many = Array.from({ length: 101 }, (_, i) => comment(String(i)));
 
@@ -71,11 +81,23 @@ describe('queuedBatches', () => {
 });
 
 describe('refusalReason', () => {
-  it('says a gone comment in the reader\'s words, a conflict as the server put it, and anything else as where it still is', () => {
-    expect(refusalReason(t, new CommentSendRefused('x', 'comments_unavailable', 409), true)).toBe('pageViewer.comments.notSentUnavailable');
-    expect(refusalReason(t, new CommentSendRefused('The agent is stopping.', 'stopping', 409), true)).toBe('The agent is stopping.');
-    expect(refusalReason(t, new CommentSendRefused('Failed to fetch', null, null), true)).toBe('pageViewer.comments.notSentQueued');
-    expect(refusalReason(t, new Error('Failed to fetch'), false)).toBe('pageViewer.comments.notSentNote');
+  it('says a gone comment in the reader\'s words, a reason as it was given, and anything else as where it still is', () => {
+    expect(refusalReason(t, new CommentSendRefused('x', 'comments_unavailable'), true)).toBe('pageViewer:comments.notSentUnavailable');
+    expect(refusalReason(t, new CommentSendRefused('The agent is stopping.', 'stopping'), true)).toBe('The agent is stopping.');
+    expect(refusalReason(t, new CommentSendRefused(null), true)).toBe('pageViewer:comments.notSentQueued');
+    expect(refusalReason(t, new Error('Failed to fetch'), false)).toBe('pageViewer:comments.notSentNote');
+  });
+});
+
+describe('a refusal said in a notice', () => {
+  it('is said with where the words are kept, except for a comment that is gone', () => {
+    const say = ((key: string, o?: { reason?: string; kept?: string }) =>
+      [key, o?.reason, o?.kept].filter((x) => x !== undefined).join('|')) as unknown as TFunction;
+    expect(refusalNotice(say, new CommentSendRefused('The chat is archived', 'archived'), false))
+      .toBe('pageViewer:comments.notSentBecause|The chat is archived.|pageViewer:comments.notSentNote');
+    expect(refusalNotice(say, new Error('Failed to fetch'), true)).toBe('pageViewer:comments.notSent|pageViewer:comments.notSentQueued');
+    expect(refusalNotice(say, new CommentSendRefused('x', 'comments_unavailable'), false))
+      .toBe('pageViewer:comments.notSent|pageViewer:comments.notSentUnavailable');
   });
 });
 
@@ -85,7 +107,7 @@ describe('sendBatches', () => {
     const send = vi.fn(() => new Promise<{ threadId: string }>((resolve) => {
       answers.push(() => resolve({ threadId: 'made' }));
     }));
-    const sender = { besideThreadId: null, running: false, send } as unknown as ArtifactCommentSender;
+    const sender = { beside: null, running: false, send } as unknown as ArtifactCommentSender;
     const to = { newThreadIn: 'ws' };
     const batches = [{ to, comments: [comment('1')] }, { to, comments: [comment('2')] }];
 
@@ -108,7 +130,7 @@ describe('sendBatches', () => {
       if ('threadId' in to && to.threadId === 't2') return Promise.reject(new Error('no'));
       return new Promise<{ threadId: string }>((resolve) => { release = () => resolve({ threadId: 't1' }); });
     });
-    const sender: ArtifactCommentSender = { besideThreadId: null, running: false, send };
+    const sender: ArtifactCommentSender = { beside: null, running: false, send };
     const batches = queuedBatches([comment('1'), comment('2', { thread_id: 't2' }), comment('3')], pending);
 
     const done = sendBatches(batches, { sender, sends, reasonOf: () => 'why' });
@@ -128,10 +150,10 @@ describe('sendBatches', () => {
     const sends = memorySends();
     const send = vi.fn((_comments: readonly CommentInWorkspace[], to: { threadId: string } | { newThreadIn: string }) => (
       'threadId' in to && to.threadId === 't1'
-        ? Promise.reject(new CommentSendRefused('A reply is still running.', null, 409))
+        ? Promise.reject(new CommentSendRefused('A reply is still running.'))
         : Promise.resolve({ threadId: 't2' })
     ));
-    const sender: ArtifactCommentSender = { besideThreadId: 't1', running: true, send };
+    const sender: ArtifactCommentSender = { beside: { threadId: 't1' }, running: true, send };
     const batches = queuedBatches([comment('1'), comment('2', { thread_id: 't2' })], pending);
 
     const outcomes = await sendBatches(batches, { sender, sends, reasonOf: (err) => refusalReason(t, err, true) });

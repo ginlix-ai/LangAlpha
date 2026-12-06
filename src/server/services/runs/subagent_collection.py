@@ -19,7 +19,6 @@ from typing import Any, Callable, Optional
 from src.config.settings import (
     get_sse_drain_timeout,
     get_subagent_collector_timeout,
-    get_subagent_orphan_collector_timeout,
 )
 from src.server.services.runs.subagent_archive import (
     ArchiveBuffer,
@@ -164,7 +163,8 @@ async def replay_owned_task_events(
 # Both collectors (turn + orphan continuation) run the same fence-checked
 # machinery over a different waiting policy: the turn collector waits a
 # fixed deadline and hands leftovers to an orphan continuation; the orphan
-# collector waits on idle-progress and releases leftovers' claims. Every
+# collector waits until each settles, and releases the claims of any still
+# running past every writer clock. Every
 # helper re-checks the collector claim because a resume can steal a task
 # back at any await boundary.
 
@@ -325,7 +325,7 @@ async def _finish_collected(
     """
     await persist_subagent_usage(
         buf.response_id, collected_tasks, buf.thread_id, buf.workspace_id,
-        buf.user_id, is_byok=is_byok,
+        buf.recorded_as, is_byok=is_byok,
     )
     if publish_wake:
         await publish_settled_wake(buf.thread_id)
@@ -340,7 +340,7 @@ async def collect_subagent_results_for_turn(
     response_id: str,
     tasks: list,
     workspace_id: str,
-    user_id: str,
+    recorded_as: str,
     timeout: float | None = None,
     is_byok: bool = False,
     sandbox=None,
@@ -356,7 +356,7 @@ async def collect_subagent_results_for_turn(
         pending = _owned_pending(tasks, response_id)
         await _claim_settled_parents(thread_id, tasks, response_id, pending)
 
-        buf = ArchiveBuffer(response_id, thread_id, workspace_id, user_id, sandbox)
+        buf = ArchiveBuffer(response_id, thread_id, workspace_id, recorded_as, sandbox)
         await _replay_settled(tasks, pending, buf)
         await buf.flush()
 
@@ -400,7 +400,7 @@ async def collect_subagent_results_for_turn(
                     unwritten=buf.unwritten[:],
                     tasks=orphaned_tasks,
                     workspace_id=workspace_id,
-                    user_id=user_id,
+                    recorded_as=recorded_as,
                     is_byok=is_byok,
                     sandbox=sandbox,
                 ),
@@ -546,17 +546,33 @@ async def collect_orphaned_subagent_results(
     unwritten: list[dict],
     tasks: list,
     workspace_id: str,
-    user_id: str,
+    recorded_as: str,
     is_byok: bool = False,
     sandbox=None,
 ) -> None:
-    idle_timeout = get_subagent_orphan_collector_timeout()
-    poll_interval = min(30.0, idle_timeout)
+    """Collect the tasks a turn collector's deadline left running, as each
+    settles.
+
+    Every writer ends at its own clock, and the run's tail drain stops one
+    still running past it, so the wait runs to that clock plus the drain's
+    stop-and-unwind window rather than ending on how long a task goes without
+    an event: a subagent waiting on a long command or a silent model call
+    emits nothing and is still working.
+    Dropping the claim before the writer settles would leave its events
+    unarchived and its usage unbilled once it does.
+    """
+    from ptc_agent.agent.middleware.background_subagent.tail_drain import (
+        STOP_UNWIND_S,
+        longest_writer_clock,
+    )
+
+    clock = longest_writer_clock()
+    deadline = None if clock is None else time.time() + clock + STOP_UNWIND_S
 
     try:
         # ``unwritten``: the turn collector's events that have not landed yet.
         buf = ArchiveBuffer(
-            response_id, thread_id, workspace_id, user_id, sandbox, unwritten
+            response_id, thread_id, workspace_id, recorded_as, sandbox, unwritten
         )
 
         _settle_finished(tasks, response_id)
@@ -578,61 +594,39 @@ async def collect_orphaned_subagent_results(
             return
 
         logger.info(
-            f"[OrphanCollector] Waiting for {len(pending)} task(s) with "
-            f"{idle_timeout}s idle timeout, thread_id={thread_id}"
+            f"[OrphanCollector] Waiting for {len(pending)} task(s) until they "
+            f"settle, thread_id={thread_id}"
         )
 
-        last_activity: dict[asyncio.Task, tuple[float, int, float]] = {
-            at: (t.last_updated_at, t.captured_event_count, t.alive_at)
-            for at, t in pending.items()
-        }
-        last_progress_time = time.time()
-
         while pending:
-            if time.time() - last_progress_time > idle_timeout:
-                logger.warning(
-                    f"[OrphanCollector] Idle timeout ({idle_timeout}s) for "
-                    f"thread_id={thread_id}, {len(pending)} tasks still pending"
-                )
-                break
-
-            done, _ = await asyncio.wait(
-                pending.keys(),
-                timeout=poll_interval,
-                return_when=asyncio.FIRST_COMPLETED,
+            # Archived and billed as tasks settle, so a sibling still running
+            # for hours never holds back what is already final.
+            await buf.flush()
+            await persist_subagent_usage(
+                response_id, _billable_at_run_end(tasks, response_id), thread_id,
+                workspace_id, recorded_as, is_byok=is_byok,
             )
-
-            if done:
-                last_progress_time = time.time()
-                for writer in done:
-                    last_activity.pop(writer, None)
-
-                await _adopt_settled_batch(
-                    done, pending, buf, tasks=tasks, log_label="OrphanCollector",
-                )
-                await buf.flush()
-            else:
-                for asyncio_task, task in pending.items():
-                    prev = last_activity.get(asyncio_task, (0.0, 0, 0.0))
-                    # A model call in flight beats without a chunk for as
-                    # long as its stream may stay silent (``alive_at``).
-                    cur = (
-                        task.last_updated_at,
-                        task.captured_event_count,
-                        task.alive_at,
-                    )
-                    if any(now > then for now, then in zip(cur, prev)):
-                        last_progress_time = time.time()
-                        last_activity[asyncio_task] = cur
+            # A zero timeout past the deadline still returns the writers that
+            # settled while the last batch was being archived.
+            timeout = None if deadline is None else max(0.0, deadline - time.time())
+            done, _ = await asyncio.wait(
+                pending.keys(), timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            )
+            if not done:
+                break
+            await _adopt_settled_batch(
+                done, pending, buf, tasks=tasks, log_label="OrphanCollector",
+            )
+        await buf.flush()
 
         if pending:
-            for asyncio_task, task in pending.items():
+            for task in pending.values():
                 if task.collector_response_id == response_id:
                     task.collector_response_id = None
                 logger.warning(
-                    f"[OrphanCollector] Giving up on idle task "
-                    f"{task.display_id} for thread_id={thread_id} "
-                    f"(no progress for {idle_timeout}s)"
+                    f"[OrphanCollector] Giving up on task {task.display_id} "
+                    f"for thread_id={thread_id}: still running past every "
+                    f"writer clock ({clock:.0f}s)"
                 )
 
         collected_tasks = [
@@ -698,7 +692,7 @@ async def claim_turn_subagents(
     run_id: str,
     metadata: dict,
     workspace_id: Optional[str],
-    user_id: Optional[str],
+    recorded_as: Optional[str],
 ) -> list:
     """Claim a finished turn's subagents and bill the ones already settled.
 
@@ -726,7 +720,7 @@ async def claim_turn_subagents(
             exc_info=True,
         )
         return []
-    if tasks and workspace_id and user_id:
+    if tasks and workspace_id and recorded_as:
         try:
             _settle_finished(tasks, response_id)
             await _claim_settled_parents(thread_id, tasks, response_id, {})
@@ -735,7 +729,7 @@ async def claim_turn_subagents(
                 _billable_at_run_end(tasks, response_id),
                 thread_id,
                 workspace_id,
-                user_id,
+                recorded_as,
                 is_byok=metadata.get("is_byok", False),
             )
         except Exception:
@@ -753,12 +747,12 @@ def spawn_subagent_collector(
     tasks: list,
     metadata: dict,
     workspace_id: Optional[str],
-    user_id: Optional[str],
+    recorded_as: Optional[str],
     *,
     collect_for_turn: Callable[..., Any],
 ) -> None:
     """Collect the claimed subagents' events post-terminal."""
-    if tasks and workspace_id and user_id:
+    if tasks and workspace_id and recorded_as:
         _retain_collector(
             asyncio.create_task(
                 collect_for_turn(
@@ -766,7 +760,7 @@ def spawn_subagent_collector(
                     response_id=run_id,
                     tasks=tasks,
                     workspace_id=workspace_id,
-                    user_id=user_id,
+                    recorded_as=recorded_as,
                     is_byok=metadata.get("is_byok", False),
                     sandbox=metadata.get("sandbox"),
                 ),
@@ -779,7 +773,7 @@ async def end_run_subagents(
     thread_id: str,
     run_id: str,
     workspace_id: Optional[str],
-    user_id: Optional[str],
+    recorded_as: Optional[str],
     *,
     claimed_at_stop: list,
     carried_events: list[dict],
@@ -823,9 +817,9 @@ async def end_run_subagents(
                 workspace_id,
                 sandbox,
             )
-            if bill and user_id:
+            if bill and recorded_as:
                 await _bill_after_unwind(
-                    run_id, claimed, thread_id, workspace_id, user_id, is_byok
+                    run_id, claimed, thread_id, workspace_id, recorded_as, is_byok
                 )
 
 
@@ -861,9 +855,9 @@ def _archive_after_unwind(
     )
 
 
-# How long a run's subagent writers may outlive it. Legit tail subagents (deep
-# research) run 15+ min, so a writer alive past this is hung: the guard drain
-# discards the run's session under it, and the stop bill stops waiting for it.
+# How long a killed run's archive and bill wait for its subagent writers to
+# unwind. They are cancelled, so a writer alive past this is hung and the bill
+# stops waiting for it.
 SUBAGENT_TAIL_TIMEOUT = 1800.0
 
 
@@ -872,7 +866,7 @@ async def _bill_after_unwind(
     tasks: list,
     thread_id: str,
     workspace_id: str,
-    user_id: str,
+    recorded_as: str,
     is_byok: bool,
 ) -> None:
     """Bill claimed tasks once their writers can no longer add to the usage.
@@ -884,7 +878,7 @@ async def _bill_after_unwind(
     writers = [writer for task in tasks for writer in task.live_writers]
     if not writers:
         await persist_subagent_usage(
-            response_id, tasks, thread_id, workspace_id, user_id, is_byok=is_byok
+            response_id, tasks, thread_id, workspace_id, recorded_as, is_byok=is_byok
         )
         return
 
@@ -897,7 +891,7 @@ async def _bill_after_unwind(
                 f"{SUBAGENT_TAIL_TIMEOUT:.0f}s; billing without their usage"
             )
         await persist_subagent_usage(
-            response_id, tasks, thread_id, workspace_id, user_id, is_byok=is_byok
+            response_id, tasks, thread_id, workspace_id, recorded_as, is_byok=is_byok
         )
 
     _retain_collector(

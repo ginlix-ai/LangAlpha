@@ -9,8 +9,10 @@
  * glyph in the muted tone.
  */
 import { AlertCircle, Clock, Pause, type LucideIcon } from 'lucide-react';
-import type { Automation, AutomationExecution, ExecutionStatus, FailureReason, SkipReason } from '@/types/automation';
-import { buildRateLimitError, type ErrorLinkSpec } from '@/utils/rateLimitError';
+import type {
+  Automation, AutomationExecution, ExecutionStatus, FailureReason, SkipReason, WaitReason,
+} from '@/types/automation';
+import { buildRateLimitError, type PageLinkSpec } from '@/utils/rateLimitError';
 
 export function isRunLive(status: ExecutionStatus): boolean {
   return status === 'running' || status === 'pending';
@@ -38,10 +40,10 @@ export type AutomationGroup = 'attention' | 'scheduled' | 'watching' | 'finished
 export const GROUP_ORDER: readonly AutomationGroup[] = ['attention', 'scheduled', 'watching', 'finished'];
 
 export const GROUP_LABEL_KEY: Record<AutomationGroup, string> = {
-  attention: 'automation.groupAttention',
-  scheduled: 'automation.groupScheduled',
-  watching: 'automation.groupWatching',
-  finished: 'automation.groupFinished',
+  attention: 'automation:groupAttention',
+  scheduled: 'automation:groupScheduled',
+  watching: 'automation:groupWatching',
+  finished: 'automation:groupFinished',
 };
 
 /**
@@ -62,16 +64,18 @@ export function needsAttention(a: Automation): boolean {
 /**
  * Why an automation wants a person, which decides what it is called and what
  * it offers. A rejected key and a run of failures both switch it off, so
- * either is resumed. A usage limit never switches it off: a schedule carries
- * on and a one-shot price alert ends, and the reader gets the choice any
- * failed run gets, another try, or a pause while there is still one to pause.
+ * either is resumed. A usage limit, the LangAlpha plan's, the Claude plan's or
+ * another subscription's, never switches it off: a schedule carries on and a one-shot price alert
+ * ends, and the reader gets the choice any failed run gets, another try, or a
+ * pause while there is still one to pause.
  */
-export type AttentionKind = 'key_rejected' | 'switched_off' | 'usage_limit' | 'failed';
+export type AttentionKind = 'key_rejected' | 'switched_off' | 'usage_limit' | 'claude_plan' | 'plan_limit' | 'failed';
 
 export function attentionKind(a: Automation): AttentionKind | null {
   if (!needsAttention(a)) return null;
   if (a.status === 'disabled') return isKeyRejected(a) ? 'key_rejected' : 'switched_off';
-  return a.last_execution?.failure_reason === 'usage_limit' ? 'usage_limit' : 'failed';
+  const reason = a.last_execution?.failure_reason;
+  return reason === 'usage_limit' || reason === 'claude_plan' || reason === 'plan_limit' ? reason : 'failed';
 }
 
 function isKeyRejected(a: Automation): boolean {
@@ -176,17 +180,19 @@ export interface StatusUi {
 const DANGER = 'var(--color-icon-danger)';
 
 const STATE_UI: Record<AutomationState, StatusUi> = {
-  waiting: { labelKey: 'automation.stateWaiting', Icon: Clock, color: 'var(--color-accent-primary)' },
-  running: { labelKey: 'automation.stateRunning', Icon: null, live: true, color: 'var(--color-accent-primary)' },
-  key_rejected: { labelKey: 'automation.stateKeyRejected', Icon: AlertCircle, color: DANGER, danger: true },
-  switched_off: { labelKey: 'automation.stateDisabled', Icon: AlertCircle, color: DANGER, danger: true },
-  usage_limit: { labelKey: 'automation.stateUsageLimit', Icon: AlertCircle, color: DANGER, danger: true },
-  failed: { labelKey: 'automation.stateLastRunFailed', Icon: AlertCircle, color: DANGER, danger: true },
-  paused: { labelKey: 'automation.statePaused', Icon: Pause, color: 'var(--color-text-tertiary)' },
-  off: { labelKey: 'automation.stateDisabled', Icon: Pause, color: 'var(--color-text-tertiary)' },
-  finished: { labelKey: 'automation.stateFinished', Icon: null, color: 'var(--color-text-tertiary)' },
-  watching: { labelKey: 'automation.stateWatching', Icon: null, color: 'var(--color-text-tertiary)' },
-  scheduled: { labelKey: 'automation.stateScheduled', Icon: null, color: 'var(--color-text-tertiary)' },
+  waiting: { labelKey: 'automation:stateWaiting', Icon: Clock, color: 'var(--color-accent-primary)' },
+  running: { labelKey: 'automation:stateRunning', Icon: null, live: true, color: 'var(--color-accent-primary)' },
+  key_rejected: { labelKey: 'automation:stateKeyRejected', Icon: AlertCircle, color: DANGER, danger: true },
+  switched_off: { labelKey: 'automation:stateDisabled', Icon: AlertCircle, color: DANGER, danger: true },
+  usage_limit: { labelKey: 'automation:stateUsageLimit', Icon: AlertCircle, color: DANGER, danger: true },
+  claude_plan: { labelKey: 'automation:stateClaudePlan', Icon: AlertCircle, color: DANGER, danger: true },
+  plan_limit: { labelKey: 'automation:statePlanLimit', Icon: AlertCircle, color: DANGER, danger: true },
+  failed: { labelKey: 'automation:stateLastRunFailed', Icon: AlertCircle, color: DANGER, danger: true },
+  paused: { labelKey: 'automation:statePaused', Icon: Pause, color: 'var(--color-text-tertiary)' },
+  off: { labelKey: 'automation:stateDisabled', Icon: Pause, color: 'var(--color-text-tertiary)' },
+  finished: { labelKey: 'automation:stateFinished', Icon: null, color: 'var(--color-text-tertiary)' },
+  watching: { labelKey: 'automation:stateWatching', Icon: null, color: 'var(--color-text-tertiary)' },
+  scheduled: { labelKey: 'automation:stateScheduled', Icon: null, color: 'var(--color-text-tertiary)' },
 };
 
 /** An automation's state, as the kicker and the row glyph read it. */
@@ -233,23 +239,24 @@ const PLATFORM_URL = (import.meta.env.VITE_PLATFORM_URL as string | undefined) |
 /** Where a run a usage limit stopped sends the reader: the plan and usage
  *  pages every quota denial offers, from the builder that words them, so an
  *  automation never links somewhere a chat would not. */
-export function usageLimitLinks(run: AutomationExecution): ErrorLinkSpec[] {
+export function usageLimitLinks(run: AutomationExecution): PageLinkSpec[] {
   if (!isRunFailed(run.status) || run.failure_reason !== 'usage_limit') return [];
   return buildRateLimitError({ message: run.error_message ?? undefined }, PLATFORM_URL).links ?? [];
 }
 
 /** Where the chat sends a reader to manage their models and the keys behind
  *  them: a rejected key is fixed there before a resume. */
-const MODEL_SETTINGS_LINK: ErrorLinkSpec = {
+const MODEL_SETTINGS_LINK: PageLinkSpec = {
   url: '/settings?tab=model',
   label: 'Manage models',
   labelKey: 'chat.modelSelector.manageModels',
 };
 
 /** Where the reader fixes what stopped an automation's newest run: model
- *  settings for a rejected key, the plan pages for a usage limit. Read from
+ *  settings for a rejected key, the plan pages for a usage limit, and none
+ *  for the Claude plan's or another subscription's, which no page here lifts. Read from
  *  the automation, not its attention, so a dismissal keeps the way back. */
-export function attentionLinks(a: Automation): ErrorLinkSpec[] {
+export function attentionLinks(a: Automation): PageLinkSpec[] {
   if (isKeyRejected(a)) return [MODEL_SETTINGS_LINK];
   return a.last_execution ? usageLimitLinks(a.last_execution) : [];
 }
@@ -285,26 +292,34 @@ export function rowTrailing(a: Automation, group: AutomationGroup): RowTrailing 
 }
 
 const RUN_STATUS_UI: Record<ExecutionStatus, StatusUi> = {
-  pending: { labelKey: 'automation.runQueued', Icon: null, live: true, color: 'var(--color-accent-primary)' },
-  waiting: { labelKey: 'automation.runWaiting', Icon: Clock, color: 'var(--color-accent-primary)' },
-  running: { labelKey: 'automation.runRunning', Icon: null, live: true, color: 'var(--color-accent-primary)' },
-  completed: { labelKey: 'automation.runCompleted', Icon: null, color: 'var(--color-text-secondary)' },
-  failed: { labelKey: 'automation.runFailed', Icon: AlertCircle, color: DANGER, danger: true },
-  timeout: { labelKey: 'automation.runTimedOut', Icon: AlertCircle, color: DANGER, danger: true },
-  skipped: { labelKey: 'automation.runSkipped', Icon: null, color: 'var(--color-text-tertiary)' },
+  pending: { labelKey: 'automation:runQueued', Icon: null, live: true, color: 'var(--color-accent-primary)' },
+  waiting: { labelKey: 'automation:runWaiting', Icon: Clock, color: 'var(--color-accent-primary)' },
+  running: { labelKey: 'automation:runRunning', Icon: null, live: true, color: 'var(--color-accent-primary)' },
+  completed: { labelKey: 'automation:runCompleted', Icon: null, color: 'var(--color-text-secondary)' },
+  failed: { labelKey: 'automation:runFailed', Icon: AlertCircle, color: DANGER, danger: true },
+  timeout: { labelKey: 'automation:runTimedOut', Icon: AlertCircle, color: DANGER, danger: true },
+  skipped: { labelKey: 'automation:runSkipped', Icon: null, color: 'var(--color-text-tertiary)' },
 };
 
 /** A status this build has no word for: a newer server's, read by a tab that
  *  predates it, which is why the API keeps the column an open string. */
-const UNKNOWN_RUN_UI: StatusUi = { labelKey: 'automation.runUnknown', Icon: null, color: 'var(--color-text-tertiary)' };
+const UNKNOWN_RUN_UI: StatusUi = { labelKey: 'automation:runUnknown', Icon: null, color: 'var(--color-text-tertiary)' };
 
 /** The line a skipped run carries when the reader did not skip it. Both
  *  tables name every reason the server writes, a test holds them to its
  *  Literals, and null is a reason with nothing to add. */
 const SKIP_REASON_NOTE: Record<SkipReason, string | null> = {
   user: null,
-  thread_busy: 'automation.skippedThreadBusy',
-  interrupted: 'automation.skippedInterrupted',
+  thread_busy: 'automation:skippedThreadBusy',
+  interrupted: 'automation:skippedInterrupted',
+  computer_unreachable: 'automation:skippedComputerUnreachable',
+};
+
+/** The line a waiting run carries, by what it waits for. A run from a server
+ *  that names no reason waits for its thread, the only wait there was. */
+const WAIT_REASON_NOTE: Record<WaitReason, string> = {
+  thread_busy: 'automation:waitingNote',
+  computer_unreachable: 'automation:waitingForComputerNote',
 };
 
 /** The line a failed run carries when the failure was not the automation's.
@@ -312,9 +327,11 @@ const SKIP_REASON_NOTE: Record<SkipReason, string | null> = {
  *  state and its links instead. */
 const FAILURE_REASON_NOTE: Record<FailureReason, string | null> = {
   usage_limit: null,
+  claude_plan: null,
+  plan_limit: null,
   provider_auth: null,
-  server_error: 'automation.failedServerError',
-  interrupted: 'automation.failedInterrupted',
+  server_error: 'automation:failedServerError',
+  interrupted: 'automation:failedInterrupted',
 };
 
 /** One run as the feed entry, the latest report and the history row read it.
@@ -333,7 +350,7 @@ export function describeRun(run: AutomationExecution): RunView {
   const { status } = run;
   const waiting = status === 'waiting';
   let noteKey: string | null = null;
-  if (waiting) noteKey = 'automation.waitingNote';
+  if (waiting) noteKey = WAIT_REASON_NOTE[run.wait_reason ?? 'thread_busy'];
   else if (status === 'skipped' && run.skip_reason) noteKey = SKIP_REASON_NOTE[run.skip_reason] ?? null;
   else if (isRunFailed(status) && run.failure_reason) noteKey = FAILURE_REASON_NOTE[run.failure_reason] ?? null;
   const ended = status === 'completed' || isRunFailed(status);

@@ -1,72 +1,27 @@
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
-import { llmProviderArt } from '@/lib/brandArt';
-import { cn } from '@/lib/utils';
 import type { ConfiguredProvider } from '@/hooks/useConfiguredProviders';
 import type { KeyPlace } from '@/hooks/useProviderCatalog';
 import { useAvailableModels } from '@/hooks/useProviderModels';
+import { AccessRow } from '@/components/modelAccess/AccessRow';
 import { isKnownEndpoint, useKnownHosts } from '@/components/modelAccess/endpointTrust';
 import { regionTag } from '@/components/modelAccess/optionLabels';
-import { QuietNote, StatusActions, type RowStatus } from '@/components/modelAccess/parts';
+import type { RowStatus } from '@/components/modelAccess/parts';
 import { keyDetail } from './keyDetail';
 
-/** One connection's row: its mark and name, what it is, its live status, Manage. */
-export function AccessRow({
-  provider,
-  name,
-  tag,
-  unverified = false,
-  detail,
-  wrapDetail = false,
-  status,
-  action,
-}: {
-  provider: string;
-  name: string;
-  /** Which of the provider's plans and regions, where it has more than one. */
-  tag?: string | null;
-  /** Reached through an endpoint we cannot vouch for, most often a proxy. */
-  unverified?: boolean;
-  detail?: React.ReactNode;
-  /** A detail worded as a sentence, which wraps rather than loses its end. */
-  wrapDetail?: boolean;
-  status: RowStatus;
-  action: React.ReactNode;
+/** A key row's status: Connected, unless its own model list says the key was refused. */
+export function KeyRow({ p, place, onManage, notAllowed = false }: {
+  p: ConfiguredProvider;
+  place?: KeyPlace;
+  onManage: () => void;
+  /** A rule keeps the user's own keys off: saved, unused, and removable. */
+  notAllowed?: boolean;
 }) {
   const { t } = useTranslation();
-  return (
-    // Too narrow for the name and its detail beside the status and actions,
-    // the status and actions take a line of their own under them.
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-      <BrandMark name={name} art={llmProviderArt(provider)} size="sm" className="rounded-md" />
-      <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>{name}</span>
-          {tag && <span className="shrink-0 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{tag}</span>}
-          {unverified && <span className="shrink-0 text-xs" style={{ color: 'var(--color-warning)' }}>{t('modelAccess.unverifiedTag')}</span>}
-        </span>
-        {detail && (
-          // A masked key reads as one in the code face; an account or URL does not.
-          <span className={cn('text-xs', wrapDetail ? 'wrap-break-word' : 'truncate', typeof detail === 'string' && detail.includes('...') && 'font-mono')} style={{ color: 'var(--color-text-tertiary)' }}>
-            {detail}
-          </span>
-        )}
-      </div>
-      <StatusActions status={status}>
-        <div className="shrink-0">{action}</div>
-      </StatusActions>
-    </li>
-  );
-}
-
-/** A key row's status: Connected, unless its own model list says the key was refused. */
-export function KeyRow({ p, place, onManage }: { p: ConfiguredProvider; place?: KeyPlace; onManage: () => void }) {
-  const { t } = useTranslation();
   const listable = !p.is_custom && p.access_type !== 'local';
-  const list = useAvailableModels(listable ? p.provider : null);
+  const list = useAvailableModels(listable && !notAllowed ? p.provider : null);
   const knownHosts = useKnownHosts();
-  const status: RowStatus = list.isLoading
+  const status: RowStatus = notAllowed ? 'not_allowed' : list.isLoading
     ? 'working'
     : list.data?.status === 'fallback' && list.data.reason === 'unauthorized'
       ? 'refused'
@@ -81,27 +36,5 @@ export function KeyRow({ p, place, onManage }: { p: ConfiguredProvider; place?: 
       status={status}
       action={<Button type="button" variant="ghost" size="sm" onClick={onManage}>{t('modelAccess.manage')}</Button>}
     />
-  );
-}
-
-export function Group({ title, children, empty, subgrid = false }: {
-  title: string;
-  children: React.ReactNode[];
-  empty: string;
-  /** Lays its rows on the columns of the grid it sits in, so the rows of
-   *  cards stacked in that grid line up with each other. */
-  subgrid?: boolean;
-}) {
-  return (
-    <div className={subgrid ? 'col-span-full grid grid-cols-subgrid gap-y-1.5' : 'flex flex-col gap-1.5'}>
-      <h3 className={cn('text-xs font-medium', subgrid && 'col-span-full')} style={{ color: 'var(--color-text-tertiary)' }}>{title}</h3>
-      {children.length > 0 ? (
-        <ul className={cn('divide-y rounded-lg', subgrid && 'col-span-full grid grid-cols-subgrid')} style={{ background: 'var(--color-bg-card)', border: '1px solid var(--color-border-muted)', borderColor: 'var(--color-border-muted)' }}>
-          {children}
-        </ul>
-      ) : (
-        <QuietNote className={cn(subgrid && 'col-span-full')}>{empty}</QuietNote>
-      )}
-    </div>
   );
 }

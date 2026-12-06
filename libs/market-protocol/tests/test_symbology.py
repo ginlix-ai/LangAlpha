@@ -12,12 +12,14 @@ from market_protocol import (
     display_spelling,
     exchange_code,
     from_instrument_key,
+    has_home_venue,
     index_families,
     is_family_index,
     market_home,
     market_of,
     parse_instrument_key,
     to_canonical,
+    to_request_spelling,
     to_display,
     to_legacy_api,
     vendor_spelling,
@@ -768,12 +770,35 @@ class TestIndexHomeVenue:
             ("^N225", "XTKS", "Asia/Tokyo", "JPY"),
             ("^FTSE", "XLON", "Europe/London", "GBP"),
             ("^GDAXI", "XETR", "Europe/Berlin", "EUR"),
+            ("^TWII", "XTAI", "Asia/Taipei", "TWD"),
+            ("^KS11", "XKRX", "Asia/Seoul", "KRW"),
+            ("^NSEI", "XBOM", "Asia/Kolkata", "INR"),
+            ("^BSESN", "XBOM", "Asia/Kolkata", "INR"),
+            ("^AXJO", "XASX", "Australia/Sydney", "AUD"),
         ],
     )
     def test_home_venue(self, spelling, calendar_id, tz, currency):
         ref = to_canonical(spelling)
         assert ref.asset_class is AssetClass.INDEX and ref.mic == "INDEX"
         assert (ref.calendar_id, ref.tz, ref.currency) == (calendar_id, tz, currency)
+
+    def test_a_bare_us_ticker_is_not_taken_for_a_foreign_index(self):
+        """STI is a Nasdaq listing as well as Singapore's index, so the index
+        has no family: a bare spelling keeps meaning the stock."""
+        assert to_canonical("STI").asset_class is AssetClass.EQUITY
+
+    @pytest.mark.parametrize(
+        ("spelling", "hint", "known"),
+        [
+            ("^TWII", AssetClass.INDEX, True),
+            ("^GSPC", AssetClass.INDEX, True),
+            ("000001.SH", AssetClass.INDEX, True),
+            ("AAPL", None, True),
+            ("^BVSP", AssetClass.INDEX, False),
+        ],
+    )
+    def test_has_home_venue(self, spelling, hint, known):
+        assert has_home_venue(to_canonical(spelling, asset_class=hint)) is known
 
     def test_unknown_family_defaults_to_us(self):
         ref = to_canonical("XYZIDX", asset_class=AssetClass.INDEX)
@@ -818,14 +843,17 @@ class TestVenueHelpers:
         assert CARET_INDEX_REGIONS == {
             "^HSI": "hk", "^HSCE": "hk", "^N225": "jp", "^FTSE": "uk",
             "^GDAXI": "eu", "^FCHI": "eu", "^STOXX50E": "eu",
+            "^TWII": "tw", "^KS11": "kr", "^NSEI": "in", "^BSESN": "in",
+            "^AXJO": "au",
         }
 
     def test_index_families_cover_every_family(self):
         refs = index_families()
-        assert len(refs) == 13
+        assert len(refs) == 18
         assert {ref.index_family for ref in refs} == {
             "SPX", "DJI", "COMP", "NDX", "RUT", "VIX", "HSI", "HSCE",
             "N225", "FTSE", "GDAXI", "FCHI", "STOXX50E",
+            "TWII", "KS11", "NSEI", "BSESN", "AXJO",
         }
         assert all(is_family_index(ref) and ref == to_canonical(ref.instrument_key) for ref in refs)
 
@@ -883,3 +911,14 @@ class TestBarePairsAndFutures:
         # The provider chain carries to_legacy_api's spelling and re-reads it.
         ref = to_canonical(spelling)
         assert to_canonical(to_legacy_api(ref), asset_class=AssetClass.EQUITY) == ref
+
+
+@pytest.mark.parametrize(
+    ("spelling", "asked"),
+    [("SPX", "^GSPC"), ("^GSPC", "^GSPC"), ("I:NDX", "^NDX"), ("^HSI", "^HSI"), ("0700.HK", "0700.HK"),
+     ("000001.SH", "000001.SH"), ("BRK.B", "BRK-B")],
+)
+def test_the_request_spelling_asks_for_the_same_instrument_on_a_stock_path(spelling, asked):
+    ref = to_canonical(spelling, asset_class=AssetClass.INDEX if spelling == "SPX" else None)
+    assert to_request_spelling(ref) == asked
+    assert to_canonical(asked, asset_class=AssetClass.EQUITY) == ref

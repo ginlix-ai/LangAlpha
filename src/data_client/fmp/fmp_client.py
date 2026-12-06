@@ -1,8 +1,4 @@
-"""FMP (Financial Modeling Prep) async client — targets the stable API.
-
-Responses pass through unchanged except for the sector performance snapshot;
-see :func:`_format_sector_change_pct`.
-"""
+"""FMP (Financial Modeling Prep) async client — targets the stable API."""
 
 import asyncio
 import json
@@ -11,7 +7,7 @@ import os
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, NamedTuple, Optional, Union
 
 import httpx
 from market_protocol import display_spelling, vendor_spelling
@@ -107,23 +103,12 @@ def _today_utc() -> date:
     return datetime.now(timezone.utc).date()
 
 
-def _format_sector_change_pct(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Render sector snapshot's ``averageChange`` as a percentage string.
+class CallDate(NamedTuple):
+    """One FMP earnings-call listing: the fiscal label and the day it was held."""
 
-    Stable returns ``averageChange`` as a float already in percent units (e.g.
-    ``1.42832`` means 1.43%, not 142%); the canonical shape downstream parses
-    is the same value as a percentage string under ``changePctStr`` (e.g.
-    ``"1.42832%"``). The numeric copy survives on the artifact under
-    ``changePercentage``, so string and numeric live alongside without ambiguity.
-
-    Returns a fresh dict — the source row may be held by the LRU cache, so
-    in-place mutation would leak the derived field back into cached responses.
-    """
-    if "averageChange" not in row or "changePctStr" in row:
-        return row
-    val = row["averageChange"]
-    formatted = f"{val:.5f}%" if isinstance(val, (int, float)) else str(val)
-    return {**row, "changePctStr": formatted}
+    quarter: int
+    fiscal_year: int
+    date: date
 
 
 class FMPClient:
@@ -133,7 +118,12 @@ class FMPClient:
     STABLE_BASE = "https://financialmodelingprep.com/stable"
     DEFAULT_VERSION = "stable"
 
-    def __init__(self, api_key: Optional[str] = None, cache_ttl: int = 300):
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        cache_ttl: int = 300,
+        event_hooks: Optional[Dict[str, List[Any]]] = None,
+    ):
         self.api_key = api_key or os.getenv("FMP_API_KEY")
         if not self.api_key:
             raise ValueError(
@@ -141,9 +131,12 @@ class FMPClient:
             )
 
         self.cache_ttl = cache_ttl
+        self._event_hooks = event_hooks
         self._client: Optional[httpx.AsyncClient] = None
         self._cache: OrderedDict[str, Any] = OrderedDict()
         self._cache_timestamps: Dict[str, datetime] = {}
+        self._in_flight = 0
+        self._retired = False
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -151,12 +144,21 @@ class FMPClient:
                 http2=True,
                 timeout=30.0,
                 limits=httpx.Limits(max_keepalive_connections=10),
+                event_hooks=self._event_hooks,
             )
         return self._client
 
     async def close(self):
         if self._client and not self._client.is_closed:
             await self._client.aclose()
+
+    async def retire(self) -> None:
+        """Close once no request runs on this client, now or later: a caller
+        still holding it reopens the connection pool, and its last request
+        closes it again."""
+        self._retired = True
+        if not self._in_flight:
+            await self.close()
 
     async def __aenter__(self):
         return self
@@ -194,6 +196,17 @@ class FMPClient:
             return self._cache[cache_key]
 
         url = self._build_url(endpoint, version)
+        self._in_flight += 1
+        try:
+            return await self._request(url, params, cache_key, use_cache)
+        finally:
+            self._in_flight -= 1
+            if self._retired and not self._in_flight:
+                await self.close()
+
+    async def _request(
+        self, url: str, params: Dict[str, Any], cache_key: str, use_cache: bool
+    ) -> Union[Dict, List]:
         client = await self._get_client()
 
         try:
@@ -350,22 +363,6 @@ class FMPClient:
     # Valuation
     # =====================================================================
 
-    async def get_dcf(self, symbol: str) -> List[Dict]:
-        return await self._make_request(
-            "discounted-cash-flow", params={"symbol": symbol}
-        )
-
-    async def get_historical_dcf(
-        self, symbol: str, period: str = "annual", limit: int = 5
-    ) -> List[Dict]:
-        """Historical DCF time series.
-
-        The stable API no longer exposes this endpoint, so we return an
-        empty list rather than 404. Callers (fundamentals_mcp_server) treat
-        an empty list as "data unavailable".
-        """
-        return []
-
     async def get_custom_dcf(
         self,
         symbol: str,
@@ -414,14 +411,6 @@ class FMPClient:
             "custom-discounted-cash-flow", params=params, use_cache=False
         )
 
-    async def get_enterprise_value(
-        self, symbol: str, period: str = "annual", limit: int = 5
-    ) -> List[Dict]:
-        return await self._make_request(
-            "enterprise-values",
-            params={"symbol": symbol, "period": period, "limit": limit},
-        )
-
     # =====================================================================
     # Company Information
     # =====================================================================
@@ -462,6 +451,15 @@ class FMPClient:
     async def get_insider_trades(self, symbol: str, limit: int = 100) -> List[Dict]:
         return await self._make_request(
             "insider-trading/search", params={"symbol": symbol, "limit": limit}
+        )
+
+    async def get_institutional_holders(
+        self, symbol: str, year: int, quarter: int, page: int = 0, limit: int = 100
+    ) -> List[Dict]:
+        """One page of the 13F holders FMP extracted for a quarter (it serves at most 100 a page)."""
+        return await self._make_request(
+            "institutional-ownership/extract-analytics/holder",
+            params={"symbol": symbol, "year": year, "quarter": quarter, "page": page, "limit": limit},
         )
 
     async def get_insider_trade_stats(self, symbol: str) -> List[Dict]:
@@ -530,6 +528,16 @@ class FMPClient:
             "grades", params={"symbol": symbol, "limit": limit}
         )
 
+    async def get_grades_historical(self, symbol: str, limit: int = 100) -> List[Dict]:
+        return await self._make_request(
+            "grades-historical", params={"symbol": symbol, "limit": limit}
+        )
+
+    async def get_price_target_news(self, symbol: str, limit: int = 100) -> List[Dict]:
+        return await self._make_request(
+            "price-target-news", params={"symbol": symbol, "limit": limit}
+        )
+
     async def get_grades_summary(self, symbol: str) -> List[Dict]:
         return await self._make_request(
             "grades-consensus", params={"symbol": symbol}
@@ -548,28 +556,27 @@ class FMPClient:
             params={"symbol": symbol, "year": year, "quarter": quarter},
         )
 
-    async def get_earnings_call_dates(self, symbol: str) -> List[List]:
-        """All earnings-call transcript dates for ``symbol``.
+    async def get_earnings_call_dates(self, symbol: str) -> List[CallDate]:
+        """All earnings-call transcript dates for ``symbol``, one per FMP label.
 
-        Stable returns ``[{quarter, fiscalYear, date}, ...]``; callers
-        historically iterate as ``[quarter, fiscal_year, date]`` triples
-        (see :func:`src.tools.sec.earnings_call.fetch_matching_earnings_call`),
-        so we reshape to that form.
+        Rows missing a label or a parseable date are dropped.
         """
         data = await self._make_request(
             "earning-call-transcript-dates", params={"symbol": symbol}
         )
-        result: List[List] = []
-        for row in (data or []):
-            if not isinstance(row, dict):
+        if isinstance(data, dict):
+            raise FMPRequestError("FMP API returned an error")
+        calls: List[CallDate] = []
+        for row in data or []:
+            try:
+                calls.append(CallDate(
+                    int(row["quarter"]),
+                    int(row.get("fiscalYear") or row["year"]),
+                    datetime.strptime(row["date"][:10], "%Y-%m-%d").date(),
+                ))
+            except (KeyError, TypeError, ValueError):
                 continue
-            quarter = row.get("quarter")
-            fiscal_year = row.get("fiscalYear") or row.get("year")
-            call_date = row.get("date")
-            if quarter is None or fiscal_year is None or call_date is None:
-                continue
-            result.append([quarter, fiscal_year, call_date])
-        return result
+        return calls
 
     async def get_historical_earnings_calendar(
         self, symbol: str, limit: int = 20
@@ -730,41 +737,6 @@ class FMPClient:
         return await self._make_request("company-screener", params=params)
 
     # =====================================================================
-    # Sector Performance
-    # =====================================================================
-
-    async def get_sector_performance(
-        self, target_date: Optional[str] = None
-    ) -> List[Dict]:
-        """Daily snapshot of US sector performance (NASDAQ-listed names).
-
-        Stable's ``sector-performance-snapshot?date=`` requires a date and
-        returns ``[]`` on weekends/holidays; when no date is supplied we walk
-        back up to 7 calendar days to find the most recent trading day, which
-        matches v3's implicit "latest available" behaviour. The numeric
-        ``averageChange`` is rendered as a percentage string under
-        ``changePctStr`` (see :func:`_format_sector_change_pct`).
-
-        The endpoint is per-exchange and defaults to NASDAQ-listed constituents
-        only — the same scope v3's ``sectors-performance`` returned.
-        """
-        if target_date:
-            data = await self._make_request(
-                "sector-performance-snapshot", params={"date": target_date}
-            )
-            return [_format_sector_change_pct(row) for row in (data or [])]
-
-        today = _today_utc()
-        for offset in range(7):
-            probe = (today - timedelta(days=offset)).isoformat()
-            data = await self._make_request(
-                "sector-performance-snapshot", params={"date": probe}
-            )
-            if data:
-                return [_format_sector_change_pct(row) for row in data]
-        return []
-
-    # =====================================================================
     # Technical Indicators
     # =====================================================================
 
@@ -850,6 +822,13 @@ class FMPClient:
         )
         return walk.eod_answer(rows, from_date)
 
+    async def get_eod_closes(self, symbol: str, from_date: str, to_date: str) -> List[Dict]:
+        """Daily closes only (``date``, ``price``), the light form of the EOD series."""
+        return await self._make_request(
+            "historical-price-eod/light",
+            params={"symbol": symbol, "from": from_date, "to": to_date},
+        )
+
     async def get_intraday_chart(
         self,
         symbol: str,
@@ -922,11 +901,14 @@ class FMPClient:
     # =====================================================================
 
     async def search_stocks(self, query: str, limit: int = 50) -> List[Dict]:
-        """Search across symbols AND company names.
+        """Search across symbols AND company names, up to *limit* from each.
 
         v3 ``search`` matched both. Stable splits this into ``search-symbol``
         (symbol prefix match) and ``search-name`` (company name match);
-        we call both in parallel and merge by symbol.
+        we call both in parallel and merge by symbol. The union is not cut
+        back to *limit*: ``search-symbol`` fills it on a short prefix in its
+        own order (``nv`` leaves out NVDA), and the name matches are what
+        bring the listing back for the caller to rank.
         """
         sym_task = self._make_request(
             "search-symbol", params={"query": query, "limit": limit}
@@ -946,7 +928,7 @@ class FMPClient:
                 sym = row.get("symbol")
                 if sym and sym not in merged:
                     merged[sym] = row
-        return list(merged.values())[:limit]
+        return list(merged.values())
 
     # =====================================================================
     # Macro & Economic Data

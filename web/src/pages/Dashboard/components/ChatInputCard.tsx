@@ -6,6 +6,7 @@ import { useChatInput } from '../hooks/useChatInput';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileFabChat } from '@/components/ui/mobile-fab-chat';
 import { staggerDelay } from '@/lib/motion';
+import { draftKeys } from '@/lib/composerDrafts';
 
 /**
  * Floating chat input wrapper for dashboard.
@@ -32,10 +33,10 @@ function ChatInputCard() {
 
   const SUGGESTION_CHIPS = useMemo<string[]>(
     () => [
-      t('dashboard.chatInputCard.suggestion1'),
-      t('dashboard.chatInputCard.suggestion2'),
-      t('dashboard.chatInputCard.suggestion3'),
-      t('dashboard.chatInputCard.suggestion4'),
+      t('dashboard:chatInputCard.suggestion1'),
+      t('dashboard:chatInputCard.suggestion2'),
+      t('dashboard:chatInputCard.suggestion3'),
+      t('dashboard:chatInputCard.suggestion4'),
     ],
     [t],
   );
@@ -61,13 +62,14 @@ function ChatInputCard() {
           <ChatInput
             ref={chatInputRef}
             onSend={handleMobileSend}
+            draftKey={draftKeys.dashboard}
             disabled={isLoading}
             scope={scope}
             onScopeChange={setScope}
             workspaces={workspaces}
             selectedWorkspaceId={selectedWorkspaceId}
             onWorkspaceChange={setSelectedWorkspaceId}
-            placeholder={t('dashboard.chatInputCard.placeholderMobile')}
+            placeholder={t('dashboard:chatInputCard.placeholderMobile')}
             minRows={2}
           />
         </div>
@@ -113,13 +115,14 @@ function ChatInputCard() {
           <ChatInput
             ref={chatInputRef}
             onSend={sendComposer}
+            draftKey={draftKeys.dashboard}
             disabled={isLoading}
             scope={scope}
             onScopeChange={setScope}
             workspaces={workspaces}
             selectedWorkspaceId={selectedWorkspaceId}
             onWorkspaceChange={setSelectedWorkspaceId}
-            placeholder={t('dashboard.chatInputCard.placeholderDesktop')}
+            placeholder={t('dashboard:chatInputCard.placeholderDesktop')}
             minRows={2}
           />
         </div>

@@ -9,9 +9,9 @@ The compiler handles:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import cached_property
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import structlog
 
@@ -28,6 +28,7 @@ from ptc_agent.agent.prompts import (
     workspace_path_vars,
 )
 from ptc_agent.agent.subagents.definition import SubagentDefinition
+from src.llms.model_identity import client_label, model_label
 
 if TYPE_CHECKING:
     from ptc_agent.agent.context_stack import SubagentContext
@@ -60,6 +61,16 @@ def _with_preloaded(prompt: str, preloaded: str) -> str:
     return f"{prompt.rstrip()}\n\n<preloaded_skills>\n{preloaded}\n</preloaded_skills>\n"
 
 
+class SandboxTools(Protocol):
+    """Builds a subagent's own code and shell tools, limited to ``allowed``
+    connectors. Without ``sets_aside`` the code tool waits on its run rather
+    than set it aside for a message, since no shell could reach it after."""
+
+    def __call__(
+        self, allowed: frozenset[str] | None, *, sets_aside: bool
+    ) -> list[Any]: ...
+
+
 class _StandIn(str):
     """A turn's value where none exists: set, as a turn's always is, but empty."""
 
@@ -78,7 +89,6 @@ def subagent_template_vars(
     thread_id: str = _STAND_IN,
     files_mounted: bool = True,
     market_watch: bool = True,
-    todo: bool = True,
 ) -> dict[str, Any]:
     """What a subagent's templates read beside the loader's path table.
 
@@ -92,13 +102,13 @@ def subagent_template_vars(
     return {
         "current_time": current_time,
         "thread_id": thread_id,
-        **_tool_gates(defn, market_watch=market_watch, todo=todo),
+        **_tool_gates(defn, market_watch=market_watch),
         **guidance_template_vars(guidance),
         "files_mounted": files_mounted,
     }
 
 
-def _tool_gates(defn: SubagentDefinition, *, market_watch: bool, todo: bool) -> dict[str, bool]:
+def _tool_gates(defn: SubagentDefinition, *, market_watch: bool) -> dict[str, bool]:
     """Which tool tiers this subagent's prompt is allowed to advertise.
 
     The tool guide is shared, the tool sets are not: report-builder binds
@@ -111,11 +121,11 @@ def _tool_gates(defn: SubagentDefinition, *, market_watch: bool, todo: bool) -> 
     bound = set(defn.tools)
     return {
         "market_watch_enabled": market_watch and "finance" in bound,
-        "todo_enabled": "todo" in bound and todo,
         "show_widget_enabled": "show_widget" in bound,
         "chart_annotation_enabled": False,
         "finance_enabled": "finance" in bound,
         "web_enabled": "web_search" in bound,
+        "bash_enabled": "bash" in bound,
     }
 
 
@@ -140,10 +150,19 @@ class SubagentCompiler:
         skill_dirs: list[str] | None = None,
         project: ProjectContext | None = None,
         search_tool: Callable[..., Any] | None = None,
-        sandbox_tools: Callable[[frozenset[str]], list[Any]] | None = None,
+        sandbox_tools: SandboxTools | None = None,
         context: SubagentContext | None = None,
+        prompt_vars: Mapping[str, bool] | None = None,
+        drive: bool = False,
     ) -> None:
         self._sandbox = sandbox
+        # What the prompts may point at of the person's own
+        # (``IdentityGates.prompt_vars``); a bare build leaves the templates'
+        # defaults, which point at all of it.
+        self._prompt_vars = dict(prompt_vars or {})
+        # Whether the build has the Drive route, which a subagent's prompt
+        # names only to one with the file tools.
+        self._drive = drive
         # What each subagent's runtime-context baseline is built from. Without
         # it (bare and test construction) a subagent gets no baseline, and its
         # prompt says nothing that would point at one.
@@ -174,13 +193,14 @@ class SubagentCompiler:
         self._skill_dirs = skill_dirs
         # A subagent whose search or connector access differs from the main
         # agent's runs its own copy of those tools. The builders take the
-        # setting (``search_tool(provider=, depth=)``, ``sandbox_tools(allowed)``);
+        # setting (``search_tool(provider=, depth=)``,
+        # ``sandbox_tools(allowed, sets_aside=)``);
         # without them every subagent shares the main agent's. Copies are
         # made once per distinct setting for this build.
         self._make_search_tool = search_tool
         self._make_sandbox_tools = sandbox_tools
         self._search_tools: dict[tuple[str, str], Any] = {}
-        self._sandbox_tools: dict[frozenset[str], dict[str, Any]] = {}
+        self._sandbox_tools: dict[tuple[frozenset[str] | None, bool], dict[str, Any]] = {}
 
     @property
     def _files_mounted(self) -> bool:
@@ -188,12 +208,26 @@ class SubagentCompiler:
 
     # ── Public API ────────────────────────────────────────────────────
 
-    def compile(self, definition: SubagentDefinition) -> dict[str, Any]:
-        """Compile a single definition into a ``SubAgent`` TypedDict."""
+    def compile(
+        self,
+        definition: SubagentDefinition,
+        *,
+        client: Any | None = None,
+        guidance: str | None = None,
+    ) -> dict[str, Any]:
+        """Compile a single definition into a ``SubAgent`` TypedDict.
+
+        ``client`` and ``guidance`` run it on a model one Task names, over
+        the client and scaffolding its definition would get.
+        """
+        if guidance is None:
+            guidance = self._guidance(definition)
         # A credentialed user's resolved client outranks the definition's
         # string model name.
         resolved = (
-            self._config.client_for_role(
+            client
+            if client is not None
+            else self._config.client_for_role(
                 f"subagent:{definition.name}", fallback_to_main=False
             )
             if self._config is not None
@@ -225,13 +259,20 @@ class SubagentCompiler:
                 # mount serves; code and shell reach them only through it.
                 files="filesystem" in bound or (runs_code and self._files_mounted),
                 writes_files=runs_code or "filesystem" in bound,
-                guidance=self._guidance(definition),
+                guidance=guidance,
+                model=self._model_label(definition, resolved),
             )
-        sections.update(held, security_policy=runs_code)
+        sections.update(
+            held,
+            security_policy=runs_code,
+            # The section tells it to use the file tools; the Drive is not on
+            # the file mount that lets code and shell stand in for memory.
+            drive_system=self._drive and "filesystem" in bound,
+        )
         result: dict[str, Any] = {
             "name": definition.name,
             "description": definition.description,
-            "system_prompt": self._resolve_prompt(definition, sections),
+            "system_prompt": self._resolve_prompt(definition, sections, guidance=guidance),
             "tools": self._resolve_tools(definition),
         }
         if model is not None:
@@ -247,7 +288,7 @@ class SubagentCompiler:
     # ── Prompt resolution ─────────────────────────────────────────────
 
     def _resolve_prompt(
-        self, defn: SubagentDefinition, sections: dict[str, bool]
+        self, defn: SubagentDefinition, sections: dict[str, bool], *, guidance: str
     ) -> str:
         """Resolve the system prompt based on priority.
 
@@ -271,15 +312,15 @@ class SubagentCompiler:
         # Shared template variables
         template_kwargs = subagent_template_vars(
             defn,
-            guidance=self._guidance(defn),
+            guidance=guidance,
             current_time=self._current_time,
             thread_id=self._thread_id,
             files_mounted=self._files_mounted,
             market_watch=(
                 self._config is not None and self._config.feature_enabled("market_watch")
             ),
-            todo=bool(self._tool_sets.get("todo")),
         )
+        template_kwargs.update(self._prompt_vars)
         # Resolve the turn's own folder so workspace_paths renders it
         if self._sandbox is not None and hasattr(self._sandbox, "config"):
             template_kwargs.update(
@@ -322,6 +363,17 @@ class SubagentCompiler:
         ) or resolve_prompt_guidance(
             defn.model or (config.llm.name if config.llm else None)
         )
+
+    def _model_label(self, defn: SubagentDefinition, client: Any | None) -> str | None:
+        """The label of the model this subagent runs, None for the turn's.
+
+        A client is the model and effort it calls. A bare name reaches the
+        graph as a string the manifest never resolves, so no effort goes out
+        with it and none is stated.
+        """
+        if client is not None:
+            return client_label(client)
+        return model_label(defn.model) if defn.model else None
 
     def _identity_line(self, defn: SubagentDefinition) -> str:
         """Build the first-line identity for a subagent."""
@@ -424,11 +476,18 @@ class SubagentCompiler:
             # Connectors are a Code capability, as the settings show them: a
             # shell alone reaches none, though it could start Python.
             allowed = self._allowed_servers(defn) if "execute_code" in defn.tools else frozenset()
-            if allowed is not None:
-                limited = self._sandbox_tools.get(allowed)
+            # A command a message cuts short is set aside for Bash's
+            # ``wait_for``, so with no shell to reach it the code is waited on.
+            sets_aside = "bash" in defn.tools
+            if allowed is not None or not sets_aside:
+                key = (allowed, sets_aside)
+                limited = self._sandbox_tools.get(key)
                 if limited is None:
-                    limited = {t.name: t for t in self._make_sandbox_tools(allowed)}
-                    self._sandbox_tools[allowed] = limited
+                    limited = {
+                        t.name: t
+                        for t in self._make_sandbox_tools(allowed, sets_aside=sets_aside)
+                    }
+                    self._sandbox_tools[key] = limited
                 own.update(limited)
         return own
 

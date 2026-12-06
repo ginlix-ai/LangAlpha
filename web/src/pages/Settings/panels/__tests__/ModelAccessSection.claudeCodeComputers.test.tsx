@@ -14,11 +14,17 @@ import { queryKeys } from '@/lib/queryKeys';
 import { claudeCodeTokenUrl } from '@/lib/claudeCode';
 import type { ClaudeCodeComputer, ClaudeCodeSetup, ClaudeCodeStatus } from '@/api/model';
 
+vi.mock('@/hooks/useAllModels', () => ({ useAllModels: () => ({ models: {}, metadata: {} }) }));
+vi.mock('@/hooks/useSlotDefaultModels', async (original) => ({
+  ...(await original<typeof import('@/hooks/useSlotDefaultModels')>()),
+  useDefaultModel: () => null,
+}));
 vi.mock('@/hooks/useProviderCatalog', () => ({
   useProviderCatalog: () => ({ keyGroups: [], planGroups: [], localEntries: [], placeOf: () => undefined, optionFor: () => null }),
 }));
 vi.mock('@/hooks/useConfiguredProviders', () => ({
   useConfiguredProviders: () => ({ providers: [], withdrawn: [], configuredSet: new Set(), statusLoading: false, statusError: false }),
+  useOAuthStatus: () => ({ data: undefined }),
 }));
 vi.mock('@/api/model', () => ({
   getClaudeCodeSetup: vi.fn(),
@@ -63,7 +69,7 @@ function render({ flag = true, computers = [MAC, BOX], account = status({}), rou
   flag?: boolean; computers?: ClaudeCodeComputer[]; account?: ClaudeCodeStatus; route?: string; workspaces?: Record<string, string>;
 } = {}) {
   const setup: ClaudeCodeSetup = {
-    state: flag ? 'connected' : 'not_connected', on: flag, computers, saved_token_runs: !flag || account.state !== 'off', cloud: false,
+    state: flag ? 'connected' : 'not_connected', on: flag, computers, saved_token_runs: !flag || account.state !== 'off', cloud: false, too_small: [],
   };
   (getClaudeCodeSetup as Mock).mockResolvedValue(setup);
   (getClaudeCodeStatus as Mock).mockResolvedValue(account);
@@ -83,8 +89,8 @@ const view = async () => {
 };
 /** A computer's row in the view, found by the computer's name. */
 const rowOf = async (name: string) => (await within(await view()).findByText(name)).closest('li') as HTMLElement;
-/** The saved token's row, in the view's Saved token group. */
-const savedRowOf = async () => within((await within(await view()).findByText('Saved token')).parentElement as HTMLElement).getByRole('listitem');
+/** The saved token's row, in the view's Setup token group. */
+const savedRowOf = async () => within((await within(await view()).findByText('Setup token')).parentElement as HTMLElement).getByRole('listitem');
 /** The list is read once Claude Code's row is there, before any view is opened. */
 const listRead = async () => {
   await screen.findByText('Claude Code');
@@ -106,11 +112,11 @@ function clickRemove(row: HTMLElement) {
 describe('ModelAccessSection: Claude Code on own computers', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('gives each own computer a row that says it uses its own token, and replaces or removes it', async () => {
+  it('gives each own computer a row that names its account, not that the token is its own, and replaces or removes it', async () => {
     render();
     const row = await rowOf('Studio Mac');
     expect(within(row).getByText('Connected')).toBeInTheDocument();
-    expect(within(row).getByText('Oct 29, 2027').parentElement).toHaveTextContent(/^Uses its own token · user@example\.com · Expires by Oct 29, 2027$/);
+    expect(within(row).getByText('Oct 29, 2027').parentElement).toHaveTextContent(/^user@example\.com · Expires by Oct 29, 2027$/);
     expect(buttonsOf(row)).toEqual(['Replace', 'More actions']);
   });
 
@@ -239,10 +245,11 @@ describe('ModelAccessSection: Claude Code on own computers', () => {
     const { queryClient } = render();
     fireEvent.click(within(await rowOf('Lab box')).getByRole('button', { name: 'Add setup token' }));
     const dialog = screen.getByRole('dialog', { name: 'Add a setup token for Lab box' });
-    expect(within(dialog).getByText(/runs your Claude threads on Lab box/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/puts it on Lab box/)).toBeInTheDocument();
-    // Sign in leads; paste follows under it.
+    expect(within(dialog).getByText(/This token stays on Lab box\./)).toBeInTheDocument();
+    expect(within(dialog).getByText(/puts a token on Lab box/)).toBeInTheDocument();
+    // Sign in leads; paste follows under it, folded until asked for.
     const signIn = within(dialog).getByRole('button', { name: 'Sign in with Claude' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Already have a setup token? Paste it' }));
     const paste = within(dialog).getByLabelText('Setup token');
     expect(signIn.compareDocumentPosition(paste) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.change(paste, { target: { value: TOKEN } });
@@ -267,7 +274,7 @@ describe('ModelAccessSection: Claude Code on own computers', () => {
   it('says the saved token takes over, where this server runs turns on one', async () => {
     render({ account: status({ state: 'signed_in', saved: true }) });
     const mac = await rowOf('Studio Mac');
-    await within(mac).findByText('Uses its own token', { exact: false });
+    await within(mac).findByText('user@example.com', { exact: false });
     clickRemove(mac);
     expect(screen.getByText(/Claude Code there then uses your saved token/)).toBeInTheDocument();
   });
@@ -344,11 +351,11 @@ describe('ModelAccessSection: Claude Code on own computers', () => {
   it("names the saved token in a group of its own beside the computers' rows, and only there", async () => {
     render({ account: status({ state: 'signed_in', saved: true }) });
     const saved = await savedRowOf();
-    expect(within(saved).getByText('For computers without a token')).toBeInTheDocument();
+    expect(within(saved).getByText('Your setup token')).toBeInTheDocument();
     expect(buttonsOf(saved)).toEqual(['Replace', 'More actions']);
     const computers = (await within(await view()).findByText('Your computers')).parentElement as HTMLElement;
-    expect(within(computers).queryByText('For computers without a token')).toBeNull();
-    expect(within(computers).queryByText('Saved token')).toBeNull();
+    expect(within(computers).queryByText('Your setup token')).toBeNull();
+    expect(within(computers).queryByText('Setup token')).toBeNull();
   });
 
   // A hosted deployment runs Claude Code only on the user's own computers.
@@ -357,8 +364,8 @@ describe('ModelAccessSection: Claude Code on own computers', () => {
     await listRead();
     expect(screen.queryByRole('dialog')).toBeNull();
     await rowOf('Studio Mac');
-    expect(screen.queryByText('Saved token')).toBeNull();
-    expect(screen.queryByText('Its own setup token, not your Claude Code sign-in')).toBeNull();
+    expect(screen.queryByText('Setup token')).toBeNull();
+    expect(screen.queryByText('Runs Claude Code on this server')).toBeNull();
   });
 
   describe('with Claude Code off', () => {

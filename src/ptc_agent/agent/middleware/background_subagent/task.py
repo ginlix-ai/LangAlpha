@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from ptc_agent.config.agent import TaskAsk, TaskModel
     from src.utils.cache.stream_quota import StreamQuota
     from src.utils.stream_coalescing import DeltaCoalescer
 
@@ -56,6 +57,35 @@ def bare_task_id(task_id: str | None) -> str | None:
     if task_id.startswith(_DISPLAY_PREFIX) and len(task_id) > 6:
         return task_id.removeprefix(_DISPLAY_PREFIX)
     return task_id
+
+
+def resume_call(task_id: str) -> str:
+    """The Task call that resumes ``task_id``, as the agent's notices show it."""
+    return f'Task(action="resume", task_id="{task_id}", prompt="...")'
+
+
+def task_not_found(task_id: str) -> str:
+    """The error for a task id this thread has no task under."""
+    return (
+        f"Error: {_DISPLAY_PREFIX}{task_id} not found in this thread. Check the "
+        f"task_id; ThreadStatus lists this thread's tasks."
+    )
+
+
+#: What a Task call does; its meaning is in the Task description's Args.
+TaskAction = Literal["init", "update", "resume", "stop"]
+
+
+def missing_task_argument(
+    action: str, description: str | None, prompt: str | None
+) -> str | None:
+    """The error for an argument ``action`` requires that the call left
+    out, or None. ``stop`` needs neither."""
+    if action == "init" and not description:
+        return 'Error: description is required for "init".'
+    if action in ("init", "update", "resume") and not prompt:
+        return f'Error: prompt is required for "{action}".'
+    return None
 
 
 WORKFLOW_SUBAGENT_TYPE = "workflow"
@@ -102,6 +132,15 @@ class BackgroundTask:
     handler_task: asyncio.Task | None = None
     """The underlying tool handler task executing the subagent."""
 
+    stragglers: set[asyncio.Task] = field(default_factory=set)
+    """Work the writer left running past a bounded close: a graph step or a
+    stream close that would not stop in time. It can still checkpoint, so it
+    counts among the live writers."""
+
+    stop_at: float | None = None
+    """Wall-clock time the current round's own clock stops it, stop grace
+    included, when it runs on one."""
+
     created_at: float = field(default_factory=time.time)
     """Timestamp when the task was created."""
 
@@ -141,17 +180,7 @@ class BackgroundTask:
     - A user-visible text ``message_chunk`` event is captured.
 
     Reasoning, reasoning-signal, tool_calls, and tool_call_result events
-    are deliberately excluded — they're high-volume pacing noise. The
-    OrphanCollector liveness check falls back to ``cur_events > prev_events``
-    for tool-only progression, so idle detection still works."""
-
-    alive_at: float = field(default_factory=time.time)
-    """Epoch seconds of the last stream heartbeat, which beats only while a
-    model call runs. The OrphanCollector reads it as progress too: a model
-    can go ``STREAM_CHUNK_TIMEOUT_S`` without a chunk, on each of two
-    attempts, and a task with no event for the collector's idle timeout
-    reads as abandoned and loses the claim that bills it and keeps its
-    events."""
+    are deliberately excluded — they're high-volume pacing noise."""
 
     agent_id: str = ""
     """Stable unique identity: '{subagent_type}:{uuid4}'."""
@@ -198,6 +227,17 @@ class BackgroundTask:
     ``registry.current_run_id`` at register time. Collectors filter by this
     so subagents from prior turns can't get claimed by a later turn's
     collector after the registry is reused across turns."""
+
+    runs_on: TaskModel | None = None
+    """The model this round's Task named, resolved and gated before it is
+    admitted; None on its subagent's own. Admission records it and the Task
+    tool runs the graph built for it, so both read the one value."""
+
+    ask: TaskAsk | None = None
+    """What this round's Task named, which admission records whatever it
+    resolved to (the subagent's own model included), so a resume naming none
+    stays on it once the subagent's model moves. None for a run no Task
+    started (a workflow's child)."""
 
     task_run_id: str | None = None
     """This execution's ledger identity (subagent_runs row). Stamped by the
@@ -355,13 +395,17 @@ class BackgroundTask:
         Both count: a cancelled wrapper can return while its shielded handler
         keeps checkpointing, and a kill stamps ``terminal_status`` before
         either has unwound, so neither the status nor one handle says the task
-        has stopped writing.
+        has stopped writing. So do its stragglers.
         """
         return [
             writer
-            for writer in (self.asyncio_task, self.handler_task)
+            for writer in (self.asyncio_task, self.handler_task, *self.stragglers)
             if writer is not None and not writer.done()
         ]
+
+    def keep_straggler(self, work: asyncio.Task) -> None:
+        self.stragglers.add(work)
+        work.add_done_callback(self.stragglers.discard)
 
     @property
     def is_turn_visible(self) -> bool:

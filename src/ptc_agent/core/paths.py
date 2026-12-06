@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import ClassVar
@@ -19,6 +20,17 @@ DEFAULT_SANDBOX_ROOT: str = "/home/workspace"
 LEGACY_SANDBOX_ROOTS: tuple[str, ...] = ("/home/daytona",)
 
 SANDBOX_ROOTS: tuple[str, ...] = (DEFAULT_SANDBOX_ROOT, *LEGACY_SANDBOX_ROOTS)
+
+
+def name_fold(path: str) -> str:
+    """*path* as a Mac's disk compares names, ignoring letter case and Unicode
+    normalization, so two spellings of one folder compare equal.
+
+    A Linux disk tells them apart, but a computer never holds two folders of
+    its own that differ only so (``workspace_layout``), so a check folded this
+    way refuses no folder it would otherwise allow there.
+    """
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", path).casefold())
 
 
 def computer_roots(own: str | None) -> tuple[str, ...]:
@@ -149,6 +161,8 @@ class SandboxLayout:
     # code are refused a command that names it.
     CHANNELS_DIR: ClassVar[str] = ".agents/user/channels"
     WORKFLOWS_DIR: ClassVar[str] = ".agents/workflows"
+    # The Drive: one folder per space the user reaches.
+    DRIVE_DIR: ClassVar[str] = ".agents/drive"
     TMP_DIR: ClassVar[str] = ".agents/tmp"
 
     SYSTEM_DIR: ClassVar[str] = ".system"
@@ -274,6 +288,10 @@ class SandboxLayout:
         return self.join(self.WORKFLOWS_DIR)
 
     @property
+    def drive(self) -> str:
+        return self.join(self.DRIVE_DIR)
+
+    @property
     def system(self) -> str:
         return self.join(self.SYSTEM_DIR)
 
@@ -394,6 +412,10 @@ class WorkspaceLayout:
     SCRATCHPAD_NOTE_DIR: ClassVar[str] = "note"
     # Rendered from each thread's checkpoint and served by the file mount.
     TRANSCRIPTS_DIR: ClassVar[str] = ".agents/transcripts"
+    # In a shared workspace, a member's own memory, one folder per member
+    # named by their short id. Served read-only to the file tools on that
+    # member's turns alone, from the store; nothing of it is ever on disk.
+    MEMBERS_DIR: ClassVar[str] = ".agents/members"
     AGENT_MD_FILE: ClassVar[str] = "agent.md"
     # Task directories sit directly in the folder; only the shared dataset
     # directory has a fixed name.
@@ -525,6 +547,29 @@ class WorkspaceLayout:
 
 DEFAULT_LAYOUT: SandboxLayout = SandboxLayout.default()
 
+# The folder under the Drive that holds the user's own space. It names a
+# space, not a place on the computer, so it is no part of the layout.
+DRIVE_PERSONAL: str = "personal"
+
+
+def drive_file_path(path: str) -> str:
+    """A file's path in the user's own Drive space as the agent's file tools
+    take it: the same in every workspace folder and in Home, so no turn needs
+    a prefix or a computer to name it."""
+    return f"{SandboxLayout.DRIVE_DIR}/{DRIVE_PERSONAL}/{path}"
+
+
+# The folder under the Drive whose ``<comment id>/<name>`` reads a Drive
+# comment's picture. It is no space: nothing lists it and nothing is written
+# there.
+DRIVE_COMMENTS: str = ".comments"
+
+
+def drive_comment_folder(comment_id: str) -> str:
+    """Where Read opens a Drive comment's pictures, as ``drive_file_path``
+    names a file: the same from every workspace folder and from Home."""
+    return f"{SandboxLayout.DRIVE_DIR}/{DRIVE_COMMENTS}/{comment_id}"
+
 # Agent infrastructure is toggleable in listings but hidden in completions.
 AGENT_SYSTEM_DIRS: frozenset[str] = frozenset({
     SandboxLayout.SYSTEM_DIR,
@@ -539,62 +584,6 @@ BACKUP_EXCLUDE_DIRS: frozenset[str] = frozenset({
     SandboxLayout.MCP_SERVERS_DIR,
     ".self-improve",
 })
-
-# Where the file mount links the user's server-held files in, workspace-
-# relative (every workspace folder holds all of them). The server is their
-# only copy: a backup never reads them and a restore never
-# writes them, including rows an older manifest recorded before they were
-# mounted.
-MOUNTED_AGENT_SUBDIRS: tuple[str, ...] = (
-    SandboxLayout.USER_DIR,
-    SandboxLayout.WORKFLOWS_DIR,
-    WorkspaceLayout.MEMORY_DIR,
-    WorkspaceLayout.TRANSCRIPTS_DIR,
-)
-
-# The computer's index of past threads, which the file mount links in at the
-# root alone and writes as it is read.
-THREAD_INDEX: str = f"{SandboxLayout.AGENTS_DIR}/threads.jsonl"
-
-# What the file mount links in at the computer root, besides the thread index;
-# the per-workspace subtrees join them only where an unsplit workspace owns
-# the root.
-ROOT_MOUNTED_AGENT_SUBDIRS: tuple[str, ...] = (
-    SandboxLayout.USER_DIR,
-    SandboxLayout.WORKFLOWS_DIR,
-)
-
-
-def _under_any(relative: str, linked: tuple[str, ...]) -> bool:
-    return any(relative == d or relative.startswith(f"{d}/") for d in linked)
-
-
-def on_file_mount(path: str, workspace: WorkspaceLayout) -> bool:
-    """Whether ``path``, absolute in the sandbox, is one the file mount serves
-    while it runs, for a turn in ``workspace``: under one of its links at the
-    computer root or in a workspace folder."""
-    relative = posixpath.relpath(path, workspace.root)
-    if relative == ".." or relative.startswith("../"):
-        return False
-    if relative == THREAD_INDEX:
-        return True
-    at_root = (
-        MOUNTED_AGENT_SUBDIRS if not workspace.dir_name else ROOT_MOUNTED_AGENT_SUBDIRS
-    )
-    return _under_any(relative, at_root) or _under_any(
-        relative.partition("/")[2], MOUNTED_AGENT_SUBDIRS
-    )
-
-
-# Exclude ephemeral agent data from backup. Both tiers appear because the
-# names are matched workspace-relative and the two tiers can share a folder.
-# The tool package is here because every byte of it (wrappers, docs, config)
-# is re-emitted by the MCP sync into whatever sandbox the restore lands in.
-BACKUP_EXCLUDE_AGENT_SUBDIRS: tuple[str, ...] = (
-    WorkspaceLayout.THREADS_DIR,
-    WorkspaceLayout.TOOLS_DIR,
-    *MOUNTED_AGENT_SUBDIRS,
-)
 
 # Virtual paths route through CompositeFilesystemBackend to LangGraph BaseStore,
 # not sandbox files; expose them here for tooling.
@@ -671,11 +660,16 @@ ALWAYS_HIDDEN_DIR_NAMES: frozenset[str] = frozenset({
 })
 
 ALWAYS_HIDDEN_PATH_SEGMENTS: tuple[str, ...] = ("/__pycache__/",)
+#: What an OS leaves in any folder a person opens in a file browser (Finder's
+#: view settings, Explorer's thumbnails). Never the person's work, so it is
+#: neither listed nor backed up.
+OS_LITTER_BASENAMES: tuple[str, ...] = (".DS_Store", "Thumbs.db")
 ALWAYS_HIDDEN_BASENAMES: tuple[str, ...] = (
     "__init__.py",
     ".bash_logout",
     ".bashrc",
     ".profile",
+    *OS_LITTER_BASENAMES,
 )
 ALWAYS_HIDDEN_SUFFIXES: tuple[str, ...] = (".pyc",)
 #: Every transient file the transfer runtime or the server writes into a
@@ -732,29 +726,6 @@ COMPUTER_ROOT_ENTRIES: frozenset[str] = frozenset({
 })
 
 
-# Fold shared, store-backed user mounts onto the computer root or writes
-# bypass the store. Workspace skills, memory, tools and thread scratch are
-# excluded because they belong to the project folder.
-COMPUTER_AGENT_SUBTREES: tuple[str, ...] = (
-    SandboxLayout.USER_DIR,
-    SandboxLayout.WORKFLOWS_DIR,
-    SandboxLayout.TMP_DIR,
-)
-
-
-def computer_tier_relative_path(path: str | None) -> str | None:
-    """Accept mount-relative spellings; absolute sandbox paths already identify their tier."""
-    candidate = (path or "").strip()
-    if candidate.startswith("/"):
-        candidate = candidate.lstrip("/")
-    while candidate.startswith("./"):
-        candidate = candidate[2:]
-    for subtree in COMPUTER_AGENT_SUBTREES:
-        if candidate == subtree or candidate.startswith(f"{subtree}/"):
-            return candidate
-    return None
-
-
 def grep_working_dir(search_path: str, *, folder: str, root: str) -> str:
     """The directory Grep runs rg in, which is where rg matches a ``glob``
     filter from: the computer root for a search of the root's ``.agents`` or
@@ -789,135 +760,6 @@ def strip_previous_dir_name(
     if first and any(folded == name.casefold() for name in previous_dir_names):
         return rest
     return None
-
-
-def _root_entry_in_folder(
-    path: str,
-    *,
-    workspace: str,
-    root: str,
-    siblings: Sequence[str] | None,
-    previous: Sequence[str] = (),
-) -> str | None:
-    """A loose root entry re-read as this project's own file, or None to keep the path.
-
-    The computer root's real entries are the reserved tiers and one folder per
-    project, so an absolute root path naming anything else is a pre-split
-    spelling of this project's file: a turn resumed from before the folder
-    existed, or a link stored when the workspace was the whole machine. Left at
-    the root the write lands beside the folders, where no route serves it and
-    no mirror scans it. A folder the workspace was renamed out of (``previous``)
-    names the current folder, so its entry is dropped rather than nested. A
-    sibling's folder is spelled as itself, since a turn may write there on
-    purpose, which is why ``siblings`` of None -- a caller that cannot
-    enumerate the machine's folders -- leaves every path alone rather than
-    reading a sibling's as its own.
-    """
-    if siblings is None or workspace == root or not path.startswith(f"{root}/"):
-        return None
-    relative = path[len(root) + 1 :]
-    first = relative.split("/", 1)[0]
-    if (
-        not first
-        or first in COMPUTER_ROOT_ENTRIES
-        or first in siblings
-        or first == posixpath.basename(workspace)
-    ):
-        return None
-    inside = strip_previous_dir_name(relative, previous)
-    return lexical_path(f"{workspace}/{relative if inside is None else inside}")
-
-
-def resolve_agent_path(
-    path: str | None,
-    *,
-    workspace: str,
-    root: str,
-    allowed: Sequence[str],
-    sibling_dir_names: Sequence[str] | None = None,
-    previous_dir_names: Sequence[str] = (),
-) -> str:
-    """Fold an agent's spelling of a path onto the directory it names.
-
-    The one funnel every agent path reaches the sandbox and the validator
-    through, so every result is collapsed (``lexical_path``): a ``..`` left in
-    place would name a sibling's folder while still passing a prefix test
-    against the computer root. ``workspace`` is the turn's folder and ``root``
-    the computer; the split matters because the store-backed user mounts are
-    keyed on the root-anchored prefix, so a computer-tier name folded into the
-    folder would miss every route and write a real file the store never sees.
-    An absolute path that lands on an unowned root entry, or in a folder the
-    workspace was renamed out of, folds too, per :func:`_root_entry_in_folder`.
-    """
-    if path in (None, "", ".", "/"):
-        return workspace
-    assert path is not None
-    path = path.strip()
-    for allowed_dir in allowed:
-        if path == allowed_dir or path.startswith(allowed_dir.rstrip("/") + "/"):
-            collapsed = lexical_path(path)
-            return (
-                _root_entry_in_folder(
-                    collapsed,
-                    workspace=workspace,
-                    root=root,
-                    siblings=sibling_dir_names,
-                    previous=previous_dir_names,
-                )
-                or collapsed
-            )
-    computer_relative = computer_tier_relative_path(path)
-    if computer_relative is not None:
-        return lexical_path(f"{root}/{computer_relative}")
-    if path.startswith("/"):
-        return lexical_path(f"{workspace}{path}")
-    return lexical_path(f"{workspace}/{path}")
-
-
-def machine_path(path: str | None, *, base: str, home: str | None = None) -> str:
-    """A path as the machine spells it: absolute as written, relative from
-    ``base``. For a call with no virtual namespace, where folding ``/x`` under
-    a folder would quietly name another file than the one the agent meant.
-
-    ``~`` and ``~/x`` name ``home``, the login user's on that machine. Without
-    one, and for ``~user``, the path is left as written, which no allow list
-    holds.
-    """
-    candidate = (path or "").strip()
-    if candidate in ("", "."):
-        return base
-    if home and (candidate == "~" or candidate.startswith("~/")):
-        return lexical_path(f"{home.rstrip('/')}/{candidate[2:]}")
-    if candidate.startswith(("/", "~")):
-        return lexical_path(candidate)
-    return lexical_path(f"{base}/{candidate}")
-
-
-def virtual_agent_path(path: str, *, workspace: str, root: str) -> str:
-    """The inverse of :func:`resolve_agent_path`, where one exists.
-
-    A path only gets a virtual spelling when that spelling folds back onto the
-    same file. The virtual namespace is anchored on the turn's folder, so the
-    two that qualify are a file inside the folder and a computer-tier name.
-    Everything else (a sibling's folder, the root itself, ``/tmp``) keeps its
-    absolute path, which is already a spelling both directions agree on.
-    """
-    path = lexical_path(path)
-    if path == workspace:
-        return "/"
-    if path.startswith(workspace + "/"):
-        virtual = path[len(workspace) :]
-        if workspace != root and computer_tier_relative_path(virtual) is not None:
-            # A real file left inside the folder under a computer-tier name has
-            # no virtual spelling of its own: that spelling belongs to the
-            # mount at the root.
-            return path
-        return virtual
-    if path.startswith(root + "/"):
-        virtual = path[len(root) :]
-        if computer_tier_relative_path(virtual) is not None:
-            return virtual
-    return path
 
 
 def is_agent_notes_path(relative_path: str | None) -> bool:

@@ -12,7 +12,7 @@ import shlex
 import time
 from secrets import token_hex
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -63,6 +63,17 @@ _ASSET_SYNC_CONTEXT: ContextVar[
     tuple[Any, tuple[Any, ...] | None, Mapping[str, str] | None] | None
 ] = ContextVar("asset_sync_context", default=None)
 
+#: The connector registry the running sync publishes. Its own, not
+#: ``sandbox.mcp_registry``: that one is the session's, which a sibling
+#: workspace's connector install reassigns while this sync awaits.
+_SYNC_REGISTRY: ContextVar[Any] = ContextVar("sync_registry", default=None)
+
+
+def sync_registry(sandbox: "PTCSandbox") -> Any:
+    """The registry a sync reads: its own inside one, else the sandbox's."""
+    bound = _SYNC_REGISTRY.get()
+    return bound if bound is not None else sandbox.mcp_registry
+
 
 @contextmanager
 def asset_sync_context(
@@ -92,16 +103,16 @@ async def _tool_sync_context(
     mcp_servers: tuple[Any, ...] | None = None,
 ) -> AsyncIterator[None]:
     async with sandbox._tool_refresh_lock:
-        previous_registry = sandbox.mcp_registry
         previous_servers = sandbox.config.mcp.servers
-        if mcp_registry is not None:
-            sandbox.mcp_registry = mcp_registry
+        bound = _SYNC_REGISTRY.set(
+            mcp_registry if mcp_registry is not None else sandbox.mcp_registry
+        )
         if mcp_servers is not None:
             sandbox.config.mcp.servers = list(mcp_servers)
         try:
             yield
         finally:
-            sandbox.mcp_registry = previous_registry
+            _SYNC_REGISTRY.reset(bound)
             sandbox.config.mcp.servers = previous_servers
 
 
@@ -136,6 +147,19 @@ async def _read_vault_digest(sandbox: "PTCSandbox") -> str | None:
     return _VAULT_UNREADABLE
 
 
+def _vault_is_behind(vault_secrets: Mapping[str, str] | None, on_disk: str | None) -> bool:
+    """Whether the root vault file holds other content than ``vault_secrets``."""
+    if vault_secrets is None:
+        return False
+    # No file rather than an empty one, so vault.list_names() is [].
+    wanted = (
+        hashlib.sha256(_canonical_vault_json(vault_secrets)).hexdigest()
+        if vault_secrets
+        else None
+    )
+    return on_disk != wanted
+
+
 async def _publish_changed_vault(
     sandbox: "PTCSandbox",
     vault_secrets: Mapping[str, str] | None,
@@ -146,13 +170,10 @@ async def _publish_changed_vault(
     ``None`` is a caller with nothing to say about the vault. ``on_disk`` is
     :func:`_read_vault_digest`'s answer.
     """
-    if vault_secrets is None:
+    if not _vault_is_behind(vault_secrets, on_disk):
         return False
+    assert vault_secrets is not None
     content = _canonical_vault_json(vault_secrets)
-    # No file rather than an empty one, so vault.list_names() is [].
-    wanted = hashlib.sha256(content).hexdigest() if vault_secrets else None
-    if on_disk == wanted:
-        return False
     assert sandbox.runtime is not None
     path = sandbox.layout.vault_secrets
     if vault_secrets:
@@ -192,9 +213,10 @@ def _compute_tool_schema_hash(sandbox: "PTCSandbox") -> str:
     Captures tool names + input schemas so that adding/removing/modifying
     a tool on a running MCP server is detected even if the .py file is unchanged.
     """
-    if not sandbox.mcp_registry:
+    registry = sync_registry(sandbox)
+    if not registry:
         return ""
-    all_tools = sandbox.mcp_registry.get_all_tools()
+    all_tools = registry.get_all_tools()
     parts: list[str] = []
     for server_name in sorted(all_tools):
         for tool in sorted(all_tools[server_name], key=lambda t: t.name):
@@ -442,9 +464,7 @@ async def _compute_sandbox_manifest(
     src_dir = (repo_root / "src").resolve()
     internal_files = {
         str(rel): _sha256_file(local)
-        for local, rel in _internal_package_files(
-            src_dir, livefs=sandbox.mounts_livefs
-        )
+        for local, rel in _internal_package_files(src_dir, type(sandbox.provider))
     }
     if internal_files:
         # The vault helper ships in the same upload but is generated rather
@@ -730,6 +750,8 @@ async def sync_sandbox_assets(
     disabled_skills: frozenset[str] = frozenset(),
     reusing_sandbox: bool = False,
     force_refresh: bool = False,
+    rebuild_overlay: bool = False,
+    known_layout_version: int | None = None,
     project: ProjectContext | None = None,
     root_owner_dir_name: str | None = None,
     workspace_dir_names: tuple[str, ...] = (),
@@ -761,6 +783,15 @@ async def sync_sandbox_assets(
             labels the sync's metrics: what is uploaded follows the sandbox's
             manifest, which on a new sandbox records what setup put there.
         force_refresh: Force re-upload of all modules regardless of manifest.
+        rebuild_overlay: Build this project's tool overlay again whatever the
+            ledger says of it, for one whose generated config is gone or
+            damaged. The computer-wide modules still follow the manifest.
+        known_layout_version: The layout the host's own record says this
+            computer is at. No migration from below it runs, whatever the
+            manifest says or fails to say: a sync that runs beside a turn
+            must not move the folders the turn reads. A floor, not a refusal
+            to sync: a computer that lost its manifest would otherwise go
+            unsynced on every turn.
         project: Which project this sync is for, carrying its id and its
             folder on the computer. None is a machine with no project on
             it yet, which still owns the root. The folder travels here and
@@ -793,8 +824,9 @@ async def sync_sandbox_assets(
     if user_skill_dir:
         skill_dirs = list(skill_dirs or []) + [user_skill_dir]
 
-    async with _tool_sync_context(
-        sandbox, mcp_registry=mcp_registry, mcp_servers=mcp_servers
+    async with (
+        _tool_sync_context(sandbox, mcp_registry=mcp_registry, mcp_servers=mcp_servers),
+        AsyncExitStack() as writing,
     ):
         await sandbox.ensure_sandbox_ready()
 
@@ -848,11 +880,9 @@ async def sync_sandbox_assets(
         tool_version = local_manifest["modules"]["tool_modules"]["version"]
         # The shared manifest may describe a sibling that discovered identical
         # tools first. Only this project's completed install satisfies its sync.
-        overlay_missing = bool(
-            project.dir_name
-            and sandbox.mcp_registry is not None
-            and union_ledger.get("tool_versions", {}).get(project.claim)
-            != tool_version
+        claimed = union_ledger.get("tool_versions", {}).get(project.claim)
+        overlay_due = sync_registry(sandbox) is not None and (
+            rebuild_overlay or bool(project.dir_name and claimed != tool_version)
         )
         _mark_sync("manifest")
 
@@ -861,8 +891,13 @@ async def sync_sandbox_assets(
         # v1, so a failed first manifest write cannot replay old moves.
         first_layout = type(sandbox.provider).first_layout_version
         remote_layout = max(
-            (remote_manifest or {}).get("layout_version", 1), first_layout
+            (remote_manifest or {}).get("layout_version", 1),
+            first_layout,
+            known_layout_version or 0,
         )
+        if remote_layout < CURRENT_LAYOUT_VERSION:
+            # A migration moves every workspace's folder.
+            writing.callback(sandbox.assets.hold_computer())
         layout_version = await run_layout_migrations(
             sandbox.runtime,
             sandbox._work_dir,
@@ -874,6 +909,9 @@ async def sync_sandbox_assets(
         # Only stamp after every migration succeeds; failure leaves the old
         # manifest intact so the next acquisition retries the move.
         local_manifest["layout_version"] = layout_version
+        if _vault_is_behind(vault_secrets, vault_on_disk):
+            # The vault file is every workspace's as well.
+            writing.callback(sandbox.assets.hold_computer())
         await _publish_changed_vault(sandbox, vault_secrets, vault_on_disk)
 
         # 3. Determine which modules changed (pure CPU). An unreadable manifest
@@ -886,13 +924,17 @@ async def sync_sandbox_assets(
             for mod_name, mod_data in local_manifest["modules"].items():
                 remote_mod = remote_manifest.get("modules", {}).get(mod_name)
                 if mod_name == "tool_modules" and project.dir_name:
-                    if overlay_missing:
+                    if overlay_due:
                         changed_modules.add(mod_name)
                 elif (
                     remote_mod is None
                     or remote_mod.get("version") != mod_data["version"]
                 ):
                     changed_modules.add(mod_name)
+            if "skills" in changed_modules and await _carry_held_collisions(
+                sandbox, remote_manifest, local_manifest
+            ):
+                changed_modules.discard("skills")
 
         if not changed_modules:
             # `is None` guard (like the slow path): the cached manifest may
@@ -914,7 +956,7 @@ async def sync_sandbox_assets(
                         )
                 if sandbox._skills_manifest is None:
                     sandbox._skills_manifest = skills_mod
-            if not (layout_moved or overlay_missing):
+            if not (layout_moved or overlay_due):
                 return SyncResult(
                     refreshed_modules=[],
                     forced=False,
@@ -927,6 +969,12 @@ async def sync_sandbox_assets(
             # hash can carry. Fall through: every upload below is a no-op with
             # nothing changed, and the manifest write at the end records the
             # new version.
+
+        # From here the sync writes: packages, server files, the shared tool
+        # wrappers and client, and skills are what every workspace on the
+        # computer imports, so all of them wait until it is through, however
+        # it ends.
+        writing.callback(sandbox.assets.hold_computer())
 
         refreshed: list[str] = []
         skill_collisions: set[str] = set()
@@ -1004,16 +1052,31 @@ async def sync_sandbox_assets(
         _mark_sync("uploads")
 
         # Group 2: tool_modules AFTER mcp_servers (intent: derived from MCP definitions)
-        if "tool_modules" in changed_modules or overlay_missing:
+        install_tools = "tool_modules" in changed_modules or overlay_due
+        if install_tools:
             if on_progress:
                 on_progress("Regenerating tool modules...")
             await sandbox._install_tool_modules(
-                project=project, tool_version=tool_version
+                project=project,
+                tool_version=tool_version,
+                mcp_registry=sync_registry(sandbox),
             )
             refreshed.append("tool_modules")
             _mark_sync("tool_modules")
+
+        # A daemon already listening (a reconnect starts one before this
+        # sync) keeps the client, servers and packages it imported until it
+        # stops, so it is replaced when this sync replaced any of them,
+        # whether or not it installed tools. Every install rewrites the
+        # client, so what tells of it is the version the last finished sync
+        # recorded. A replacement waits for the calls the daemon is running,
+        # a sibling workspace's included, so one on current code is left be.
+        runs_old_code = _client_codegen(remote_manifest) != _client_codegen(
+            local_manifest
+        ) or not {"mcp_servers", "internal_packages"}.isdisjoint(refreshed)
+        if install_tools or runs_old_code:
             try:
-                await sandbox._start_internal_mcp_servers()
+                await sandbox._start_internal_mcp_servers(replace=runs_old_code)
             except Exception as e:
                 logger.warning("Failed to refresh MCP servers", error=str(e))
             _mark_sync("mcp_start")
@@ -1040,6 +1103,7 @@ async def sync_sandbox_assets(
             mod = local_manifest["modules"]["skills"]
             collision_key = ",".join(sorted(skill_collisions))
             mod["collisions"] = sorted(skill_collisions)
+            mod["base_version"] = mod["version"]
             mod["version"] = hashlib.sha256(
                 f"{mod['version']}|collisions:{collision_key}".encode()
             ).hexdigest()
@@ -1172,6 +1236,67 @@ async def _collect_local_skill_names(
         return names
 
     return await asyncio.to_thread(build)
+
+
+def _held_by_another(lock: Mapping[str, Any], name: str) -> bool:
+    """Whether the asset sync may not write over ``name``: the agent installed
+    it, or the reconciler links it to a workspace's skill row."""
+    from ptc_agent.agent.middleware.skills.lock import is_agent_installed, is_linked
+
+    entry = lock.get(name)
+    # The lock sits where sandbox code can rewrite it.
+    return isinstance(entry, dict) and (is_agent_installed(entry) or is_linked(entry))
+
+
+def _client_codegen(manifest: dict[str, Any] | None) -> str | None:
+    """The generated client's version a manifest records, if it records one."""
+    tool_modules = (manifest or {}).get("modules", {}).get("tool_modules", {})
+    return tool_modules.get("source_versions", {}).get("client_codegen")
+
+
+async def _carry_held_collisions(
+    sandbox: "PTCSandbox",
+    remote_manifest: dict[str, Any] | None,
+    local_manifest: dict[str, Any],
+) -> bool:
+    """Carry the recorded collision stamp into ``local_manifest`` when the
+    skills differ from the recorded ones only by it and the names held now
+    are exactly the stamped ones; answers whether it did.
+
+    An upload would then skip the same names and write the same stamp, at a
+    full skills pass per start, forever. Carried, the delivered names still
+    leave those out, and the upload runs again once a name frees, another
+    is taken, or a skill changes. One lock read decides it.
+    """
+    remote = ((remote_manifest or {}).get("modules") or {}).get("skills") or {}
+    local = local_manifest["modules"]["skills"]
+    collisions = remote.get("collisions")
+    stamped = remote.get("version")
+    # The manifest sits where sandbox code can rewrite it, and anything this
+    # check cannot read means upload, never a failed sync.
+    if (
+        not isinstance(collisions, list)
+        or not collisions
+        or not all(isinstance(name, str) for name in collisions)
+        or not isinstance(stamped, str)
+        or remote.get("base_version") != local["version"]
+    ):
+        return False
+    try:
+        lock = await sandbox._download_skills_lock()
+    except Exception:
+        return False
+    if not lock:
+        return False
+    held = {name for name in local.get("skills", {}) if _held_by_another(lock, name)}
+    if held != set(collisions):
+        return False
+    local.update(version=stamped, base_version=local["version"], collisions=collisions)
+    if sandbox._skills_manifest is None:
+        # The upload this replaces folds the agent's own skills in from the
+        # lock; this read has them, so nothing reads it twice.
+        sandbox._build_complete_skills_cache(local, {"skills": lock})
+    return True
 
 
 async def _download_skills_lock(sandbox: "PTCSandbox") -> dict[str, Any] | None:
@@ -1321,7 +1446,6 @@ async def _upload_skills(
         folds these into the module version so the skipped upload retries).
     """
     from ptc_agent.agent.middleware.skills import skills_outside_sandbox
-    from ptc_agent.agent.middleware.skills.lock import is_agent_installed, is_linked
 
     disabled = _resolve_disabled_skills(disabled)
 
@@ -1401,13 +1525,7 @@ async def _upload_skills(
     # retries once the name frees up). Same predicate pair as the prune side.
     if existing_lock:
         collisions = {
-            name
-            for name in final_skills
-            if name in existing_lock
-            and (
-                is_agent_installed(existing_lock[name])
-                or is_linked(existing_lock[name])
-            )
+            name for name in final_skills if _held_by_another(existing_lock, name)
         }
     else:
         # No lock means either a fresh sandbox or a failed read, and the two

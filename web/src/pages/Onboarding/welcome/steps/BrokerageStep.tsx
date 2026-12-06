@@ -21,6 +21,7 @@ import { useBrokerageConnect } from '@/pages/Plugins/hooks/useBrokerageConnect';
 import { spendConnectLanding, useWelcomeLanding } from '@/pages/Plugins/hooks/useConnectLanding';
 import { welcomeUrl } from '../paths';
 import { useBrokers, type ResolvedBroker } from '../useBrokers';
+import { doorSlot } from '@/components/ui/button-class';
 
 /**
  * Connect a brokerage, or pass. Each broker is the Brokerages tab's own card,
@@ -83,7 +84,7 @@ export function BrokerageStep({
     <div className="@container">
       {listError ? (
         <LoadFailed
-          what={t(offersError ? 'plugins.loadFailed.brokerages' : 'plugins.loadFailed.mcp')}
+          what={t(offersError ? 'plugins:loadFailed.brokerages' : 'plugins:loadFailed.mcp')}
           error={listError}
           onRetry={() => {
             if (offersError) void brokers.refetchOffers();
@@ -166,6 +167,7 @@ function ElsewhereRow({ onClick }: { onClick: () => void }) {
         type="button"
         onClick={onClick}
         data-testid="welcome-elsewhere"
+        {...doorSlot()}
         className="group inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-md border border-(--color-border-default) px-4 text-sm font-medium text-(--color-text-primary) press hover:bg-(--color-bg-hover)"
       >
         <span>{t('onboarding.welcome.brokerage.elsewhereAction')}</span>
@@ -247,7 +249,7 @@ function TradingPermissionPick({ onPreparing }: { onPreparing: (work: Promise<vo
   if (permission.data === undefined) return null;
   return (
     // Fades in when a broker switched back on here is the first connected.
-    <WizardSection title={t('settings.tradingPermission.title')} titleId={titleId} className="wizard-fade-in mt-10">
+    <WizardSection title={t('settings:tradingPermission.title')} titleId={titleId} className="wizard-fade-in mt-10">
       <p className="-mt-1.5 mb-3 text-[0.8125rem] text-(--color-text-secondary)">
         {t('onboarding.welcome.brokerage.permissionHelper')}
       </p>

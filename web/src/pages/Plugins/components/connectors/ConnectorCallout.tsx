@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, CheckCircle2, LogIn } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
+import { buttonSlot } from '@/components/ui/button-class';
 import { verdictDetail, verdictMessageKey } from '@/pages/ChatAgent/components/mcp/mcpProbeVerdict';
 import { probeRowState } from '@/pages/ChatAgent/components/mcp/mcpState';
 import type { CatalogServer, McpProbeResult } from '@/pages/ChatAgent/utils/api';
@@ -108,7 +109,7 @@ export function ConnectorCallout({
         <DetailCallout
           tone="quiet"
           icon={<Loader size={14} className="text-current" />}
-          title={t('plugins.connectorsPage.callout.keyChecking', { name })}
+          title={t('plugins:connectorsPage.callout.keyChecking', { name })}
         />
       );
     case 'keySaved':
@@ -116,9 +117,9 @@ export function ConnectorCallout({
         <DetailCallout
           tone="quiet"
           icon={<CheckCircle2 className="h-4 w-4" aria-hidden />}
-          title={t('plugins.connectorsPage.callout.keySaved')}
+          title={t('plugins:connectorsPage.callout.keySaved')}
         >
-          {t('plugins.connectorsPage.callout.keySavedBody')}
+          {t('plugins:connectorsPage.callout.keySavedBody')}
         </DetailCallout>
       );
     case 'keyAccepted':
@@ -126,11 +127,11 @@ export function ConnectorCallout({
         <DetailCallout
           tone="quiet"
           icon={<CheckCircle2 className="h-4 w-4" style={{ color: 'var(--color-profit)' }} aria-hidden />}
-          title={t('plugins.connectorsPage.callout.keyAccepted')}
+          title={t('plugins:connectorsPage.callout.keyAccepted')}
         >
           <span className="flex flex-col gap-0.5">
             <span data-testid="detail-key-verdict">{verdictDetail(callout.result, t)}</span>
-            {!catalog?.enabled && <span>{t('plugins.connectorsPage.callout.switchOnNow')}</span>}
+            {!catalog?.enabled && <span>{t('plugins:connectorsPage.callout.switchOnNow')}</span>}
           </span>
         </DetailCallout>
       );
@@ -150,8 +151,8 @@ export function ConnectorCallout({
       const retry =
         keys.length > 0 ? null : (
           <span className="connector-verbs-row">
-            <button type="button" className="connector-btn" onClick={() => void fix.recheck()}>
-              {t('plugins.connectorsPage.callout.checkAgain')}
+            <button type="button" {...buttonSlot('outline')} className="connector-btn" onClick={() => void fix.recheck()}>
+              {t('plugins:connectorsPage.callout.checkAgain')}
             </button>
             {edit}
           </span>
@@ -160,7 +161,7 @@ export function ConnectorCallout({
         <DetailCallout
           align="start"
           icon={warnIcon}
-          title={t('plugins.connectorsPage.callout.keyFailed')}
+          title={t('plugins:connectorsPage.callout.keyFailed')}
           action={
             probeRowState(result.verdict)?.oauth === 'no' ? retry : withConnect(retry, keys.length > 0)
           }
@@ -182,15 +183,15 @@ export function ConnectorCallout({
       const verdict = catalog?.probe?.verdict;
       const text =
         verdict === 'missing_secrets'
-          ? t('plugins.connectorsPage.callout.missingBody', {
+          ? t('plugins:connectorsPage.callout.missingBody', {
               keys: keys.join(', '),
               count: keys.length,
             })
           : verdict === 'credential_rejected'
-            ? t('plugins.connectorsPage.callout.rejectedBody')
+            ? t('plugins:connectorsPage.callout.rejectedBody')
             : verdict === 'needs_credential'
-              ? t('plugins.connectorsPage.callout.credentialBody')
-              : t('plugins.connectorsPage.callout.unreachableBody');
+              ? t('plugins:connectorsPage.callout.credentialBody')
+              : t('plugins:connectorsPage.callout.unreachableBody');
       return (
         <DetailCallout
           align={keys.length > 0 ? 'start' : 'center'}
@@ -214,20 +215,20 @@ export function ConnectorCallout({
           icon={<LogIn className="h-4 w-4" aria-hidden />}
           title={
             status
-              ? t('plugins.connectorsPage.callout.reconnect', { name })
+              ? t('plugins:connectorsPage.callout.reconnect', { name })
               : signIn
-                ? t('plugins.connectorsPage.callout.signIn', { name })
-                : t('plugins.connectorsPage.callout.notChecked', { name })
+                ? t('plugins:connectorsPage.callout.signIn', { name })
+                : t('plugins:connectorsPage.callout.notChecked', { name })
           }
           action={connect?.('loud')}
         >
           <span className="flex flex-col gap-1">
             <span>
               {status
-                ? t('plugins.connectorsPage.callout.reconnectBody')
+                ? t('plugins:connectorsPage.callout.reconnectBody')
                 : signIn
-                  ? t('plugins.connectorsPage.callout.signInBody')
-                  : t('plugins.connectorsPage.callout.notCheckedBody')}
+                  ? t('plugins:connectorsPage.callout.signInBody')
+                  : t('plugins:connectorsPage.callout.notCheckedBody')}
             </span>
             <VendorNotes vendor={vendor} unconnected rowKey={`detail-${name}`} />
           </span>

@@ -15,7 +15,11 @@ cd cli && pnpm install && pnpm build   # dist/la.mjs, one file, no dependencies
 node dist/la.mjs --help
 ```
 
+Guides for each part of the CLI are in the [CLI docs](https://docs.langalpha.ai/cli/overview/), and each section below links its page.
+
 ## Signing in
+
+The [signing in](https://docs.langalpha.ai/cli/signing-in/) and [sign-in commands](https://docs.langalpha.ai/cli/auth/) pages walk through each route.
 
 `langalpha` takes the first credential it finds:
 
@@ -70,7 +74,9 @@ server.
 
 From the command spec (`src/commands/`), which `langalpha --help` and each
 `langalpha <command> --help` also print; an option a command does not declare is
-refused.
+refused. The docs cover [computers](https://docs.langalpha.ai/cli/computers/), [workspaces](https://docs.langalpha.ai/cli/workspaces/),
+[threads](https://docs.langalpha.ai/cli/threads/), [automations](https://docs.langalpha.ai/cli/automations/) and [models](https://docs.langalpha.ai/cli/models/), with
+[scripting recipes](https://docs.langalpha.ai/cli/scripting/).
 
 ```
 langalpha login [--with-token] [--no-browser]
@@ -85,8 +91,9 @@ langalpha workspaces list [--include-home] [--limit N]
 langalpha workspaces create <name> [--description D] [--computer C]
 langalpha workspaces archive <ws>
 langalpha workspaces delete <ws> [-y] [--delete-files]
-langalpha threads list [-w WS] [--archived] [--limit N]
+langalpha threads list [-w WS] [--archived] [--limit N] [--offset N]
 langalpha threads show <id>
+langalpha threads output <id> [--turns N]
 langalpha threads new <message...> -w WS [-m MODEL] [--wait] [--detach]
 langalpha threads send <id> <message...> [-m MODEL] [--wait] [--detach]
 langalpha threads follow <id>
@@ -103,8 +110,64 @@ langalpha automations trigger <id>
 langalpha automations pause <id>
 langalpha automations resume <id>
 langalpha automations delete <id> [-y]
+langalpha drive ls [path] [-r] [--space SPACE]
+langalpha drive cat <path> [--rev N] [--space SPACE]
+langalpha drive get <path> [-o FILE] [--rev N] [--force] [--space SPACE]
+langalpha drive put <file> <path> [--note WHY] [--new] [--if-match SHA256] [--space SPACE]
+langalpha drive mkdir <path> [--space SPACE]
+langalpha drive mv <from> <to> [--space SPACE]
+langalpha drive rm <path> [--space SPACE]
+langalpha drive history <path> [--space SPACE]
+langalpha drive history clear <path> [--before N] [--space SPACE]
+langalpha drive restore <path> --rev N [--note WHY] [--space SPACE]
+langalpha drive undo <path> [--note WHY] [--space SPACE]
+langalpha drive memos [--status S] [--ticker T] [--sort revised|name|path|status] [--limit N] [--space SPACE]
+langalpha drive memo mark <path> [--status draft|final] [--tickers A,B] [--note WHY] [--space SPACE]
+langalpha drive memo unmark <path> [--note WHY] [--space SPACE]
+langalpha drive memo set <path> [--status draft|final|none] [--tickers A,B] [--note WHY] [--space SPACE]
+langalpha drive record <path> [--limit N] [--space SPACE]
+langalpha drive checkout <path> <reason...> [--space SPACE]
+langalpha drive checkout <path> --continue [--space SPACE]
+langalpha drive checkin <path> [<reason...>] [--space SPACE]
+langalpha drive trash [--space SPACE]
+langalpha drive trash restore <trash_id> [--space SPACE]
+langalpha drive usage [--space SPACE]
+langalpha skills save <name> [-w WS]
 langalpha models list
 ```
+
+`drive` is the server-held file tree: paths like `research/nvda/thesis.md`, `put -`
+reads stdin, and `put` takes a folder too, sending every file under it with its
+relative path. Files of any size go in parts, a few at a time, straight to the
+Drive's storage (or through the server where the storage cannot be reached), with
+memory held to a few parts; a terminal shows progress on stderr. Run the same `put`
+again after an interruption and it continues from the parts the Drive holds, and bytes
+the Drive already holds are answered at once. `get` downloads by ranges into a
+hidden `.NAME.la-part` file beside the target, checks the file's SHA-256, then
+renames it into place; run it again to continue an interrupted download. `rm` moves to
+a trash kept 14 days (`drive trash restore` undoes it, emptying it is done only in the
+app), and `put --new` or `--if-match SHA256` exit 5 rather than overwrite a file that
+is there or has changed (the hash is `sha256` in `drive ls --json`). `--rev N` reads
+an older version. A file keeps one earlier copy, for 7 days after a save (none when the
+file is 100 MiB or more), and `undo` puts it back as a new version; `history` shows it with
+the day it goes. A memo is a file marked with `memo mark`, in any format: it keeps every
+version, with who made it and why, and `record` lists them with the status and mark
+changes. A memo takes a status (`draft` or `final`, which pins the current version) and
+tickers with `memo set`; `memos` lists every memo in the Drive; `memo unmark` keeps the
+versions already made. An agent changes a memo inside a check-out: `checkout <path> '<what you are changing and why>'`
+before editing, kept as the reason of every version made under it (single quotes, so the
+shell leaves `$` alone; a reason that starts with a dash goes after `--`). The check-out
+covers the conversation's later edits to that memo and ends by itself an hour after it goes
+quiet. `checkout <path> --continue` carries on with the conversation's earlier change, and
+`checkin <path> ['<reason>']` ends the change and can reword its reason for all its versions,
+for a finished change that deserves a more exact reason than it started with. A save without a check-out is refused (exit 5)
+with the commands to run. `record` shows a change's versions as one entry. The reason is
+cut to 500 characters. Every `drive` command also takes a path as the agent's computer
+shows it, `.agents/drive/<space>/<path>` or a path from `/`, `~/`, `./` or `../` that reaches it, as the Drive path it stands for. `history clear` deletes a file's
+earlier versions for good and prints the room it freed (`--before N` keeps version N
+and later). `usage` shows the space the Drive counts, live files and their earlier
+versions, against its allowance, and the trash apart: the trash does not count, and
+when it grows past the allowance its oldest items go before their 14 days.
 
 `WS` is a workspace id, its exact name, or `home`. A turn streams the
 agent's words by default; `--wait` prints only the answer, `--detach` returns
@@ -116,17 +179,52 @@ gave up on exits 7 and says how to run it again: `langalpha threads retry` when 
 failed run was kept, sending the message again when it never started. A delete asks first at a terminal, and with no one there
 needs `--yes`.
 
-Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in or not allowed (401/403), 4 not found,
-5 conflict, 6 the turn is waiting for approval, 7 the turn failed or was cancelled.
+Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in or not allowed (401/403),
+including a request you declined in the app, 4 not found, 5 conflict, 6 the
+turn is waiting for approval, 7 the turn failed or was cancelled.
 
 ## Inside a computer
 
+The [inside a computer](https://docs.langalpha.ai/cli/inside-a-computer/) page is the user-facing version of this section.
+
 Every computer gets the bundle with its internal packages, a shim on every
 agent command's `PATH` answering to both `la` and `langalpha`, and a token of
-its own (`lac1.`), which reaches only what that computer holds and never
-deletes, answers an approval, stops its own computer, or sends into the
-conversation the command runs in
-(`src/server/dependencies/principal.py`).
+its own (`lac1.`). Every computer's token follows the same rule. It reaches
+all of your computers and Home, since the Chief of Staff manages everything
+through `la` and an analyst reads the workspaces and threads its work builds
+on. It never adds a computer, answers an approval or an order, stops,
+archives or removes its own computer, rewrites a turn, or sends into the
+conversation the command runs in or the one that sent that conversation its
+current turn (`src/server/dependencies/principal.py`).
+
+Some requests wait for your OK in the LangAlpha app
+(`src/server/dependencies/cli_approval.py`): deleting a thread, a workspace
+or an automation, creating a workspace, removing another computer, and
+starting work on a computer other than the one asking. That last one is
+sending a message into a thread there, starting a thread in a workspace
+there, retrying a turn there, and creating, editing or running an automation
+whose turns run there. Home counts as being on the computer that holds it
+(your primary), so from any other computer a new thread with no workspace
+asks. Reading, cancelling a run, archiving, renaming, and starting or
+stopping another computer never ask, and neither does anything else on the
+computer asking. Saving a skill folder (`skills save`) never asks on any
+computer: it registers what the workspace's folder already holds, and the
+answer says at once when the folder is refused and why. A workspace is created without asking when you let the
+Chief of Staff create workspaces without asking. The same command sent again
+waits on the same request, and a different message asks anew. The command
+waits: it prints
+`Waiting for your approval in the LangAlpha app (expires in N minutes)…` once and
+asks again until you answer, then prints the real result, or exits 3 when you
+decline. A request unanswered for 30 minutes stops waiting, as the server
+counts it, not the machine's clock, and the command exits 1 having done
+nothing; run it again to ask again. At most five requests
+wait at once, and a sixth exits 1 with the server's message, as it does when
+the server cannot ask right now; run it again shortly. Any other delete from a
+computer's token is refused outright and exits 3.
+
+These limits hold where sign-in is on. With sign-in off (oss mode with no
+auth configured) the API takes calls with no credentials at all, so anything
+on the computer can do what you can.
 
 The shim runs the bundle on the machine's `node`, which needs Node 20 or
 later. Sandboxes ship it; on an SSH machine it is whatever the machine has,

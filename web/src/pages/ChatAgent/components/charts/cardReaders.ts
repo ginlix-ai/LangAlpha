@@ -14,7 +14,7 @@ import { dateStrInTz, utcMsToChartSec } from '@/lib/utils';
 import { isPriceTriggerConfig } from '@/pages/Automations/utils/price';
 import type { PriceTriggerConfig } from '@/types/automation';
 import type { Freshness } from '@/types/market';
-import { percentMove } from './termChange';
+import { percentMove } from '@/lib/priceMove';
 
 /** What every inline card is handed: the artifact, which both render sites
  *  only draw a card for when there is one. */
@@ -101,6 +101,8 @@ export interface IndexRow extends FreshnessFields {
   bars: ChartBar[];
   /** The bars carry a time of day: an epoch, or a datetime rather than a day. */
   intraday: boolean;
+  /** The session of the latest daily bar (`YYYY-MM-DD`), when the bars are daily. */
+  day?: string;
 }
 
 export function indexRows(artifact: Record<string, unknown> | undefined): IndexRow[] {
@@ -111,6 +113,7 @@ export function indexRows(artifact: Record<string, unknown> | undefined): IndexR
     const stats = record(data.stats);
     const rows = chartOhlcv.length ? chartOhlcv : ohlcv;
     const first = rows[0]?.time ?? rows[0]?.date;
+    const lastDay = text(ohlcv.at(-1)?.date);
     return {
       sym,
       name: text(data.name) ?? sym,
@@ -122,11 +125,14 @@ export function indexRows(artifact: Record<string, unknown> | undefined): IndexR
       stats,
       bars: inTimeOrder(chartBars(rows, timezoneForSymbol(sym))),
       intraday: typeof first === 'number' || (typeof first === 'string' && (first.includes(' ') || first.includes('T'))),
+      day: lastDay && /^\d{4}-\d{2}-\d{2}$/.test(lastDay) ? lastDay : undefined,
     };
   });
 }
 
 const SECTOR_ABBREVIATIONS: Record<string, string> = {
+  'Information Technology': 'Info. Technology',
+  'Consumer Discretionary': 'Cons. Discretionary',
   'Consumer Cyclical': 'Cons. Cyclical',
   'Consumer Defensive': 'Cons. Defensive',
   'Communication Services': 'Comm. Services',
@@ -405,12 +411,16 @@ export interface OptionRow {
   volume?: number;
   low?: number;
   high?: number;
+  /** Not traded in the session the feed has reached: the figures are from `updated`'s day. */
+  stale: boolean;
+  /** When the feed showed the session's last print, exchange-local `YYYY-MM-DD HH:MM:SS`. */
+  updated?: string;
 }
 
 export interface OptionsChain {
   underlying?: string;
   rows: OptionRow[];
-  currency: string;
+  currency: string | null;
   status?: string;
   asOfTs?: number;
   /** Each type present, calls first. */
@@ -438,6 +448,8 @@ export function readOptionsChain(artifact: Record<string, unknown>, toolArgs?: R
       volume: finite(session?.volume),
       low: finite(session?.low),
       high: finite(session?.high),
+      stale: session?.stale === true,
+      updated: text(session?.last_updated),
     };
   });
   const underlying = text(artifact.underlying) ?? text(raw[0]?.underlying_ticker) ?? text(toolArgs?.underlying)?.toUpperCase();
@@ -460,7 +472,7 @@ export interface MoverRow {
   change?: number;
   changePct?: number;
   volume?: number;
-  currency: string;
+  currency: string | null;
 }
 
 export interface MarketMovers {

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -73,6 +73,7 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     threadModels: {},
     handleSendMessage: h.handleSendMessage,
     stopWorkflow: h.stopWorkflow,
+    watchCommentSends: () => () => {},
     getSubagentHistory: vi.fn(),
     handleAnswerQuestion: h.handleAnswerQuestion,
     handleSkipQuestion: h.handleSkipQuestion,
@@ -87,7 +88,7 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     handleResumeCreditPause: h.handleResumeCreditPause,
     pendingInterrupt: h.pendingInterrupt,
     hasActiveSubagents: false,
-    workspaceStarting: false,
+    turnStatus: { workspaceStarting: false, turnHeld: null, cliQueue: null },
     isCompacting: false,
     setIsCompacting: h.setIsCompacting,
     tokenUsage: null,
@@ -95,6 +96,10 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     forThread: (tid: string) => ({
       setNextSummary: (next: unknown) => h.setNextSummaryFor(tid, next),
       insertNotification: h.insertNotification,
+      landCompaction: ({ notice, detail, nextSummary = null }: { notice: string; detail?: string; nextSummary?: unknown }) => {
+        h.insertNotification(notice, 'info', detail);
+        h.setNextSummaryFor(tid, nextSummary);
+      },
     }),
     insertNotification: h.insertNotification,
     handleEditMessage: h.handleEditMessage,
@@ -140,6 +145,12 @@ vi.mock('@/components/ui/chat-input', () => ({
   },
 }));
 
+// The real hook, watched for the role the panel gives it.
+vi.mock('@/pages/ChatAgent/hooks/useThreadModel', async (importActual) => {
+  const actual = await importActual<typeof import('@/pages/ChatAgent/hooks/useThreadModel')>();
+  return { ...actual, useThreadModel: vi.fn(actual.useThreadModel) };
+});
+
 vi.mock('@/pages/MarketView/components/MarketChatHistoryButton', () => ({
   default: () => <div data-testid="history-btn" />,
 }));
@@ -154,9 +165,12 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importActual) => ({
 
 import MarketChatPanel from '../MarketChatPanel';
 import { useChatMessages } from '@/pages/ChatAgent/hooks/useChatMessages';
-import { chartSelectionStore } from '../../stores/chartSelectionStore';
+import { useThreadModel } from '@/pages/ChatAgent/hooks/useThreadModel';
 import { userLocalStorage } from '@/lib/userStorage';
+import { setMarketThreadId } from '../../utils/threadPersistence';
 import type { ComposerSend } from '@/components/ui/chat-input.types';
+import type { ComposerNotices } from '@/components/ui/chat-input.notices';
+import type { WidgetPrompts } from '@/pages/ChatAgent/utils/widgetPrompt';
 
 type OnSend = (send: ComposerSend) => void;
 
@@ -471,7 +485,7 @@ describe('MarketChatPanel', () => {
     });
 
     describe('when a reply finishes', () => {
-      const REPLY_START = { other_preference: { turn_end_scroll: 'reply_start' } };
+      const REPLY_START = { other_preference: { reply_scroll: 'follow_start' } };
 
       /** A reader at the end of a thread while a turn streams a reply under
        *  them. The viewport is 400px; the reply's first line sits `replyAt` px
@@ -658,12 +672,15 @@ describe('MarketChatPanel', () => {
   it('says the next send summarizes first, and every turn it starts carries the skip', async () => {
     h.nextSummary = { reason: 'cold', at: 1, now: 1 };
     renderPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'Skip' }));
-    expect(screen.getByText('Your next message will include the whole conversation, which costs more.')).toBeInTheDocument();
+    // Said on the composer's context ring, which the composer draws.
+    const summary = () => (ci.props!.notices as ComposerNotices).summary;
+    await waitFor(() => expect(summary()?.reason).toBe('cold'));
+    act(() => summary()!.toggleSkip());
+    expect(summary()?.skipped).toBe(true);
 
     const a = ml.actions!;
     act(() => (ci.props!.onSend as OnSend)(composed('hi')));
-    (a.onWidgetSendPrompt as (text: string) => void)('from a widget');
+    (a.widgetPrompts as WidgetPrompts).sendPrompt!('from a widget');
     (a.onEditMessage as (id: string, c: string) => void)('m1', 'edited');
     (a.onRegenerate as (id: string) => void)('m1');
     (a.onRetry as () => void)();
@@ -671,6 +688,46 @@ describe('MarketChatPanel', () => {
     expect(h.handleEditMessage).toHaveBeenCalledWith('m1', 'edited', undefined, true);
     expect(h.handleRegenerate).toHaveBeenCalledWith('m1', undefined, true);
     expect(h.handleRetry).toHaveBeenCalledWith(undefined, true);
+  });
+
+  it("answers a widget's startThread with a new chat in the panel, its first message the text with the chart's skill", () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      renderPanel();
+      const sent = { data: { scenario: 'bear' }, widgetId: 'widget-call_w', title: 'Scenarios' };
+      const before = ml.actions!;
+      act(() => (before.widgetPrompts as WidgetPrompts).startThread!('Explore the bear case', sent));
+      // A new chat: the transcript's actions are a new body's.
+      expect(ml.actions).not.toBe(before);
+      act(() => vi.advanceTimersByTime(100));
+      expect(h.handleSendMessage).toHaveBeenCalledTimes(1);
+      const [text, contexts] = h.handleSendMessage.mock.calls[0] as [string, Array<Record<string, unknown>>];
+      expect(text).toBe('Explore the bear case');
+      expect(contexts).toEqual([
+        expect.objectContaining({ type: 'skills', name: 'chart-annotation' }),
+        expect.objectContaining({ type: 'widget', widget_id: 'widget-call_w' }),
+      ]);
+      // Sent once, not again by a later render.
+      act(() => vi.advanceTimersByTime(1000));
+      expect(h.handleSendMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends a widget's new-thread message nowhere once the chat moves on before it goes", () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      setMarketThreadId('ws-1', 'MSFT', 'thread-msft');
+      const { rerender } = renderPanel();
+      act(() => (ml.actions!.widgetPrompts as WidgetPrompts).startThread!('Explore', undefined));
+      // A symbol switch inside the first send's wait reopens that symbol's thread.
+      rerender({ symbol: 'MSFT' });
+      act(() => vi.advanceTimersByTime(1000));
+      expect(h.handleSendMessage).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('takes what an offload leaves as the next summary, and clears it after a summary', async () => {
@@ -727,39 +784,6 @@ describe('MarketChatPanel', () => {
       expect.objectContaining({ type: 'skills', name: 'deep-research' }),
       expect.objectContaining({ type: 'directive' }),
     ]));
-  });
-
-  it('forwards a confirmed region crop as a display attachment (arg 2) so the bubble shows a thumbnail', () => {
-    // baseProps is AAPL/1day; stage a confirmed region with a crop on that chart.
-    const id = chartSelectionStore.beginDraft({
-      symbol: 'AAPL',
-      timeframe: '1day',
-      selectionType: 'region',
-      timeStart: '2024-01-03T00:00:00.000Z',
-      timeEnd: '2024-02-15T00:00:00.000Z',
-      priceLow: 180,
-      priceHigh: 195,
-      bars: [],
-      barsTruncated: false,
-      croppedImage: 'data:image/jpeg;base64,WIRED',
-    });
-    chartSelectionStore.confirm(id, '');
-
-    renderPanel();
-    const onSend = ci.props!.onSend as OnSend;
-    // clearAll() after send notifies the chip subscriber → wrap to flush in act.
-    act(() => onSend(composed('analyze')));
-
-    expect(h.handleSendMessage).toHaveBeenCalledTimes(1);
-    const attachmentMeta = h.handleSendMessage.mock.calls[0][2] as Array<Record<string, unknown>>;
-    expect(attachmentMeta).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        type: 'image',
-        preview: 'data:image/jpeg;base64,WIRED',
-        dataUrl: 'data:image/jpeg;base64,WIRED',
-      }),
-    ]));
-    chartSelectionStore._resetForTesting();
   });
 
   it('does not double-inject chart-annotation when typed explicitly', () => {
@@ -850,6 +874,19 @@ describe('MarketChatPanel', () => {
     const open = ml.actions!.onToolCallDetailClick as (toolCallId: string) => void;
     act(() => open('tc-missing'));
     expect(screen.getByText(/no longer in the chat/i)).toBeInTheDocument();
+  });
+
+  // A Chief of Staff turn may start on another Default than the account's,
+  // and a thread whose row names no model sends none, as in the chat view.
+  it.each([
+    ['all', true],
+    ['workspace', false],
+  ] as const)("holds the composer's model as its role's and sends what the thread sends (scope %s)", (scope, chiefOfStaff) => {
+    vi.mocked(useThreadModel).mockClear();
+    renderPanel({ ...(scope === 'all' ? ALL : {}), scope });
+    expect(vi.mocked(useThreadModel)).toHaveBeenLastCalledWith(expect.objectContaining({ chiefOfStaff }));
+    const held = vi.mocked(useThreadModel).mock.results.at(-1)!.value as ReturnType<typeof useThreadModel>;
+    expect(ci.props).toHaveProperty('sendModel', held.sendModel);
   });
 
   describe('the Chief of Staff', () => {

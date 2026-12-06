@@ -8,19 +8,25 @@ be declared there (enforced by `web/src/styles/__tests__/tokenRefs.test.ts`).
 
 ## Identity
 
-- **Temperature**: dark charcoal layers / light warm paper. No decorative
+- **Temperature**: dark charcoal layers / light plain gray, no tint. No decorative
   gradients anywhere (`--color-accent-gradient` is intentionally flat).
 - **Accent**: burnished amber — `#E9954A` (dark) / `#D07D33` (light). It is an
   **annotation color, not a brand fill** (see Accent discipline).
 - **Radius**: soft, growing with the element. Pick from the scale, never a new value:
   4px inline code · 6px thumbnails · 8px (`--radius`) the default for rows, tables
-  and most surfaces, and the user's avatar up to 36px · 12px transcript file cards,
-  the composer's send button and the 48px settings avatar · pills (half the height)
-  for chips, tags and agent avatars.
-  - **One exception, the chat composer at 22px**: concentric with its 12px send
-    button, which sits 10px from the bottom edge (12 + 10). The todo tab tucked
-    behind it takes 16px, about 0.7× the composer. Change the composer's radius
-    and the send button's radius or inset together, or the corner pinches.
+  and most surfaces, and the user's avatar up to 36px · 12px transcript file cards
+  and the 48px settings avatar · 16px the chat composer and the rows stacked on it ·
+  pills (half the height) for chips, tags and agent avatars. A corner nested in
+  another is the outer one less the gap between them.
+  - **The composer stack follows the card style** (`--cs-composer-*` in
+    `web/src/styles/cardStyle.css`): the composer, the todo tab tucked behind it
+    and the rows with a surface above it (the error, the restore offer, the disk
+    warning) share one corner. Balanced: 16, with an 8px send button 8px in from the
+    right and bottom edges (16 - 8). Terminal: 6, with a 3px send button.
+    Soft: 22, off the scale because its buttons are pills, so the send button
+    is round and the rows' text sits 14px in to clear the corner. Change the
+    composer's radius and the send button's radius or inset together, or the
+    corner pinches.
 - **Depth**: borders first, shadows second (`--shadow-card` is the only card
   shadow); never glows.
 
@@ -29,9 +35,9 @@ be declared there (enforced by `web/src/styles/__tests__/tokenRefs.test.ts`).
 | Role | Dark | Light |
 |---|---|---|
 | Page ground | `hsl(var(--background))` charcoal ~#191919 | white |
-| Canvas under filled cards (orders; the dashboard's frames sit on the page) | = page | `#F5F4F1` warm paper |
-| Cards | `hsl(var(--card))` ~#202020 | white + `#E8E8E6` hairline |
-| Elevated (menus, tooltips) | `#2A2B2E` | `#F7F7F6` |
+| Canvas for recessed wells (the PDF viewer); every page sits on the page ground | = page | `#F4F4F4` plain gray |
+| Cards | `hsl(var(--card))` ~#202020 | white + `#E6E6E6` hairline |
+| Elevated (menus, tooltips) | `#2A2B2E` | `#F6F6F6` |
 | Primary text | `#E6E6E4` | `#1F1F1E` |
 | Secondary, tertiary, quaternary text (each holds 4.5:1) | `#9B9FA6`, 62%, 55% of primary | `#5F5E5A`, `#716F6B`, `#767571` |
 | Focus ring | = primary text | = primary text |
@@ -101,10 +107,18 @@ page's own borders in either.
 
 - **Live work** renders an amber liveness glyph beside text that says what is
   running, never a spinning lucide icon. The ascii `Loader`
-  (`web/src/components/ui/loader.tsx`) marks running rows, chips and cards; the
-  `FigureEightLoading` orbit sits under a reply while its text is still, the
-  agent at work with nothing yet to type. Reduced motion slows both rather than
-  stopping them: a glyph that changes is not movement across the screen.
+  (`web/src/components/ui/loader.tsx`) marks running rows, chips and cards.
+- **A turn shows one live mark at a time.** While a step runs, its row or the
+  status line carries the glyph; while the answer types, the text is the sign.
+  When neither has shown for a moment, a breathing dot
+  (`web/src/components/ui/breathing-dot.tsx`) fades in under the reply, on the
+  steps' icon column: the agent at work with nothing yet to show for it. It
+  fades in place and never travels. Reduced motion slows the glyph and the dot
+  rather than stopping them: a mark that changes in place is not movement
+  across the screen. When the end of the turn is out of the reader's sight,
+  below the view or under the composer, the jump-to-latest arrow carries the
+  dot instead, so a view left above a reply still arriving does not read as a
+  finished one.
 - **A running label shimmers**, and it is the one looping text treatment:
   `TextShimmer` sweeps the title of a running tool call, the reasoning row's
   label while it streams, the reader's own message while it is still being
@@ -116,10 +130,10 @@ page's own borders in either.
   bar) may keep a celebratory check.
 - Exceptional terminal states keep informative glyphs (error = alert,
   cancelled = stop, spawned-idle = hollow circle).
-- A running turn lists its tool calls a row per call. The status line, opt-in
-  in Settings while it is being tried out (`other_preference.tool_call_layout:
-  'status'`), shows one line naming the current step under the counts of the
-  finished ones, in the same glyphs and shimmer. A turn shows one line, on its
+- A running turn shows its tool calls on the status line: one line naming the
+  current step under the counts of the finished ones, in the same glyphs and
+  shimmer. Settings can switch it to a row per call
+  (`other_preference.tool_call_layout: 'rows'`). A turn shows one line, on its
   newest activity. Between steps the line holds the step that last finished,
   settled, until the next one takes its place, and it stays while the reply
   types under it; it goes when the turn ends and folds its work away. The step
@@ -136,25 +150,26 @@ page's own borders in either.
 A tool call that returns data (a quote, a chart, a filing, an order) lands in
 the transcript as a card and opens a detail panel in the same language
 (`web/src/pages/ChatAgent/components/charts/TermCard.tsx`, `TermPanel.tsx`).
-The reader picks one of three styles in Settings, per device
+The reader picks one of three styles in Settings, saved to the account with
+the theme, a copy in the browser painting the first frame
 (`web/src/lib/cardStyle.ts`, stamped on `<html>` as `data-card-style`); the
-dashboard's widgets and windows follow it too:
+dashboard's widgets and windows, and the rest of the app, follow it too:
 
-- **Balanced**: Terminal's frame, its title set into the top edge,
+- **Soft**: Terminal's frame, its title set into the top edge,
   with words in the text face, figures in mono and tags as pills. Data reads as
   data beside the filled cards a reply opens (files, dashboards).
-- **Quiet**, the default: the same type and marks in the platform's own card,
-  filled, its title inside, on the warm grays, so cards change the app least.
+- **Balanced**, the default: the same type and marks in the platform's own card,
+  filled, its title inside, on the platform's grays, so cards change the app least.
 - **Terminal**: the unfilled frame with mono throughout, bracket tags, dashed
   rules and dotted leaders, on a cool palette (the `--color-term-*` tokens) so
-  a figure reads as data against the warm page.
+  a figure reads as data against the gray page.
 
-Terminal is the cards' own stylesheets. Balanced and Quiet live in
+Terminal is the cards' own stylesheets. Soft and Balanced live in
 `charts/termCardStyles.css` and only take marks away, so all three share one
 layout and one set of components. A new card takes its words from the kit's
 classes (`term-label`, `term-caps`, `term-fill`; `term-code` for an identifier
-that stays mono), never from an inline `text-transform`, or the quieter styles
-cannot reach it.
+that stays mono), never from an inline `text-transform`, or the two styles that drop the
+brackets cannot reach it.
 
 ## Motion
 
@@ -203,6 +218,14 @@ critical, so nothing overshoots. Tailwind's bare `transition` and
   over content already showing drew every glyph top first, cut off at the
   bottom. A row opening from rest is launched at its spring's own rate, so the
   space is nearly open in 160ms and the content comes in that much sooner.
+- **A count the reader opens is one fold.** The rows a toggle of the count
+  brings or sends away move together as one panel, the way `Disclosure` does:
+  open on `SPRING_FOLD` with the content standing where it will rest and the
+  edge passing down over it, shut on `EASE_COLLAPSE` with the content dimming
+  as it goes (`countToggle.ts`). The step on the status line is on screen
+  open or shut, so it changes rows with no fade and rides the panel's edge.
+  Rows each opening on their own left a hole as tall as the list, filled a
+  beat later.
 - **Press, not hover.** A committing button scales to 0.97 (`PRESS_SCALE`,
   `--press-scale`) over `press`, through the shared `Button` or the `press`
   class, which carries its own transition list and so never sits beside a
@@ -220,9 +243,15 @@ critical, so nothing overshoots. Tailwind's bare `transition` and
   `styles/__tests__/motionTokens.test.ts` for CSS. A value no token names on
   purpose, such as a loop's period, takes an exemption with its reason.
 
-**Pin your message, then follow.** On send the reader's message holds near the
-top of the transcript and the reply fills the room under it; once the reply
-outgrows that room the view glides after its tail
+**Pin your message, then stay put.** On send the reader's message holds near
+the top of the transcript and the reply fills the room under it. Once the
+reply outgrows that room the view stays where it is, since a reply arrives
+faster than anyone reads it and following would move the line being read, and
+the jump-to-latest arrow is offered instead. A reader who takes the jump, or
+who chose to follow the reply in Settings, is carried from there: the view
+glides after the reply's tail. One setting holds the three ways a view can
+go, staying put, following, and following then returning to the start of the
+finished reply
 (`web/src/pages/ChatAgent/components/chatView/useChatScroll.ts`).
 
 ## Illustrations

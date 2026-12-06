@@ -2,15 +2,19 @@ import { defineConfig, loadEnv } from 'vite'
 import { reactPlugins } from './scripts/react-plugins.ts'
 import path from 'path'
 import { criticalPathGroups } from './scripts/chunking.ts'
+import { copyNamespaces } from './scripts/vite-plugins/copyNamespaces.ts'
 import { framePolicy } from './scripts/vite-plugins/framePolicy.ts'
+import { accountPortalOrigin } from './src/lib/framePolicy.ts'
+import { authPreconnect } from './scripts/vite-plugins/authPreconnect.ts'
 import { localePreload } from './scripts/locale-preload.ts'
 import { monacoVersionDefine } from './scripts/monaco-version.ts'
 import { pdfjsData } from './scripts/vite-plugins/pdfjsData.ts'
+import { sentrySourcemaps } from './scripts/vite-plugins/sentrySourcemaps.ts'
 import { skipEntryPreload } from './scripts/vite-plugins/skipEntryPreload.ts'
 import { versionManifest } from './scripts/vite-plugins/versionManifest.ts'
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   // Load VITE_-prefixed vars from .env files (.env, .env.local, …) so they can
   // be seeded on disk instead of passed inline. loadEnv also merges matching
   // process.env entries, so `VITE_FOO=bar pnpm dev` keeps working too.
@@ -19,6 +23,7 @@ export default defineConfig(({ mode }) => {
   // Only honor a well-formed port; a non-numeric VITE_HMR_CLIENT_PORT would
   // otherwise yield NaN and silently break the HMR socket.
   const hmrClientPort = Number(env.VITE_HMR_CLIENT_PORT)
+  const portalOrigin = accountPortalOrigin(env.VITE_HOST_MODE, env.VITE_PLATFORM_URL)
   const hasHmrClientPort = Number.isFinite(hmrClientPort) && hmrClientPort > 0
   // Extra Host headers the dev server accepts, for tunnels (ngrok, Cloudflare)
   // that front it under their own hostname. Comma-separated — kept in .env so a
@@ -37,9 +42,16 @@ export default defineConfig(({ mode }) => {
       skipEntryPreload(),
       pdfjsData(import.meta.dirname),
       localePreload(path.resolve(import.meta.dirname, 'src/locales')),
+      copyNamespaces(path.resolve(import.meta.dirname, 'src/locales')),
       // Read from the same variable the API client is built with, so the policy
       // names the origin the app's API frames really load from.
-      framePolicy(env.VITE_API_BASE_URL),
+      // The account portal's pages open framed in Settings, so an absolute
+      // portal joins the frame policy; a path-shaped one is the app's own origin.
+      framePolicy(env.VITE_API_BASE_URL, portalOrigin ? [portalOrigin] : []),
+      authPreconnect(env.VITE_HOST_MODE, env.VITE_SUPABASE_URL),
+      // Read with the SENTRY_ prefix, which never reaches the client the way
+      // VITE_ does: the token stays in the build.
+      ...sentrySourcemaps(loadEnv(mode, process.cwd(), ['SENTRY_', 'VITE_SENTRY_']), command),
     ],
     resolve: {
       // `@/` and the tests' `@e2e/` come from the tsconfig projects' `paths`,

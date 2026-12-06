@@ -14,7 +14,6 @@
   justify-content: space-between;
   gap: 6px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--color-border-muted);
   flex-shrink: 0;
 }
 
@@ -25,13 +24,14 @@
   gap: 6px;
 }
 
+/* Page and zoom controls: doors in the open card styles, unfilled and edged. */
 .pdf-btn {
   padding: 3px 8px;
-  border-radius: 4px;
+  border-radius: var(--cs-radius-control, 4px);
   font-size: 0.6875rem;
   color: var(--color-text-tertiary);
-  background: var(--color-border-muted);
-  border: 1px solid var(--color-border-muted);
+  background: var(--color-shell-fill, var(--color-border-muted));
+  border: 1px solid var(--color-shell-edge, var(--color-border-muted));
   cursor: pointer;
   transition: all var(--motion-quick) var(--ease-out);
   line-height: 1.4;
@@ -41,6 +41,9 @@
   color: var(--color-text-primary);
   background: var(--color-border-muted);
 }
+/* Resting unfilled, the open styles' control washes under the pointer;
+   Quiet's rests filled and holds. */
+:root:not([data-card-style='balanced']) .pdf-btn:hover:not(:disabled) { background: var(--color-bg-hover); }
 
 /* Fit is a mode, not an action: while it holds, the control reads as on. */
 .pdf-btn[aria-pressed='true'] {
@@ -79,9 +82,9 @@
 .pdf-page-input {
   box-sizing: border-box;
   padding: 1px 6px;
-  border: 1px solid var(--color-border-muted);
-  border-radius: 4px;
-  background: var(--color-bg-input);
+  border: 1px solid var(--color-shell-edge, var(--color-border-muted));
+  border-radius: var(--cs-radius-control, 4px);
+  background: var(--color-shell-fill, var(--color-bg-input));
   color: var(--color-text-primary);
   font: inherit;
   text-align: center;
@@ -99,6 +102,16 @@
   display: flex;
 }
 
+/* The document's box beside the rail: positioned, and the scroller's size,
+   so the comment layer drawn in it covers the pages' viewport and no more. */
+.pdf-document {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
 /* Document area */
 .pdf-scroller {
   flex: 1;
@@ -112,6 +125,21 @@
   /* The viewer puts the reader back itself after a zoom or resize. */
   overflow-anchor: none;
   background: var(--color-bg-canvas);
+}
+
+/* While a press selects a page's words, only words select. A drag that
+   leaves them for the gutter, the scrollbar, the gap between pages or past
+   the window's edge otherwise lands on something else, where Chrome places
+   the selection's end at the start of the page and the selection leaps back
+   to its top. Unselectable there, the end stays on the last word the pointer
+   passed (`pdf/textLayerSelection.ts` marks the press). */
+:root[data-pdf-selecting] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+:root[data-pdf-selecting] .textLayer {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* Safari before 18.2 has no scrollbar-gutter. A scrollbar that is always
@@ -181,14 +209,13 @@
   width: 144px;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--color-border-muted);
+  border-right: 1px solid var(--color-shell-divider, var(--color-border-muted));
 }
 
 .pdf-rail-tabs {
   display: flex;
   justify-content: center;
   padding: 8px 6px;
-  border-bottom: 1px solid var(--color-border-muted);
 }
 
 /* Positioned, so a thumbnail's offsetTop is measured from it. */
@@ -229,6 +256,28 @@
 
 .pdf-thumb-paper canvas {
   display: block;
+}
+
+/* A page's open comments: their count on a pin's shape, its corner drawn to a
+   point as the pins on the page are, so the strip reads as where they are. */
+.pdf-thumb-comments {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px 9px 9px 0;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-on-accent);
+  background: var(--color-accent-primary);
+  box-shadow: 0 0 0 1.5px var(--color-sheet-paper);
 }
 
 .pdf-thumb:hover .pdf-thumb-paper {

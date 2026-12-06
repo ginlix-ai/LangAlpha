@@ -3,6 +3,7 @@ import { motion } from '@/lib/framer';
 import { Brain, ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { TextShimmer } from '@/components/ui/text-shimmer';
+import { RollingText } from '@/components/ui/rolling-text';
 import { useAnimatedText } from '@/components/ui/animated-text';
 import Markdown from '../Markdown';
 import { announceAnchoredToggle } from '../../utils/anchoredToggle';
@@ -11,7 +12,7 @@ import { formatThoughtFor } from '@/lib/elapsed';
 import { useNow } from '@/hooks/useNow';
 import { SPRING_FOLD } from '@/lib/motion';
 import { FoldPanel } from './FoldPanel';
-import { RowIcon } from './ActivityRowParts';
+import { MoreInFlight, RowIcon } from './ActivityRowParts';
 import { SwapCell } from '@/components/ui/crossfade';
 import type { ReasoningActivityItem } from './activityTypes';
 
@@ -24,8 +25,8 @@ function useThinkingClock(startedAt: number | undefined, active: boolean, t: (k:
   if (!active) return null;
   // `now` is state, so for up to one tick after mount it can predate `startedAt`.
   const raw = startedAt
-    ? t('toolArtifact.thinkingFor', { duration: formatThoughtFor(Math.max(0, now - startedAt), t) })
-    : t('toolArtifact.reasoningPending');
+    ? t('toolArtifact:thinkingFor', { duration: formatThoughtFor(Math.max(0, now - startedAt), t) })
+    : t('toolArtifact:reasoningPending');
   return capitalizeFirst(raw);
 }
 
@@ -106,9 +107,9 @@ export const ReasoningRow = memo(function ReasoningRow({ item, defaultExpanded =
   const clock = useThinkingClock(item.reasoningStartedAt, isStreaming && !effectiveTitle, t);
   const elapsed = item.reasoningElapsedMs;
   const durationTitle = !effectiveTitle && !isStreaming && typeof elapsed === 'number'
-    ? capitalizeFirst(t('toolArtifact.thoughtFor', { duration: formatThoughtFor(elapsed, t) }))
+    ? capitalizeFirst(t('toolArtifact:thoughtFor', { duration: formatThoughtFor(elapsed, t) }))
     : '';
-  const title = effectiveTitle || clock || durationTitle || t('toolArtifact.reasoning');
+  const title = effectiveTitle || clock || durationTitle || t('toolArtifact:reasoning');
   const titleKey = clock ? 'thinking' : title;
   // The label crossfades in place, keyed on its text, so a new phase reads as
   // arriving rather than the old words silently changing. The shimmer is an
@@ -116,11 +117,11 @@ export const ReasoningRow = memo(function ReasoningRow({ item, defaultExpanded =
   // the baseline it sat over the line's descender space and a thinking row
   // stood 3.4px taller than the thought it settled into.
   const titleNode = (
-    <span className="titem-title inline-flex min-w-0" style={{ flexShrink: 1 }}>
+    <span className="titem-title inline-flex min-w-0 tabular-nums" style={{ flexShrink: 1 }}>
       <SwapCell swapKey={titleKey} layerClassName="truncate">
         {isStreaming ? (
           <TextShimmer
-            as="span"
+            as={RollingText}
             className="truncate align-top [--base-color:var(--color-text-primary)] [--base-gradient-color:var(--Labels-Tertiary)]"
             duration={1.5}
           >
@@ -146,6 +147,7 @@ export const ReasoningRow = memo(function ReasoningRow({ item, defaultExpanded =
           style={{ color: 'inherit' }}
         >
           {titleNode}
+          <MoreInFlight />
           {hasContent && (
             <motion.div
               animate={{ rotate: expanded ? 90 : 0 }}

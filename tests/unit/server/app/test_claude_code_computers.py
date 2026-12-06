@@ -9,7 +9,7 @@ import sys
 import time
 from contextlib import ExitStack
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -149,7 +149,8 @@ def _computer(status="running", **kw):
 
 def _roster_row(computer):
     """The same computer as the roster reads it: no provider_ref, which dialing needs."""
-    return {k: computer[k] for k in ("computer_id", "name", "kind", "provider_config", "root_dir", "status")} | {"is_home": False}
+    keys = ("computer_id", "name", "kind", "provider_config", "root_dir", "status")
+    return {k: computer[k] for k in keys} | {"config": computer.get("config") or {}, "is_home": False}
 
 
 class _World:
@@ -158,7 +159,7 @@ class _World:
     def __init__(self):
         self.machine, self.cache, self.computer = _Machine(), Cache(), _computer()
         self.tunnel_live, self.backend, self.opted_in, self.rows, self.saved = True, False, True, True, None
-        link = SimpleNamespace(run=self.machine.run, target=SimpleNamespace(host="studio"))
+        link = SimpleNamespace(run=self.machine.run, host="studio")
         self.handle = Machine(AsyncMock(return_value=link), lambda: "/home/me/langalpha")
         self.dialed: list[dict] = []
         self.dial_error: BaseException | None = None
@@ -179,10 +180,10 @@ def world():
         patch("src.server.services.claude_code.flow.rows_available", side_effect=lambda: w.rows),
         patch("src.server.services.claude_code.flow.user_feature_enabled", new_callable=AsyncMock, side_effect=lambda *_: w.opted_in),
         patch("src.server.services.claude_code.hosted.backend_available", side_effect=lambda: w.backend),
-        patch(f"{MACHINES}.get_computer", new_callable=AsyncMock, side_effect=lambda _: w.computer),
-        patch(f"{MACHINES}.get_computer_roster", new_callable=AsyncMock, side_effect=lambda _: [_roster_row(w.computer)]),
-        patch(f"{MACHINES}.tunnels_for", new_callable=AsyncMock, side_effect=lambda *_: {"tun-1": {"live": w.tunnel_live}}),
-        patch(f"{MACHINES}.stored_row", new_callable=AsyncMock, side_effect=lambda _: {"access_token": w.saved} if w.saved else None),
+        patch(f"{MACHINES}.get_computer", new_callable=AsyncMock, side_effect=lambda _, **__: w.computer),
+        patch(f"{MACHINES}.get_computer_roster", new_callable=AsyncMock, side_effect=lambda *_, **__: [_roster_row(w.computer)]),
+        patch(f"{MACHINES}.tunnels_for", new_callable=AsyncMock, side_effect=lambda *_, **__: {"tun-1": {"state": "live" if w.tunnel_live else "down"}}),
+        patch(f"{MACHINES}.stored_row", new_callable=AsyncMock, side_effect=lambda _, **__: {"access_token": w.saved} if w.saved else None),
         patch(f"{MACHINES}.machine_of", new=w.dial),
         patch(f"{TOKENS}.stage_machine_token", new=m.stage),
         patch(f"{TOKENS}.promote_machine_token", new=m.promote),
@@ -211,10 +212,12 @@ def _kept(cache):
     return MachineAnswer(**raw) if raw else None
 
 
-def _entry(state, source=None, email=None, expires_at=None, own_file=None):
+def _entry(state, source=None, email=None, expires_at=None, own_file=None, clis=4):
     return {
         "computer_id": CID, "name": "Studio Mac", "kind": "helper", "state": state, "source": source,
         "own_file": source == "machine" if own_file is None else own_file, "email": email, "expires_at": expires_at,
+        "plan": None, "check_in": None, "check_bills": False, "clis": clis,
+        "clis_automatic": 4, "clis_chosen": False,
     }
 
 
@@ -237,7 +240,7 @@ async def test_with_claude_code_off_a_computer_asleep_or_out_of_reach_reads_off_
 ):
     world.rows, world.opted_in = rows, opted_in
     world.computer, world.tunnel_live = _computer(status), live
-    assert await _read(client, "/api/v1/claude-code/computers") == {"computers": [_entry("off")]}
+    assert await _read(client, "/api/v1/claude-code/computers") == {"computers": [_entry("off")], "cli_computer": None, "cloud_refusals": {}, "clis_max": 16}
     assert world.dialed == [] and world.machine.calls == [] and not world.cache.locks
 
 
@@ -425,7 +428,7 @@ async def test_a_turns_refusal_while_a_status_check_runs_is_not_overwritten_by_t
     world.machine.token = "sk-ant-oat01-mine"
 
     async def refused_meanwhile(launcher, model):
-        await machines.ComputerToken(USER, CID).refused("file")
+        await machines.ComputerToken(USER, CID).file_refused()
         return True
 
     with patch("ptc_agent.agent.claude_code.runtime.token_works", new=refused_meanwhile):
@@ -448,11 +451,25 @@ async def test_a_pasted_token_is_staged_checked_there_then_put_in_place_and_kept
     assert (world.machine.token, world.machine.staged) == ("sk-ant-oat01-pasted", None)
     assert world.machine.calls == ["facts", "install", "write", "check", "promote"]
     [launcher] = world.machine.checked
-    assert (launcher.machine, launcher.identity, launcher.relay, launcher.install) == (world.handle, USER, None, False)
+    assert (launcher.machine, launcher.identity, launcher.credential, launcher.install) == (world.handle, USER, None, False)
     assert launcher.token_file == STAGED, "the check signs in with the staged token, not the one in use"
     assert launcher.slot_wait_s == START_TIMEOUT_S, "a check waits only briefly for a CLI slot"
     assert _kept(world.cache).file == "works"
     assert not world.cache.locks
+
+
+@pytest.mark.asyncio
+async def test_the_same_token_placed_again_answers_with_the_plan_and_hold_its_row_kept(client, world):
+    world.machine.token = "sk-ant-oat01-pasted"
+    now = datetime.now(timezone.utc)
+    use = {"used": 0.4, "resets_at": (now + timedelta(hours=2)).isoformat(), "seen_at": now.isoformat()}
+    row = {"state": {"windows": {"five_hour": use}}, "checked_at": now - timedelta(minutes=1), "read_at": now,
+           "updated_at": now, "generation": 1}
+    with patch("src.server.database.claude_code_plan.get_plans", AsyncMock(return_value={f"computer:{CID}": row})):
+        response = await client.put(f"{BASE}/token", json={"token": "sk-ant-oat01-pasted"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["plan"]["five_hour"]["used"], body["check_in"]) == (0.4, 240), "the cache it is written to keeps the meter and the hold"
 
 
 @pytest.mark.asyncio
@@ -894,3 +911,71 @@ async def test_a_token_reaches_no_log_response_error_or_cache(world, caplog, pat
     stored = json.dumps([world.cache.values, world.cache.locks], default=str)
     assert SENTINEL not in stored
     assert token_check_key(SENTINEL) not in world.cache.values, "a machine's token is not checked by the saved-token path"
+
+
+@pytest.mark.asyncio
+async def test_how_many_agents_a_computer_runs_at_once_is_kept_with_it_and_read_back(client, world):
+    from src.server.services.claude_code.hosted import CLIS_KEY
+
+    kept = []
+
+    async def keep(computer_id, user_id, key, value, **_):
+        kept.append((computer_id, user_id, key, value))
+        world.computer = {**world.computer, "config": {key: value}}
+        return True
+
+    with patch(f"{MACHINES}.set_computer_setting", new=keep):
+        response = await client.put(f"{BASE}/clis", json={"clis": 6})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["clis"] == 6 and kept == [(CID, USER, CLIS_KEY, 6)]
+    body = await _read(client, "/api/v1/claude-code/computers")
+    entry = body["computers"][0]
+    assert (entry["clis"], entry["clis_automatic"], entry["clis_chosen"], body["clis_max"]) == (6, 4, True, 16)
+
+
+@pytest.mark.asyncio
+async def test_a_count_cleared_goes_back_to_what_the_computers_memory_allows(client, world):
+    from src.server.services.claude_code.hosted import CLIS_KEY
+
+    kept = []
+    machine = {"memory_bytes": 64 * 1024**3}
+    world.computer = {**world.computer, "config": {CLIS_KEY: 6, "machine": machine}}
+
+    async def keep(computer_id, user_id, key, value, **_):
+        kept.append((computer_id, user_id, key, value))
+        world.computer = {**world.computer, "config": {"machine": machine}}
+        return True
+
+    with patch(f"{MACHINES}.set_computer_setting", new=keep):
+        response = await client.put(f"{BASE}/clis", json={"clis": None})
+
+    assert response.status_code == 200, response.text
+    assert kept == [(CID, USER, CLIS_KEY, None)]
+    entry = response.json()
+    assert (entry["clis"], entry["clis_automatic"], entry["clis_chosen"]) == (16, 16, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("clis", [0, 17, -1, "5", 5.5, True])
+async def test_a_count_that_is_not_a_whole_number_from_one_to_the_most_is_refused(client, world, clis):
+    keep = AsyncMock(return_value=True)
+    with patch(f"{MACHINES}.set_computer_setting", new=keep):
+        response = await client.put(f"{BASE}/clis", json={"clis": clis})
+    assert response.status_code == 422
+    keep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "computer",
+    [_computer(user_id="someone-else"), _computer(kind="daytona"), None],
+    ids=["another-users", "a-cloud-computer", "gone"],
+)
+async def test_only_the_users_own_computer_takes_a_count(client, world, computer):
+    world.computer = computer
+    keep = AsyncMock(return_value=True)
+    with patch(f"{MACHINES}.set_computer_setting", new=keep):
+        response = await client.put(f"{BASE}/clis", json={"clis": 6})
+    assert await _error(response) == (404, "computer_not_found")
+    keep.assert_not_awaited()

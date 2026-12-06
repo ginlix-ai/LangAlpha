@@ -30,6 +30,16 @@ describe('summarizeCompletedItems', () => {
 
     const label = summarizeCompletedItems(items, t, { countFailures: true }) ?? '';
 
-    expect(label).toMatch(/ toolArtifact\.andMore · toolArtifact\.categoryCount\.failed:1$/);
+    expect(label).toMatch(/ toolArtifact:andMore · toolArtifact:categoryCount\.failed:1$/);
+  });
+
+  // An `la` step manages workspaces and threads; it ran no code of the agent's.
+  it('counts an `la` step as a step, and a Bash command of the agent\'s own as code', () => {
+    const la = { ...call('Bash', 'b-1'), toolCall: { args: { command: 'la workspaces list' } } } as ActivityItem;
+    const own = { ...call('Bash', 'b-2'), toolCall: { args: { command: 'python fit.py' } } } as ActivityItem;
+
+    const label = summarizeCompletedItems([la, own], t) ?? '';
+
+    expect(label).toBe('ToolArtifact:categoryCount.code:1 · toolArtifact:categoryCount.generic:1');
   });
 });

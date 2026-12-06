@@ -18,19 +18,31 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from src.server.database import claude_code_plan
 from src.server.database.encryption import get_encryption_key
 from src.server.database.oauth_tokens import CLAUDE_CODE_PROVIDER, connection_change
 from src.server.database.pool import get_db_connection
 
 logger = logging.getLogger(__name__)
 
-Mode = Literal["local", "api_key", "stored"]
+Mode = Literal["local", "stored"]
 #: What a turn's run row carries in its metadata while its Claude Code CLI
-#: runs in a worker for a cloud computer, which ``live_worker_turns`` counts.
-WORKER_TURN = {"claude_code_worker": True}
+#: runs for a cloud computer, which ``live_cloud_turns`` counts. The key
+#: keeps its name from when that CLI ran in a worker, so runs stamped then
+#: still count.
+CLOUD_TURN = {"claude_code_worker": True}
+#: What every turn's run row carries while its Claude Code CLI runs,
+#: wherever it runs, which a computer's count of its CLIs reads
+#: (``subagent_runs.start_task_run``).
+CLAUDE_CODE_TURN = {"claude_code": True}
 #: What it carries while its CLI runs on the setup token the user stored,
 #: whose turns ``live_stored_turns`` finds when the token goes.
 STORED_TURN = {"claude_code_stored": True}
+#: The key under which a turn's run row (its metadata) and a task run's row
+#: (its ``replay_facts``) name the own computer that runs their CLI for a
+#: workspace on another computer (``Admitted.cli_computer``), so that computer
+#: counts the CLI as its own and the workspace's computer does not.
+CLI_COMPUTER = "claude_code_computer"
 
 
 class StoringBlocked(Exception):
@@ -79,6 +91,7 @@ async def write_custody(
             await cur.execute(
                 "DELETE FROM user_oauth_tokens WHERE user_id = %s AND provider = %s", (user_id, CLAUDE_CODE_PROVIDER),
             )
+            await claude_code_plan.forget_plan(user_id, claude_code_plan.SAVED, conn=conn)
         await cur.execute(
             """
             INSERT INTO claude_code_custody (user_id, mode, disclosure, blocked_at, blocked_reason)
@@ -119,8 +132,8 @@ async def stored_users() -> list[str]:
         return [row["user_id"] for row in await cur.fetchall()]
 
 
-async def live_worker_turns(user_id: str, *, besides: str | None = None) -> int:
-    """The user's runs in progress whose CLI runs in a worker (``WORKER_TURN``),
+async def live_cloud_turns(user_id: str, *, besides: str | None = None) -> int:
+    """The user's runs in progress whose CLI runs for a cloud computer (``CLOUD_TURN``),
     leaving out thread ``besides``'s, whose next message steers its own run."""
     async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
@@ -129,9 +142,24 @@ async def live_worker_turns(user_id: str, *, besides: str | None = None) -> int:
             WHERE status = 'in_progress' AND user_id = %s AND metadata @> %s
               AND conversation_thread_id IS DISTINCT FROM %s
             """,
-            (user_id, Jsonb(WORKER_TURN), besides),
+            (user_id, Jsonb(CLOUD_TURN), besides),
         )
         return (await cur.fetchone())["live"]
+
+
+async def live_stored_task_runs(user_id: str) -> list[tuple[str, str, str]]:
+    """The thread, task and run of each of the user's subagent runs in progress
+    on their stored setup token (``STORED_TURN`` in its facts), which can
+    outlive the turn that launched it."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT thread_id, task_id, task_run_id FROM subagent_runs
+            WHERE status = 'in_progress' AND user_id = %s AND replay_facts @> %s
+            """,
+            (user_id, Jsonb(STORED_TURN)),
+        )
+        return [(str(r["thread_id"]), str(r["task_id"]), str(r["task_run_id"])) for r in await cur.fetchall()]
 
 
 async def live_stored_turns(user_id: str) -> list[tuple[str, str]]:

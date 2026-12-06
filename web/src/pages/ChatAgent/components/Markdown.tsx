@@ -19,8 +19,11 @@ import { copyText } from '@/lib/clipboard';
 import WorkspaceImage from './WorkspaceImage';
 import { isFilePath, isImagePath, normalizeFilePath, parseFolderHref, parseWsPath } from '../utils/filePaths';
 import { useWorkspaceFolders } from '../contexts/WorkspaceContext';
-import { useShareLinkOpener } from '../contexts/ShareLinkOpenerContext';
-import { onOtherComputer, parseAgentHref, parseAgentPath } from '../utils/agentPaths';
+import { useLinkActions } from '../contexts/LinkActionsContext';
+import { isWebAddress, WebLinkMenu } from './WebLinkMenu';
+import { DriveLinkMenu } from './DriveLinkMenu';
+import { classifyAgentPath, onOtherComputer, parseAgentHref, parseAgentPath } from '../utils/agentPaths';
+import { drivePathHref, driveRouteLocation } from '../utils/agentArtifactRouting';
 import { prepareMarkdownSource } from '../utils/markdownSource';
 import { splitFileLocation, type OpenFileHandler } from '../utils/fileLocation';
 import { splitMarkdownBlocks, scanStreamingBlock } from '../utils/markdownBlocks';
@@ -377,19 +380,35 @@ const chatBlockquote = ({ node: _node, ...props }: MarkdownComponentProps) => (
 // A page of this app opens in place, through the router and past the host's
 // leave guard; anything else opens in a new tab so the conversation survives
 // the detour, unless the chat around it takes the click (an app or file link
-// it opens as a panel tab). A modified click is always the new tab.
+// it opens as a panel tab). A modified click is always the new tab. Where the
+// chat has a computer's browser, a web link's right-click menu offers it too,
+// and a Drive link's menu offers the Drive page the plain click goes past.
 function MarkdownLink({ href, ...props }: MarkdownComponentProps) {
   const route = useInRouterContext() ? appRoutePath(href) : null;
-  const openShareLink = useShareLinkOpener();
+  const { openShareLink, openAppRoute, openInBrowser, drive } = useLinkActions();
   if (isFootnoteLink(props)) return <FootnoteLink href={href} {...props} />;
-  if (route !== null) return <GuardedLink to={route} {...props} />;
+  if (route !== null) {
+    const driveRoute = driveRouteLocation(route) !== null;
+    // The link's own styling stays with the link: text here reads as text.
+    if (driveRoute && !drive) return <span>{props.children}</span>;
+    const onAppClick = openAppRoute
+      ? (e: React.MouseEvent) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          if (openAppRoute(route)) e.preventDefault();
+        }
+      : undefined;
+    const link = <GuardedLink to={route} onClick={onAppClick} {...props} />;
+    return driveRoute ? <DriveLinkMenu href={route}>{link}</DriveLinkMenu> : link;
+  }
   const onClick = openShareLink && href
     ? (e: React.MouseEvent) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
         if (openShareLink(href)) e.preventDefault();
       }
     : undefined;
-  return <a href={href} target="_blank" rel="noopener noreferrer" onClick={onClick} {...props} />;
+  const link = <a href={href} target="_blank" rel="noopener noreferrer" onClick={onClick} {...props} />;
+  if (!openInBrowser || !isWebAddress(href)) return link;
+  return <WebLinkMenu href={href} openInBrowser={openInBrowser}>{link}</WebLinkMenu>;
 }
 const chatA = ({ node: _node, ...props }: MarkdownComponentProps) => (
   <MarkdownLink className="underline hover:opacity-80 transition-opacity [overflow-wrap:anywhere] [word-break:normal]" style={{ color: 'var(--color-accent-primary)' }} {...props} />
@@ -598,15 +617,18 @@ type MarkdownVariant = 'chat' | 'panel' | 'compact';
 const REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] = [
   [remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath,
 ];
-type RehypePlugins = NonNullable<React.ComponentProps<typeof ReactMarkdown>['rehypePlugins']>;
+export type RehypePlugins = NonNullable<React.ComponentProps<typeof ReactMarkdown>['rehypePlugins']>;
 const REHYPE_PLUGINS: RehypePlugins = [
   [rehypeKatex, { strict: false }], rehypeRaw, [rehypeSanitize, sanitizeSchema],
 ];
 
-// The fade pass runs after the sanitizer: it only wraps text the sanitizer
-// already passed, in spans carrying a mark id.
-const withFreshText = (fresh: string): RehypePlugins =>
-  fresh ? [...REHYPE_PLUGINS, [rehypeFreshText, fresh] as RehypePlugins[number]] : REHYPE_PLUGINS;
+// The rehype passes, then those that run after the sanitizer: the caller's
+// and the fade's. They only rework what the sanitizer already passed (the
+// fade wraps text in spans carrying a mark id).
+const withPostSanitizePasses = (fresh: string, after: RehypePlugins | undefined): RehypePlugins => {
+  const base = after?.length ? [...REHYPE_PLUGINS, ...after] : REHYPE_PLUGINS;
+  return fresh ? [...base, [rehypeFreshText, fresh] as RehypePlugins[number]] : base;
+};
 
 interface MarkdownBlockProps {
   source: string;
@@ -615,6 +637,9 @@ interface MarkdownBlockProps {
   live: boolean;
   /** The reveals still fading in over this block (`blockFreshKeys`), '' for none. */
   fresh: string;
+  rehypeAfter: RehypePlugins | undefined;
+  /** This block's pass from `rehypeForBlock`, run last. */
+  blockPass: RehypePlugins[number] | null;
 }
 
 // One parsed block. Memoized on its source and its fresh key, so a streaming
@@ -629,9 +654,12 @@ interface MarkdownBlockProps {
 // rebuild every highlighted token on each new line. Closing the fence counts
 // its lines at once, one remount per fence. While the block is live, that
 // fence highlights only its typing line per tick (CodeBlock).
-const MarkdownBlock = React.memo(function MarkdownBlock({ source, components, live, fresh }: MarkdownBlockProps) {
+const MarkdownBlock = React.memo(function MarkdownBlock({ source, components, live, fresh, rehypeAfter, blockPass }: MarkdownBlockProps) {
   const { lineKey, openFence } = useMemo(() => scanStreamingBlock(source), [source]);
-  const rehypePlugins = useMemo(() => withFreshText(fresh), [fresh]);
+  const rehypePlugins = useMemo(() => {
+    const passes = withPostSanitizePasses(fresh, rehypeAfter);
+    return blockPass ? [...passes, blockPass] : passes;
+  }, [fresh, rehypeAfter, blockPass]);
   return (
     <LiveFence.Provider value={live ? openFence : -1}>
       <ReactMarkdown key={lineKey} remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={components}>
@@ -654,16 +682,48 @@ interface MarkdownProps {
   codeTheme?: 'light' | 'dark';
   /** The content is still arriving, so a fence open at its end is still being written. */
   streaming?: boolean;
+  /**
+   * Rehype passes run after the sanitizer, over the tree it passed. Hoist or
+   * memoize the array: it is part of every block's memo.
+   */
+  rehypeAfter?: RehypePlugins;
+  /**
+   * A rehype pass for each block, after the sanitizer, made from which line
+   * of `content` each line of the block's parsed text came from (both
+   * 1-based): the parse is of a prepared copy, block by block. Hoist it: it
+   * is part of every block's memo.
+   */
+  rehypeForBlock?: (fileLine: (line: number) => number) => RehypePlugins[number];
 }
 
-function Markdown({ content, variant = 'panel', className = '', style, onOpenFile, onAnchorLink, codeTheme, streaming = false }: MarkdownProps): React.ReactElement {
+// An image the source embeds, by its destination as written: `<...>` or bare.
+// Each part is bounded and kept to its line, so a line of `![` with no `]`
+// costs one short look per opener rather than a scan to the end of the reply.
+const IMAGE_EMBED_RE = /!\[[^\]\n]{0,500}\]\(\s*(?:<([^>\n]{0,2048})>|([^)\s]{1,2048}))/g;
+
+/** The images `source` embeds, as one key: the link components close over it,
+ *  and a key that holds while streamed text adds no embed keeps them stable. */
+function embeddedImagesKey(source: string): string {
+  const found = new Set<string>();
+  for (const match of source.matchAll(IMAGE_EMBED_RE)) found.add(match[1] ?? match[2]);
+  return [...found].sort().join('\n');
+}
+
+function Markdown({ content, variant = 'panel', className = '', style, onOpenFile, onAnchorLink, codeTheme, streaming = false, rehypeAfter, rehypeForBlock }: MarkdownProps): React.ReactElement {
   const config = VARIANTS[variant];
   const folders = useWorkspaceFolders();
+  // Where the chat opens a Drive link beside it, the link also names the
+  // Drive page, for a modified click and the link's menu. Elsewhere (a share)
+  // the Drive is someone else's, and its page would be the reader's own.
+  const { openAppRoute, drive: driveOn } = useLinkActions();
+  const drivePages = !!openAppRoute;
   const rootDir = folders?.rootDir;
   const otherRoots = folders?.otherRoots;
-  const processed = useMemo(() => prepareMarkdownSource(content, rootDir, otherRoots), [content, rootDir, otherRoots]);
+  const prepared = useMemo(() => prepareMarkdownSource(content, rootDir, otherRoots), [content, rootDir, otherRoots]);
+  const processed = prepared.text;
 
   const split = useMemo(() => splitMarkdownBlocks(processed), [processed]);
+  const embeddedImages = useMemo(() => embeddedImagesKey(processed), [processed]);
   // The block still being written renders with its tail held to the shape it
   // will settle in (utils/streamingTail): a lone `-` under a line is not a
   // heading, a link being typed is not a run of brackets.
@@ -678,6 +738,15 @@ function Markdown({ content, variant = 'panel', className = '', style, onOpenFil
   const rootRef = useRef<HTMLDivElement>(null);
   const marks = useRevealFade(rootRef, processed.slice(0, shown), streaming);
   const freshKeys = useMemo(() => blockFreshKeys(blocks, marks), [blocks, marks]);
+  const blockPasses = useMemo(() => {
+    if (!rehypeForBlock) return null;
+    let first = 0;
+    return blocks.map((block) => {
+      const at = first;
+      first += block.split('\n').length - 1;
+      return rehypeForBlock((line) => prepared.lineOf(at + line - 1) + 1);
+    });
+  }, [blocks, prepared, rehypeForBlock]);
 
   const components = useMemo(() => {
     let result = config.components;
@@ -726,6 +795,9 @@ function Markdown({ content, variant = 'panel', className = '', style, onOpenFil
       result = { ...result, code: fileAwareCode };
     }
 
+    const embedded = new Set(
+      embeddedImages ? embeddedImages.split('\n').map((src) => normalizeFilePath(src, folders)) : [],
+    );
     const fileAwareA = ({ node: _node, href, children, ...props }: MarkdownComponentProps) => {
       if (onAnchorLink && href?.startsWith('#') && href.length > 1 && !isFootnoteLink(props)) {
         return (
@@ -739,10 +811,12 @@ function Markdown({ content, variant = 'panel', className = '', style, onOpenFil
         );
       }
       if (isFilePath(href, folders)) {
-        // Image file linked as [name](path.png) -- render as embedded image.
-        // The destination goes over raw: WorkspaceImage reads it the same way
-        // this link does, and normalizing here would decode it twice.
-        if (isImagePath(href)) {
+        // Image file linked as [name](path.png) -- render as embedded image,
+        // unless the text embeds it as well: a list of the files beside the
+        // picture itself would show it twice. The destination goes over raw:
+        // WorkspaceImage reads it the same way this link does, and
+        // normalizing here would decode it twice.
+        if (isImagePath(href) && !embedded.has(normalizeFilePath(href!, folders))) {
           return <WorkspaceImage src={href} alt={textOf(children)} />;
         }
         if (onOpenFile) {
@@ -760,14 +834,25 @@ function Markdown({ content, variant = 'panel', className = '', style, onOpenFil
           // The rest of another computer is on no machine this view reads, so
           // the link opens nothing rather than a namesake here.
           if (!other && !wsRef && onOtherComputer(parseAgentHref(path, folders?.rootDir), folders)) return <span {...props}>{children}</span>;
-          return (
+          // A Drive file opens beside the chat; a modified click opens it on
+          // the Drive page in a new tab, as any other page of the app does.
+          const drive = classifyAgentPath(opened, folders?.rootDir);
+          if (drive.kind === 'drive' && !driveOn) return <span {...props}>{children}</span>;
+          const pageHref = drivePages && drive.kind === 'drive' ? drivePathHref(drive) : undefined;
+          const link = (
             <a
               className="underline hover:opacity-80 transition-opacity cursor-pointer"
               style={{ color: 'var(--color-accent-primary)' }}
-              onClick={(e: React.MouseEvent) => { e.preventDefault(); onOpenFile(opened, wsRef?.workspaceId ?? other?.workspaceId, location ?? undefined, { rooted: rooted || !!wsRef || !!other }); }}
+              href={pageHref}
+              onClick={(e: React.MouseEvent) => {
+                if (pageHref && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) return;
+                e.preventDefault();
+                onOpenFile(opened, wsRef?.workspaceId ?? other?.workspaceId, location ?? undefined, { rooted: rooted || !!wsRef || !!other });
+              }}
               {...props}
             >{children}</a>
           );
+          return pageHref ? <DriveLinkMenu href={pageHref}>{link}</DriveLinkMenu> : link;
         }
         // No onOpenFile handler -- render as non-clickable text
         return <span {...props}>{children}</span>;
@@ -777,7 +862,7 @@ function Markdown({ content, variant = 'panel', className = '', style, onOpenFil
       return <DefaultA node={_node} href={href} {...props}>{children}</DefaultA>;
     };
     return { ...result, a: fileAwareA };
-  }, [onOpenFile, onAnchorLink, variant, config.components, codeTheme, folders]);
+  }, [onOpenFile, onAnchorLink, variant, config.components, codeTheme, folders, embeddedImages, drivePages, driveOn]);
 
   // Rendered markdown is always long-form reading content — every call site
   // (transcript, detail panels, memos) gets the content face here.
@@ -792,7 +877,7 @@ function Markdown({ content, variant = 'panel', className = '', style, onOpenFil
           {/* mdast-to-hast puts a newline text node between top-level siblings;
               keep the DOM identical to a whole-document render. */}
           {i > 0 && '\n'}
-          <MarkdownBlock source={block} components={components} live={streaming && i === blocks.length - 1} fresh={freshKeys[i]} />
+          <MarkdownBlock source={block} components={components} live={streaming && i === blocks.length - 1} fresh={freshKeys[i]} rehypeAfter={rehypeAfter} blockPass={blockPasses?.[i] ?? null} />
         </React.Fragment>
       ))}
     </div>

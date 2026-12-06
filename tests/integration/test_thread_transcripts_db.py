@@ -426,6 +426,7 @@ def tuple_rows(monkeypatch, test_db_pool):
 async def test_a_directory_two_threads_share_serves_neither(thread, tuple_rows):
     from src.server.database.conversation import create_thread
     from src.server.database.thread_transcripts import (
+        ON_COMPUTER,
         list_transcript,
         list_transcript_tree,
         load_transcript_file,
@@ -433,9 +434,9 @@ async def test_a_directory_two_threads_share_serves_neither(thread, tuple_rows):
 
     short_id, segment = thread.id[:8], "turn-0001.jsonl"
     await _save(thread, _copy(inline={segment: b"mine"}))
-    served = await load_transcript_file(thread.workspace_id, short_id, segment)
+    served = await load_transcript_file(thread.workspace_id, short_id, segment, scope=ON_COMPUTER)
     assert served is not None and served.content == b"mine"
-    assert [f.thread_id for f in await list_transcript_tree(thread.workspace_id, None, 10)] == [
+    assert [f.thread_id for f in await list_transcript_tree(thread.workspace_id, None, 10, scope=ON_COMPUTER)] == [
         thread.id
     ]
 
@@ -447,10 +448,10 @@ async def test_a_directory_two_threads_share_serves_neither(thread, tuple_rows):
     )
     await _save(twin, _copy(inline={segment: b"theirs"}))
 
-    assert await list_transcript(thread.workspace_id, short_id) is None
-    assert await load_transcript_file(thread.workspace_id, short_id, segment) is None
-    assert await list_transcript_tree(thread.workspace_id, None, 10) == []
-    assert await list_transcript_tree(thread.workspace_id, short_id, 10) == []
+    assert await list_transcript(thread.workspace_id, short_id, scope=ON_COMPUTER) is None
+    assert await load_transcript_file(thread.workspace_id, short_id, segment, scope=ON_COMPUTER) is None
+    assert await list_transcript_tree(thread.workspace_id, None, 10, scope=ON_COMPUTER) == []
+    assert await list_transcript_tree(thread.workspace_id, short_id, 10, scope=ON_COMPUTER) == []
 
 
 # -- a task's run moving under its render --------------------------------------
@@ -547,7 +548,7 @@ async def test_a_task_finishing_mid_export_ends_stored_finished(
 
     from ptc_agent.agent.transcript import TranscriptTarget, load_manifest
     from src.server.database.runs import subagent_runs
-    from src.server.database.thread_transcripts import load_stored
+    from src.server.database.thread_transcripts import ThreadCheckpoint, load_stored
     from src.server.services import transcripts
 
     lock = f"transcripts:export:{thread.id}"
@@ -588,8 +589,8 @@ async def test_a_task_finishing_mid_export_ends_stored_finished(
     monkeypatch.setattr(transcripts, "_cache", lambda: caches.pop(0))
     monkeypatch.setattr(transcripts, "_target", AsyncMock(return_value=target))
     monkeypatch.setattr(
-        "src.server.database.conversation.get_thread_checkpoint_id",
-        AsyncMock(return_value=CP_OLD),
+        "src.server.database.thread_transcripts.thread_checkpoint",
+        AsyncMock(return_value=ThreadCheckpoint(thread.workspace_id, CP_OLD, None)),
     )
     monkeypatch.setattr(
         "src.server.services.history.reader.CheckpointHistoryReader.get_instance",
@@ -597,7 +598,9 @@ async def test_a_task_finishing_mid_export_ends_stored_finished(
     )
 
     first = asyncio.create_task(transcripts.export_thread(thread.workspace_id, thread.id))
-    await first_reading.wait()
+    # Bounded: an export that never reads would otherwise hang the suite.
+    async with asyncio.timeout(5):
+        await first_reading.wait()
     if while_first_reads is not None:
         await while_first_reads()
     await subagent_runs.finalize_task_run(
@@ -614,3 +617,59 @@ async def test_a_task_finishing_mid_export_ends_stored_finished(
     assert load_manifest(stored.manifest)["status"] == "completed"
     assert not await transcripts.behind_in_store([(thread.id, CP_OLD)])
     assert counts == [{"stored": 0, "failed": 0}, {"stored": 1, "failed": 0}]
+
+
+# -- tasks a fork carries ------------------------------------------------------
+
+
+@pytest.mark.parametrize("own", ["lane", "run"])
+async def test_a_task_a_fork_carries_is_rendered_where_its_lane_lives(thread, test_db_pool, own):
+    """A fork's carried task is read in the thread holding its lane, so the
+    fork renders no copy of it until it holds the lane itself: a resume wrote
+    it in, whether or not a run of its own followed."""
+    import json
+    from unittest.mock import patch
+
+    from langgraph.checkpoint.base import empty_checkpoint
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    from src.server.app import setup
+    from src.server.database.runs import subagent_runs
+    from src.server.services.transcripts import behind_in_store
+
+    carried = str(uuid.uuid4())
+    await subagent_runs.start_task_run(
+        task_run_id=carried, thread_id=thread.id, task_id="k1", cause="init"
+    )
+    await subagent_runs.finalize_task_run(
+        task_run_id=carried, status="completed", final_checkpoint_id=CP_OLD
+    )
+    lane = {"task_id": "k1", "thread_id": str(uuid.uuid4()), "checkpoint_id": CP_OLD,
+            "runs": {carried: str(uuid.uuid4())}}
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE conversation_threads SET metadata = %s::jsonb WHERE conversation_thread_id = %s",
+            (json.dumps({"fork": {"borrow": {"task_lanes": [lane]}}}), thread.id),
+        )
+    saver = AsyncPostgresSaver(test_db_pool)
+    with patch.object(setup, "checkpointer", saver):
+        (behind,) = await behind_in_store([(thread.id, None)])
+        assert "k1" not in behind.tasks and TASK not in behind.agents
+
+        if own == "lane":
+            async with test_db_pool.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, checkpoint, metadata)"
+                    " VALUES (%s, 'task:k1', %s, %s::jsonb, '{}'::jsonb)",
+                    (thread.id, CP_OLD, json.dumps(empty_checkpoint())),
+                )
+        else:
+            await subagent_runs.start_task_run(
+                task_run_id=str(uuid.uuid4()), thread_id=thread.id, task_id="k1",
+                cause="resume", predecessor_run_id=carried,
+            )
+        try:
+            (behind,) = await behind_in_store([(thread.id, None)])
+            assert "k1" in behind.tasks and TASK in behind.agents
+        finally:
+            await saver.adelete_thread(thread.id)

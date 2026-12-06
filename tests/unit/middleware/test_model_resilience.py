@@ -10,6 +10,7 @@ from ptc_agent.agent.middleware.model_resilience import (
     ModelResilienceMiddleware,
     build_fallback_pairs,
 )
+from src.llms.model_identity import CATALOG_MODEL_KEY
 
 
 class _FakeModel:
@@ -174,6 +175,25 @@ class TestRetryBehavior:
         assert fallbacks[0]["status_code"] == 404
 
     @pytest.mark.asyncio
+    async def test_a_fallback_attempt_is_marked_for_the_middleware_inside(self, events):
+        """What the primary's reasoning is bound to stays put while a fallback answers."""
+        from ptc_agent.agent.middleware.model_resilience import answering_as_fallback
+
+        client = _FakeModel("primary-model")
+        mw = _make_middleware(client, fallbacks=[("fallback-a", _FakeModel("fallback-a"))])
+        seen = []
+
+        async def handler(req):
+            seen.append((req.model is client, answering_as_fallback()))
+            if req.model is client:
+                raise _status_error("Error code: 404 - model not found", status=404)
+            return ModelResponse(result=[AIMessage("ok")])
+
+        await mw.awrap_model_call(_FakeRequest(client), handler)
+        assert seen == [(True, False), (False, True)]
+        assert answering_as_fallback() is False
+
+    @pytest.mark.asyncio
     async def test_an_answer_a_fallback_wrote_names_it(self, events):
         client = _FakeModel("primary-model")
         fallback_client = _FakeModel("fallback-a")
@@ -189,8 +209,31 @@ class TestRetryBehavior:
         down = False
         by_primary = await mw.awrap_model_call(_FakeRequest(client), handler)
 
-        assert by_fallback.result[0].response_metadata == {"model_name": "x", FALLBACK_KEY: "fallback-a"}
-        assert by_primary.result[0].response_metadata == {"model_name": "x"}
+        assert by_fallback.result[0].response_metadata == {
+            "model_name": "x", FALLBACK_KEY: "fallback-a", CATALOG_MODEL_KEY: "fallback-a",
+        }
+        assert by_primary.result[0].response_metadata == {
+            "model_name": "x", CATALOG_MODEL_KEY: "primary-model",
+        }
+
+    @pytest.mark.asyncio
+    async def test_an_answer_names_the_catalog_model_of_the_client_that_wrote_it(self, events):
+        """A subagent on its own model shares the turn's middleware: its
+        answer names its own catalog row, not the turn's model, and one from
+        a client with no catalog name is left unstamped."""
+        client = _FakeModel("primary-model")
+        sub = _FakeModel("sub-model-id")
+        sub.metadata = {"manifest_model": "sub-model"}
+        mw = _make_middleware(client)
+
+        async def handler(req):
+            return ModelResponse(result=[AIMessage("ok")])
+
+        by_sub = await mw.awrap_model_call(_FakeRequest(sub), handler)
+        unknown = await mw.awrap_model_call(_FakeRequest(_FakeModel("raw-id")), handler)
+
+        assert by_sub.result[0].response_metadata[CATALOG_MODEL_KEY] == "sub-model"
+        assert CATALOG_MODEL_KEY not in unknown.result[0].response_metadata
 
 
 class TestProgrammingErrors:
@@ -462,34 +505,33 @@ class TestFallbackChain:
         assert tried == ["sub-model-id", "primary-model"]
 
     @pytest.mark.parametrize(
-        ("billing", "users_fallbacks", "expected"),
+        ("billing", "expected"),
         [
-            # On the user's own key, the deployment's list may not move it
-            # onto the platform's key, only onto another key of the user's.
-            ("byok", False, ["sub-model-id", "fallback-b"]),
-            ("oauth", False, ["sub-model-id", "fallback-b"]),
-            # A list the user saved is billed as they picked it.
-            ("byok", True, ["sub-model-id", "fallback-a", "fallback-b"]),
-            # On credits already, credits is no move at all.
-            ("platform", False, ["sub-model-id", "fallback-a", "fallback-b"]),
+            # The user's own key moves only to another of their keys.
+            ("byok", ["sub-model-id", "fallback-b"]),
+            # Our credits move only to another model on credits.
+            ("platform", ["sub-model-id", "fallback-a"]),
+            # A subscription answers for itself: its card, and the user picks
+            # the next model.
+            ("oauth", ["sub-model-id"]),
         ],
     )
     @pytest.mark.asyncio
-    async def test_a_subagent_falls_back_only_onto_a_payer_the_user_chose(
-        self, events, billing, users_fallbacks, expected
+    async def test_a_call_falls_back_only_onto_a_model_its_payer_bills(
+        self, events, billing, expected
     ):
-        # The turn's list was built for a main model on credits.
         client = _FakeModel("primary-model")
         fb_a = _FakeModel("fallback-a")
         fb_a.metadata = {"billing_type": "platform"}
         fb_b = _FakeModel("fallback-b")
         fb_b.metadata = {"billing_type": "byok"}
+        fb_c = _FakeModel("fallback-c")
+        fb_c.metadata = {"billing_type": "oauth"}
         sub = _FakeModel("sub-model-id")
         sub.metadata = {"manifest_model": "sub-model", "billing_type": billing}
         mw = _make_middleware(
             client,
-            fallbacks=[("fallback-a", fb_a), ("fallback-b", fb_b)],
-            users_fallbacks=users_fallbacks,
+            fallbacks=[("fallback-a", fb_a), ("fallback-b", fb_b), ("fallback-c", fb_c)],
         )
         tried = []
 
@@ -658,7 +700,6 @@ class TestFallbackChain:
         cfg = SimpleNamespace(
             fallback_llm_clients=[fallback],
             fallback_llm_names=["fallback-a"],
-            fallback_users_choice=False,
             llm=SimpleNamespace(fallback=None),
             compaction=SimpleNamespace(enabled=compaction_enabled),
         )

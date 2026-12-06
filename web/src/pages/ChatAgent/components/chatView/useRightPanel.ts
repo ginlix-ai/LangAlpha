@@ -1,31 +1,35 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { appendPathSuffix, getPreviewUrl } from '../../utils/api';
+import { appendPathSuffix, getPreviewUrl, previewFailure } from '../../utils/api';
 import { getShareLink, parseShareLinkHref } from '../../utils/api/shareLinks';
 import { desktop } from '@/lib/desktop';
 import { opensShareLinksInPanel } from '@/lib/shareLinkOpen';
 import type { ComputerFolders } from '../../utils/agentPaths';
 import { collectRecentWritePaths, collectWriteLog } from '../../utils/fileRefResolver';
 import { useStableHandler } from '@/hooks/useStableHandler';
-import { useLatestRef } from '@/hooks/useLatestRef';
 import { isValidUuid } from '../../utils/uuid';
 import { clampPanelWidth as clampPanelWidthUtil } from '@/lib/panelUtils';
 import { buildMarketViewUrl } from '@/pages/MarketView/utils/marketRoute';
-import { CHART_SURFACE_MIN_WIDTH } from '@/pages/MarketView/components/chartSurfaceLayout';
 import type { FileTab } from '../filePanel/useFileTabs';
+import type { Computer } from '@/types/api';
+import type { LinkActions } from '../../contexts/LinkActionsContext';
 import type { ChartTabSpec, UnsequencedTarget } from '../filePanel/types';
 import type { PreviewData } from '../../hooks/utils/types';
+import { chartParts } from '@/lib/bars/chartId';
 import { readArtifactCommentReply, type ArtifactCommentRef } from '../artifactComments/artifactCommentReply';
+import { useDriveCommentOpener } from '../artifactComments/driveCommentOpener';
 import { NO_TRANSCRIPTS, useToolCallLookup, type TranscriptMessage } from './toolCallLookup';
 import { useTranscriptReader } from '../filePanel/transcriptStore';
 import { DEFAULT_PANEL_WIDTH, detailPanelWidth } from '../filePanel/detailWidth';
-import { usePanelAsks, usePanelLinkOpen } from './usePanelLinks';
+import { panelWidthFor, panelWidthKind, readKeptWidths, saveKeptWidths, withKeptWidth, type PanelTabKind } from '../filePanel/panelWidths';
+import { usePanelAsks, usePanelLinkOpen, usePanelOpen } from './usePanelLinks';
+import { driveRouteLocation } from '../../utils/agentArtifactRouting';
+import type { DriveLocation } from '@/lib/driveLinks';
+import { useFileDeepLink } from './useFileDeepLink';
+import { useChatBrowser } from './useChatBrowser';
 
 export { nextPanelOverride } from './usePanelLinks';
-
-// A running app or a live chart opens wide, so its toolbar has room.
-const PREVIEW_MAX_RATIO = 0.92;
 
 // Held for a shortcut or a modified click; no intent of their own.
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
@@ -45,9 +49,18 @@ export function useRightPanel({
   messages,
   subagentTranscripts = NO_TRANSCRIPTS,
   watching = false,
+  computer = null,
+  shared = false,
+  browserOn = false,
 }: {
   isMobile: boolean;
   workspaceId: string;
+  /** The chat's computer, which decides whether it has a browser to show. */
+  computer?: Computer | null;
+  /** The workspace is shared with the reader, who is not sent its computer. */
+  shared?: boolean;
+  /** The reader turned the browser on in Settings. */
+  browserOn?: boolean;
   /** The workspace's folder, those a rename moved it out of, which older
    *  turns' paths still name, and the other workspaces on its computer. */
   folders?: ComputerFolders | null;
@@ -66,9 +79,6 @@ export function useRightPanel({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-
-  // Guards one-shot consumption of the ?file= deep link (report share / copy link).
-  const fileDeepLinkConsumedRef = useRef(false);
 
   const {
     panelTarget,
@@ -108,15 +118,9 @@ export function useRightPanel({
   const panelExpanded = expanded && !isMobile;
   const handleTogglePanelExpanded = useCallback(() => setExpanded((v) => !v), []);
 
-  const [rightPanelWidth, setRightPanelWidth] = useState(750);
-  // What the file panel has in front, reported by the panel as it changes. A
-  // chart is the one tab with a width of its own: below the surface's floor
-  // its toolbar collides, so while a chart is in front the divider stops
-  // there and the panel grows to it on the way in. The container's own cap
-  // still wins on a screen too narrow for both.
+  // What the file panel has in front, reported by the panel as it changes.
   const [activeTabKind, setActiveTabKind] = useState<FileTab['kind'] | null>(null);
   const handleActiveTabKindChange = useCallback((kind: FileTab['kind'] | null) => setActiveTabKind(kind), []);
-  const panelMinWidth = activeTabKind === 'chart' ? CHART_SURFACE_MIN_WIDTH : 0;
   // Mobile-sheet-only preview state. On desktop a running app is a tab in the
   // file panel, which mints and refreshes its own URL; the bottom sheet has no
   // tab strip, shows one app at a time, and keeps this Map keyed by port in a
@@ -146,48 +150,48 @@ export function useRightPanel({
   // A tool call is held by id and read live below, like a tab holds it.
   const [detailToolCallId, setDetailToolCallId] = useState<string | null>(null);
 
-  // The cap the open content asked for. A running app opens past the default
-  // cap on purpose, and the divider has to hold that width instead of snapping
-  // it back on the first pixel, so the ask is recorded rather than inferred
-  // from the width.
-  const panelMaxRatioRef = useRef<number | undefined>(undefined);
-  const applyPanelWidth = useCallback((desired: number, maxRatio?: number) => {
-    panelMaxRatioRef.current = maxRatio;
-    setRightPanelWidth(clampPanelWidthUtil(desired, containerRef.current?.offsetWidth || window.innerWidth, maxRatio));
+  // The kind of tab the panel is sized for: what is landing, else what is in
+  // front. It outlives a close, so the header's toggle reopens at its width.
+  const [widthKind, setWidthKind] = useState<PanelTabKind | null>(null);
+  // The widths dragged per kind of tab, and the width the last tool result
+  // asked for, which differs call by call.
+  const [keptWidths, setKeptWidths] = useState(readKeptWidths);
+  const [detailWidth, setDetailWidth] = useState(DEFAULT_PANEL_WIDTH);
+  const [containerWidth, setContainerWidth] = useState(() => window.innerWidth);
+  // The panel stands at its kind's width (`panelWidths`), held to the
+  // container as it is now: a window made narrower squeezes it and one made
+  // wide again gives it back. A running app or a chart asks for a higher cap,
+  // which the divider holds rather than snapping back on the first pixel. A
+  // chart's floor stops the divider too, since below it the toolbar collides;
+  // the container's cap still wins on a screen too narrow for both.
+  const { width: chosenWidth, maxRatio: panelMaxRatio, minWidth: panelMinWidth } = panelWidthFor(widthKind, keptWidths, detailWidth);
+  const rightPanelWidth = clampPanelWidthUtil(chosenWidth, containerWidth, panelMaxRatio);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.offsetWidth > 0) setContainerWidth(el.offsetWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [containerRef]);
 
-  // Read by the landing below, which is called from handlers whose identity
-  // must not follow the panel type.
-  const rightPanelTypeRef = useLatestRef(rightPanelType);
-
-  /**
-   * Size the file panel for what is landing in it. A closed panel opens at
-   * the landing's own width and cap. An open one only widens: a reader who
-   * dragged it wide keeps that, and a tool result landing beside a chart does
-   * not fold the panel back to the tool's width. The cap holds for the same
-   * reason, since the wider one is still in the strip; every cap a landing
-   * asks for is wider than the default, so the higher of the two is the one
-   * to keep and "none asked" reads as the default.
-   */
-  const growPanelWidth = useCallback((desired: number, maxRatio?: number) => {
-    const open = rightPanelTypeRef.current === 'file';
-    const ratio = open ? (Math.max(panelMaxRatioRef.current ?? 0, maxRatio ?? 0) || undefined) : maxRatio;
-    panelMaxRatioRef.current = ratio;
-    const containerW = containerRef.current?.offsetWidth || window.innerWidth;
-    setRightPanelWidth((prev) => clampPanelWidthUtil(open ? Math.max(prev, desired) : desired, containerW, ratio));
-  }, [containerRef, rightPanelTypeRef]);
-
-  // A chart coming to the front, by landing, by a click on its tab or by a
-  // strip restored with it in front, widens the panel to its floor and no
-  // further. Mobile shows the panel full width and has no divider.
-  // The cap rises with it, as a chart landing raises it, so the floor holds
-  // however the chart came to the front.
-  useEffect(() => {
-    if (isMobile || !panelMinWidth) return;
-    panelMaxRatioRef.current = Math.max(panelMaxRatioRef.current ?? 0, PREVIEW_MAX_RATIO);
-    const containerW = containerRef.current?.offsetWidth || window.innerWidth;
-    setRightPanelWidth((prev) => clampPanelWidthUtil(Math.max(prev, panelMinWidth), containerW, panelMaxRatioRef.current));
-  }, [isMobile, panelMinWidth, containerRef]);
+  // The panel moves to the width of the tab in front whenever that changes,
+  // by a click on a tab or a strip restored, narrower as well as wider,
+  // applied in the render that brings the tab. Change is told by the front
+  // kind last seen, not by `widthKind`: a landing sets that ahead of the
+  // panel's report, which arrives after paint, and comparing against it
+  // would put back the old tab's width meanwhile. A close reports no tab and
+  // changes nothing, so the strip it reopens on finds its kind still seen.
+  const [frontSeen, setFrontSeen] = useState<FileTab['kind'] | null>(null);
+  if (activeTabKind && activeTabKind !== frontSeen) {
+    setFrontSeen(activeTabKind);
+    setWidthKind(activeTabKind);
+  }
 
   // Handle drag panel width: direct DOM manipulation for smooth, jank-free resize.
   // React state is only updated once on mouseup; during drag we bypass React/Framer.
@@ -197,8 +201,8 @@ export function useRightPanel({
     setIsDragging(true);
     const startX = e.clientX;
     const startWidth = rightPanelWidth;
-    const containerW = containerRef.current?.offsetWidth || window.innerWidth;
-    const maxRatio = panelMaxRatioRef.current;
+    const containerW = containerWidth;
+    const maxRatio = panelMaxRatio;
     const minWidth = panelMinWidth;
 
     // Immediately disable pointer events on iframes to prevent them from
@@ -210,9 +214,11 @@ export function useRightPanel({
     const wrapperEl = panelWrapperRef.current;
     const innerEl = wrapperEl?.querySelector<HTMLElement>('[data-panel-inner]');
     let currentWidth = startWidth;
+    let moved = false;
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       if (!isDraggingRef.current) return;
+      moved = true;
       const delta = startX - moveEvent.clientX;
       // The floor goes in before the clamp so the container's cap still wins.
       currentWidth = clampPanelWidthUtil(Math.max(startWidth + delta, minWidth), containerW, maxRatio);
@@ -239,7 +245,23 @@ export function useRightPanel({
       // width committed and later changes animate again.
       requestAnimationFrame(() => setDragJustEnded(false));
       setIsDragging(false);
-      setRightPanelWidth(currentWidth);
+      // Only a drag sets a width: the width shown is held to the container,
+      // so a click on the divider would keep the squeezed width as the one a
+      // wider window gives back. Kept at least at the floor, for the same
+      // reason. The width is the reader's for this kind of tab from now on.
+      if (moved) {
+        const width = Math.max(currentWidth, minWidth);
+        const kind = panelWidthKind(widthKind);
+        if (kind === 'detail') {
+          setDetailWidth(width);
+        } else {
+          // Merged onto what is stored, which another chat view may have
+          // saved since this one read it.
+          const kept = withKeptWidth(readKeptWidths(), kind, width);
+          setKeptWidths(kept);
+          saveKeptWidths(kept);
+        }
+      }
       teardown();
     }
 
@@ -248,7 +270,7 @@ export function useRightPanel({
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
     dragCleanupRef.current = teardown;
-  }, [rightPanelWidth, containerRef, panelMinWidth]);
+  }, [rightPanelWidth, panelMaxRatio, containerWidth, containerRef, panelMinWidth, widthKind]);
 
   // Push a sentinel history entry when a panel opens so that the browser back
   // gesture closes the panel instead of navigating away from ChatView.
@@ -282,16 +304,26 @@ export function useRightPanel({
   useEffect(() => {
     if (!isMobile) return;
     const onPopState = () => {
-      if (panelHistoryPushedRef.current) {
-        panelHistoryPushedRef.current = false;
+      if (!panelHistoryPushedRef.current) return;
+      // Closing unmounts the Files panel and its drafts, so the gesture asks as
+      // the other exits do. The gesture has already popped the sentinel, so
+      // while the ask is open the sentinel goes back: a declined ask keeps the
+      // panel with a back entry to close it, where otherwise the next back
+      // would leave the page. An accepted one pops it again on the way out.
+      panelHistoryPushedRef.current = false;
+      let left = false;
+      leaveFiles(() => {
+        left = true;
         setRightPanelType(null);
         setDetailToolCallId(null);
         setPreviewData(null);
-      }
+        popPanelHistory();
+      });
+      if (!left) pushPanelHistory();
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [isMobile]);
+  }, [isMobile, leaveFiles, pushPanelHistory, popPanelHistory]);
 
   // Clean up sentinel on unmount (e.g. navigating away with panel still open).
   // Use replaceState to silently neutralize the sentinel instead of history.back(),
@@ -313,27 +345,40 @@ export function useRightPanel({
     };
   }, []);
 
+  // What this controller reads a tool call through: remade per transcript
+  // change and read at render, so the mobile sheet and a click see the call as
+  // it is now (see useToolCallLookup for why a click-time copy would not do).
+  const getToolCallProcess = useToolCallLookup(messages, subagentTranscripts);
+  // Read when a tool lands, so the landing keeps its identity as the
+  // transcript streams and the openers built on it do too.
+  const toolWidth = useStableHandler((toolCallId: string) => detailPanelWidth(getToolCallProcess(toolCallId) ?? null));
+
   /**
    * The one landing for everything the right panel is pointed at: stamps the
    * ask's `seq`, sizes the panel, opens it on the file view and arms the mobile
-   * back gesture. Sizing is in one place so the divider reads the cap that was
-   * asked for.
+   * back gesture. The panel opens, or moves, straight to the width of what
+   * lands rather than waiting for the tab to report itself; a tool result is
+   * sized for what its record holds, and for one whose record is gone (a
+   * regenerated turn), for the note its tab shows instead.
    */
-  const landInFilePanel = useCallback((target: UnsequencedTarget, opts?: { maxRatio?: number; width?: number }) => {
+  const landInFilePanel = useCallback((target: UnsequencedTarget) => {
     askPanel(target);
-    growPanelWidth(opts?.width ?? DEFAULT_PANEL_WIDTH, opts?.maxRatio);
+    if (panelWidthKind(target.kind) === 'detail') {
+      setDetailWidth(target.kind === 'tool' ? toolWidth(target.toolCallId) : DEFAULT_PANEL_WIDTH);
+    }
+    setWidthKind(target.kind);
     setRightPanelType('file');
     pushPanelHistory();
-  }, [askPanel, growPanelWidth, pushPanelHistory]);
+  }, [askPanel, pushPanelHistory, toolWidth]);
 
-  const handleOpenFileFromChat = usePanelLinkOpen({
+  const openInPanel = usePanelOpen({
     workspaceId,
-    folders,
     override: filePanelWorkspaceId,
     setOverride: setFilePanelWorkspaceId,
     land: landInFilePanel,
     leave: leaveFiles,
   });
+  const handleOpenFileFromChat = usePanelLinkOpen(openInPanel, folders);
 
   // A turn's sources open as a tab of the file view, one per turn; the tab
   // reads its live records through `transcript`.
@@ -346,11 +391,6 @@ export function useRightPanel({
   const handleOpenStatusFromChat = useCallback(() => {
     landInFilePanel({ kind: 'status' });
   }, [landInFilePanel]);
-
-  // What this controller reads a tool call through: remade per transcript
-  // change and read at render, so the mobile sheet and a click see the call as
-  // it is now (see useToolCallLookup for why a click-time copy would not do).
-  const getToolCallProcess = useToolCallLookup(messages, subagentTranscripts);
 
   // The file panel reads the transcript through a subscription instead: a
   // tool or sources tab follows its records, and the changed-file dot the
@@ -383,26 +423,9 @@ export function useRightPanel({
     () => collectRecentWritePaths(messages, writeScope),
   );
 
-  // One-shot ?file= deep link: opens the file panel targeting that file. Gated
-  // on isActive so only the visible ChatView consumes it (ChatAgent keeps cached
-  // hidden instances), and on workspaceId so the panel has something to read.
-  // The param is stripped after consuming so it can't re-fire on re-render.
-  useEffect(() => {
-    if (!isActive || !workspaceId || fileDeepLinkConsumedRef.current) return;
-    const params = new URLSearchParams(location.search);
-    const raw = params.get('file');
-    if (!raw) return;
-    fileDeepLinkConsumedRef.current = true;
-    // URLSearchParams.get already percent-decodes; a second decodeURIComponent
-    // would throw on a literal '%' in the filename (e.g. 100%25_report.html).
-    handleOpenFileFromChat(raw);
-    params.delete('file');
-    const search = params.toString();
-    navigate(
-      { pathname: location.pathname, search: search ? `?${search}` : '' },
-      { replace: true, state: location.state },
-    );
-  }, [isActive, workspaceId, location.search, location.pathname, location.state, navigate, handleOpenFileFromChat]);
+  // The ?file= link opens the file panel at that file. Only the visible
+  // ChatView reads it (ChatAgent keeps cached hidden instances).
+  useFileDeepLink(isActive, workspaceId, handleOpenFileFromChat);
 
   // Resolve preview URL: always pass command so the backend can start the
   // server if the port is idle (common for history sessions where the
@@ -435,10 +458,10 @@ export function useRightPanel({
         previewMapRef.current.set(port, updated);
         if (activePreviewPortRef.current === port) setPreviewData(updated);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         const entry = previewMapRef.current.get(port);
         if (entry?.workspaceId !== wid) return;
-        const updated = { ...entry, url: '', loading: false, error: true };
+        const updated = { ...entry, url: '', loading: false, error: previewFailure(err) };
         previewMapRef.current.set(port, updated);
         if (activePreviewPortRef.current === port) setPreviewData(updated);
       });
@@ -455,7 +478,6 @@ export function useRightPanel({
     if (!isMobile) {
       const land = () => landInFilePanel(
         { kind: 'preview', port: data.port, title: data.title, path: data.path, command: data.command },
-        { maxRatio: PREVIEW_MAX_RATIO },
       );
       // The panel mints an app's URL for the workspace it shows, so it shows
       // the app's: the view's own, or the sibling the app runs in.
@@ -480,13 +502,17 @@ export function useRightPanel({
     activePreviewPortRef.current = data.port;
     setPreviewData(entry);
     setRightPanelType('preview');
-    applyPanelWidth(DEFAULT_PANEL_WIDTH, PREVIEW_MAX_RATIO);
     pushPanelHistory();
     // If opened with loading state (no URL yet), resolve via authenticated endpoint
     if (data.loading && !data.url && appWorkspaceId) {
       resolveAndSetPreview(appWorkspaceId, data.port, data.command, data.path);
     }
-  }, [isMobile, landInFilePanel, filePanelWorkspaceId, leaveFiles, setFilePanelWorkspaceId, applyPanelWidth, pushPanelHistory, workspaceId, resolveAndSetPreview]);
+  }, [isMobile, landInFilePanel, filePanelWorkspaceId, leaveFiles, setFilePanelWorkspaceId, pushPanelHistory, workspaceId, resolveAndSetPreview]);
+
+  const { viewFor: browserViewFor, handleBrowserUse, openInBrowser } = useChatBrowser({
+    workspaceId, threadId: threadId ?? null, computer, shared, browserOn, isMobile, panelOpen: rightPanelType === 'file',
+    filePanelWorkspaceId, setFilePanelWorkspaceId, askPanel, land: landInFilePanel, leave: leaveFiles,
+  });
 
   /**
    * An `/a/` link in a reply, opened as the panel tab its item already has:
@@ -555,6 +581,21 @@ export function useRightPanel({
   // behind; each runs this cleanup.
   useEffect(() => () => { shareLinkClickRef.current += 1; }, [isActive, workspaceId]);
 
+  // A Drive page link the agent wrote opens beside the chat as its path
+  // would, in a Drive tab at the place it names; any other page is left to
+  // the link.
+  const handleOpenAppRoute = useCallback((route: string): boolean => {
+    const loc = driveRouteLocation(route);
+    if (loc) openInPanel({ target: { kind: 'drive', loc }, workspaceId: null });
+    return loc !== null;
+  }, [openInPanel]);
+
+  // Whether the reader has a Drive is the view's to add (ChatView).
+  const linkActions = useMemo<Omit<LinkActions, 'drive'>>(
+    () => ({ openShareLink: handleOpenShareLink, openAppRoute: handleOpenAppRoute, openInBrowser }),
+    [handleOpenShareLink, handleOpenAppRoute, openInBrowser],
+  );
+
   // The sheets are the only surfaces that show a `preview` or `detail` panel
   // type; the desktop column shows a running app or a tool result as a Files
   // tab and renders nothing for those types. A viewport that widens with a
@@ -568,7 +609,7 @@ export function useRightPanel({
     if (rightPanelType === 'detail') {
       const toolCallId = detailToolCallId;
       setDetailToolCallId(null);
-      if (toolCallId) landInFilePanel({ kind: 'tool', toolCallId }, { width: detailPanelWidth(getToolCallProcess(toolCallId) ?? null) });
+      if (toolCallId) landInFilePanel({ kind: 'tool', toolCallId });
       else setRightPanelType(null);
       return;
     }
@@ -582,16 +623,20 @@ export function useRightPanel({
     // Through the opener, so the panel shows the workspace the app runs in,
     // a sibling's for an `/a/` link, before it mints the tab's URL.
     handleOpenPreview(data);
-  }, [isMobile, rightPanelType, previewData, detailToolCallId, getToolCallProcess, landInFilePanel, handleOpenPreview]);
+  }, [isMobile, rightPanelType, previewData, detailToolCallId, landInFilePanel, handleOpenPreview]);
 
-  /** The full MarketView page on one symbol, with a way back to this chat. */
-  const handleOpenInMarketView = useCallback((spec: ChartTabSpec) => {
+  /** The full MarketView page on one symbol, with a way back to this chat,
+   *  and on one of the chart's comments when given. */
+  const handleOpenInMarketView = useCallback((spec: ChartTabSpec, commentId?: string) => {
+    // A thread lives in one workspace, so a sibling's chart opens on no thread.
+    const here = !spec.workspaceId || spec.workspaceId === workspaceId;
     navigate(buildMarketViewUrl({
       symbol: spec.symbol,
       timeframe: spec.timeframe,
       workspaceId: spec.workspaceId ?? workspaceId,
-      threadId: threadId && threadId !== '__default__' ? threadId : null,
+      threadId: here && threadId && threadId !== '__default__' ? threadId : null,
       returnTo: location.pathname + location.search,
+      commentId,
     }));
   }, [workspaceId, threadId, location.pathname, location.search, navigate]);
 
@@ -608,16 +653,39 @@ export function useRightPanel({
       handleOpenInMarketView(spec);
       return;
     }
-    landInFilePanel({ kind: 'chart', ...spec }, { maxRatio: PREVIEW_MAX_RATIO });
+    landInFilePanel({ kind: 'chart', ...spec });
   }, [isMobile, handleOpenInMarketView, landInFilePanel]);
 
-  /** Opens a file beside the chat on one of its comments. The path is the
-   *  file's own in its workspace, so it is not read against an open file. */
-  const handleOpenArtifactComment = useCallback(({ workspaceId: fileWorkspaceId, path, commentId }: ArtifactCommentRef) => {
+  // A Drive file's comment opens where a Drive link does: in the panel's Drive tab, kept.
+  const placeDriveComment = useCallback(
+    (loc: DriveLocation) => openInPanel({ target: { kind: 'drive', loc }, workspaceId: null }, { pin: true }),
+    [openInPanel],
+  );
+  const openDriveComment = useDriveCommentOpener(placeDriveComment);
+  /** Opens a file beside the chat on one of its comments, a chart's tab on
+   *  one of its, or the panel's Drive tab on a Drive file's. A workspace file's path
+   *  is its own in its workspace, so it is not read against an open file. A
+   *  phone has no tab strip: a chart opens on the market page, at the symbol
+   *  and timeframe the comment is on. */
+  const handleOpenArtifactComment = useCallback((ref: ArtifactCommentRef) => {
+    if (ref.kind === 'drive') {
+      openDriveComment(ref);
+      return;
+    }
+    const { workspaceId: fileWorkspaceId, kind, path, commentId } = ref;
     if (!path) return;
     const sibling = fileWorkspaceId && fileWorkspaceId !== workspaceId ? fileWorkspaceId : undefined;
+    if (kind === 'chart') {
+      const chart = chartParts(path);
+      if (!chart) return;
+      // Its owner always: a tab with none draws the panel's workspace, which may be a sibling's.
+      const spec = { symbol: chart.symbol, timeframe: chart.timeframe, workspaceId: fileWorkspaceId };
+      if (isMobile) handleOpenInMarketView(spec, commentId);
+      else landInFilePanel({ kind: 'chart', ...spec, comment: commentId });
+      return;
+    }
     handleOpenFileFromChat(path, sibling, undefined, { rooted: true, pin: true, comment: commentId });
-  }, [workspaceId, handleOpenFileFromChat]);
+  }, [workspaceId, handleOpenFileFromChat, isMobile, handleOpenInMarketView, landInFilePanel, openDriveComment]);
 
   /**
    * Show a tool call's result. On desktop it lands as a tab in the file panel
@@ -669,14 +737,13 @@ export function useRightPanel({
       return;
     }
     if (!isMobile) {
-      landInFilePanel({ kind: 'tool', toolCallId }, { width: detailPanelWidth(toolCallProcess) });
+      landInFilePanel({ kind: 'tool', toolCallId });
       return;
     }
     setDetailToolCallId(toolCallId);
-    applyPanelWidth(detailPanelWidth(toolCallProcess));
     setRightPanelType('detail');
     pushPanelHistory();
-  }, [isMobile, getToolCallProcess, landInFilePanel, applyPanelWidth, pushPanelHistory, workspaceId, handleOpenPreview, watching, handleOpenArtifactComment]);
+  }, [isMobile, getToolCallProcess, landInFilePanel, pushPanelHistory, workspaceId, handleOpenPreview, watching, handleOpenArtifactComment]);
 
   // Close the mobile detail sheet
   const handleCloseDetailPanel = useCallback(() => {
@@ -721,7 +788,7 @@ export function useRightPanel({
       console.error('Failed to refresh preview:', e);
       const entry = previewMapRef.current.get(port);
       if (entry && entry.workspaceId !== wid) return;
-      const updated = { ...(entry ?? previewData), loading: false, error: true };
+      const updated = { ...(entry ?? previewData), loading: false, error: previewFailure(e) };
       previewMapRef.current.set(port, updated);
       if (activePreviewPortRef.current === port) setPreviewData(updated);
     }
@@ -739,11 +806,10 @@ export function useRightPanel({
       // the panel closed was reached through a link, and the closed panel
       // holds no draft to lose.
       if (filePanelWorkspaceId) setFilePanelWorkspaceId(null);
-      applyPanelWidth(DEFAULT_PANEL_WIDTH);
       setRightPanelType('file');
       pushPanelHistory();
     }
-  }, [rightPanelType, applyPanelWidth, pushPanelHistory, popPanelHistory, leaveFiles, filePanelWorkspaceId, setFilePanelWorkspaceId]);
+  }, [rightPanelType, pushPanelHistory, popPanelHistory, leaveFiles, filePanelWorkspaceId, setFilePanelWorkspaceId]);
 
   return {
     activeTabKind,
@@ -774,6 +840,9 @@ export function useRightPanel({
     handleActiveTabKindChange,
     leaveFiles,
     handleOpenPreview,
+    handleBrowserUse,
+    browserViewFor,
+    linkActions,
     handleOpenArtifactComment,
     handleOpenShareLink,
     handleOpenChart,

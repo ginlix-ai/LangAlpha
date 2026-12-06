@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from ptc_agent.core.sandbox.asset_gate import AssetGate
 from src.server.models.computer import ComputerStatus
 
 from src.server.services.computer_manager import ComputerBinding, MachineTarget
@@ -115,6 +116,7 @@ def _make_session(*, version=None, summary=None, config_owner="ws"):
     # Must match _make_workspace's sandbox_id: every cached return validates the
     # session's binding against the row before handing it out.
     session.sandbox.sandbox_id = "sb-1"
+    session.sandbox.assets = AssetGate()
     session.sandbox.is_ready = MagicMock(return_value=True)
     session.sandbox.has_failed = MagicMock(return_value=False)
     session.sandbox.ensure_sandbox_ready = AsyncMock()
@@ -295,6 +297,91 @@ class TestWarmCooldownNoQuery:
         # Spent, not held: the mark exists to get one acquire to the version
         # read, and the resolve it forced either succeeded or re-marked.
         assert not wm._machine(computer_id).resolve_superseded
+
+
+class TestWarmSessionOnAMachineThatIsAway:
+    """A cached session does not change when its machine goes to sleep, so a
+    warm acquire must ask whether the machine's tunnel is up before handing
+    it out, and fail as a dial through the gateway would."""
+
+    def setup_method(self):
+        WorkspaceManager.reset_instance()
+
+    def teardown_method(self):
+        WorkspaceManager.reset_instance()
+
+    async def _acquire(self, binding, *, tunnel_down):
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        wm.resolve_binding = AsyncMock(return_value=binding)
+        wm._ensure_project_attached = AsyncMock()
+        session = _make_session(version=0, summary="cached", config_owner=binding.workspace_id)
+        wm._machine(binding.computer_id).session = session
+        wm._record_sync(binding.computer_id)  # cooldown active
+        identity = AsyncMock(
+            return_value={
+                "status": "running",
+                "sandbox_id": "sb-1",
+                "computer_status": "running",
+                "provider_ref": "sb-1",
+            }
+        )
+        with (
+            patch("src.server.services.mcp_config.resolve_mcp_config", new_callable=AsyncMock),
+            cm_patch("db_get_workspace_identity", identity),
+            patch("src.server.services.ssh_computers.computer_tunnel_down", tunnel_down),
+        ):
+            return session, await wm.get_session_for_workspace(
+                binding.workspace_id, user_id="user-1"
+            )
+
+    @staticmethod
+    def _mac(**kw):
+        return _make_binding(
+            str(uuid.uuid4()),
+            str(uuid.uuid4()),
+            kind="ssh",
+            root_dir="/Users/me/langalpha",
+            provider_config={"host": "mac-mini.local", "user": "me", "tunnel": "tun-1"},
+            # A machine the user brought is asked about under its owner's policy.
+            user_id="user-1",
+            **kw,
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_tunnel_that_is_down_fails_the_acquire_as_a_dial_would(self):
+        from ptc_agent.core.sandbox.providers.ssh_errors import SSHConnectError
+        from ptc_agent.core.sandbox.unreachable import unreachable_computer_id
+        from src.server.services.runs.stream_errors import unreachable_kind
+
+        binding = self._mac()
+        tunnel_down = AsyncMock(return_value=True)
+        with pytest.raises(SSHConnectError) as refused:
+            await self._acquire(binding, tunnel_down=tunnel_down)
+
+        tunnel_down.assert_awaited_once_with(binding.computer_id, conn=None)
+        assert unreachable_kind(refused.value) == {
+            "error_kind": "computer_unreachable",
+            "error_code": "not_connected",
+        }
+        assert unreachable_computer_id(refused.value) == binding.computer_id
+
+    @pytest.mark.asyncio
+    async def test_a_machine_that_is_connected_pays_one_read(self):
+        binding = self._mac()
+        tunnel_down = AsyncMock(return_value=False)
+        session, result = await self._acquire(binding, tunnel_down=tunnel_down)
+
+        assert result is session
+        tunnel_down.assert_awaited_once_with(binding.computer_id, conn=None)
+
+    @pytest.mark.asyncio
+    async def test_a_cloud_computer_pays_no_read(self):
+        binding = _make_binding(str(uuid.uuid4()), str(uuid.uuid4()))
+        tunnel_down = AsyncMock(return_value=True)
+        session, result = await self._acquire(binding, tunnel_down=tunnel_down)
+
+        assert result is session
+        tunnel_down.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -739,6 +826,74 @@ class TestSessionCachesMcp:
         assert [t["name"] for t in captured["schemas"]["robinhood"]] == [
             "fresh_host_side"
         ]
+
+    @pytest.mark.asyncio
+    async def test_homes_stand_in_reads_and_writes_homes_tool_snapshots(self):
+        """A stdio server of Home's, seen first in a turn on Home's stand-in,
+        is served from the snapshot Home's turns already wrote, and what the
+        stand-in discovers is written where Home's turns read it."""
+        from ptc_agent.config.core import MCPServerConfig
+        from src.server.database.home_workspace import (
+            get_home_stand_in_id,
+            get_home_workspace_id,
+        )
+        from src.server.services.mcp_discovery import mcp_discovery_fingerprint
+
+        wm = WorkspaceManager.get_instance(config=_make_config())
+        session = _make_session(version=1, summary="old")
+        server = MCPServerConfig(
+            name="notes", transport="stdio", command="notes-mcp", source="user"
+        )
+        home, stand_in = get_home_workspace_id("user-1"), get_home_stand_in_id("user-1")
+        rows = {
+            home: [
+                {
+                    "server_name": "notes",
+                    "status": "ok",
+                    "config_hash": mcp_discovery_fingerprint(server),
+                    "tools": [{"name": "find_note"}],
+                }
+            ]
+        }
+        captured = {}
+
+        def fake_build(reg, servers, schemas, disabled=frozenset()):
+            captured["schemas"] = schemas
+            return MagicMock()
+
+        with (
+            patch(
+                "src.server.database.mcp_tool_schemas.get_tool_schemas",
+                new=AsyncMock(side_effect=lambda ws: rows.get(ws, [])),
+            ),
+            # Only a server whose OAuth runs host-side has a user-tier snapshot.
+            patch(
+                "src.server.database.mcp_tool_schemas.get_user_tool_schemas",
+                new=AsyncMock(return_value=[]),
+            ),
+            patch("ptc_agent.core.mcp_registry.build_composite_registry", side_effect=fake_build),
+            patch(
+                "ptc_agent.agent.prompts.formatter.build_tool_summary_from_registry",
+                return_value="S",
+            ),
+        ):
+            await wm._install_session_composite(
+                session,
+                resolved_mcp(version=2, inherited=[server]),
+                user_id="user-1",
+                workspace_id=stand_in,
+            )
+        assert [t["name"] for t in captured["schemas"]["notes"]] == ["find_note"]
+
+        computer_id = str(uuid.uuid4())
+        wm._machine(computer_id).session = session
+        discover = AsyncMock(return_value=[])
+        with patch("src.server.services.mcp_discovery.discover_and_cache", new=discover):
+            wm._kick_mcp_discovery(
+                _make_binding(stand_in, computer_id), "user-1", session, [server], 2
+            )
+            await next(iter(wm._mcp_discovery_tasks))
+        assert discover.await_args.args[0] == home
 
 
 # ---------------------------------------------------------------------------
@@ -1598,7 +1753,7 @@ class TestSetComputerSpecDiskGuard:
                 new=AsyncMock(return_value={"status": "starting"}),
             ) as claim,
             patch(
-                "src.server.dependencies.usage_limits.platform_gating_active",
+                "src.server.services.platform_client.platform_gating_active",
                 return_value=False,
             ),
             patch(
@@ -1960,8 +2115,8 @@ class TestVaultPushPublishesTheOwnersVault:
             )
             manager = McpSecretsMixin()
             manager._live_session_computer = lambda wid: "comp-1"
-            manager.get_session_if_ready = lambda wid, expected_sandbox_id, target: (
-                SimpleNamespace(sandbox=sandbox)
+            manager.get_session_if_ready_for_work = AsyncMock(
+                return_value=SimpleNamespace(sandbox=sandbox)
             )
             return manager, sandbox
 

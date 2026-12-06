@@ -19,17 +19,82 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 
 from ptc_agent.agent.claude_code.tools_bridge import ToolResults
+from ptc_agent.agent.middleware.background_subagent.steering import SubagentSteeringMiddleware
 from ptc_agent.agent.middleware.background_subagent.utils import build_message_checker, config_own_run_id
-from ptc_agent.agent.middleware.credit_gate import current_credit_gate
+from ptc_agent.agent.middleware.credit_gate import account_ends, credit_stops
+from ptc_agent.agent.middleware.runtime_context.envelope import frame_reminder
 from ptc_agent.agent.middleware.steering import SteeringMiddleware, announce, opened_with
-from ptc_agent.agent.transcript.steer_text import report_text, sender_block, sender_runs, sent_steers
+from ptc_agent.agent.transcript.sender import HARNESS_NAMED_KEY, escape_unrecorded
+from ptc_agent.agent.transcript.steer_text import (
+    SteerSender,
+    report_text,
+    sender_block,
+    sender_runs,
+    sent_steers,
+)
+
+if TYPE_CHECKING:
+    from ptc_agent.agent.claude_code.plan import PlanWatch
+
+
+@dataclass(frozen=True)
+class Query:
+    """What the turn lets one of its queries do. Every query is ``ORDINARY``
+    but one the turn sends of its own after an answer, whose shape is stated
+    here once rather than as flags across the hooks and steps that read it
+    (``_Run.query``).
+    """
+
+    #: The tools whose calls run; None runs every call. Any other call is
+    #: refused before it runs.
+    admits: frozenset[str] | None = None
+    #: Whether the CLI stops once a batch's results are in rather than asking
+    #: Claude again, so Claude is never asked about a refusal.
+    last_batch: bool = False
+    #: Whether its replies reach the stream, and ``on_reply``.
+    streamed: bool = True
+    #: What of each reply the thread keeps; None keeps it whole. A reply kept
+    #: with no calls is not kept at all.
+    keep: Callable[[AIMessage], AIMessage] | None = None
+    #: What takes the query out of the thread where nothing of it is kept: a
+    #: reply kept as nothing, or a query that failed. A query with any is
+    #: best-effort: it ends the turn on what came before it rather than
+    #: failing a turn whose answer the user already has.
+    dropped: tuple[RemoveMessage, ...] = ()
+    #: The calls of the newest reply ``keep`` left out, which the CLI answers
+    #: itself; set as each reply is read, so the step after it waits for
+    #: their records too.
+    refused: tuple[str, ...] = ()
+
+
+#: A query of the turn's own: its prompt, or what was sent into the thread.
+ORDINARY = Query()
+
+
+@dataclass(frozen=True)
+class HandOff:
+    """What a batch hands the CLI once its last result is in: the rows the
+    turn writes then, what was sent into the thread, and what follows it (the
+    guidance for the comments it carries), with the state the rows go with.
+    The step commits it all with the batch's results, in the order Claude is
+    handed it, so a relaunch reads the guidance after its send."""
+
+    rows: tuple[HumanMessage, ...] = ()
+    steer: HumanMessage | None = None
+    update: Mapping[str, Any] = field(default_factory=dict)
+    after: HumanMessage | None = None
+
+    @property
+    def messages(self) -> list[HumanMessage]:
+        return [*self.rows, *(m for m in (self.steer, self.after) if m is not None)]
 
 
 class TurnSteering:
@@ -61,6 +126,13 @@ class TurnSteering:
         )
         return await checker() if checker is not None else []
 
+    async def resume(self, config: RunnableConfig) -> AIMessage | None:
+        """The call that resumes the tasks whose runs ended with messages
+        they never read, held for this run; None when none waits."""
+        if self._steering is None:
+            return None
+        return await self._steering.resume_call(config["configurable"]["thread_id"], config_own_run_id(config))
+
     def delivered(self, config: RunnableConfig, message: HumanMessage) -> None:
         """Tell the stream a message the turn took in was delivered."""
         announce(get_stream_writer(), config["configurable"]["thread_id"], message.additional_kwargs["steering_delivered"])
@@ -81,6 +153,36 @@ class TurnSteering:
             await self._steering.confirm_read(messages)
 
 
+class TaskSteering:
+    """A subagent's ``SubagentSteeringMiddleware`` as a Claude Code run of
+    its task reads it, in the places ``TurnSteering`` is read: what is sent
+    into the run is taken in after each batch of calls, as it is before each
+    model call of a langalpha run, and its take records the delivery on the
+    task's stream itself. Nothing brings a query that ended back, as nothing
+    brings back a langalpha run that answered."""
+
+    def __init__(self, steering: SubagentSteeringMiddleware) -> None:
+        self._steering = steering
+
+    async def take(self, config: RunnableConfig) -> HumanMessage | None:
+        return await self._steering.take_message()
+
+    async def waiting(self, config: RunnableConfig) -> list[str]:
+        return []
+
+    async def resume(self, config: RunnableConfig) -> AIMessage | None:
+        return None
+
+    def delivered(self, config: RunnableConfig, message: HumanMessage) -> None:
+        pass
+
+    def opened(self, state: Mapping[str, Any], config: RunnableConfig) -> None:
+        pass
+
+    async def read(self, messages: Sequence[Any]) -> None:
+        await self._steering.confirm_read(messages)
+
+
 #: Whether a call, by name and arguments, may wait for the user.
 Waits = Callable[[str, Mapping[str, Any]], bool]
 
@@ -94,13 +196,6 @@ def _decision(decision: str, reason: str | None = None) -> dict[str, Any]:
     return {"hookSpecificOutput": {**out, "permissionDecisionReason": reason} if reason else out}
 
 
-def credit_stops() -> bool:
-    """Whether the turn's credit gate says stop, as it does at a langalpha
-    model boundary; the CLI's next request is the one a call leads to."""
-    gate = current_credit_gate.get()
-    return gate is not None and gate.kind == "run" and gate.lease.should_stop(gate.lease.spend())
-
-
 class BeforeTool:
     """The hook the CLI calls before each of our calls runs.
 
@@ -110,20 +205,29 @@ class BeforeTool:
     batch that would wait is answered as not run. Every other call runs, past
     the credit boundary too, as a langalpha turn runs the calls of a round:
     the gate stops the request after them (``AfterTool``). A call whose result
-    is already here, the one a resumed CLI asks for again, runs.
+    is already here, the one a resumed CLI asks for again, runs. A call the
+    query does not admit (``Query.admits``) is refused, and in a query that
+    ends at its batch, the CLI stops once the batch is done: no
+    ``PostToolUse`` follows a refusal to say so.
     """
 
     def __init__(self, results: ToolResults, waits: Waits) -> None:
         self.results = results
         self.waits = waits
+        self.query = ORDINARY
         self._deferred: str | None = None
 
-    def reopen(self) -> None:
+    def reopen(self, query: Query = ORDINARY) -> None:
         """The turn sent the CLI another query, which may defer a call of its own."""
         self._deferred = None
+        self.query = query
 
     async def __call__(self, hook_input: Mapping[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
-        if tool_use_id is None or self.results.holds(tool_use_id):
+        if tool_use_id is None:
+            return {}
+        if self.query.admits is not None and hook_input.get("tool_name") not in self.query.admits:
+            return {**_decision("deny"), **({"continue": False} if self.query.last_batch else {})}
+        if self.results.holds(tool_use_id):
             return {}
         if not self.waits(hook_input.get("tool_name") or "", hook_input.get("tool_input") or {}):
             return {}
@@ -142,30 +246,50 @@ class AfterTool:
     result. Once every call of a ``tools`` step's batch is in, what was sent
     into the thread while the agent worked is taken in and handed to the CLI,
     which places it after the batch's results: each steer as a message sent
-    mid-turn (``send``), which the CLI frames as the user's, and any report
-    ahead of them as the hook's context, which it frames as a tool hook's.
+    mid-turn (``send``), which the CLI frames as the user's, and the turn's
+    rows (``HandOff``) and any report ahead of them as the hook's context,
+    which it frames as a tool hook's, so a row costs no request of its own.
     The CLI waits for the hook, so nothing is taken after it has moved on,
     and the step commits what was taken with those results.
 
     Whether the CLI stops is decided once the batch's last result is in, so
     every call of the batch runs first, as a langalpha turn's round does. It
     stops before it asks Claude again when a result ended the turn (a quiet
-    wake turn's), or when the credit gate stops by then (``ToolResults.owes_gate``),
+    wake turn's), or when the credit gate stops by then, or the account may no
+    longer work (``ToolResults.owes_gate``),
     which a quota refresh can do while a call runs, with no PreToolUse after
-    it to catch the CLI's next request. It then takes nothing in: what waits
-    is for the next turn, or for the turn once the gate lets it on.
+    it to catch the CLI's next request, or when the Claude plan is used up
+    under Stop (``PlanWatch.gate``), which ends the run there, or when the
+    query ends at its batch (``Query.last_batch``). It then takes nothing in:
+    what waits is for the next turn, for the turn once the gate lets it on,
+    or for the query after.
     """
 
-    def __init__(self, results: ToolResults, send: Callable[[str], Awaitable[None]]) -> None:
+    def __init__(
+        self,
+        results: ToolResults,
+        send: Callable[[str], Awaitable[None]],
+        plan: PlanWatch,
+        *,
+        shared: bool = False,
+    ) -> None:
         self.results = results
         self.send = send
+        self.plan = plan
+        self.shared = shared
         self._batch: frozenset[str] = frozenset()
         self._returned: set[str] = set()
-        self._take: Callable[[], Awaitable[HumanMessage | None]] | None = None
-        self._taking: asyncio.Future[HumanMessage | None] | None = None
+        self.query = ORDINARY
+        self._take: Callable[[], Awaitable[HandOff]] | None = None
+        self._taking: asyncio.Future[HandOff] | None = None
 
-    def open(self, ids: Sequence[str], take: Callable[[], Awaitable[HumanMessage | None]]) -> None:
-        """Start a batch, with what takes in what waits once its last call is in."""
+    def reopen(self, query: Query = ORDINARY) -> None:
+        """The turn sent the CLI another query."""
+        self.query = query
+
+    def open(self, ids: Sequence[str], take: Callable[[], Awaitable[HandOff]]) -> None:
+        """Start a batch, with what takes in what is handed over once its last
+        call is in, asked only where the CLI goes on to Claude."""
         self._batch, self._returned, self._take, self._taking = frozenset(ids), set(), take, None
 
     def close(self) -> None:
@@ -179,9 +303,9 @@ class AfterTool:
         """Whether the batch has started taking in what waits."""
         return self._taking is not None
 
-    async def taken(self) -> HumanMessage | None:
+    async def taken(self) -> HandOff:
         """What the batch took in, once it has."""
-        return await self._taking if self._taking is not None else None
+        return await self._taking if self._taking is not None else HandOff()
 
     async def __call__(self, hook_input: Mapping[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
         if tool_use_id is None:
@@ -194,27 +318,45 @@ class AfterTool:
         if not all(t in self._returned or self.results.refused(t) for t in self._batch):
             return {"hookSpecificOutput": out} if len(out) > 1 else {}
         ends = any(self.results.ends_turn(t) for t in self._batch or {tool_use_id})
-        if not ends and tool_use_id in self._batch and credit_stops():
+        at_end = not ends and tool_use_id in self._batch
+        plan_stops = at_end and await self.plan.gate()
+        if at_end and not plan_stops and (credit_stops() or await account_ends()):
+            # The gate's ``before_model`` ahead of the next CLI ends the run
+            # for an account that may no longer work.
             self.results.pass_gate(tool_use_id)
-        if ends or self.results.owes_gate(tool_use_id):
+        if ends or plan_stops or self.results.owes_gate(tool_use_id) or self.query.last_batch:
             return {"continue": False, **({"hookSpecificOutput": out} if len(out) > 1 else {})}
         if self._take is not None and self._taking is None:
             self._taking = asyncio.ensure_future(self._take())
-            if (message := await self._taking) is not None and self._take is not None:
-                if reports := report_text(message):
-                    out["additionalContext"] = reports
-                for text in mid_turn_messages(message):
+            handed = await self._taking
+            if self._take is not None:
+                steer = handed.steer
+                texts = [*(row.text for row in handed.rows), report_text(steer) if steer is not None else None]
+                if context := "\n\n".join(text for text in texts if text):
+                    out["additionalContext"] = context
+                for text in mid_turn_messages(steer, shared=self.shared) if steer is not None else ():
                     await self.send(text)
+                # Sent after the steer it follows, not in the hook's context,
+                # which the CLI places ahead of the steer.
+                if handed.after is not None:
+                    await self.send(frame_reminder(handed.after.text))
         return {"hookSpecificOutput": out} if len(out) > 1 else {}
 
 
-def mid_turn_messages(message: HumanMessage) -> list[str]:
+def mid_turn_messages(message: HumanMessage, *, shared: bool = False) -> list[str]:
     """The steers a steering message carries, as the CLI is handed them to
     deliver mid-turn in its own words: each of the user's as written, and
-    each run of another sender's in the line naming who sent it."""
+    each run of another sender's in the line naming who sent it. A steer no
+    member is recorded as writing is escaped beside a member's, as
+    ``_steering_message`` escapes it, and anywhere in a shared run, as the API
+    path's naming step escapes an unrecorded message (``name_senders``)."""
+    named = shared or bool((message.additional_kwargs or {}).get(HARNESS_NAMED_KEY))
     texts: list[str] = []
-    for sender, contents in sender_runs((s.sender, s.text) for s in sent_steers(message)):
-        if sender == "user":
+    for sender, contents in sender_runs(
+        (s.steer_sender, s.text if s.member is not None or not named else escape_unrecorded(s.text))
+        for s in sent_steers(message)
+    ):
+        if sender == SteerSender("user"):
             texts.extend(contents)
         else:
             texts.append(sender_block(sender, contents))

@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
-import { instrumentLabel } from '@/components/orders/instrument';
+import { InstrumentLabel } from '@/components/orders/InstrumentLabel';
 import { OrderStatusPill } from '@/components/orders/OrderStatusPill';
 import { OrderModeBadge } from '@/components/orders/OrderModeBadge';
 import { useDirectToolVendorLabel } from '@/pages/ChatAgent/components/mcp/useDirectToolVendor';
@@ -30,15 +30,15 @@ import { ORDER_ACTION_KEY } from '../utils/labels';
  * detail panel a row opens has it in full.
  */
 const COLUMNS: ReadonlyArray<{ key: string; width: string }> = [
-  { key: 'orders.column.created', width: '13.5%' },
-  { key: 'orders.column.mode', width: '9%' },
-  { key: 'orders.column.vendor', width: '10.5%' },
-  { key: 'orders.column.action', width: '9.5%' },
-  { key: 'orders.column.instrument', width: '12.5%' },
-  { key: 'orders.column.side', width: '8%' },
-  { key: 'orders.column.size', width: '8%' },
-  { key: 'orders.column.price', width: '12%' },
-  { key: 'orders.column.status', width: '17%' },
+  { key: 'orders:column.created', width: '13.5%' },
+  { key: 'orders:column.mode', width: '9%' },
+  { key: 'orders:column.vendor', width: '10.5%' },
+  { key: 'orders:column.action', width: '9.5%' },
+  { key: 'orders:column.instrument', width: '12.5%' },
+  { key: 'orders:column.side', width: '8%' },
+  { key: 'orders:column.size', width: '8%' },
+  { key: 'orders:column.price', width: '12%' },
+  { key: 'orders:column.status', width: '17%' },
 ];
 
 /** An empty cell reads as a dash rather than as a missing column. The detail
@@ -121,7 +121,7 @@ function OrderRow({
         </div>
       </td>
       <td role="cell" className="orders-cell orders-cell-instrument">
-        {instrumentLabel(summary?.instrument) || NONE}
+        <InstrumentLabel instrument={summary?.instrument} fallback={NONE} />
       </td>
       <td role="cell" className="orders-cell orders-cell-side">
         {sideKey ? t(sideKey) : summary?.side || NONE}
@@ -137,7 +137,7 @@ function OrderRow({
               className="text-[0.6875rem]"
               style={{ color: 'var(--color-text-tertiary)' }}
             >
-              {t('orders.stopLine', { price: stopLine })}
+              {t('orders:stopLine', { price: stopLine })}
             </span>
           )}
         </div>

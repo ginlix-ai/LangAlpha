@@ -53,8 +53,8 @@ export function InvestingProfilePanel() {
 
   const preferences = clearedFrom === prefsData ? null : (prefsData as Preferences | null);
   const prefSections = [
-    { label: t('settings.riskTolerance'), entries: renderableEntries(preferences?.risk_preference) },
-    { label: t('settings.investmentStyle'), entries: renderableEntries(preferences?.investment_preference) },
+    { label: t('settings:riskTolerance'), entries: renderableEntries(preferences?.risk_preference) },
+    { label: t('settings:investmentStyle'), entries: renderableEntries(preferences?.investment_preference) },
   ].filter((section) => section.entries.length > 0);
 
   const handleResetConfirm = async () => {
@@ -71,7 +71,7 @@ export function InvestingProfilePanel() {
       // so gated surfaces (Watch pill, Experiments toggles) update at once.
       queryClient.invalidateQueries({ queryKey: queryKeys.features.all });
     } catch {
-      setError(t('settings.failedToResetPreferences'));
+      setError(t('settings:failedToResetPreferences'));
     }
     setShowResetConfirm(false);
     setIsResetting(false);
@@ -86,7 +86,7 @@ export function InvestingProfilePanel() {
           none it is the empty state itself, below. */}
       {welcomeOffer && hasAnswers && (
         <SettingsGroup>
-          <SettingRow label={t('settings.completeProfile')} description={t('settings.completeProfileDesc')}>
+          <SettingRow label={t('settings:completeProfile')} description={t('settings:completeProfileDesc')}>
             <Button type="button" size="sm" className="h-8" onClick={() => welcomeOffer.open()}>
               {welcomeOffer.label}
             </Button>
@@ -114,7 +114,7 @@ export function InvestingProfilePanel() {
           prefSections.map(({ label, entries }, index) => (
             <SettingsCardBody key={label} id={index === 0 ? SETTINGS.investingAnswers.anchor : undefined}>
               <h3 className="settings-row-label mb-2">{label}</h3>
-              <dl className="grid grid-cols-[minmax(0,38%)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[0.8125rem] sm:grid-cols-[minmax(0,180px)_minmax(0,1fr)] sm:gap-x-4">
+              <dl className="settings-facts grid grid-cols-[minmax(0,38%)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[0.8125rem] sm:grid-cols-[minmax(0,180px)_minmax(0,1fr)] sm:gap-x-4">
                 {entries.map(([key, value]) => (
                   <div key={key} className="contents">
                     <dt style={{ color: 'var(--color-text-tertiary)' }}>
@@ -131,8 +131,8 @@ export function InvestingProfilePanel() {
         ) : (
           <SettingsCardBody id={SETTINGS.investingAnswers.anchor} className="flex flex-col items-center gap-3 py-8 text-center">
             <div>
-              <p className="settings-row-label">{t('settings.completeProfile')}</p>
-              <p className="settings-row-desc">{t('settings.completeProfileDesc')}</p>
+              <p className="settings-row-label">{t('settings:completeProfile')}</p>
+              <p className="settings-row-desc">{t('settings:completeProfileDesc')}</p>
             </div>
             <Button
               type="button"
@@ -159,19 +159,20 @@ export function InvestingProfilePanel() {
             variant="outline"
             size="sm"
             className="h-8 gap-1.5"
+            tone="danger"
             style={{ color: 'var(--color-loss)' }}
             onClick={() => setShowResetConfirm(true)}
           >
-            <Trash2 className="h-3.5 w-3.5" /> {t('settings.resetPreferences')}
+            <Trash2 className="h-3.5 w-3.5" /> {t('settings:resetPreferences')}
           </Button>
         </SettingRow>
       </SettingsGroup>
 
       <ConfirmDialog
         open={showResetConfirm}
-        title={t('settings.resetPreferences')}
-        message={t('settings.resetConfirmMsg')}
-        confirmLabel={isResetting ? t('settings.resetting') : t('settings.resetPreferences')}
+        title={t('settings:resetPreferences')}
+        message={t('settings:resetConfirmMsg')}
+        confirmLabel={isResetting ? t('settings:resetting') : t('settings:resetPreferences')}
         onConfirm={handleResetConfirm}
         onOpenChange={setShowResetConfirm}
       />

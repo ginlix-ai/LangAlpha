@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Download, FolderOpen, PanelRight, RefreshCw, ScrollText, TextSelect } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ContextMenuData } from './types';
@@ -86,29 +86,30 @@ export function FileContextMenu({
 
   // Portaled to the body: the tree column clips its overflow for the open and
   // close animation, and a menu that lives inside it is cut at the panel edge.
-  return createPortal(
-    <div
-      ref={ref}
-      className="file-panel-context-menu"
-      role="menu"
-      style={pos}
-      onMouseDown={(e: React.MouseEvent) => e.stopPropagation()}
-      onKeyDown={onKeyDown}
-    >
-      {canAddContext && item('add-context', <TextSelect {...ICON} />, t('context.addToContext'))}
-      {memoState === 'present' && item('add-to-memo', <RefreshCw {...ICON} />, t('context.syncWithMemo'))}
-      {memoState === 'absent' && item('add-to-memo', <ScrollText {...ICON} />, t('context.addToMemo'))}
-      {item('open', <FolderOpen {...ICON} />, t('context.openFile'))}
-      {item('open-new-tab', <PanelRight {...ICON} />, t('filePanel.openInNewTab'))}
-      {canDownload && item(
-        'download',
-        <Download {...ICON} />,
-        downloadLabel(downloadState, t('filePanel.download'), t),
-        downloadState !== 'idle',
-      )}
-      {canDownload && selectedCount > 1
-        && item('download-many', <Download {...ICON} />, t('filePanel.downloadCount', { count: selectedCount }))}
-    </div>,
-    document.body,
+  return (
+    <OverlayPortal>
+      <div
+        ref={ref}
+        className="file-panel-context-menu"
+        role="menu"
+        style={pos}
+        onMouseDown={(e: React.MouseEvent) => e.stopPropagation()}
+        onKeyDown={onKeyDown}
+      >
+        {canAddContext && item('add-context', <TextSelect {...ICON} />, t('context.addToContext'))}
+        {memoState === 'present' && item('add-to-memo', <RefreshCw {...ICON} />, t('context.syncWithMemo'))}
+        {memoState === 'absent' && item('add-to-memo', <ScrollText {...ICON} />, t('context.addToMemo'))}
+        {item('open', <FolderOpen {...ICON} />, t('context.openFile'))}
+        {item('open-new-tab', <PanelRight {...ICON} />, t('filePanel:openInNewTab'))}
+        {canDownload && item(
+          'download',
+          <Download {...ICON} />,
+          downloadLabel(downloadState, t('filePanel:download'), t),
+          downloadState !== 'idle',
+        )}
+        {canDownload && selectedCount > 1
+          && item('download-many', <Download {...ICON} />, t('filePanel:downloadCount', { count: selectedCount }))}
+      </div>
+    </OverlayPortal>
   );
 }

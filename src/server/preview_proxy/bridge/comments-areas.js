@@ -245,15 +245,6 @@ function overlap(r, area) {
   return w > 0 && h > 0 ? w * h : 0;
 }
 
-/** @param {BridgeEdges | null} a @param {BridgeEdges} r */
-function union(a, r) {
-  if (!a) return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-  return {
-    left: Math.min(a.left, r.left), top: Math.min(a.top, r.top),
-    right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom),
-  };
-}
-
 /** @param {BridgeEdges} u */
 function sized(u) {
   return { left: u.left, top: u.top, width: u.right - u.left, height: u.bottom - u.top };
@@ -406,18 +397,17 @@ function clipWords(text, limit) {
   return text.length <= limit ? text : cutAtWord(text, limit);
 }
 
-/** @param {number} n */
-function fine(n) {
-  return Math.round(Math.min(1, Math.max(0, n)) * 10000) / 10000;
-}
-
 // An area's anchor: each element as an element anchor names it, and a
 // label naming the parts. Only the elements a later version could find
 // again count: by a path, or by their words. Null when fewer than two can.
-// Its pin stands where the drag was let go (`release`), kept as a point
-// on the area as a click's is on an element: a corner, mostly.
-/** @param {Element[]} els @param {BridgePoint} release */
+// The first `MAX_PARTS` are listed in full and the rest counted. `els` is
+// what it kept, in the order it lists them. Its pin stands where the drag
+// was let go or the part was clicked (`release`), kept as a point on the
+// area as a click's is on an element; with none, where the viewer puts a
+// pin by default.
+/** @param {Element[]} els @param {BridgePoint | null} release */
 function areaAnchor(els, release) {
+  var kept = [];
   var elements = [];
   var count = 0;
   var labels = [];
@@ -430,17 +420,18 @@ function areaAnchor(els, release) {
     var el = els[i];
     var path = pathOf(el);
     // Spaced only where it is kept as a quote: an area may hold hundreds.
-    var text = visibleText(el, elements.length < MAX_AREA_ELEMENTS ? MAX_AREA_QUOTE : 0);
+    var text = visibleText(el, elements.length < MAX_PARTS ? MAX_AREA_QUOTE : 0);
     if (!path && !text) continue;
     count++;
+    kept.push(el);
     bounds = union(bounds, el.getBoundingClientRect());
-    var label = count <= MAX_AREA_ELEMENTS || length <= MAX_LABEL ? partLabel(el) : null;
+    var label = count <= MAX_PARTS || length <= MAX_LABEL ? partLabel(el) : null;
     if (label && !seen['#' + label] && length <= MAX_LABEL) {
       seen['#' + label] = true;
       labels.push(label);
       length += label.length + 2;
     }
-    if (elements.length < MAX_AREA_ELEMENTS) {
+    if (elements.length < MAX_PARTS) {
       var part = {};
       put(part, 'path', path);
       put(part, 'label', label);
@@ -456,7 +447,7 @@ function areaAnchor(els, release) {
   anchor.elements = elements;
   anchor.count = count;
   var r = sized(/** @type {BridgeEdges} */ (bounds));
-  if (r.width > 0 && r.height > 0) {
+  if (release && r.width > 0 && r.height > 0) {
     anchor.point = {
       x: fraction((release.clientX - r.left) / r.width),
       y: fraction((release.clientY - r.top) / r.height),
@@ -468,11 +459,11 @@ function areaAnchor(els, release) {
   var width = Math.max(1, doc.scrollWidth);
   var height = Math.max(1, doc.scrollHeight);
   anchor.rect = {
-    x: fine((r.left + window.scrollX) / width),
-    y: fine((r.top + window.scrollY) / height),
-    w: fine(r.width / width),
-    h: fine(r.height / height),
+    x: placeFraction((r.left + window.scrollX) / width),
+    y: placeFraction((r.top + window.scrollY) / height),
+    w: placeFraction(r.width / width),
+    h: placeFraction(r.height / height),
   };
-  return { anchor: anchor, rect: box(r) };
+  return { anchor: anchor, rect: box(r), els: kept };
 }
 

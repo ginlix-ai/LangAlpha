@@ -3,8 +3,9 @@ import { queryKeys } from '../lib/queryKeys';
 import type { Workspace } from '@/types/api';
 import { getWorkspaces } from '../pages/ChatAgent/utils/api';
 
-// Apart from useWorkspaces.ts because the entry imports that module, and only
-// lazy pages list every workspace: code here would ride every first paint.
+// The entry reads `allWorkspacesQuery` to start the gallery's read at boot
+// (routePrefetch), so this module rides every first paint: keep it to the
+// query and its hook.
 
 // The list endpoint's cap on one page.
 const WORKSPACE_PAGE_SIZE = 100;
@@ -60,15 +61,21 @@ export const allWorkspacesKey = (sortBy: string, includeHome: boolean) =>
  * without looking wrong. Cached in the list shape so an optimistic row patch
  * reaches it too.
  */
+/** The read behind `useAllWorkspaces`, for a caller that reads it without
+ *  mounting the hook. */
+export const allWorkspacesQuery = (sortBy: string, includeHome: boolean) => ({
+  queryKey: allWorkspacesKey(sortBy, includeHome),
+  queryFn: async () => {
+    const workspaces = await getAllWorkspaces(sortBy, includeHome);
+    return { workspaces, total: workspaces.length };
+  },
+  staleTime: 30_000,
+});
+
 export function useAllWorkspaces({ sortBy = 'custom', includeHome = false, enabled = true }: { sortBy?: string; includeHome?: boolean; enabled?: boolean } = {}) {
   return useQuery({
-    queryKey: allWorkspacesKey(sortBy, includeHome),
-    queryFn: async () => {
-      const workspaces = await getAllWorkspaces(sortBy, includeHome);
-      return { workspaces, total: workspaces.length };
-    },
+    ...allWorkspacesQuery(sortBy, includeHome),
     enabled,
-    staleTime: 30_000,
     // A new sort is a new key: hold the last list on screen while it loads
     // rather than dropping back to a loading state.
     placeholderData: keepPreviousData,

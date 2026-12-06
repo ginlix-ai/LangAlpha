@@ -2,9 +2,8 @@
  * A reader who scrolled up and then sends is taken to their message: it is
  * pinned near the viewport top and the reply fills the room under it, which a
  * floor under the transcript holds open, so nothing scrolls while the reply
- * fits. Once it outgrows the view the follow glides after its end. The
- * turn-end landing ('reply_start') then applies to that turn too, since it
- * moves only a reader the follow was carrying.
+ * fits. Under 'follow_start' the follow glides after its end once it outgrows
+ * the view, and the finished reply is brought back to its start.
  *
  * The one end-to-end pass over the shipped wiring, on the REAL ChatView;
  * useTranscriptFollow.test.tsx covers each turn starter and the landing rules.
@@ -62,7 +61,7 @@ let layout: Record<string, number> = {};
 let observers: { cb: ResizeObserverCallback; targets: Element[] }[] = [];
 
 /** The main transcript's scrolling element: the ScrollArea's inner div. */
-const content = () => document.querySelector<HTMLElement>('.max-w-3xl.overflow-x-hidden')!;
+const content = () => document.querySelector<HTMLElement>('[data-transcript-content]')!;
 const viewport = () => content().closest<HTMLElement>('.overflow-auto')!;
 const floor = () => viewport().querySelector<HTMLElement>('[data-transcript-floor]')!;
 /** The scroll height a browser would give it: the transcript, or the floor
@@ -165,8 +164,8 @@ describe('ChatView send while scrolled up', () => {
     expect(chatState.handleSendMessage).toHaveBeenCalledTimes(1);
   }
 
-  it("pins the reader's message on a send, follows the reply once it outgrows the view, and lands on its start under 'reply_start'", async () => {
-    prefs.value = { other_preference: { turn_end_scroll: 'reply_start' } };
+  it("pins the reader's message on a send, follows the reply once it outgrows the view, and lands on its start under 'follow_start'", async () => {
+    prefs.value = { other_preference: { reply_scroll: 'follow_start' } };
     const { update } = await openThread();
     // Opened at its end, with nothing held open under it.
     expect(viewport().scrollTop).toBe(1500);
@@ -278,6 +277,7 @@ describe('ChatView send while scrolled up', () => {
   });
 
   it('lets a reader drag the scrollbar away from a reply their send is following', async () => {
+    prefs.value = { other_preference: { reply_scroll: 'follow' } };
     const { update } = await openThread();
     send();
     layout = { ...layout, u2: 2000, a2: 2100 };

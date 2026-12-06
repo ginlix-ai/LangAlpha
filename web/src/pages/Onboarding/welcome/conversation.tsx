@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Pencil } from 'lucide-react';
-import FigureEightLoading from '@/components/ui/figure-eight-loading';
+import BreathingDot from '@/components/ui/breathing-dot';
 import { WizardTopBar } from '@/components/ui/wizard';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useReducedMotion } from '@/lib/framer';
@@ -28,6 +28,8 @@ interface ConversationShellProps {
    *  so until it is used. */
   composerCue?: boolean;
   scrollerRef?: Ref<HTMLDivElement>;
+  /** Setup has just handed over: the page fades in over the one it left. */
+  arriving?: boolean;
   children: ReactNode;
   testId?: string;
 }
@@ -44,6 +46,7 @@ export function ConversationShell({
   composer,
   composerCue = false,
   scrollerRef,
+  arriving = false,
   children,
   testId,
 }: ConversationShellProps) {
@@ -51,7 +54,7 @@ export function ConversationShell({
     <div
       data-testid={testId}
       data-handoff-scope=""
-      className="welcome-chat fixed inset-0 flex flex-col bg-(--color-bg-page)"
+      className={cn('welcome-chat fixed inset-0 flex flex-col bg-(--color-bg-page)', arriving && 'welcome-chat--arrive')}
     >
       <WizardTopBar exit={exit} />
       <div
@@ -226,7 +229,7 @@ export function UserTurn({
         </button>
       )}
       <UserBubble isMobile={isMobile} className="max-w-[80%]">
-        <p className="whitespace-pre-wrap text-base leading-normal">
+        <p className="rail-prompt whitespace-pre-wrap text-base leading-normal">
           <span>{children}</span>
         </p>
       </UserBubble>
@@ -241,11 +244,10 @@ export function UserTurn({
  * object. What it waits on goes under it, where a thread's status lines go.
  */
 export function AgentPending({ label, children, testId }: { label: string; children?: ReactNode; testId?: string }) {
-  const isMobile = useIsMobile();
   return (
     <div className="welcome-chat__rise flex flex-col gap-2" aria-live="polite" data-testid={testId}>
-      <div role="status" data-handoff="agent" className="relative">
-        <FigureEightLoading className={cn(isMobile ? 'h-[20px]' : 'h-[24px]', 'text-(--color-accent-primary)')} />
+      <div role="status" data-handoff="agent" className="relative flex h-4 items-center">
+        <BreathingDot />
         <span className="sr-only">{label}</span>
       </div>
       {children && <span className="text-sm text-(--color-text-secondary)">{children}</span>}

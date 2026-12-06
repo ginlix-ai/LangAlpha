@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Loader } from '@/components/ui/loader';
+import { buttonSlot } from '@/components/ui/button-class';
 import { useCreateUserVaultSecret, useUpdateUserVaultSecret } from '@/hooks/useUserVault';
 import { MAX_SECRET_VALUE_LENGTH } from '@/lib/secretNames';
 import { formatApiErrorDetail } from '@/pages/ChatAgent/utils/api';
@@ -59,8 +60,8 @@ export function KeyField({
         <Trans
           i18nKey={
             stored
-              ? 'plugins.connectorsPage.callout.keyNewValue'
-              : 'plugins.connectorsPage.callout.keyValue'
+              ? 'plugins:connectorsPage.callout.keyNewValue'
+              : 'plugins:connectorsPage.callout.keyValue'
           }
           values={{ key: name }}
           components={{ mono: <span className="connector-mono" /> }}
@@ -74,8 +75,8 @@ export function KeyField({
           visible={visible}
           onToggleVisible={() => setVisible((v) => !v)}
           labels={{
-            show: t('plugins.connectorsPage.callout.keyShow'),
-            hide: t('plugins.connectorsPage.callout.keyHide'),
+            show: t('plugins:connectorsPage.callout.keyShow'),
+            hide: t('plugins:connectorsPage.callout.keyHide'),
           }}
           maxLength={MAX_SECRET_VALUE_LENGTH}
           data-testid={`detail-key-${name}`}
@@ -88,13 +89,14 @@ export function KeyField({
         />
         <button
           type="submit"
+          {...buttonSlot()}
           className="connector-btn is-primary"
           disabled={saving || !value.trim()}
         >
           {saving && <Loader size={12} className="text-current" />}
           {checks
-            ? t('plugins.connectorsPage.callout.keySaveAndCheck')
-            : t('plugins.connectorsPage.callout.keySave')}
+            ? t('plugins:connectorsPage.callout.keySaveAndCheck')
+            : t('plugins:connectorsPage.callout.keySave')}
         </button>
       </div>
       {error && (

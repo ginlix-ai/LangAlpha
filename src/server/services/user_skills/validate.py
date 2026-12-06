@@ -157,13 +157,20 @@ def _registered_skill_names() -> frozenset[str]:
 
     Registry keys preserve the no-shadowing invariant; command names prevent a
     user skill named e.g. ``dashboard`` from colliding with
-    ``interactive-dashboard``'s slash command; composer commands are the same
+    ``dashboard-page``'s slash command; composer commands are the same
     collision one layer up, in the client. All three are module-level Python,
     so reading them once is safe.
     """
     names: set[str] = set(SKILL_REGISTRY)
     names.update(s.command for s in SKILL_REGISTRY.values() if s.command)
     return frozenset(names | COMPOSER_COMMANDS)
+
+
+def reserved_for_a_command_only(name: str) -> bool:
+    """True for a reserved name no skill folder stands behind: a skill's slash
+    command or one of the composer's, so there is nothing to copy or link."""
+    commands = {s.command for s in SKILL_REGISTRY.values() if s.command} | COMPOSER_COMMANDS
+    return name in commands and name not in SKILL_REGISTRY
 
 
 def _reserved_skill_names(user_skills_dir: str | None) -> frozenset[str]:

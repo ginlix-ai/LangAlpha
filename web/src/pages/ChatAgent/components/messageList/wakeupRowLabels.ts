@@ -8,6 +8,7 @@
 import type { TFunction } from 'i18next';
 import { epochMs } from '@/lib/elapsed';
 import { clockTime, formatList } from '@/lib/format';
+import { isIndexListing } from '@/lib/bars/exchanges';
 import { formatDateTimeShort } from '../../../Automations/utils/time';
 import type { WakeupArrival } from '@/types/chat';
 import type { WakeNotice } from '@/types/wakeups';
@@ -87,6 +88,16 @@ export function isPriceArrival(arrival: WakeupArrival): boolean {
   return arrival.notices.length > 0 && arrival.notices.every((n) => n.kind === 'price' && n.price);
 }
 
+/** The one listing a price alert is about, whose logo stands in for its bell:
+ *  null for any other wakeup, a legacy notice that names nothing, several
+ *  listings, or an index, which has no logo to show. */
+export function priceAlertSymbol(arrival: WakeupArrival): string | null {
+  if (arrival.legacy || !isPriceArrival(arrival)) return null;
+  const symbols = new Set(arrival.notices.map((n) => n.price?.symbol));
+  const [symbol] = symbols.size === 1 ? symbols : [];
+  return symbol && !isIndexListing(symbol) ? symbol : null;
+}
+
 /** A price alert's row text. A notice that names no condition says nothing
  *  specific, so the row falls back to the generic label rather than to the
  *  model's text. */
@@ -105,7 +116,7 @@ export function priceAlertText(arrival: WakeupArrival, t: TFunction, locale: str
  */
 export function wakeupRowText(arrival: WakeupArrival, t: TFunction, locale: string, now: number, zone: string): string {
   const { notices } = arrival;
-  if (notices.length === 0) return t('toolArtifact.tool.scheduleWakeup');
+  if (notices.length === 0) return t('toolArtifact:tool.scheduleWakeup');
   const names = notices.map((n) => (n.kind === 'price' && n.price
     ? priceSentence(n, t, locale)
     : n.kind === 'order' ? orderText(n, t, locale) : noticeName(n, t, locale, now, zone)));

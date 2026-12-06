@@ -3,6 +3,7 @@
 const path = require('node:path')
 const { app, BrowserWindow, Menu, ipcMain, shell, dialog } = require('electron')
 
+const backend = require('./backend')
 const config = require('./config')
 const origins = require('./origins')
 const policy = require('./policy')
@@ -17,8 +18,19 @@ const downloads = require('./downloads')
 const { probe } = require('./probe')
 const { navigate } = require('./navigate')
 const { forDisplay } = require('./redact')
-const { buildMenu, syncNavMenu } = require('./menu')
-const { createRemoteControl, registerIpc: registerRemoteControlIpc } = require('./remoteControl')
+const { buildMenu, syncNavMenu, syncCommandMenu, syncMenubarItem } = require('./menu')
+const { createRemoteControl, registerIpc: registerRemoteControlIpc, helperDir } = require('./remoteControl')
+const { traits: platformTraits } = require('./platformTraits')
+const { createLoginItem, HIDDEN_FLAG } = require('./loginItem')
+const { createSettingsService } = require('./desktopSettingsService')
+const { createShortcut } = require('./shortcut')
+const { createLifecycle } = require('./lifecycle')
+const { createGlance } = require('./glance')
+const { createCommands, commandFromArgv } = require('./commands')
+const { alive, appSenderWindow } = require('./sender')
+const { recordWindowFacts, windowFactsOf, watchLoads } = require('./pageFacts')
+const { createSetupWindow } = require('./setupWindow')
+const { createBrowserHost } = require('./browserHost')
 
 // Before anything can ask where userData lives.
 //
@@ -32,13 +44,19 @@ const { createRemoteControl, registerIpc: registerRemoteControlIpc } = require('
 // no plist at all.
 app.setName(config.appName)
 
+const traits = platformTraits()
+
+// Windows files a toast under the process's AppUserModelID and shows none whose
+// id has no Start menu shortcut, which the installer makes under the bundle id.
+// Set before anything can post one.
+if (traits.appUserModelId) app.setAppUserModelId(config.appId)
+
 let mainWindow = null
 let platformWindow = null
-let setupWindow = null
 // A deep link that arrived before this install had a server to resolve it
 // against. An OSS first run opens the picker, and the link used to be dropped
 // there: the user had to go back to the browser and click again, which a
-// single-use magic link may not survive. Held until `server:use` gives it an
+// single-use magic link may not survive. Held until a backend gives it an
 // origin, and only one, because the newest link is the one being acted on.
 let deferredLink = null
 // The window whose page last sent the user to the system browser. An
@@ -51,7 +69,20 @@ let lastSentOutWindow = null
 
 const remoteControl = createRemoteControl({ onMenuChange: installMenu })
 
-const SETUP_DIR = path.join(__dirname, '..', 'setup')
+// The agent's browser on this Mac, when it is one of the person's computers.
+// Which platforms host it, and whether this launch is the runtime's, are its own.
+const browserHost = createBrowserHost({ helperDir, getMainWindow: () => mainWindow })
+
+/**
+ * The user's windows that are open: the app, the server picker, the account
+ * window. Never the menu bar window, which is the shell's and always there.
+ */
+const userWindows = () => [mainWindow, setup.window(), platformWindow].filter(alive)
+
+// The bundled stack, or null on anything that carries none. Required here and
+// only here, so the hosted edition never loads it; its package does not have it.
+const stack = config.isSaas ? null : require('./stack').createStack()
+backend.attach(stack)
 
 // ---------------------------------------------------------------------------
 // Navigation policy
@@ -138,7 +169,7 @@ function applyVerdict(verdict, { url, win, isMainWindow, isTopLevel }) {
   if (verdict === 'app-window') {
     showInMainWindow(url)
     // Deferred: this runs inside that window's own event dispatch.
-    if (isTopLevel) setImmediate(() => { if (!win.isDestroyed()) win.close() })
+    if (isTopLevel) setImmediate(() => { if (alive(win)) win.close() })
     return
   }
 
@@ -226,10 +257,10 @@ function attachPolicy(win, { isMainWindow }) {
   // A remote-URL shell shows a blank window when the network does not answer.
   // This is the screen that replaces it.
   outage.attach(win, {
-    onChangeServer: config.isSaas ? null : showServerPicker,
+    onChangeServer: config.isSaas ? null : () => setup.show(),
   })
 
-  // The History menu is built once, so its enablement has to be pushed at it.
+  // The Go menu is built once, so its enablement has to be pushed at it.
   // `did-navigate-in-page` is the one that matters most: both apps are SPAs and
   // almost every navigation a user makes is a pushState, not a document load.
   // Gated on focus because the menu is global and its click handler is
@@ -237,7 +268,7 @@ function attachPolicy(win, { isMainWindow }) {
   // would otherwise publish its own history as the app window's, greying out a
   // Back the app can do. The focus handler below is unconditional, so a window
   // that navigated while hidden still corrects the menu when it comes forward.
-  const syncIfFocused = () => { if (!win.isDestroyed() && win.isFocused()) syncNavMenu(win) }
+  const syncIfFocused = () => { if (alive(win) && win.isFocused()) syncNavMenu(win) }
   win.webContents.on('did-navigate', syncIfFocused)
   win.webContents.on('did-navigate-in-page', syncIfFocused)
   win.on('focus', () => syncNavMenu(win))
@@ -301,164 +332,6 @@ function openCurrentInBrowser(win) {
 // Windows
 // ---------------------------------------------------------------------------
 
-/**
- * Ask the loaded page whether this build reserves the window-button strip.
- *
- * A declaration, not a hit-test of the rendered page. The strip is drawn only
- * when this shell reports the titlebar hidden, so measuring pixels would
- * measure the shell's own decision coming back around: a page told `native`
- * paints nothing there, the shell would read "does not reserve", and every
- * later window would stay framed. Self-locking, and it fires on exactly the
- * sidebar-less screens a first launch opens on.
- *
- * The meta answers what the build can do, which is the question, and does not
- * move with the window it happens to be in. It is also in `<head>`, so it is
- * true before the bundle runs and on the login and outage screens too.
- *
- * Returns null for a page older than this contract, which is not the same
- * answer as "no" and must not be recorded as one.
- */
-const CHROME_DECLARATION = `(function () {
-  var el = document.querySelector('meta[name="langalpha-window-chrome"]')
-  return el ? el.content === 'reserves' : null
-})()`
-
-/**
- * Reaching the app is what retires onboarding, and reaching it means a load that
- * FINISHED, of a page the server was willing to serve. Recording it from the
- * navigation policy instead recorded it for a navigation that was merely
- * allowed, so a first run whose link dropped between the verdict and the load
- * came up on the app origin, unauthenticated, on every launch afterwards,
- * having never once signed in.
- *
- * `status` is what closes the other half of the same hole: a 502 from the edge
- * is a completely successful load of an error document, and treating that as
- * arrival retires onboarding forever on a single bad gateway. Status 0 is a
- * statusless load — file://, which the app origin never is.
- */
-function noteAppReached(url, status) {
-  if (!config.isSaas || !origins.isApp(url)) return
-  if (!(status > 0 && status < 400)) return
-  if (store.get('reachedApp')) return
-  store.set('reachedApp', true)
-}
-
-/** Everything a completed load teaches the shell about the page it just loaded. */
-function watchLoads(win) {
-  // `did-finish-load` says the body arrived, not that it was the page asked
-  // for: an edge answering 502 is a perfectly successful load of an error
-  // document, which is why outage.js reads the status too. Without it one bad
-  // gateway on a SaaS first run retired onboarding permanently — every launch
-  // afterwards opened the app origin unauthenticated, for a user who had never
-  // signed in. `did-navigate` carries the status and fires first, so the last
-  // one seen is the one that belongs to the load about to finish.
-  //
-  // Paired with its URL, not kept as a bare status: "the last one seen" holds
-  // only while one navigation is in flight. The outage screen is a second one —
-  // it aborts the load that failed and navigates this window to its own page —
-  // and its status then answered for the page that finished. A 502 was read as
-  // a served document that declared nothing, which revoked the chrome flag on
-  // exactly the bad gateway this pairing exists to survive.
-  let lastNav = { url: null, status: 0 }
-  win.webContents.on('did-navigate', (_event, url, httpResponseCode) => {
-    lastNav = { url, status: httpResponseCode }
-  })
-  // A same-document navigation moves the URL and keeps the document, and the
-  // status is the document's. Both SPAs move their own URL as they boot: the
-  // app's first run goes / → /dashboard → /welcome by replaceState, and when
-  // that lands before the load event the URL read at `did-finish-load` is no
-  // longer the one `did-navigate` reported. Matched on the old URL alone, that
-  // load was credited with no status at all, and the first run that went
-  // straight into the welcome flow never recorded reaching the app. Main frame
-  // only: a subframe's in-page move is not this document changing its address.
-  win.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-    if (isMainFrame === false || lastNav.url === null) return
-    lastNav = { url, status: lastNav.status }
-  })
-  // A load that fails still finishes: Chromium commits its own error document
-  // at the URL that failed and reports it with `did-fail-load`, never with
-  // `did-navigate`. A reload fails at the URL the window is already on, so the
-  // page it replaced was still paired with that URL, and the error document,
-  // which declares nothing, was credited with that page's 200 and revoked the
-  // flag on a server that was only unreachable. Forgotten here, the error
-  // document finishes with no status, and the next real load sets one again.
-  //
-  // ERR_ABORTED is left alone, as the outage screen leaves it. It commits no
-  // document, and it is how a load cut short by a newer one is reported. When
-  // the newer one is on another site, that report arrives after the newer
-  // one's `did-navigate`, so forgetting then would take that load's status.
-  win.webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
-    if (outage.shouldShow({ code, isMainFrame })) lastNav = { url: null, status: 0 }
-  })
-
-  win.webContents.on('did-finish-load', async () => {
-    const url = win.webContents.getURL()
-    // No match means the status belongs to some other navigation, and 0 is the
-    // honest answer: every reader below treats it as "not known to be served",
-    // which keeps a stale flag rather than revoking one on a guess.
-    const lastStatus = lastNav.url === url ? lastNav.status : 0
-    noteAppReached(url, lastStatus)
-
-    const key = policy.chromeKeyFor(url)
-    if (!key) return
-    try {
-      // `userGesture: false`: this reads a meta tag, and the flag exists to make
-      // the script count as a user activation. Passing true handed every page
-      // the shell loads a fresh gesture token on every load, which is what
-      // gates popups, fullscreen and autoplay — the shell would have been
-      // quietly re-arming the surface its own window-open policy exists to hold.
-      const reserves = await win.webContents.executeJavaScript(CHROME_DECLARATION, false)
-      // `null` means the page declared nothing, which is a real "does not
-      // reserve" only when the server actually served the app. An error page
-      // from the same origin declares nothing either, and reading that as a no
-      // would reframe the window on a bad gateway. Gated on the status, this
-      // covers the one revocation nothing else does: a rollback to a build that
-      // predates the declaration, at an origin that never changed, otherwise
-      // leaves the flag true forever and the window opens frameless against a
-      // page with no reserved strip and no drag region anywhere.
-      const served = lastStatus >= 200 && lastStatus < 300
-      const answer = reserves === null && served ? false : reserves
-      if (typeof answer !== 'boolean') return
-      if (answer === store.get(key)) return
-      store.set(key, answer)
-      // Not applied to this window: titleBarStyle is fixed at construction, and
-      // recreating a live window would cost whatever turn is streaming in it.
-      // The next launch opens in the right frame, and this one is not wrong in
-      // the meantime: the page was told it is framed and laid out for that.
-      console.log(`[shell] ${key}: ${answer ? 'reserves' : 'does not reserve'} the window-button strip`)
-    } catch {
-      // A page that will not answer keeps whatever the last one said.
-    }
-  })
-}
-
-/**
- * What a window tells its page about itself.
- *
- * `window-chrome` is the authoritative answer to "did this shell hide the
- * titlebar", and it is the only input to whether the page reserves the button
- * strip. Per window rather than per platform: the console is framed in a window
- * of its own and hidden when it shares the main one, and the page has no way to
- * work that out for itself.
- */
-function shellArgs({ chromeHidden }) {
-  return [
-    // The sandboxed preload cannot read package.json, so the version travels
-    // as a switch. See the note in preload.js.
-    `--langalpha-shell-version=${app.getVersion()}`,
-    `--langalpha-window-chrome=${chromeHidden ? 'hidden' : 'native'}`,
-    // Which scheme this edition answers on. The page cannot derive it: both
-    // editions install side by side, and an email link marked for the wrong one
-    // opens the other build, or nothing.
-    `--langalpha-shell-scheme=${config.scheme}`,
-    // Whether this build has a console to finish a return from the browser on:
-    // an integration login or install, or a console page asked to be shown
-    // again. An edition with no platform origin drops those links, so it must
-    // not say it can.
-    `--langalpha-console-returns=${origins.platformOrigin() ? '1' : ''}`,
-  ]
-}
-
 function createMainWindow(url) {
   // Read once, then used twice: it sets the frame and it is what the page is
   // told about the frame. Two reads could not disagree today, but the page
@@ -489,20 +362,27 @@ function createMainWindow(url) {
       // window for most of it; throttling would stall the SSE consumer.
       backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: shellArgs({ chromeHidden }),
     },
   })
+  recordWindowFacts(mainWindow, { chromeHidden, role: 'main' })
 
   attachPolicy(mainWindow, { isMainWindow: true })
-  watchLoads(mainWindow)
-  mainWindow.on('closed', () => { mainWindow = null })
+  mainWindow.webContents.on('did-navigate', (event) => framesConsole.delete(event.sender))
+  watchLoads(mainWindow, { onFinish: (url, status) => glance.onMainLoadedApp(url, status) })
+  lifecycle.watchQuitCancel(mainWindow)
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    lifecycle.afterUserWindowClosed()
+  })
+  commands.attachMainWindow(mainWindow)
   navigate(mainWindow, url)
+  glance.drawBadge()
   return mainWindow
 }
 
 /** The app, always in the main window. See the note on `classify`. */
 function showInMainWindow(url) {
-  if (!mainWindow || mainWindow.isDestroyed()) return createMainWindow(url)
+  if (!alive(mainWindow)) return createMainWindow(url)
   navigate(mainWindow, url)
   mainWindow.show()
   mainWindow.focus()
@@ -511,19 +391,25 @@ function showInMainWindow(url) {
 
 /**
  * What a launch (or a dock click with no windows left) opens. An OSS build with
- * no server configured has nothing to show, so it gets the picker and no empty
- * frame behind it.
+ * no backend chosen has nothing to show, so it gets the picker and no empty
+ * frame behind it, and one on a stack not yet up gets the stack's progress.
  */
 function openInitialWindow() {
   // Never reload a live window: a dock click during a streaming turn must not
   // cost the user the turn.
-  if (mainWindow && !mainWindow.isDestroyed()) {
+  if (alive(mainWindow)) {
     mainWindow.focus()
     return mainWindow
   }
+  // A quit past its windows may still be waiting on the stack.
+  if (lifecycle.isExiting()) return null
+  if (backend.runsBundled() && !backend.isUp()) {
+    setup.runBundled()
+    return null
+  }
   const url = policy.entryUrl()
   if (!url) {
-    showServerPicker()
+    setup.show()
     return null
   }
   // Sign-in and onboarding are platform pages. They open in the main window on
@@ -540,7 +426,7 @@ function openInitialWindow() {
  * no titlebar is a window with no visible way to close it.
  */
 function openPlatformWindow(url) {
-  if (platformWindow && !platformWindow.isDestroyed()) {
+  if (alive(platformWindow)) {
     platformWindow.focus()
     if (url) navigate(platformWindow, url)
     return platformWindow
@@ -558,13 +444,17 @@ function openPlatformWindow(url) {
       contextIsolation: true,
       nodeIntegration: false,
       preload: path.join(__dirname, 'preload.js'),
-      // This window keeps its titlebar unconditionally, so it says so, whatever
-      // the console's own flag happens to be.
-      additionalArguments: shellArgs({ chromeHidden: false }),
     },
   })
-  platformWindow.on('closed', () => { platformWindow = null })
+  // This window keeps its titlebar unconditionally, so it says so, whatever the
+  // console's own flag happens to be.
+  recordWindowFacts(platformWindow, { chromeHidden: false })
+  platformWindow.on('closed', () => {
+    platformWindow = null
+    lifecycle.afterUserWindowClosed()
+  })
   attachPolicy(platformWindow, { isMainWindow: false })
+  lifecycle.watchQuitCancel(platformWindow)
   // Watched here too, so the day the console reserves the strip is the day this
   // window stops being needed, without anyone having to notice.
   watchLoads(platformWindow)
@@ -577,99 +467,126 @@ function focusedOrMain() {
 }
 
 // ---------------------------------------------------------------------------
-// OSS server picker
+// Menu bar, notifications, menu commands, desktop settings: wired to the
+// windows main owns. Each lives in its own module (see the layout table in
+// AGENTS.md).
 // ---------------------------------------------------------------------------
 
 /**
- * Its own window, with its own preload. Folding this into the main window would
- * mean the remote page's bridge also carried `server:use`, which repoints the
- * whole app, not something to hand to whatever the loaded page becomes.
+ * Raise the main window, making it if there is none (at `url` when given), and
+ * answer it. Without a URL and without a window, a launch's own first window
+ * opens instead, which may be the picker or the console's.
  */
-function showServerPicker() {
-  if (setupWindow && !setupWindow.isDestroyed()) {
-    setupWindow.focus()
-    return setupWindow
-  }
-  setupWindow = new BrowserWindow({
-    width: 520,
-    height: 460,
-    resizable: false,
-    title: 'Connect to your server',
-    backgroundColor: theme.backgroundFor(store.get('theme')),
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      preload: path.join(SETUP_DIR, 'setup-preload.js'),
-    },
-  })
-  setupWindow.on('closed', () => {
-    setupWindow = null
-    // Closing the picker with nothing configured leaves no way back in, so the
-    // app has nothing left to do.
-    if (!store.get('serverUrl') && (!mainWindow || mainWindow.isDestroyed())) app.quit()
-  })
-  setupWindow.loadFile(path.join(SETUP_DIR, 'setup.html'))
-  return setupWindow
+function showMain(url) {
+  if (!alive(mainWindow)) return url ? showInMainWindow(url) : openInitialWindow()
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+  return mainWindow
 }
+
+/**
+ * Where a navigation out of the menu bar page goes. A link into the app is an
+ * `open` for the main window, which its page carries out in place rather than
+ * reloading over a turn that may be streaming there.
+ */
+function routeFromMenubar(url) {
+  if (origins.isApp(url)) {
+    const u = new URL(url)
+    commands.deliver({ command: 'open', path: `${u.pathname}${u.search}${u.hash}` })
+    return
+  }
+  if (origins.isPlatform(url)) {
+    const verdict = policy.classifyNavigation(url, { isMainWindow: true })
+    if (verdict === 'platform-window') openPlatformWindow(url)
+    else showInMainWindow(url)
+    return
+  }
+  openExternally(url)
+}
+
+const commands = createCommands({
+  getMainWindow: () => mainWindow,
+  showMain,
+  loadInMain: (url) => navigate(mainWindow, url),
+  appUrl: policy.appPathUrl,
+  syncMenu: syncCommandMenu,
+})
+
+const lifecycle = createLifecycle({
+  traits,
+  // Linux's Market Glance window, on screen, is one of the user's windows.
+  userWindowOpen: () => userWindows().length > 0 || glance.isOpenAsWindow(),
+  keepInTray: () => glance.keepRunningInTray(),
+  onQuitCancelled: () => {
+    glance.ensure()
+    // Stopped for an update that would have installed, then a page kept the app.
+    if (backend.stoppedForQuit()) setup.runBundled({ windowed: false })
+  },
+})
+
+const shortcut = createShortcut({ supported: traits.globalShortcut, onPress: () => glance.toggle() })
+
+const loginItem = createLoginItem(traits)
+
+const settings = createSettingsService({
+  store,
+  traits,
+  loginItem,
+  shortcutError: shortcut.error,
+  updates: () => updater.canTurnOffAutomatic(),
+})
+
+const glance = createGlance({
+  traits,
+  settings,
+  commands,
+  lifecycle,
+  store,
+  host: {
+    mainWindow: () => mainWindow,
+    showMain,
+    openInitialWindow,
+    route: routeFromMenubar,
+    // Framed as far as the page is concerned: a panel has no window buttons to
+    // keep clear of, so it reserves no strip.
+    recordFacts: (win) => recordWindowFacts(win, { chromeHidden: false, role: 'menubar' }),
+  },
+})
+
+settings.onChange((next, prev) => {
+  if (prev.shortcut !== next.shortcut) shortcut.apply(next.shortcut)
+  if (prev.menubar.enabled !== next.menubar.enabled) syncMenubarItem(next.menubar.enabled)
+  if (prev.automaticUpdates !== next.automaticUpdates) updater.setAutomatic()
+})
+
+// ---------------------------------------------------------------------------
+// The OSS first-run page, and the backend it chooses (setupWindow.js, backend.js)
+// ---------------------------------------------------------------------------
+
+const setup = createSetupWindow({
+  stack,
+  host: {
+    mainWindow: () => mainWindow,
+    enterApp,
+    onBackendUp: ({ moved }) => {
+      // The menu bar page belongs to the backend it was loaded from.
+      if (moved) glance.reload()
+      if (!backend.runsBundled()) return
+      // The stack's page waited for it, and one loaded on the last launch's port
+      // before anything answered there tries again.
+      glance.ensure()
+      glance.reloadIfFailed()
+    },
+    afterUserWindowClosed: () => lifecycle.afterUserWindowClosed(),
+    isExiting: () => lifecycle.isExiting(),
+    installMenu,
+  },
+})
 
 // ---------------------------------------------------------------------------
 // IPC
 // ---------------------------------------------------------------------------
-
-/**
- * Point this install at a stack: validate it, forget what the last one taught
- * the shell, and store it. Separated from the IPC handler because everything
- * here is a decision about persisted state, and the handler around it is window
- * work — the same split `policy` and `main` keep everywhere else.
- */
-function adoptServer(rawUrl) {
-  let parsed
-  try {
-    parsed = new URL(rawUrl)
-  } catch {
-    return { ok: false, error: 'That is not a valid URL.' }
-  }
-  // The scheme, not just the parse. `new URL('file:///x')` parses, and its
-  // origin is the *string* "null" — truthy, so it stores fine and `entryUrl`
-  // then treats the picker as answered, while `origins.appOrigin` throws on it
-  // and falls back to the compiled default. The result is an install that can
-  // never reach its picker again. The setup page prefixes `http://` and probes
-  // before it gets here, so this guards the IPC boundary rather than that flow.
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { ok: false, error: 'Use an http:// or https:// address.' }
-  }
-  // A path is not part of an origin, and `parsed.origin` drops it silently. The
-  // setup page would probe `https://host/langalpha`, report that it reached it,
-  // and then open `https://host/`. Refusing is the honest answer rather than
-  // quietly opening somewhere else: nothing downstream is path-aware, since
-  // `origins` compares origins throughout.
-  if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
-    return { ok: false, error: 'Enter the address only, without a path.' }
-  }
-  // Credentials are dropped by `parsed.origin` exactly as a path is, and the
-  // path check above does not see them: `https://u:p@host` has pathname '/'. The
-  // honest answer is the same one — a stack that needs basic auth cannot be
-  // reached by storing an origin that no longer carries it, so say so here
-  // rather than opening an address the user did not type.
-  if (parsed.username || parsed.password) {
-    return { ok: false, error: 'Enter the address only, without a username or password.' }
-  }
-  const origin = parsed.origin
-  // The chrome flags are learned from a declaration the loaded page makes, so
-  // they are an answer about the origin that gave it, not about this install.
-  // Pointing at a different stack makes them answers about somewhere else: a
-  // server that ships the declaration followed by one that does not left the old
-  // `true` in place (a page that cannot answer is deliberately not read as a
-  // "no"), and the next launch opened frameless against a build that reserves
-  // nothing — window buttons over the app's own header, and no drag region
-  // anywhere. Which is the exact failure this mechanism exists to prevent.
-  if (origin !== store.get('serverUrl')) {
-    store.reset('appChrome')
-    store.reset('platformChrome')
-  }
-  store.set('serverUrl', origin)
-  return { ok: true, origin }
-}
 
 /**
  * Resolve a deep link against where the window is and go there.
@@ -707,8 +624,21 @@ function openDeepLink(win, raw, base) {
  * Restored as well as raised: the window may have been minimized while the
  * browser had the user, and show() does not bring a minimized window back.
  */
+// The main window's page while it shows the console in a frame of its own
+// Settings (`shell:console-framed`). Forgotten at every load of the page.
+const framesConsole = new WeakSet()
+
 function openConsoleReturn(url) {
-  const showsConsole = (w) => Boolean(w) && !w.isDestroyed()
+  // Sent out from the app's own frame of the console: back to that frame,
+  // where the page that sent it is, rather than to a console window.
+  if (lastSentOutWindow === mainWindow && alive(mainWindow) && framesConsole.has(mainWindow.webContents)) {
+    mainWindow.webContents.send('shell:console-return', url)
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+    return mainWindow
+  }
+  const showsConsole = (w) => alive(w)
     && (w === platformWindow || (w === mainWindow && origins.isPlatform(w.webContents.getURL())))
   let win = [lastSentOutWindow, mainWindow, platformWindow].find(showsConsole)
   if (win) {
@@ -754,7 +684,7 @@ function onDeepLink(raw) {
   // app, and it is deliberately outside the navigation policy because
   // nothing remote was ever supposed to reach it. A link arriving while the
   // picker had focus put a remote page in exactly that window.
-  const win = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : openInitialWindow()
+  const win = alive(mainWindow) ? mainWindow : openInitialWindow()
   if (!win) {
     // The picker is up, so there is no app origin to resolve against yet.
     deferredLink = raw
@@ -772,46 +702,63 @@ function onDeepLink(raw) {
  */
 function openLaunchWindows() {
   deeplink.attach(onDeepLink)
-  const opened = [mainWindow, platformWindow, setupWindow].some((w) => w && !w.isDestroyed())
-  if (!opened) openInitialWindow()
+  if (userWindows().length === 0) openInitialWindow()
+}
+
+/**
+ * The main window on an origin just adopted, landing a link that arrived while
+ * there was none, and the setup window closed behind it.
+ */
+function enterApp(origin) {
+  const win = alive(mainWindow) ? mainWindow : createMainWindow(origin)
+  // A link that arrived while the picker was up now has an origin to resolve
+  // against, so it lands instead of the bare app root. Cleared either way:
+  // one that no longer maps to this server must not outlive this attempt.
+  const link = deferredLink
+  deferredLink = null
+  if (!link || !openDeepLink(win, link, origin)) {
+    navigate(win, origin)
+    win.show()
+    win.focus()
+  }
+  setup.close()
 }
 
 function registerIpc() {
   ipcMain.handle('shell:open-external', openExternallyFrom)
+  // The main window's own page only: the one a console return can go back to.
+  ipcMain.on('shell:console-framed', (event, framed) => {
+    const win = appSenderWindow(event, { accepts: (w) => w === mainWindow })
+    if (!win) return
+    if (framed === true) framesConsole.add(win.webContents)
+    else framesConsole.delete(win.webContents)
+  })
+  // Synchronous because the preload needs the answer before the page's first
+  // script runs: index.html stamps the frame from it ahead of the bundle. A
+  // window the shell did not record gets null, which the preload reads as
+  // "framed", the answer that never hides a control under the window buttons.
+  ipcMain.on('shell:window-facts', (event) => {
+    event.returnValue = windowFactsOf(event.sender)
+  })
 
   oauth.registerIpc()
-  theme.registerIpc()
+  theme.registerIpc({ ownsBackground: glance.isMaterial })
 
   outage.registerIpc({ onRetry: (win, url) => navigate(win, url) })
 
-  ipcMain.handle('server:probe', async (_event, rawUrl) => probe(rawUrl))
-
-  ipcMain.handle('server:use', (_event, rawUrl) => {
-    const result = adoptServer(rawUrl)
-    if (!result.ok) return result
-    const { origin } = result
-    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createMainWindow(origin)
-    // A link that arrived while the picker was up now has an origin to resolve
-    // against, so it lands instead of the bare app root. Cleared either way:
-    // one that no longer maps to this server must not outlive this attempt.
-    const link = deferredLink
-    deferredLink = null
-    if (link && openDeepLink(win, link, origin)) {
-      if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close()
-      return result
-    }
-    navigate(win, origin)
-    win.show()
-    win.focus()
-    if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close()
-    return result
-  })
-
-  ipcMain.handle('server:current', () => store.get('serverUrl'))
+  setup.install()
 
   pdf.registerIpc()
 
   registerRemoteControlIpc(remoteControl)
+
+  settings.registerIpc((event) => appSenderWindow(event))
+  updater.registerIpc((event) => appSenderWindow(event))
+  // The main window's page only: it is the one the commands are sent to.
+  commands.registerIpc((event) => appSenderWindow(event, { accepts: (w) => w === mainWindow }))
+  glance.registerIpc()
+  // The main window's page only: it is the one the tab is drawn into.
+  browserHost.registerIpc((event) => appSenderWindow(event, { accepts: (w) => w === mainWindow }))
 }
 
 // ---------------------------------------------------------------------------
@@ -821,7 +768,9 @@ function registerIpc() {
 function installMenu() {
   Menu.setApplicationMenu(buildMenu({
     isSaas: config.isSaas,
-    onChangeServer: showServerPicker,
+    onChangeServer: () => setup.show(),
+    hasBundledStack: backend.hasStack(),
+    onRevealStackLogs: backend.wantsStack() ? () => shell.openPath(stack.logsDir) : null,
     onOpenAccount: () => {
       const platform = origins.platformOrigin()
       if (!platform) return
@@ -831,6 +780,9 @@ function installMenu() {
       else openPlatformWindow(platform)
     },
     onCheckForUpdates: (win) => updater.checkManually(win || focusedOrMain()),
+    updateChannel: updater.canPickChannel()
+      ? { current: updater.currentChannel(), onPick: (name, win) => updater.pickChannel(name, win || focusedOrMain()) }
+      : null,
     onReload: reloadWindow,
     onBack: (win) => {
       const history = win.webContents.navigationHistory
@@ -845,9 +797,14 @@ function installMenu() {
     remoteControl: remoteControl.menuView(),
     onPauseRemoteControl: remoteControl.pause,
     onResumeRemoteControl: remoteControl.resume,
+    onCommand: (command) => commands.deliver({ command }),
+    onGlance: () => glance.show(),
+    menubarEnabled: settings.get().menubar.enabled,
+    onToggleMenubar: (enabled) => settings.update({ menubar: { enabled } }),
   }))
-  // A rebuilt menu starts with Back and Forward disabled.
+  // A rebuilt menu starts with Back, Forward and every command disabled.
   syncNavMenu(BrowserWindow.getFocusedWindow())
+  commands.sync()
 }
 
 // ---------------------------------------------------------------------------
@@ -864,10 +821,28 @@ if (!app.requestSingleInstanceLock()) {
   // have only the account window. Returning early there made launching the app
   // again do nothing at all, because this process has already given up the
   // single-instance lock and the live window stayed buried.
-  app.on('second-instance', () => {
-    const win = mainWindow || setupWindow || platformWindow
-    if (!win || win.isDestroyed()) return
-    const which = win === mainWindow ? 'app' : win === setupWindow ? 'server picker' : 'account'
+  app.on('second-instance', (_event, argv) => {
+    // The runtime asking for the browser: it never shows or focuses a window.
+    if (browserHost.takeLaunch(argv)) return
+    // A jump list task: the command, carried out in the main window.
+    const command = commandFromArgv(argv)
+    if (command) {
+      commands.deliver({ command })
+      return
+    }
+    // An open-at-login entry run while the app is already up has nothing to add.
+    if (Array.isArray(argv) && argv.includes(HIDDEN_FLAG)) return
+    const [win] = userWindows()
+    if (!win) {
+      // Running with no window of the user's (closed to the tray, or launched
+      // at login): a second launch is the user asking for the app. A link
+      // riding on it is deeplink's to open, in the window it belongs in.
+      const scheme = `${config.scheme}:`
+      const carriesLink = Array.isArray(argv) && argv.some((a) => String(a).toLowerCase().startsWith(scheme))
+      if (!carriesLink) openInitialWindow()
+      return
+    }
+    const which = win === mainWindow ? 'app' : win === setup.window() ? 'server picker' : 'account'
     console.log(`[shell] a second launch; focusing the ${which} window`)
     if (win.isMinimized()) win.restore()
     win.show()
@@ -877,37 +852,104 @@ if (!app.requestSingleInstanceLock()) {
   deeplink.init()
 
   app.whenReady().then(async () => {
+    // A release's launch check (`stack/smoke.js`): no window, no updater, and the
+    // exit code is the answer. Run with a --user-data-dir of its own.
+    if (process.env.LANGALPHA_DESKTOP_SMOKE === '1') {
+      // A build with no stack would otherwise open the server picker and wait
+      // there for a person, which a check run unattended never gets.
+      if (!stack) {
+        console.error('[smoke] this build carries no bundled stack, so there is nothing to launch-check')
+        app.exit(2)
+        return
+      }
+      const passed = await require('./stack/smoke').runSmoke(stack)
+      app.exit(passed ? 0 : 1)
+      return
+    }
+    // Launched by the computer's runtime for its browser alone: no window, and no
+    // Dock icon until the person opens one of the app's windows.
+    if (browserHost.hostOnly) {
+      app.dock?.hide()
+      // Back in the Dock as soon as the person opens a window of their own. Asked
+      // a turn later, once the opener has recorded which window it made.
+      app.on('browser-window-created', (_e, win) => setImmediate(() => {
+        if (userWindows().includes(win)) app.dock?.show()
+      }))
+    }
     await oauth.startCallbackServer()
     registerIpc()
 
     installMenu()
     remoteControl.watch()
+    glance.installUserTasks()
+    glance.watchPower()
+    shortcut.apply(settings.get().shortcut)
 
-    openLaunchWindows()
-    updater.init(() => mainWindow)
+    // Read off the module here rather than at the top of the file: it is a lazy
+    // getter that loads native code, which the hosted edition has no reason to.
+    if (stack) require('electron').powerMonitor.on('resume', () => stack.afterWake())
 
+    // Opened at login, the app comes up as its menu bar presence only. That
+    // needs a presence to come up as: an app reached at least once, and the
+    // Dock or else the icon, since without either the window is the only way in.
+    const presence = traits.dock || settings.get().menubar.enabled
+    if (browserHost.hostOnly) {
+      // Nothing opens; a link the launch carried still lands in its window.
+      deeplink.attach(onDeepLink)
+    } else if (loginItem.launchedAtLogin() && policy.hasApp() && presence) {
+      deeplink.attach(onDeepLink)
+      // The stack starts with no window, which a failure still opens.
+      if (backend.runsBundled()) setup.runBundled({ windowed: false })
+    } else {
+      openLaunchWindows()
+    }
+    // A jump list task run with the app closed starts it with the command in
+    // its own argv, which no `second-instance` reports.
+    const command = commandFromArgv(process.argv)
+    if (command) commands.deliver({ command })
+    browserHost.ensure()
+    // Nothing until there is an app to load, which for the stack is once it is up.
+    glance.ensure()
+    updater.init(() => mainWindow, {
+      beforeInstall: () => backend.stop(),
+      // A restart stops the server only when it is this app's own stack.
+      stopsServer: () => backend.runsBundled(),
+    })
+
+    // The user's windows, never all of them: the hidden menu bar window is
+    // always there, and counting it left a Dock click with nothing to open.
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) openInitialWindow()
+      if (userWindows().length === 0) openInitialWindow()
     })
   })
 }
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
-
-// Release the loopback port on the way out, and with it every flow still armed
-// on it. The port itself the OS reclaims either way; what this is for is the
-// flows, which would otherwise sit on timers in a process that is leaving.
-app.on('before-quit', () => {
+lifecycle.install()
+lifecycle.onWillQuit(() => {
+  glance.dispose()
+  shortcut.dispose()
+  // Release the loopback port on the way out, and with it every flow still
+  // armed on it. The port itself the OS reclaims either way; what this is for
+  // is the flows, which would otherwise sit on timers in a process that is
+  // leaving.
   oauth.stopCallbackServer()
   updater.stop()
   remoteControl.unwatch()
+  browserHost.stop()
 })
+// The exit waits for the bundled stack: the server first, which writes its
+// running turns' resume records on the way down, then Postgres's clean shutdown.
+// The windows have closed by then, through their pages' unload guards.
+lifecycle.onDrain(() => backend.stop())
 
 // A remote-URL shell loads code it did not build; a stray permission prompt from
 // a compromised page is not something to leave to the default.
+//
+// The agent's browser tabs are not the app's pages: they browse anywhere, keep
+// their own session's policy (browserHost/profile.js), and must never be handed
+// anything this hook gives the app's sessions.
 app.on('web-contents-created', (_event, contents) => {
+  if (browserHost.ownsSession(contents.session)) return
   const permitted = (permission) => (
     permission === 'clipboard-sanitized-write' || permission === 'fullscreen'
   )
@@ -923,15 +965,15 @@ app.on('web-contents-created', (_event, contents) => {
   // second. Same answer from both, or the policy is only half a policy.
   contents.session.setPermissionCheckHandler((_wc, permission) => permitted(permission))
   downloads.attach(contents.session)
+  stack?.proveOwner(contents.session)
 })
 
 // Exported for the tests: the verdict path that policy cannot own (it opens the
-// system browser), the one store write a completed load makes, the load
-// watcher, whose status/URL pairing is only observable by driving both events,
-// and the launch and the bridge's openExternal, since which window a link lands
-// in depends on what a launch opened, in which order, and which page sent the
-// user out.
-module.exports = { decide, noteAppReached, adoptServer, watchLoads, openLaunchWindows, openExternallyFrom }
+// system browser), and the launch and the bridge's openExternal, since which
+// window a link lands in depends on what a launch opened, in which order, and
+// which page sent the user out. The browser host too, whose gate a suite has to
+// be able to close.
+module.exports = { decide, openLaunchWindows, openExternallyFrom, browserHost }
 
 // Surfacing this as a dialog rather than a silent log: an unhandled rejection in
 // the main process leaves the window alive but the shell half-dead, which is

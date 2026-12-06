@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { formatMoney } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
 import { readOptionsChain, type InlineCardProps } from './cardReaders';
-import { expiryLabeler, formatVolume, moneyPlaces, optionsEdge, retrievedTitle } from './cardWords';
+import { expiryLabeler, formatVolume, moneyPlaces, optionsEdge, retrievedTitle, staleOptionTitle } from './cardWords';
 import { TermCard, TermChange, TermStatus, TermTag } from './TermCard';
 import { useCardNarrow } from './termContext';
 import { TermTable } from './TermTable';
@@ -42,35 +42,52 @@ export function InlineOptionsChainCard({ artifact, onClick, toolArgs }: InlineCa
     >
       {/* An error or an empty chain keeps its call in the transcript; the
           panel behind it holds the tool's own words for why. */}
-      {!rows.length && <div className="term-t3">{t('toolArtifact.noOptionsData')}</div>}
+      {!rows.length && <div className="term-t3">{t('toolArtifact:noOptionsData')}</div>}
       <TermTable
         rows={rows}
         limit={MAX_INLINE_ROWS}
-        more={(n) => t('toolArtifact.nMoreContracts', { count: n })}
+        more={(n) => t('toolArtifact:nMoreContracts', { count: n })}
         rowKey={(row, i) => row.ticker || i}
         // The last of the contract's terms takes the spare width, so the figures sit right.
         columns={[
-          { key: 'strike', label: t('toolArtifact.termHead.strike'), fill: 'grow', className: 'term-strong', cell: (r) => (r.strike != null ? money(r.strike) : '') },
-          { key: 'exp', label: t('toolArtifact.termHead.exp'), fill: 'grow', className: 'term-t2', show: showExp, cell: (r) => expiryOf(r.expiry) },
+          { key: 'strike', label: t('toolArtifact:termHead.strike'), fill: 'grow', className: 'term-strong', cell: (r) => (r.strike != null ? money(r.strike) : '') },
+          { key: 'exp', label: t('toolArtifact:termHead.exp'), fill: 'grow', className: 'term-t2', show: showExp, cell: (r) => expiryOf(r.expiry) },
           {
             key: 'type',
-            label: t('toolArtifact.termHead.type'),
+            label: t('toolArtifact:termHead.type'),
             fill: 'grow',
             className: 'term-t2 term-label',
             show: showType,
-            cell: (r) => (r.type ? t(`toolArtifact.optionType.${r.type}`) : ''),
+            cell: (r) => (r.type ? t(`toolArtifact:optionType.${r.type}`) : ''),
           },
-          { key: 'last', label: t('toolArtifact.termHead.last'), num: true, show: rows.some((r) => r.last != null), cell: (r) => (r.last != null ? money(r.last) : '') },
-          { key: 'change', label: t('toolArtifact.termHead.change'), num: true, show: rows.some((r) => r.changePct != null), cell: (r) => <TermChange value={r.changePct} /> },
+          // A contract that has not traded this session keeps an older day's
+          // close and move: dimmed, with that day in the tooltip.
+          {
+            key: 'last',
+            label: t('toolArtifact:termHead.last'),
+            num: true,
+            show: rows.some((r) => r.last != null),
+            title: (r) => staleOptionTitle(t, r),
+            cell: (r) => (r.last != null ? <span className={r.stale ? 'term-stale' : undefined}>{money(r.last)}</span> : ''),
+          },
+          {
+            key: 'change',
+            label: t('toolArtifact:termHead.change'),
+            num: true,
+            show: rows.some((r) => r.changePct != null),
+            title: (r) => staleOptionTitle(t, r),
+            cell: (r) => <span className={r.stale ? 'term-stale' : undefined}><TermChange value={r.changePct} /></span>,
+          },
           {
             key: 'vol',
-            label: t('toolArtifact.termHead.vol'),
+            label: t('toolArtifact:termHead.vol'),
             num: true,
             className: 'term-t2',
             // A phone keeps the contract's terms and its price; volume needs
             // the width only when both terms take a column.
             show: rows.some((r) => r.volume != null) && !(narrow && showExp && showType),
-            cell: (r) => (r.volume != null ? formatVolume(r.volume, locale) : ''),
+            title: (r) => staleOptionTitle(t, r),
+            cell: (r) => (r.volume != null ? <span className={r.stale ? 'term-stale' : undefined}>{formatVolume(r.volume, locale)}</span> : ''),
           },
         ]}
       />

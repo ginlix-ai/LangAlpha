@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +19,7 @@ use tokio::net::TcpStream;
 use tracing::{info, warn};
 
 use crate::account::Account;
+use crate::desktop;
 use crate::login_env::LoginEnv;
 use crate::process::{self, Start};
 use crate::update::Busy;
@@ -39,6 +40,9 @@ pub struct Machine {
     pub account: Account,
     pub sftp_server: Option<PathBuf>,
     pub login_env: LoginEnv,
+    /// Where the desktop app around this helper keeps its browser, which every
+    /// command is told; none until [`Machine::for_folder`].
+    pub desktop_vars: desktop::Vars,
     config: Arc<server::Config>,
     /// The deployment's key, the one login it lets in.
     authorized: PublicKey,
@@ -65,12 +69,20 @@ impl Machine {
         info!(account = %account.name, "Serving logins for this account");
         Self {
             login_env: LoginEnv::new(account.clone()),
+            desktop_vars: Vec::new(),
             account,
             sftp_server,
             config: Arc::new(config),
             authorized,
             busy,
         }
+    }
+
+    /// This machine as served for the folder `dir`, through which its
+    /// commands find the desktop app's browser.
+    pub fn for_folder(mut self, dir: &Path) -> Self {
+        self.desktop_vars = desktop::vars(dir);
+        self
     }
 
     /// Serves one SSH connection arriving through the tunnel, the gateway's

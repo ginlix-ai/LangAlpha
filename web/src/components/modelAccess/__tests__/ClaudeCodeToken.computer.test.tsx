@@ -39,10 +39,11 @@ const BOX: ClaudeCodeComputer = { ...MAC, computer_id: 'cmp-box', name: 'Lab box
 const STATUS: ClaudeCodeStatus = { enabled: true, state: 'no_token', email: null, expires_at: null, saved: false };
 const STATUS_KEY = queryKeys.features.claudeCodeStatus();
 const LIST_KEY = queryKeys.features.claudeCodeComputers();
+const CLOUD_REFUSALS = { 'cmp-daytona': 'needs_bigger_computer' } as const;
 
 function client() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  queryClient.setQueryData(LIST_KEY, { computers: [MAC, BOX] });
+  queryClient.setQueryData(LIST_KEY, { computers: [MAC, BOX], cloud_refusals: CLOUD_REFUSALS });
   queryClient.setQueryData(STATUS_KEY, STATUS);
   return queryClient;
 }
@@ -63,7 +64,7 @@ describe('ClaudeCodeTokenSheet for a computer', () => {
       <ClaudeCodeTokenSheet target={{ kind: 'computer', computerId: 'cmp-mac', name: 'Studio Mac' }} onSaved={onSaved} onCancel={() => {}} />,
       { queryClient: client() },
     );
-    expect(screen.getByText(/It stays on Studio Mac, and LangAlpha doesn't keep a copy/)).toBeInTheDocument();
+    expect(screen.getByText(/This token stays on Studio Mac\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Claude' }));
     fireEvent.change(await screen.findByLabelText('Code from Claude'), { target: { value: CODE } });
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
@@ -71,7 +72,7 @@ describe('ClaudeCodeTokenSheet for a computer', () => {
     expect(startClaudeCodeComputerSignIn).toHaveBeenCalledWith('cmp-mac');
     expect(submitClaudeCodeComputerSignInCode).toHaveBeenCalledWith('cmp-mac', CODE);
     expect(startClaudeCodeSignIn).not.toHaveBeenCalled();
-    expect(queryClient.getQueryData(LIST_KEY)).toEqual({ computers: [saved, BOX] });
+    expect(queryClient.getQueryData(LIST_KEY)).toEqual({ computers: [saved, BOX], cloud_refusals: CLOUD_REFUSALS });
     // The list is the answer; the saved token's status is read again.
     expect(invalidated(queryClient, LIST_KEY)).toBe(false);
     expect(invalidated(queryClient, STATUS_KEY)).toBe(true);
@@ -79,10 +80,41 @@ describe('ClaudeCodeTokenSheet for a computer', () => {
     expect(queryClient.getQueryData(STATUS_KEY)).toEqual(STATUS);
   });
 
+  it("keeps the list as of its own read, so another computer's Check now hold counts from that read", async () => {
+    (saveClaudeCodeComputerToken as Mock).mockResolvedValue({ ...BOX, email: 'user@example.com' });
+    const queryClient = client();
+    queryClient.setQueryData(LIST_KEY, { computers: [MAC, { ...BOX, check_in: 120 }], cloud_refusals: CLOUD_REFUSALS }, { updatedAt: 1_000 });
+    const onSaved = vi.fn();
+    renderWithProviders(<ClaudeCodeTokenSheet target={BOX_TARGET} onSaved={onSaved} onCancel={() => {}} />, { queryClient });
+    fireEvent.click(screen.getByRole('button', { name: 'Already have a setup token? Paste it' }));
+    fireEvent.change(screen.getByLabelText('Setup token'), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save token' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(queryClient.getQueryState(LIST_KEY)?.dataUpdatedAt).toBe(1_000);
+  });
+
+  it("counts the saved computer's own Check now hold from its answer, not from the list's older read", async () => {
+    (saveClaudeCodeComputerToken as Mock).mockResolvedValue({ ...BOX, check_in: 60 });
+    const queryClient = client();
+    const listAt = Date.now() - 240_000;
+    queryClient.setQueryData(LIST_KEY, { computers: [MAC, BOX], cloud_refusals: CLOUD_REFUSALS }, { updatedAt: listAt });
+    const onSaved = vi.fn();
+    renderWithProviders(<ClaudeCodeTokenSheet target={BOX_TARGET} onSaved={onSaved} onCancel={() => {}} />, { queryClient });
+    fireEvent.click(screen.getByRole('button', { name: 'Already have a setup token? Paste it' }));
+    fireEvent.change(screen.getByLabelText('Setup token'), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save token' }));
+    const answeredAt = Date.now();
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    const box = queryClient.getQueryData<{ computers: ClaudeCodeComputer[] }>(LIST_KEY)?.computers.find((c) => c.computer_id === 'cmp-box');
+    // The hold reads as the list's read time plus `check_in` (`useClaudeCodeComputers`).
+    expect(listAt + (box?.check_in ?? 0) * 1_000).toBeGreaterThanOrEqual(answeredAt + 59_000);
+  });
+
   it('a change to the saved token rereads the computers, which can run on it, but not the status it answered with', async () => {
     (saveClaudeCodeToken as Mock).mockResolvedValue({ ...STATUS, state: 'signed_in', saved: true });
     const onSaved = vi.fn();
     const { queryClient } = renderWithProviders(<ClaudeCodeTokenSheet onSaved={onSaved} onCancel={() => {}} />, { queryClient: client() });
+    fireEvent.click(screen.getByRole('button', { name: 'Already have a setup token? Paste it' }));
     fireEvent.change(screen.getByLabelText('Setup token'), { target: { value: TOKEN } });
     fireEvent.click(screen.getByRole('button', { name: 'Save token' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
@@ -103,6 +135,7 @@ describe('ClaudeCodeTokenSheet for a computer', () => {
       <ClaudeCodeTokenSheet target={BOX_TARGET} onSaved={() => {}} onCancel={() => {}} />,
       { queryClient: client() },
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Already have a setup token? Paste it' }));
     fireEvent.change(screen.getByLabelText('Setup token'), { target: { value: TOKEN } });
     fireEvent.click(screen.getByRole('button', { name: 'Save token' }));
     await screen.findByRole('alert');

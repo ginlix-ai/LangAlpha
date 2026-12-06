@@ -9,24 +9,21 @@ import { DashWindowDialog } from './DashWindowDialog';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileBottomSheet } from '@/components/ui/mobile-bottom-sheet';
 import { Loader } from '@/components/ui/loader';
+import { TickerLabel } from '@/components/TickerLogo';
 import { useToast } from '@/components/ui/use-toast';
 import { ContextBus } from '@/lib/contextBus';
 import { createDateFormatter } from '@/lib/format';
+import { isUnclaimedEscape } from '@/lib/ime';
 import { TermCard, TermStatus, TermTag, type TermTone } from '@/pages/ChatAgent/components/charts/TermCard';
 import { TermPanelContext } from '@/pages/ChatAgent/components/charts/termContext';
 import '@/pages/ChatAgent/components/charts/termPanel.css';
 import { buildNewsWidgetSnapshot, normalizeArticle } from '../utils/newsArticleFetch';
+import { tickerImpactRows, type NewsSentiment } from '../utils/tickerImpact';
 import './dashWindow.css';
 
 interface ArticleSource {
   name: string;
   favicon_url?: string;
-}
-
-interface ArticleSentiment {
-  ticker: string;
-  sentiment: string;
-  reasoning?: string;
 }
 
 interface Article {
@@ -38,7 +35,7 @@ interface Article {
   published_at?: string;
   keywords?: string[];
   tickers?: string[];
-  sentiments?: ArticleSentiment[];
+  sentiments?: NewsSentiment[];
   source?: ArticleSource;
   [key: string]: unknown;
 }
@@ -55,7 +52,7 @@ interface NewsFallback {
   author?: string | null;
   description?: string | null;
   keywords?: string[];
-  sentiments?: ArticleSentiment[] | null;
+  sentiments?: NewsSentiment[] | null;
   imageUrl?: string | null;
   favicon?: string | null;
 }
@@ -164,7 +161,7 @@ function NewsBody({
   const locale = useLocale();
   const safeArticleUrl = safeHttpUrl(article?.article_url);
   const closeButton = onClose ? (
-    <button type="button" className="dash-window-x" onClick={onClose} aria-label={t('dashboard.newsDetail.close')}>
+    <button type="button" className="dash-window-x" onClick={onClose} aria-label={t('dashboard:newsDetail.close')}>
       <X size={16} />
     </button>
   ) : null;
@@ -182,16 +179,12 @@ function NewsBody({
     return (
       <div className="dash-window-state">
         {closeButton}
-        <p>{fetchFailed ? t('dashboard.newsDetail.notAvailable') : t('dashboard.newsDetail.notFound')}</p>
+        <p>{fetchFailed ? t('dashboard:newsDetail.notAvailable') : t('dashboard:newsDetail.notFound')}</p>
       </div>
     );
   }
 
-  const sentiments = article.sentiments ?? [];
-  // A story whose feed scored nothing still names what it is about.
-  const impact = sentiments.length > 0
-    ? sentiments.map((s) => ({ ticker: s.ticker, sentiment: s.sentiment || 'neutral', note: s.reasoning }))
-    : (article.tickers ?? []).map((ticker) => ({ ticker, sentiment: null, note: undefined }));
+  const { rows: impact, scored: aiScored } = tickerImpactRows(article.sentiments, article.tickers);
   const keywords = article.keywords ?? [];
   const image = safeHttpUrl(article.image_url);
   const hasSide = !!image || keywords.length > 0;
@@ -209,10 +202,10 @@ function NewsBody({
                 type="button"
                 className="term-chip dash-window-chip"
                 onClick={onAttach}
-                aria-label={t('dashboard.newsDetail.addToChat')}
-                title={t('dashboard.widgets.frame.addToContextTitle')}
+                aria-label={t('dashboard:newsDetail.addToChat')}
+                title={t('dashboard:widgets.frame.addToContextTitle')}
               >
-                {t('dashboard.newsDetail.addToChat')}
+                {t('dashboard:newsDetail.addToChat')}
               </button>
             )}
             {safeArticleUrl && (
@@ -221,9 +214,9 @@ function NewsBody({
                 href={safeArticleUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={t('dashboard.newsDetail.source')}
+                aria-label={t('dashboard:newsDetail.source')}
               >
-                <span>{t('dashboard.newsDetail.source')}</span>
+                <span>{t('dashboard:newsDetail.source')}</span>
                 <span aria-hidden="true">↗</span>
               </a>
             )}
@@ -236,22 +229,30 @@ function NewsBody({
       <div className={hasSide ? 'dash-window-grid' : 'dash-window-grid dash-window-grid--one'}>
         <div className="dash-window-col">
           {article.description && (
-            <TermCard title={t('dashboard.newsDetail.summary')} meta={t('dashboard.newsDetail.summaryMeta')}>
+            <TermCard title={t('dashboard:newsDetail.summary')} meta={t('dashboard:newsDetail.summaryMeta')}>
               <p className="dash-window-prose">{article.description}</p>
             </TermCard>
           )}
           {impact.length > 0 && (
-            <TermCard title={t('dashboard.newsDetail.tickerImpact')} meta={impact.length}>
+            <TermCard
+              title={t('dashboard:newsDetail.tickerImpact')}
+              meta={aiScored ? t('dashboard:newsDetail.tickerImpactMeta') : impact.length}
+              metaTitle={aiScored ? t('dashboard:newsDetail.tickerImpactNote') : undefined}
+            >
               <table className="term-table dash-window-impact">
                 <tbody>
                   {impact.map((row, i) => (
                     <tr key={`${row.ticker}-${i}`}>
-                      <td className="term-code term-strong">{row.ticker}</td>
+                      <td className="term-code term-strong">
+                        <TickerLabel symbol={row.ticker} />
+                      </td>
                       <td>
-                        {row.sentiment && (
+                        {row.sentiment ? (
                           <TermStatus tone={sentimentTone(row.sentiment)}>
-                            {t(`dashboard.newsDetail.sentiment.${sentimentTone(row.sentiment)}`)}
+                            {t(`dashboard:newsDetail.sentiment.${sentimentTone(row.sentiment)}`)}
                           </TermStatus>
+                        ) : (
+                          <span className="term-t3">{t('dashboard:newsDetail.unscored')}</span>
                         )}
                       </td>
                       <td className="term-fill term-prose">{row.note}</td>
@@ -266,7 +267,7 @@ function NewsBody({
           <aside className="dash-window-col">
             {image && <NewsThumb key={image} src={image} />}
             {keywords.length > 0 && (
-              <TermCard title={t('dashboard.newsDetail.topics')}>
+              <TermCard title={t('dashboard:newsDetail.topics')}>
                 <div className="dash-window-tags">
                   {keywords.map((kw, i) => <TermTag key={i}>{kw}</TermTag>)}
                 </div>
@@ -296,8 +297,8 @@ function NewsDetailModal({ newsId, onClose, fallback }: NewsDetailModalProps) {
     if (!article || !newsId) return;
     attachArticleToContext(article, newsId);
     toast({
-      title: t('dashboard.widgets.frame.contextAttached', { defaultValue: 'Added to context' }),
-      description: t('dashboard.newsDetail.attachedNews', { title: article.title || '' }),
+      title: t('dashboard:widgets.frame.contextAttached', { defaultValue: 'Added to context' }),
+      description: t('dashboard:newsDetail.attachedNews', { title: article.title || '' }),
     });
   };
   const canAttach = !!article && !!newsId;
@@ -347,11 +348,7 @@ function NewsDetailModal({ newsId, onClose, fallback }: NewsDetailModalProps) {
   useEffect(() => {
     if (!newsId) return;
     const handleEsc = (e: KeyboardEvent) => {
-      // The same guard the dialog hook uses. An Escape that abandons an IME
-      // candidate, or one a layer inside has already handled, is not a
-      // dismissal, and this listener is on the window so it hears both.
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      onClose();
+      if (isUnclaimedEscape(e)) onClose();
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
@@ -395,7 +392,7 @@ function NewsDetailModal({ newsId, onClose, fallback }: NewsDetailModalProps) {
           className="fixed inset-0 z-1010 flex items-center justify-center p-8"
           style={{ backgroundColor: 'var(--color-bg-overlay, rgba(0,0,0,0.6))', backdropFilter: 'blur(4px)' }}
         >
-          <DashWindowDialog label={article?.title || t('dashboard.newsDetail.title')} onClose={onClose}>
+          <DashWindowDialog label={article?.title || t('dashboard:newsDetail.title')} onClose={onClose}>
             {body}
           </DashWindowDialog>
         </motion.div>

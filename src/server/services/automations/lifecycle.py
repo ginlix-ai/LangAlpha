@@ -13,7 +13,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Final, Optional
 from uuid import UUID
 
 import httpx
@@ -26,7 +26,11 @@ from src.llms.preferences import custom_model_names
 from src.server.database import automation as auto_db
 from src.server.database import automation_executions as exec_db
 from src.server.database import conversation as conversation_db
-from src.server.database.home_workspace import get_home_workspace_id, is_home_id
+from src.server.database.home_workspace import (
+    get_home_workspace_id,
+    is_home_id,
+    is_home_stand_in_id,
+)
 from src.server.database.workspace import (
     HomeWorkspaceTaken,
     get_or_create_home_workspace,
@@ -40,9 +44,10 @@ from src.server.models.automation import (
     on_clock,
 )
 from src.server.services.automation_scheduler import AutomationScheduler
-from src.server.services.automation_settlement import Outcome, settle
+from src.server.services.automation_outcomes import Outcome
+from src.server.services.automation_settlement import settle
 from src.server.services.llm import user_models
-from src.server.services.llm.claude_code import CLAUDE_CODE_OFF, relayed_token, require_claude_code_continues
+from src.server.services.llm.claude_code import claude_code_off_message
 from src.server.utils.api import (
     raise_not_found,
     require_thread_owner,
@@ -152,6 +157,13 @@ async def _placement(user_id: str, workspace_id: UUID | str | None, conn) -> str
     if is_home_id(user_id, workspace_id):
         return await _home(user_id, conn)
     workspace_id = str(workspace_id).lower()
+    # Home's stand-in is hidden: a run there would be an analyst's, with no
+    # away mark, so its files would never be owed to Home.
+    if is_home_stand_in_id(user_id, workspace_id):
+        raise TargetRefused(
+            HTTPException(status_code=404, detail="Workspace not found"),
+            field="workspace_id",
+        )
     await require_target_ownership(user_id, workspace_id, None, conn=conn)
     return workspace_id
 
@@ -184,60 +196,53 @@ async def _require_pin_in(
     )
 
 
-async def _check_claude_code_continues(name: str | None, pin: str | None) -> None:
-    """Refuse a Claude Code row continuing a thread another model last
-    replied on, which every firing would be refused."""
-    if not (pin and is_claude_code_model(name)):
-        return
-    try:
-        await require_claude_code_continues(pin, name)
-    except HTTPException as exc:
-        raise AutomationRefusal(exc.detail["message"], field="llm_model") from None
+#: Refusals that may not hold when an automation fires: no computer of the
+#: user's own signed in, or the one picked asleep.
+_MAY_RUN_LATER = frozenset({"no_own_computer", "cli_computer_offline"})
 
 
-async def _check_claude_code_hosted(
+async def check_claude_code_hosted(
     user_id: str, name: str | None, workspace_id: str | None, conn=None, pref: dict[str, Any] | None = None,
 ) -> None:
-    """Refuse a Claude Code row in a workspace on a cloud computer where the
-    user's choice for cloud computers refuses its turns, placed as admission
-    places them (``placement``), or runs them on the setup token they stored,
-    which runs no automation (``require_attended``), so every firing would fail;
-    on an own computer, where admission would relay that token to it by its
-    last answer. A row naming no model is judged on the default its firing
-    runs (``select_model``): the user's saved one in ``pref``, else the
-    deployment's; Home's Chief of Staff runs no Claude Code default. Nothing
-    is read where no choice is offered. Read on ``conn``, the caller's."""
-    from src.server.services.claude_code.hosted import choice_offered, placement
-    from src.server.services.claude_code.machine import read_answer
+    """Refuse a Claude Code row in a workspace on a cloud computer whose turns
+    admission refuses (``hosted.Refused``, in its order), so every firing
+    would fail. No computer of theirs signed in or awake now refuses nothing,
+    since one may be when the row fires. A row naming
+    no model is judged on the Claude Code default its firing would run
+    (``_claude_code_default_for``). Nothing is read where no such rule
+    applies (``checks_automations``). Read on ``conn``, the caller's."""
+    from src.server.services.claude_code.hosted import Refused, checks_automations, cli_placement
+
+    if not (workspace_id and checks_automations()):
+        return
+    if not (name or (name := await _claude_code_default_for(user_id, workspace_id, pref))):
+        return
+    if not is_claude_code_model(name):
+        return
+    where = await cli_placement(user_id, workspace_id, conn=conn)
+    if not isinstance(where, Refused) or where.reason in _MAY_RUN_LATER:
+        return
+    raise AutomationRefusal(claude_code_off_message(where.reason, **where.fields), field="llm_model")
+
+
+async def _claude_code_default_for(user_id: str, workspace_id: str, pref: dict[str, Any] | None) -> str | None:
+    """The Claude Code default a row naming no model runs when it fires
+    (``select_model``): the user's saved one in ``pref``, else the
+    deployment's; None where that is another model's, and in Home, whose
+    Chief of Staff runs a Claude Code default only where it would run, and the
+    deployment's model otherwise (``chief_of_staff_default_runs``), so no
+    firing there is refused for it."""
     from src.server.services.llm.config import deployment_llm, saved_default_model
 
-    if not (workspace_id and choice_offered()):
-        return
-    if not name and not is_home_id(user_id, workspace_id):
-        if pref is None:
-            pref = await user_models.get_model_preference(user_id)
-        name = saved_default_model(pref, "primary") or getattr(deployment_llm(), "name", None)
-    if not (name and is_claude_code_model(name)):
-        return
-    where = await placement(user_id, workspace_id, conn=conn)
-    if where.own_computer is not None:
-        answer = await read_answer(str(where.own_computer["computer_id"]))
-        if await relayed_token(user_id, answer, conn=conn) == "stored_token":
-            raise AutomationRefusal(CLAUDE_CODE_OFF["stored_unattended"], field="llm_model")
-        return
-    state = where.hosted
-    if state is not None and (state.refusal or state.runs_on == "stored_token"):
-        raise AutomationRefusal(CLAUDE_CODE_OFF[state.refusal or "stored_unattended"], field="llm_model")
+    if is_home_id(user_id, workspace_id):
+        return None
+    if pref is None:
+        pref = await user_models.get_model_preference(user_id)
+    name = saved_default_model(pref, "primary") or getattr(deployment_llm(), "name", None)
+    return name if name and is_claude_code_model(name) else None
 
 
-def _check_home_model(user_id: str, name: str | None, workspace_id: str | None) -> None:
-    """Refuse a Claude Code row in Home, whose Chief of Staff does not run on
-    it, so every firing would fail until the automation is disabled."""
-    if name and workspace_id and is_claude_code_model(name) and is_home_id(user_id, workspace_id):
-        raise AutomationRefusal(CLAUDE_CODE_OFF["chief_of_staff"], field="llm_model")
-
-
-async def _check_model(user_id: str, name: str, pref: dict[str, Any] | None) -> None:
+async def check_model(user_id: str, name: str, pref: dict[str, Any] | None) -> None:
     """Refuse a model the run would reject: an unknown name fails every
     firing until the automation is disabled."""
     if pref is None:
@@ -389,12 +394,9 @@ async def create_automation(
         await _require_pin_in(
             user_id, str(data.conversation_thread_id), workspace_id, conn
         )
-    _check_home_model(user_id, data.llm_model, workspace_id)
-    await _check_claude_code_hosted(user_id, data.llm_model, workspace_id, conn, model_pref)
+    await check_claude_code_hosted(user_id, data.llm_model, workspace_id, conn, model_pref)
     if data.llm_model:
-        await _check_model(user_id, data.llm_model, model_pref)
-        if data.thread_strategy == "continue" and data.conversation_thread_id:
-            await _check_claude_code_continues(data.llm_model, str(data.conversation_thread_id))
+        await check_model(user_id, data.llm_model, model_pref)
     if data.delivery_config and not delivery_checked:
         methods = await check_delivery(user_id, data.delivery_config.methods)
         delivery = DeliveryConfig(methods=methods)
@@ -525,19 +527,12 @@ async def update_automation(
     # Only a new name is checked: a stored one the user can no longer run
     # must not block an edit to anything else.
     if update.llm_model and update.llm_model != current.get("llm_model"):
-        await _check_model(user_id, update.llm_model, model_pref)
+        await check_model(user_id, update.llm_model, model_pref)
     # A model and a place are judged together, so a move into Home is too.
     moved_to = normalize_uuid(update_kwargs.get("workspace_id")) or stored_in
     runs_on = update_kwargs.get("llm_model", current.get("llm_model"))
     if runs_on != current.get("llm_model") or moved_to != stored_in:
-        _check_home_model(user_id, runs_on, moved_to)
-        await _check_claude_code_hosted(user_id, runs_on, moved_to, conn, model_pref)
-    pinned = update_kwargs.get("conversation_thread_id", stored_pin)
-    strategy = update.thread_strategy or current.get("thread_strategy")
-    if strategy == "continue" and (runs_on, pinned, strategy) != (
-        current.get("llm_model"), stored_pin, current.get("thread_strategy")
-    ):
-        await _check_claude_code_continues(runs_on, pinned)
+        await check_claude_code_hosted(user_id, runs_on, moved_to, conn, model_pref)
     # Likewise only a chat not already saved.
     delivery = update_kwargs.get("delivery_config")
     if isinstance(delivery, dict) and delivery.get("methods") and not delivery_checked:
@@ -611,6 +606,34 @@ async def pause_automation(
     )
 
 
+def resume_refusal(current: Dict[str, Any]) -> AutomationRefusal | None:
+    """Why ``current`` cannot be resumed, or None: only a paused or disabled
+    row, and a paused one-time row only while its time is still ahead."""
+    if current["status"] not in ("paused", "disabled"):
+        return AutomationRefusal(
+            f"Cannot resume automation in '{current['status']}' status "
+            f"(must be 'paused' or 'disabled')",
+            field="status",
+        )
+    when = current.get("next_run_at")
+    if (
+        current["trigger_type"] == "once"
+        and current["status"] == "paused"
+        and not (when and when > datetime.now(timezone.utc))
+    ):
+        passed = f" ({on_clock(when, current.get('timezone'))})" if when else ""
+        return AutomationRefusal(
+            f"Cannot resume a one-time automation whose scheduled time has passed{passed}; "
+            "set next_run_at to a future time first",
+            field="status",
+        )
+    return None
+
+
+#: The statuses Run now takes.
+TRIGGERABLE: Final = ("active", "paused", "completed")
+
+
 async def resume_automation(
     automation_id: str,
     user_id: str,
@@ -623,13 +646,8 @@ async def resume_automation(
     current = await _current(automation_id, user_id, conn, current)
     if not current:
         return None
-
-    if current["status"] not in ("paused", "disabled"):
-        raise AutomationRefusal(
-            f"Cannot resume automation in '{current['status']}' status "
-            f"(must be 'paused' or 'disabled')",
-            field="status",
-        )
+    if (refusal := resume_refusal(current)) is not None:
+        raise refusal
 
     # The reason goes with the status it explained, in the same write.
     update_kwargs: Dict[str, Any] = {
@@ -645,19 +663,9 @@ async def resume_automation(
         )
     elif current["trigger_type"] == "once":
         when = current.get("next_run_at")
-        if when and when > datetime.now(timezone.utc):
-            update_kwargs["next_run_at"] = when
-        elif current["status"] == "disabled":
-            # Switched off by the run it already had: back on, it waits for
-            # Run now, as a one-time automation whose run failed does.
-            update_kwargs["next_run_at"] = None
-        else:
-            passed = f" ({on_clock(when, current.get('timezone'))})" if when else ""
-            raise AutomationRefusal(
-                f"Cannot resume a one-time automation whose scheduled time has passed{passed}; "
-                "set next_run_at to a future time first",
-                field="status",
-            )
+        # Disabled by the run it already had: back on, it waits for Run now,
+        # as a one-time automation whose run failed does.
+        update_kwargs["next_run_at"] = when if when and when > datetime.now(timezone.utc) else None
     # A price trigger has no next_run_at: it is only re-activated.
 
     return await auto_db.update_automation(
@@ -668,8 +676,13 @@ async def resume_automation(
 async def trigger_automation(
     automation_id: str,
     user_id: str,
+    *,
+    checked_computer_id: str | None = None,
 ) -> Dict[str, Any]:
     """Manually trigger an automation immediately (doesn't affect next_run_at).
+
+    ``checked_computer_id`` is the computer a computer token's call was
+    checked to run it on; its turn does not start anywhere else.
 
     Returns:
         Dict with execution_id and status.
@@ -678,7 +691,7 @@ async def trigger_automation(
     if not current:
         raise ValueError("Automation not found")
 
-    if current["status"] not in ("active", "paused", "completed"):
+    if current["status"] not in TRIGGERABLE:
         raise ValueError(
             f"Cannot trigger automation in '{current['status']}' status"
         )
@@ -688,6 +701,7 @@ async def trigger_automation(
         automation_id=automation_id,
         scheduled_at=datetime.now(timezone.utc),
         server_id=scheduler.server_id,
+        checked_computer_id=checked_computer_id,
     )
 
     scheduler.dispatch(current, execution_id, name=f"manual_exec_{automation_id[:8]}")

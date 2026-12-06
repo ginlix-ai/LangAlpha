@@ -20,7 +20,7 @@ const baseInputs: StockQuoteInputs = {
   realTimePrice: null,
   quoteData: null,
   snapshot: null,
-  marketStatus: { providers: ['ginlix-data', 'yfinance', 'fmp'] } as Record<string, unknown>,
+  marketStatus: { providers: ['langalpha-data', 'yfinance', 'fmp'] } as Record<string, unknown>,
   wsStatus: 'disconnected',
 };
 
@@ -29,23 +29,24 @@ interface HeaderProps {
   wsDataLevel?: DataLevel;
   onSwitchSymbol?: (symbol: string, hit?: unknown) => void;
   chartFreshness?: Freshness | null;
+  onOpenWatchlist?: () => void;
 }
 
 // The header prints a model the host derives; the tests build it from the
 // same inputs the host would, so each case still reads as raw quote data.
-function Header({ inputs = {}, wsDataLevel, onSwitchSymbol, chartFreshness }: HeaderProps): React.ReactElement {
+function Header({ inputs = {}, wsDataLevel, onSwitchSymbol, chartFreshness, onOpenWatchlist }: HeaderProps): React.ReactElement {
   const merged = { ...baseInputs, ...inputs };
   return (
     <StockHeader
       symbol={merged.symbol}
       quote={deriveStockQuote(merged)}
-      chartMeta={null}
       onToggleOverview={() => {}}
       wsStatus={merged.wsStatus}
       wsHasData={merged.wsHasData}
       wsDataLevel={wsDataLevel}
       onSwitchSymbol={onSwitchSymbol}
       chartFreshness={chartFreshness}
+      onOpenWatchlist={onOpenWatchlist}
     />
   );
 }
@@ -68,12 +69,12 @@ describe('StockHeader source tooltip', () => {
         wsDataLevel="second"
       />,
     );
-    expect(screen.getByText(/Quote: Ginlix Data/)).toBeInTheDocument();
+    expect(screen.getByText(/Quote: LangAlpha Data/)).toBeInTheDocument();
   });
 
   it('falls back to the enabled-provider list when the row has no source', () => {
     render(<Header inputs={{ snapshot: snap(null) }} />);
-    expect(screen.getByText(/Quote: Ginlix Data, Yahoo Finance, FMP/)).toBeInTheDocument();
+    expect(screen.getByText(/Quote: LangAlpha Data, Yahoo Finance, FMP/)).toBeInTheDocument();
   });
 
   it('opens from a tab stop the lines describe, not only under a hovering pointer', () => {
@@ -575,6 +576,14 @@ describe('StockHeader index row', () => {
       />,
     );
     expect(screen.getByText('CSI 300')).toBeInTheDocument();
+  });
+});
+
+describe('StockHeader on a phone', () => {
+  it('gives the metrics toggle and the watchlist pill a finger-sized hit area', () => {
+    const { container } = render(<Header onOpenWatchlist={() => {}} />);
+    expect(container.querySelector('button[aria-expanded].stock-metrics-toggle')).toHaveClass('tap-target');
+    expect(container.querySelector('button.stock-metrics-watchlist-pill')).toHaveClass('tap-target');
   });
 });
 

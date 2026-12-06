@@ -23,6 +23,8 @@ interface PanelNoticesProps {
   filesError?: string | null;
   /** The restore is short and the tree that would say so is not on screen. */
   filesRestoreIncomplete?: boolean;
+  /** The files shown are the backup, the workspace's computer being away: says so. */
+  backupNotice?: string | null;
   onRefreshFiles?: () => void;
   /** A delete, a backup, or the last step of an upload is running; none reports a percentage. */
   busy: boolean;
@@ -44,7 +46,7 @@ interface PanelNoticesProps {
  * report that action ever makes.
  */
 export function PanelNotices({
-  uploadProgress, error, onDismissError, filesError = null, filesRestoreIncomplete = false, onRefreshFiles, busy, backupResult, onDismissBackupResult, editing,
+  uploadProgress, error, onDismissError, filesError = null, filesRestoreIncomplete = false, backupNotice = null, onRefreshFiles, busy, backupResult, onDismissBackupResult, editing,
   restoreOffer = null,
 }: PanelNoticesProps): React.ReactElement {
   const { t } = useTranslation();
@@ -56,16 +58,21 @@ export function PanelNotices({
           <div className="file-panel-upload-progress-bar" style={{ width: `${uploadProgress}%` }} />
         </div>
       )}
+      {backupNotice && (
+        <p className="px-3 pt-2 pb-1.5 text-xs" role="status" style={{ color: 'var(--color-text-secondary)' }}>
+          {backupNotice}
+        </p>
+      )}
       {!filesError && filesRestoreIncomplete && (
         <p className="px-3 pt-2 pb-1.5 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('filePanel.restoreIncomplete')}
+          {t('filePanel:restoreIncomplete')}
         </p>
       )}
       {filesError && (
         <div className="file-panel-upload-error" role="alert">
           <span>{filesError}</span>
           {onRefreshFiles && (
-            <button onClick={onRefreshFiles} className="file-panel-icon-btn" title={t('filePanel.refresh')} aria-label={t('filePanel.refresh')}>
+            <button onClick={onRefreshFiles} className="file-panel-icon-btn" title={t('filePanel:refresh')} aria-label={t('filePanel:refresh')}>
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
           )}
@@ -87,8 +94,8 @@ export function PanelNotices({
           <span>
             {backupResult.error
               ? backupResult.error
-              : t('filePanel.backupSummary', { count: backupResult.synced ?? 0 })
-                + (backupResult.skipped ? t('filePanel.backupUnchanged', { count: backupResult.skipped }) : '')}
+              : t('filePanel:backupSummary', { count: backupResult.synced ?? 0 })
+                + (backupResult.skipped ? t('filePanel:backupUnchanged', { count: backupResult.skipped }) : '')}
           </span>
           <button onClick={onDismissBackupResult} className="file-panel-icon-btn" style={{ padding: 2 }} aria-label={t('common.close')}>
             <X className="h-3 w-3" />
@@ -98,7 +105,7 @@ export function PanelNotices({
       {editing && (
         <div className="file-panel-edit-hint">
           <Pencil className="h-3 w-3" style={{ flexShrink: 0 }} />
-          <span>{t('filePanel.editingHint')}</span>
+          <span>{t('filePanel:editingHint')}</span>
         </div>
       )}
     </>
@@ -115,23 +122,25 @@ function UnsavedBackupNotice({ result, onDismiss }: { result: BackupResult; onDi
     <div className="file-panel-backup-result unsaved" role="status">
       <div className="file-panel-backup-result-head">
         <span>
-          {t('filePanel.backupSummary', { count: result.synced ?? 0 })}
+          {t('filePanel:backupSummary', { count: result.synced ?? 0 })}
           {' · '}
-          <span className="file-panel-unsaved-count">{t('filePanel.backupNotSaved', { count: total })}</span>
+          <span className="file-panel-unsaved-count">{t('filePanel:backupNotSaved', { count: total })}</span>
         </span>
         <button onClick={onDismiss} className="file-panel-icon-btn" style={{ padding: 2 }} aria-label={t('common.close')}>
           <X className="h-3 w-3" />
         </button>
       </div>
       <ul className="file-panel-unsaved-list">
-        {named.map((file) => (
-          <li key={file.path}>
+        {named.map((file, i) => (
+          // A path can carry two lines (a repository's own and one for a
+          // file in it), and two misnamed files can show the same marks.
+          <li key={`${i}:${file.path}`}>
             <span className="file-panel-unsaved-path" title={file.path}>{file.path}</span>
             <UnsavedReasonText file={file} />
           </li>
         ))}
       </ul>
-      {rest > 0 && <span className="file-panel-unsaved-more">{t('filePanel.backupNotSavedMore', { count: rest })}</span>}
+      {rest > 0 && <span className="file-panel-unsaved-more">{t('filePanel:backupNotSavedMore', { count: rest })}</span>}
     </div>
   );
 }

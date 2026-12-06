@@ -2,16 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
+import { TickerLabel } from '@/components/TickerLogo';
+import { buttonSlot, doorSlot } from '@/components/ui/button-class';
 import { useScrollMemory } from '@/lib/scrollMemory';
 import { getNewsArticle } from '../Dashboard/utils/api';
 import { useLocale } from '@/hooks/useLocale';
 import { formatTimestamp } from '@/lib/format';
-
-interface ArticleSentiment {
-  ticker: string;
-  sentiment?: string;
-  reasoning?: string;
-}
+import { tickerImpactRows, type NewsSentiment } from '../Dashboard/utils/tickerImpact';
+import './NewsDetailPage.css';
+import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 
 interface ArticleSource {
   name?: string;
@@ -27,7 +27,7 @@ interface NewsArticle {
   tickers?: string[];
   image_url?: string;
   description?: string;
-  sentiments?: ArticleSentiment[];
+  sentiments?: NewsSentiment[];
   article_url?: string;
 }
 
@@ -56,8 +56,26 @@ function NewsDetailPage() {
     <div className="h-full flex flex-col">
       <div className="chrome-drag-strip" aria-hidden="true" />
       <div ref={portRef} className="flex-1 min-h-0 overflow-y-auto">
-        <NewsArticleView />
+        {/* Keyed so one story's title never names the next one's tab. */}
+        <NewsArticleView key={id} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * The article's column in every state, loading and failed too, so the hidden
+ * sidebar's toggle (SidebarReveal) is there before the article is. The row
+ * collapses while it holds nothing.
+ */
+function ArticleColumn({ back, children }: { back?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-6 p-6 max-w-4xl mx-auto" style={{ color: 'var(--color-text-primary)', paddingTop: 'calc(var(--page-top) - 3px)' }}>
+      <div className="flex items-center gap-3 self-start empty:hidden">
+        <SidebarReveal />
+        {back}
+      </div>
+      {children}
     </div>
   );
 }
@@ -69,6 +87,8 @@ function NewsArticleView() {
   const [article, setArticle] = useState<NewsArticle | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  // The tab is named for the story, as a browser's is for its page.
+  usePageTabTitle(article?.title);
 
   useEffect(() => {
     let cancelled = false;
@@ -85,46 +105,55 @@ function NewsArticleView() {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center gap-4 p-8" style={{ color: 'var(--color-text-secondary)' }}>
-        <span aria-hidden="true" className="shrink-0">
-          <Loader size={24} className="text-current" />
-        </span>
-        <p>Loading article...</p>
-      </div>
+      <ArticleColumn>
+        <div className="flex flex-col items-center justify-center gap-4 p-8" style={{ color: 'var(--color-text-secondary)' }}>
+          <span aria-hidden="true" className="shrink-0">
+            <Loader size={24} className="text-current" />
+          </span>
+          <p>Loading article...</p>
+        </div>
+      </ArticleColumn>
     );
   }
 
   if (error || !article) {
     return (
-      <div className="flex flex-col items-center justify-center gap-4 p-8" style={{ color: 'var(--color-text-secondary)' }}>
-        <p>Article not found.</p>
-        <button
-          onClick={handleBack}
-          className="flex items-center gap-2 px-4 py-2 rounded-md cursor-pointer transition-colors"
-          style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-text-primary)', border: '1px solid var(--color-border-default)' }}
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to Dashboard
-        </button>
-      </div>
+      <ArticleColumn>
+        <div className="flex flex-col items-center justify-center gap-4 p-8" style={{ color: 'var(--color-text-secondary)' }}>
+          <p>Article not found.</p>
+          <button
+            onClick={handleBack}
+            className="flex items-center gap-2 px-4 py-2 rounded-md cursor-pointer transition-colors"
+            style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-text-primary)', border: '1px solid var(--color-border-default)' }}
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Dashboard
+          </button>
+        </div>
+      </ArticleColumn>
     );
   }
 
+  const { rows, scored } = tickerImpactRows(article.sentiments, article.tickers);
+
   return (
-    <div className="flex flex-col gap-6 p-6 max-w-4xl mx-auto" style={{ color: 'var(--color-text-primary)', paddingTop: 'calc(var(--page-top) - 3px)' }}>
-      {/* Back button */}
-      <button
-        onClick={handleBack}
-        className="flex items-center gap-2 self-start px-3 py-1.5 rounded-md cursor-pointer transition-colors"
-        style={{ backgroundColor: 'var(--color-bg-card)', border: '1px solid var(--color-border-default)', color: 'var(--color-text-primary)' }}
-      >
-        <ArrowLeft className="w-4 h-4" />
-        <span className="text-sm">Back</span>
-      </button>
+    <ArticleColumn
+      back={
+        <button
+          onClick={handleBack}
+          {...doorSlot('outline')}
+          className="news-page-back flex items-center gap-2 rounded-md border border-(--color-border-default) bg-(--color-bg-card) px-3 py-1.5 cursor-pointer transition-colors"
+          style={{ color: 'var(--color-text-primary)' }}
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span className="text-sm">Back</span>
+        </button>
+      }
+    >
 
       {/* Title & metadata */}
       <div className="flex flex-col gap-3">
-        <h1 className="text-2xl font-bold" style={{ lineHeight: '1.3' }}>
+        <h1 className="news-page-title text-2xl font-bold" style={{ lineHeight: '1.3' }}>
           {article.title}
         </h1>
         <div className="flex items-center gap-3 flex-wrap">
@@ -140,8 +169,9 @@ function NewsArticleView() {
           )}
           {article.source?.name && (
             <span
-              className="inline-flex items-center gap-1.5 text-xs px-2 py-0.5 rounded-md font-medium"
-              style={{ backgroundColor: 'var(--color-bg-tag)', color: 'var(--color-text-primary)' }}
+              className="news-page-tag open-style:control-voice inline-flex items-center gap-1.5 text-xs px-2 py-0.5 rounded-[var(--cs-radius-pill,calc(var(--radius)_-_2px))] font-medium"
+              data-bracket="tag"
+              style={{ color: 'var(--color-text-primary)' }}
             >
               {article.source.favicon_url && (
                 <img
@@ -162,10 +192,11 @@ function NewsArticleView() {
             {article.tickers.map((ticker) => (
               <span
                 key={ticker}
-                className="text-xs px-2 py-0.5 rounded-full font-mono font-medium"
-                style={{ backgroundColor: 'var(--color-bg-tag)', color: 'var(--color-accent-primary)' }}
+                className="news-page-tag open-style:control-voice text-xs px-2 py-0.5 rounded-full font-mono font-medium"
+                data-bracket="tag"
+                style={{ color: 'var(--color-accent-primary)' }}
               >
-                {ticker}
+                <TickerLabel symbol={ticker} className="[--ticker-logo-size:1em]" />
               </span>
             ))}
           </div>
@@ -187,7 +218,7 @@ function NewsArticleView() {
 
       {/* Description */}
       {article.description && (
-        <div className="rounded-md p-4" style={{ backgroundColor: 'var(--color-bg-card)', border: '1px solid var(--color-border-default)' }}>
+        <div className="news-page-body p-4">
           <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)', lineHeight: '1.7' }}>
             {article.description}
           </p>
@@ -196,30 +227,35 @@ function NewsArticleView() {
 
       {/* Sentiments */}
       {article.sentiments && article.sentiments.length > 0 && (
-        <div className="flex flex-col gap-3" style={{ borderTop: '1px solid var(--color-border-default)', paddingTop: '20px' }}>
-          <h3 className="text-sm font-semibold" style={{ color: 'var(--color-text-primary)' }}>Sentiment Analysis</h3>
-          <div className="flex flex-col gap-2">
-            {article.sentiments.map((s, i) => (
-              <div key={i} className="flex items-start gap-3 text-xs rounded-md p-2.5" style={{ backgroundColor: 'var(--color-bg-card)', border: '1px solid var(--color-border-muted)' }}>
+        <div className="news-page-section flex flex-col gap-3">
+          <h3 className="news-page-section-title open-style:label-voice text-sm font-semibold">
+            {scored ? 'AI Sentiment (news vendor estimate)' : 'Sentiment Analysis'}
+          </h3>
+          <div className="news-page-rows flex flex-col gap-2">
+            {rows.map((s, i) => (
+              <div key={i} className="news-page-row flex items-start gap-3 text-xs p-2.5">
                 <span
-                  className="shrink-0 font-mono font-medium px-1.5 py-0.5 rounded"
-                  style={{ color: 'var(--color-accent-primary)', backgroundColor: 'var(--color-bg-tag)' }}
+                  className="news-page-tag open-style:control-voice shrink-0 font-mono font-medium px-1.5 py-0.5 rounded-[var(--cs-radius-pill,0.25rem)]"
+                  data-bracket="tag"
+                  style={{ color: 'var(--color-accent-primary)' }}
                 >
-                  {s.ticker}
+                  <TickerLabel symbol={s.ticker} className="[--ticker-logo-size:1em]" />
                 </span>
-                {s.sentiment && (
+                {s.sentiment ? (
                   <span
-                    className="shrink-0 font-medium px-1.5 py-0.5 rounded"
+                    className="news-page-tag open-style:control-voice shrink-0 font-medium px-1.5 py-0.5 rounded-[var(--cs-radius-pill,0.25rem)]"
+                    data-bracket="tag"
                     style={{
                       color: s.sentiment === 'positive' ? 'var(--color-profit)' : s.sentiment === 'negative' ? 'var(--color-loss)' : 'var(--color-text-secondary)',
-                      backgroundColor: 'var(--color-bg-tag)',
                     }}
                   >
                     {s.sentiment}
                   </span>
+                ) : (
+                  <span className="shrink-0 px-1.5 py-0.5" style={{ color: 'var(--color-text-secondary)' }}>Unscored</span>
                 )}
-                {s.reasoning && (
-                  <span style={{ color: 'var(--color-text-secondary)' }}>{s.reasoning}</span>
+                {s.note && (
+                  <span className="news-page-reason" style={{ color: 'var(--color-text-secondary)' }}>{s.note}</span>
                 )}
               </div>
             ))}
@@ -229,12 +265,13 @@ function NewsArticleView() {
 
       {/* Read Full Article */}
       {article.article_url && (
-        <div style={{ borderTop: '1px solid var(--color-border-default)', paddingTop: '16px', marginTop: '8px' }}>
+        <div className="news-page-foot rule-t">
           <a
             href={article.article_url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-opacity hover:opacity-90"
+            {...buttonSlot()}
+            className="news-page-read inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-opacity hover:opacity-90"
             style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
           >
             Read Full Article
@@ -242,7 +279,7 @@ function NewsArticleView() {
           </a>
         </div>
       )}
-    </div>
+    </ArticleColumn>
   );
 }
 

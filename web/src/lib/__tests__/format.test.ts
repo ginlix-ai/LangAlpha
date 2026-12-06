@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { chatTime, createFormatter, createDateFormatter, compactNumber, compactNumberFixed2, fixed2, formatBytes, formatList, formatTimestamp, relativeTime, signedFixed2 } from '@/lib/format';
+import { chatTime, createFormatter, dayRangeEnds, createDateFormatter, compactNumber, compactNumberFixed2, fixed2, formatBytes, formatList, formatTimestamp, formatTokenPrice, formatUnitList, nameCollator, relativeTime, signedFixed2 } from '@/lib/format';
 
 describe('createFormatter', () => {
   it('formats numbers in the given locale', () => {
@@ -167,6 +167,13 @@ describe('formatBytes', () => {
   });
 });
 
+describe('formatUnitList', () => {
+  it('lists names with no conjunction, separated in both locales', () => {
+    expect(formatUnitList(['Kimi Code', 'GLM', 'OpenCode Go'], 'en-US')).toBe('Kimi Code, GLM, OpenCode Go');
+    expect(formatUnitList(['Kimi Code', 'GLM', 'OpenCode Go'], 'zh-CN')).toBe('Kimi Code、GLM、OpenCode Go');
+  });
+});
+
 describe('formatList', () => {
   it('joins names the way the locale says a list', () => {
     expect(formatList(['moomoo'], 'en-US')).toBe('moomoo');
@@ -177,6 +184,24 @@ describe('formatList', () => {
   it('spaces a Chinese conjunction from the Latin names beside it, not the enumeration comma', () => {
     expect(formatList(['moomoo', 'Webull'], 'zh-CN')).toBe('moomoo 和 Webull');
     expect(formatList(['moomoo', 'Webull', 'IBKR'], 'zh-CN')).toBe('moomoo、Webull 和 IBKR');
+  });
+});
+
+describe('dayRangeEnds', () => {
+  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m, d, h).getTime();
+
+  it('is null within one local day', () => {
+    expect(dayRangeEnds(at(2026, 10, 26, 1), at(2026, 10, 26, 23), 'en-US')).toBeNull();
+  });
+
+  it('drops the month from the second end within one month', () => {
+    expect(dayRangeEnds(at(2026, 10, 26), at(2026, 10, 27), 'en-US')).toEqual({ from: 'Nov 26', to: '27' });
+    expect(dayRangeEnds(at(2026, 10, 26), at(2026, 10, 27), 'zh-CN')).toEqual({ from: '11月26日', to: '27日' });
+  });
+
+  it('keeps the month across months and the year across years', () => {
+    expect(dayRangeEnds(at(2026, 10, 30), at(2026, 11, 2), 'en-US')).toEqual({ from: 'Nov 30', to: 'Dec 2' });
+    expect(dayRangeEnds(at(2026, 11, 31), at(2027, 0, 1), 'en-US')).toEqual({ from: 'Dec 31, 2026', to: 'Jan 1, 2027' });
   });
 });
 
@@ -195,5 +220,36 @@ describe('chatTime', () => {
     ['the year for an earlier year', at(2025, 11, 31, 23, 59), 'Dec 31, 2025, 11:59 PM'],
   ])('shows %s', (_, ms, label) => {
     expect(plain(chatTime(ms, 'en-US', now))).toBe(label);
+  });
+});
+
+describe('formatTokenPrice', () => {
+  it('keeps whole dollars whole and cents as cents', () => {
+    expect(formatTokenPrice(2, 'en-US')).toBe('$2');
+    expect(formatTokenPrice(0.3, 'en-US')).toBe('$0.30');
+    expect(formatTokenPrice(1.25, 'en-US')).toBe('$1.25');
+    expect(formatTokenPrice(0, 'en-US')).toBe('$0.00');
+  });
+
+  it('gives a price under a dime its third decimal rather than rounding it to cents', () => {
+    expect(formatTokenPrice(0.075, 'en-US')).toBe('$0.075');
+    expect(formatTokenPrice(0.05, 'en-US')).toBe('$0.05');
+    expect(formatTokenPrice(0.0995, 'en-US')).toBe('$0.10');
+  });
+
+  it('never shows a price above zero as zero', () => {
+    expect(formatTokenPrice(0.004, 'en-US')).toBe('$0.004');
+    expect(formatTokenPrice(0.0004, 'en-US')).toBe('$0.0004');
+    expect(formatTokenPrice(0.00002, 'en-US')).toBe('$0.00002');
+  });
+});
+
+describe('nameCollator', () => {
+  it('compares names by the locale it is given, numbers by value and letters by base', () => {
+    expect(nameCollator('sv').compare('ä', 'z')).toBeGreaterThan(0);
+    expect(nameCollator('de').compare('ä', 'z')).toBeLessThan(0);
+    expect(nameCollator('en-US').compare('f2', 'f10')).toBeLessThan(0);
+    expect(nameCollator('en-US').compare('a', 'A')).toBe(0);
+    expect(nameCollator('sv')).toBe(nameCollator('sv'));
   });
 });

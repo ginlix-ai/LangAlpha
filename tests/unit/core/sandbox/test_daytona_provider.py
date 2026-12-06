@@ -11,11 +11,14 @@ Covers:
 - DaytonaProvider.is_transient_error() classifies errors correctly
 """
 
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from daytona.common.snapshot import PaginatedSnapshots, Snapshot
+from daytona_api_client import SnapshotState
 
 from ptc_agent.config.core import DaytonaConfig
 from ptc_agent.core.sandbox._defaults import SANDBOX_IMAGE_ENV, sandbox_thread_env
@@ -24,6 +27,21 @@ from ptc_agent.core.sandbox.runtime import (
     RuntimeState,
     SandboxGoneError,
 )
+
+
+def _snapshot(name: str, state: str, day: int = 1) -> Snapshot:
+    return Snapshot.model_construct(
+        name=name,
+        state=SnapshotState(state),
+        created_at=datetime(2026, 11, day, tzinfo=UTC),
+        error_reason=None,
+    )
+
+
+def _page(*snapshots: Snapshot, page: int = 1, total_pages: int = 1) -> PaginatedSnapshots:
+    return PaginatedSnapshots.model_construct(
+        items=list(snapshots), total=len(snapshots), page=page, total_pages=total_pages
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +288,7 @@ class TestDaytonaProvider:
         mock_sandbox.id = "new-123"
         mock_sandbox.state = "started"
         mock_sandbox.get_work_dir = MagicMock(return_value="/home/workspace")
+        mock_sandbox.process.exec = AsyncMock(return_value=SimpleNamespace(result="", exit_code=0))
         client.create = AsyncMock(return_value=mock_sandbox)
 
         mock_existing = MagicMock()
@@ -301,6 +320,187 @@ class TestDaytonaProvider:
         assert isinstance(runtime, DaytonaRuntime)
         mock_daytona_client.create.assert_called_once()
 
+    @staticmethod
+    def _sandbox_missing(name: str, missing: str) -> MagicMock:
+        sandbox = MagicMock()
+        sandbox.id = name
+        sandbox.process.exec = AsyncMock(
+            return_value=SimpleNamespace(result=missing, exit_code=0)
+        )
+        return sandbox
+
+    @staticmethod
+    def _bare_provider(client):
+        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+
+        provider = DaytonaProvider.__new__(DaytonaProvider)
+        provider._config = DaytonaConfig(api_key="test-key")
+        provider._working_dir = "/home/workspace"
+        provider._client = client
+        return provider
+
+    @pytest.mark.asyncio
+    async def test_a_sandbox_without_bash_or_python_is_replaced_once(self):
+        """A runner serving the wrong image hands out a sandbox nothing can run
+        in; it is deleted and the create is tried once more."""
+        broken = self._sandbox_missing("broken", "bash\npython3\nuv\n")
+        healthy = self._sandbox_missing("healthy", "")
+        client = AsyncMock()
+        client.create = AsyncMock(side_effect=[broken, healthy])
+        provider = self._bare_provider(client)
+
+        with patch.object(provider, "_ensure_snapshot", return_value=None):
+            runtime = await provider.create()
+
+        assert runtime.id == "healthy"
+        client.delete.assert_awaited_once_with(broken)
+
+    @pytest.mark.asyncio
+    async def test_a_second_broken_sandbox_fails_with_the_reason(self):
+        from ptc_agent.core.sandbox.providers.daytona import SandboxImageBrokenError
+
+        first = self._sandbox_missing("first", "python3\n")
+        second = self._sandbox_missing("second", "python3\n")
+        client = AsyncMock()
+        client.create = AsyncMock(side_effect=[first, second])
+        provider = self._bare_provider(client)
+
+        with patch.object(provider, "_ensure_snapshot", return_value=None):
+            with pytest.raises(SandboxImageBrokenError, match="without python3"):
+                await provider.create()
+
+        assert [c.args[0] for c in client.delete.await_args_list] == [first, second]
+
+    @pytest.mark.asyncio
+    async def test_a_sandbox_whose_check_fails_is_deleted_not_leaked(self):
+        sandbox = MagicMock()
+        sandbox.id = "unchecked"
+        sandbox.process.exec = AsyncMock(side_effect=RuntimeError("Failed to execute command"))
+        client = AsyncMock()
+        client.create = AsyncMock(return_value=sandbox)
+        provider = self._bare_provider(client)
+
+        with patch.object(provider, "_ensure_snapshot", return_value=None):
+            with pytest.raises(RuntimeError, match="Failed to execute command"):
+                await provider.create()
+
+        client.delete.assert_awaited_once_with(sandbox)
+
+    @pytest.mark.asyncio
+    async def test_a_check_that_exits_nonzero_without_output_replaces_the_sandbox(self):
+        failed = MagicMock()
+        failed.id = "failed"
+        failed.process.exec = AsyncMock(return_value=SimpleNamespace(result="", exit_code=127))
+        healthy = self._sandbox_missing("healthy", "")
+        client = AsyncMock()
+        client.create = AsyncMock(side_effect=[failed, healthy])
+        provider = self._bare_provider(client)
+
+        with patch.object(provider, "_ensure_snapshot", return_value=None):
+            runtime = await provider.create()
+
+        assert runtime.id == "healthy"
+        client.delete.assert_awaited_once_with(failed)
+
+    @pytest.mark.asyncio
+    async def test_shell_noise_in_the_check_output_is_not_a_missing_tool(self):
+        sandbox = self._sandbox_missing("noisy", "warning: locale not set\n")
+        client = AsyncMock()
+        client.create = AsyncMock(return_value=sandbox)
+        provider = self._bare_provider(client)
+
+        with patch.object(provider, "_ensure_snapshot", return_value=None):
+            runtime = await provider.create()
+
+        assert runtime.id == "noisy"
+        client.delete.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_refused_delete_of_a_broken_sandbox_is_retried(self, monkeypatch):
+        from daytona import DaytonaError
+
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        broken = self._sandbox_missing("broken", "python3\n")
+        healthy = self._sandbox_missing("healthy", "")
+        client = AsyncMock()
+        client.create = AsyncMock(side_effect=[broken, healthy])
+        client.delete = AsyncMock(side_effect=[DaytonaError("busy", status_code=503), None])
+        provider = self._bare_provider(client)
+
+        with patch.object(provider, "_ensure_snapshot", return_value=None):
+            runtime = await provider.create()
+
+        assert runtime.id == "healthy"
+        assert [c.args[0] for c in client.delete.await_args_list] == [broken, broken]
+
+    @pytest.mark.asyncio
+    async def test_a_toolbox_answering_503_keeps_the_sandbox(self, monkeypatch):
+        from daytona import DaytonaError
+
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        sandbox = self._sandbox_missing("busy", "")
+        sandbox.process.exec = AsyncMock(
+            side_effect=[
+                DaytonaError("Failed to execute command: unavailable", status_code=503),
+                SimpleNamespace(result="", exit_code=0),
+            ]
+        )
+        client = AsyncMock()
+        client.create = AsyncMock(return_value=sandbox)
+        provider = self._bare_provider(client)
+
+        with patch.object(provider, "_ensure_snapshot", return_value=None):
+            runtime = await provider.create()
+
+        assert runtime.id == "busy"
+        client.delete.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_delete_finishes_before_the_cancel_propagates(self):
+        import asyncio
+
+        deleted = asyncio.Event()
+        started = asyncio.Event()
+
+        async def slow_delete(_sandbox):
+            started.set()
+            await asyncio.sleep(0.05)
+            deleted.set()
+
+        client = AsyncMock()
+        client.delete = slow_delete
+        provider = self._bare_provider(client)
+        from ptc_agent.core.sandbox.providers.daytona import _shielded
+
+        task = asyncio.create_task(_shielded(provider._discard(MagicMock(id="x"), "test")))
+        await started.wait()
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert deleted.is_set()
+
+    @pytest.mark.asyncio
+    async def test_a_toolbox_not_answering_yet_keeps_the_sandbox(self, monkeypatch):
+        """Create returns at started, which can be before the toolbox answers;
+        that sandbox is healthy and is checked again rather than replaced."""
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        sandbox = MagicMock()
+        sandbox.id = "slow"
+        sandbox.process.exec = AsyncMock(
+            side_effect=[ConnectionResetError("toolbox"), SimpleNamespace(result="", exit_code=0)]
+        )
+        client = AsyncMock()
+        client.create = AsyncMock(return_value=sandbox)
+        provider = self._bare_provider(client)
+
+        with patch.object(provider, "_ensure_snapshot", return_value=None):
+            runtime = await provider.create()
+
+        assert runtime.id == "slow"
+        client.create.assert_awaited_once()
+        client.delete.assert_not_awaited()
+
     @patch("ptc_agent.core.sandbox.providers.daytona.AsyncDaytona")
     @pytest.mark.asyncio
     async def test_create_raises_when_elevated_tier_snapshot_missing(
@@ -327,23 +527,16 @@ class TestDaytonaProvider:
         hash so the stale-sized snapshot isn't silently reused."""
         from daytona import Resources
 
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+        provider = self._snapshot_provider()
 
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._working_dir = "/home/workspace"
+        def family(cpu):
+            return provider._image_name(
+                ["pkg-a"], "standard", Resources(cpu=cpu, memory=1, disk=3)
+            ).family
 
-        baseline = provider._get_snapshot_hash(
-            ["pkg-a"], resources=Resources(cpu=1, memory=1, disk=3)
-        )
-        retuned_cpu = provider._get_snapshot_hash(
-            ["pkg-a"], resources=Resources(cpu=2, memory=1, disk=3)
-        )
         # Same resources, same packages -> stable (deterministic cache key).
-        stable = provider._get_snapshot_hash(
-            ["pkg-a"], resources=Resources(cpu=1, memory=1, disk=3)
-        )
-        assert baseline == stable
-        assert baseline != retuned_cpu
+        assert family(1) == family(1)
+        assert family(1) != family(2)
 
     def test_snapshot_hash_covers_image_env(self):
         """An env-only edit must move the hash. Nothing else in the hash changes
@@ -352,28 +545,22 @@ class TestDaytonaProvider:
         is never built (NODE_PATH shipped dead this way)."""
         from daytona import Resources
 
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._working_dir = "/home/workspace"
+        provider = self._snapshot_provider()
         res = Resources(cpu=1, memory=1, disk=3)
 
-        baseline = provider._get_snapshot_hash([], resources=res)
+        baseline = provider._image_name([], "standard", res).family
         with patch(
             "ptc_agent.core.sandbox.providers._image_recipe.SANDBOX_IMAGE_ENV",
             {**SANDBOX_IMAGE_ENV, "NEW_VAR": "/somewhere"},
         ):
-            with_added = provider._get_snapshot_hash([], resources=res)
+            with_added = provider._image_name([], "standard", res).family
 
         assert baseline != with_added
 
     def test_snapshot_image_bakes_every_shared_env_var(self):
         """Both delivery layers carry the same values: the image ENV here, and
         the create-time injection in PTCSandbox._build_sandbox_env_vars."""
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._working_dir = "/home/workspace"
+        provider = self._snapshot_provider()
 
         dockerfile = provider._create_snapshot_image([]).dockerfile()
         for key, value in SANDBOX_IMAGE_ENV.items():
@@ -386,10 +573,7 @@ class TestDaytonaProvider:
         magnitude. A snapshot is per tier, so the image can carry the number."""
         from daytona import Resources
 
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._working_dir = "/home/workspace"
+        provider = self._snapshot_provider()
 
         dockerfile = provider._create_snapshot_image(
             [], resources=Resources(cpu=4, memory=8, disk=10)
@@ -416,16 +600,7 @@ class TestDaytonaProvider:
         retune yields a new snapshot instead of reusing the stale-sized one."""
         from daytona import Resources
 
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._working_dir = "/home/workspace"
-        provider._config = DaytonaConfig(api_key="test-key")
-
-        client = AsyncMock()
-        client.snapshot.list = AsyncMock(return_value=MagicMock(items=[]))
-        client.snapshot.create = AsyncMock()
-        provider._client = client
+        provider = self._snapshot_provider()
 
         name_small = await provider._ensure_snapshot(
             ["pkg"], tier="performance",
@@ -443,14 +618,7 @@ class TestDaytonaProvider:
     async def test_prebuilt_snapshot_name_is_the_one_create_looks_for(self):
         """scripts/daytona_snapshots.py builds what ``snapshot_name`` says; a
         sandbox only starts from it if create asks for the same name."""
-        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
-
-        provider = DaytonaProvider.__new__(DaytonaProvider)
-        provider._working_dir = "/home/workspace"
-        provider._config = DaytonaConfig(api_key="test-key", snapshot_name="la")
-        client = AsyncMock()
-        client.snapshot.list = AsyncMock(return_value=MagicMock(items=[]))
-        provider._client = client
+        provider = self._snapshot_provider(snapshot_name="la")
 
         for tier in provider._config.resource_tiers:
             _, resources = provider._resolve_tier(tier)
@@ -461,14 +629,38 @@ class TestDaytonaProvider:
             assert asked.startswith(f"la-{tier}-")
 
     @staticmethod
-    def _snapshot_provider(client):
+    def _snapshot_provider(client=None, **config):
+        """A provider whose organization has no snapshots until a test lists some."""
+        from daytona import DaytonaNotFoundError
+
         from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
 
         provider = DaytonaProvider.__new__(DaytonaProvider)
         provider._working_dir = "/home/workspace"
-        provider._config = DaytonaConfig(api_key="test-key")
-        provider._client = client
+        provider._config = DaytonaConfig(api_key="test-key", **config)
+        provider._client = client or AsyncMock()
+        provider._client.snapshot.get = AsyncMock(side_effect=DaytonaNotFoundError("absent"))
+        provider._client.snapshot.list = AsyncMock(return_value=_page())
         return provider
+
+    def _wanted(self, provider, packages=("pkg",)):
+        choice, resources = provider._resolve_tier(None)
+        wanted = provider._image_name(list(packages), choice.name, resources)
+        return wanted, choice, resources
+
+    @pytest.mark.asyncio
+    async def test_an_active_snapshot_costs_one_lookup(self):
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        client.snapshot.get = AsyncMock(return_value=_snapshot(str(wanted), "active"))
+
+        got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
+
+        assert got == str(wanted)
+        client.snapshot.get.assert_awaited_once_with(str(wanted))
+        client.snapshot.list.assert_not_awaited()
+        client.snapshot.create.assert_not_awaited()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("listed", ["pending", "pulling", "building", "snapshotting"])
@@ -478,13 +670,11 @@ class TestDaytonaProvider:
         monkeypatch.setattr("asyncio.sleep", AsyncMock())
         client = AsyncMock()
         provider = self._snapshot_provider(client)
-        choice, resources = provider._resolve_tier(None)
-        name = provider.snapshot_name(["pkg"])
-        client.snapshot.list = AsyncMock(
-            return_value=MagicMock(items=[SimpleNamespace(name=name, state=listed)])
-        )
+        wanted, choice, resources = self._wanted(provider)
+        name = str(wanted)
+        client.snapshot.list = AsyncMock(return_value=_page(_snapshot(name, listed)))
         client.snapshot.get = AsyncMock(
-            side_effect=[SimpleNamespace(state=listed), SimpleNamespace(state="active")]
+            side_effect=[_snapshot(name, listed), _snapshot(name, "active")]
         )
 
         got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
@@ -498,22 +688,263 @@ class TestDaytonaProvider:
     async def test_a_name_another_build_took_is_used_only_once_active(
         self, settles, usable, monkeypatch
     ):
+        from daytona import DaytonaNotFoundError
+
         monkeypatch.setattr("asyncio.sleep", AsyncMock())
         client = AsyncMock()
         provider = self._snapshot_provider(client)
-        choice, resources = provider._resolve_tier(None)
-        name = provider.snapshot_name(["pkg"])
-        client.snapshot.list = AsyncMock(return_value=MagicMock(items=[]))
+        wanted, choice, resources = self._wanted(provider)
+        name = str(wanted)
         client.snapshot.create = AsyncMock(
             side_effect=RuntimeError(f"Snapshot with name {name} already exists")
         )
         client.snapshot.get = AsyncMock(
-            side_effect=[SimpleNamespace(state="pending"), SimpleNamespace(state=settles)]
+            side_effect=[
+                DaytonaNotFoundError("absent"),
+                _snapshot(name, "pending"),
+                _snapshot(name, settles),
+            ]
         )
 
         got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
 
         assert got == (name if usable else None)
+
+    @pytest.mark.asyncio
+    async def test_an_inactive_snapshot_is_activated_before_use(self, monkeypatch):
+        """Daytona deactivates a snapshot left unused and refuses to create a
+        sandbox from it."""
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        name = str(wanted)
+        client.snapshot.activate = AsyncMock(return_value=_snapshot(name, "pending"))
+        client.snapshot.get = AsyncMock(
+            side_effect=[_snapshot(name, "inactive"), _snapshot(name, "active")]
+        )
+
+        got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
+
+        assert got == name
+        client.snapshot.activate.assert_awaited_once_with(name)
+        client.snapshot.list.assert_not_awaited()
+        client.snapshot.create.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_name_another_build_took_that_settles_inactive_is_not_used(
+        self, monkeypatch
+    ):
+        from daytona import DaytonaNotFoundError
+
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        name = str(wanted)
+        client.snapshot.create = AsyncMock(
+            side_effect=RuntimeError(f"Snapshot with name {name} already exists")
+        )
+        client.snapshot.get = AsyncMock(
+            side_effect=[DaytonaNotFoundError("absent"), _snapshot(name, "inactive")]
+        )
+
+        got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
+
+        assert got is None
+
+    @pytest.mark.asyncio
+    async def test_a_failed_snapshot_is_removed_and_built_again(self, monkeypatch):
+        from daytona import DaytonaNotFoundError
+
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        name = str(wanted)
+        client.snapshot.get = AsyncMock(
+            side_effect=[_snapshot(name, "build_failed"), DaytonaNotFoundError("gone")]
+        )
+
+        got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
+
+        assert got == name
+        client.snapshot.delete.assert_awaited_once_with(name)
+        assert client.snapshot.create.await_args.args[0].name == name
+
+    def test_a_snapshot_is_named_by_its_base_and_its_toolset(self, monkeypatch):
+        """A new table moves only the tag; a new base moves the family."""
+        from ptc_agent.core.sandbox.providers import _image_recipe
+        from ptc_agent.core.sandbox.providers._image_recipe import ImageName
+        from ptc_agent.core.sandbox.toolset_runtime import units
+
+        provider = self._snapshot_provider()
+        wanted, _, resources = self._wanted(provider)
+        assert re.fullmatch(r"ptc-base-standard-[0-9a-f]{8}", wanted.family)
+        assert wanted.tag == f"{units.load().revision}-{units.version()[:8]}"
+        assert provider.snapshot_name(["pkg"], tier="standard") == str(wanted)
+
+        monkeypatch.setattr(_image_recipe, "toolset_tag", lambda: "1-01234567")
+        bumped = provider._image_name(["pkg"], "standard", resources)
+        assert bumped == ImageName(wanted.family, "1-01234567")
+        assert provider._image_name(["other"], "standard", resources).family != bumped.family
+
+        # Without resources the family has no tier, as before.
+        assert re.fullmatch(
+            r"ptc-base-[0-9a-f]{8}", provider._image_name(["pkg"], "standard", None).family
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_create_takes_the_newest_snapshot_of_its_base(self, monkeypatch):
+        """No snapshot for the exact pair: the newest active one with the same
+        base serves, and nothing is built on the person's create."""
+        from ptc_agent.core.sandbox.providers._image_recipe import ImageName
+
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        other, _, _ = self._wanted(provider, ["other"])
+        family = wanted.family
+        client.snapshot.list = AsyncMock(
+            return_value=_page(
+                _snapshot(str(ImageName(family, "1-aaaaaaa1")), "active", 1),
+                _snapshot(str(ImageName(family, "1-aaaaaaa3")), "build_failed", 4),
+                _snapshot(str(ImageName(family, "1-aaaaaaa2")), "active", 3),
+                _snapshot(str(ImageName(family, "1-aaaaaaa4")), "building", 5),
+                _snapshot(str(ImageName(other.family, "1-aaaaaaa5")), "active", 6),
+                _snapshot(f"{ImageName(family, '1-aaaaaaa6')}-x", "active", 7),
+            )
+        )
+
+        got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
+
+        assert got == str(ImageName(family, "1-aaaaaaa2"))
+        client.snapshot.create.assert_not_awaited()
+        client.snapshot.get.assert_awaited_once_with(str(wanted))
+
+    @pytest.mark.asyncio
+    async def test_an_inactive_snapshot_of_the_base_is_activated_for_the_fallback(
+        self, monkeypatch
+    ):
+        from ptc_agent.core.sandbox.providers._image_recipe import ImageName
+
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        sibling = str(ImageName(wanted.family, "1-aaaaaaa1"))
+        client.snapshot.list = AsyncMock(return_value=_page(_snapshot(sibling, "inactive")))
+        client.snapshot.activate = AsyncMock(return_value=_snapshot(sibling, "active"))
+
+        got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
+
+        assert got == sibling
+        client.snapshot.activate.assert_awaited_once_with(sibling)
+        client.snapshot.create.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_the_fallback_takes_an_active_sibling_first_and_activates_at_most_one(
+        self, monkeypatch
+    ):
+        """Each activation can hold the create for minutes."""
+        from ptc_agent.core.sandbox.providers._image_recipe import ImageName
+
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        newer, older = (str(ImageName(wanted.family, tag)) for tag in ("1-aaaaaaa2", "1-aaaaaaa1"))
+        client.snapshot.list = AsyncMock(
+            return_value=_page(_snapshot(newer, "inactive", 3), _snapshot(older, "active", 2))
+        )
+        assert await provider._newest_usable_sibling(wanted) == older
+        client.snapshot.activate.assert_not_awaited()
+
+        oldest = str(ImageName(wanted.family, "1-aaaaaaa0"))
+        client.snapshot.list = AsyncMock(
+            return_value=_page(_snapshot(newer, "inactive", 3), _snapshot(oldest, "inactive", 1))
+        )
+        client.snapshot.activate = AsyncMock(return_value=_snapshot(newer, "error"))
+        client.snapshot.get = AsyncMock(return_value=_snapshot(newer, "error"))
+        assert await provider._newest_usable_sibling(wanted) is None
+        client.snapshot.activate.assert_awaited_once_with(newer)
+
+    @pytest.mark.asyncio
+    async def test_a_prebuild_under_way_does_not_hold_a_create_that_can_fall_back(
+        self, monkeypatch
+    ):
+        """``make daytona-snapshots`` building the new name takes many minutes;
+        the snapshot before it serves meanwhile."""
+        from ptc_agent.core.sandbox.providers._image_recipe import ImageName
+
+        monkeypatch.setattr("asyncio.sleep", AsyncMock())
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        name, sibling = str(wanted), str(ImageName(wanted.family, "1-aaaaaaa1"))
+        client.snapshot.get = AsyncMock(return_value=_snapshot(name, "building", 2))
+        client.snapshot.list = AsyncMock(
+            return_value=_page(_snapshot(name, "building", 2), _snapshot(sibling, "active", 1))
+        )
+
+        got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
+
+        assert got == sibling
+        client.snapshot.get.assert_awaited_once_with(name)
+        client.snapshot.create.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_new_base_with_nothing_to_fall_back_on_builds_the_exact_name(self):
+        from ptc_agent.core.sandbox.providers._image_recipe import ImageName
+
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        other, _, _ = self._wanted(provider, ["other"])
+        client.snapshot.list = AsyncMock(
+            return_value=_page(_snapshot(str(ImageName(other.family, "1-aaaaaaa1")), "active"))
+        )
+
+        got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
+
+        assert got == str(wanted)
+        assert client.snapshot.create.await_args.args[0].name == str(wanted)
+
+    @pytest.mark.asyncio
+    async def test_every_page_of_snapshots_is_read(self):
+        from ptc_agent.core.sandbox.providers._image_recipe import ImageName
+
+        client = AsyncMock()
+        provider = self._snapshot_provider(client)
+        wanted, choice, resources = self._wanted(provider)
+        sibling = str(ImageName(wanted.family, "1-aaaaaaa1"))
+        pages = {
+            1: _page(_snapshot("unrelated", "active", 1), page=1, total_pages=2),
+            2: _page(_snapshot(sibling, "active", 2), page=2, total_pages=2),
+        }
+        client.snapshot.list = AsyncMock(side_effect=lambda page, limit: pages[page])
+
+        got = await provider._ensure_snapshot(["pkg"], tier=choice.name, resources=resources)
+
+        assert got == sibling
+        assert client.snapshot.list.await_count == 2
+        client.snapshot.create.assert_not_awaited()
+
+    def test_the_image_copies_the_toolset_runtime_and_converges_it(self):
+        from daytona import Resources
+
+        from ptc_agent.core.sandbox.providers._image_recipe import Copy, Run, toolset_steps
+
+        provider = self._snapshot_provider()
+        lines = provider._create_snapshot_image(
+            [], resources=Resources(cpu=1, memory=1, disk=3)
+        ).dockerfile().splitlines()
+        copy, run = toolset_steps()
+        assert isinstance(copy, Copy) and isinstance(run, Run)
+        copies = [line.split()[-1] for line in lines if line.startswith("COPY ")]
+        assert copies == [f"{copy.dest}/{f}" for f in copy.files]
+        assert lines[lines.index(f"RUN {run.commands[0]}") - 1].startswith("COPY ")
 
     @patch("ptc_agent.core.sandbox.providers.daytona.AsyncDaytona")
     @pytest.mark.asyncio
@@ -851,3 +1282,97 @@ class TestDaytonaMetricsSince:
 
         assert sample.mem_used_bytes == 2**29
         assert sample.mem_cache_bytes == 2**28
+
+
+class TestDaytonaAllocation:
+    """What the usage ledger costs a run by, read without starting the sandbox."""
+
+    @staticmethod
+    def _provider(**fields):
+        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+
+        values = {
+            "state": SimpleNamespace(value="stopped"),
+            "cpu": 4,
+            "memory": 8,
+            "disk": 10,
+            "auto_archive_interval": 10080,
+            "sandbox_class": "container",
+        }
+        sdk_sandbox = SimpleNamespace(**{**values, **fields}, start=AsyncMock())
+        provider = DaytonaProvider.__new__(DaytonaProvider)
+        provider._client = MagicMock()
+        provider._client.get = AsyncMock(return_value=sdk_sandbox)
+        return provider, sdk_sandbox
+
+    def test_reports_allocation(self):
+        from ptc_agent.core.sandbox.providers.daytona import DaytonaProvider
+
+        assert DaytonaProvider.reports_allocation is True
+
+    @pytest.mark.asyncio
+    async def test_reads_the_sandboxs_own_size_and_archive_interval(self):
+        provider, sdk_sandbox = self._provider()
+
+        found = await provider.allocation("sbx")
+
+        provider._client.get.assert_awaited_once_with("sbx")
+        sdk_sandbox.start.assert_not_awaited()
+        assert found.state is RuntimeState.STOPPED
+        assert (found.cpu, found.memory_gb, found.disk_gb) == (4.0, 8.0, 10.0)
+        assert found.archive_after_s == 7 * 24 * 3600
+
+    @pytest.mark.asyncio
+    async def test_an_archived_sandbox_reads_as_archived(self):
+        provider, _ = self._provider(state=SimpleNamespace(value="archived"))
+
+        assert (await provider.allocation("sbx")).state is RuntimeState.ARCHIVED
+
+    @pytest.mark.asyncio
+    async def test_an_interval_of_0_is_daytonas_longest(self):
+        provider, _ = self._provider(auto_archive_interval=0)
+
+        assert (await provider.allocation("sbx")).archive_after_s == 30 * 86400
+
+    @pytest.mark.asyncio
+    async def test_a_stopped_vm_has_given_up_its_disk_and_is_never_archived(self):
+        provider, _ = self._provider(sandbox_class="linux-vm")
+
+        found = await provider.allocation("sbx")
+
+        assert found.state is RuntimeState.ARCHIVED
+        assert found.archive_after_s is None
+
+    @pytest.mark.asyncio
+    async def test_a_paused_vm_still_holds_its_disk(self):
+        provider, _ = self._provider(
+            sandbox_class="linux-vm", state=SimpleNamespace(value="paused")
+        )
+
+        assert (await provider.allocation("sbx")).state is RuntimeState.STOPPED
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("raw", "state"),
+        [
+            ("paused", RuntimeState.STOPPED),
+            ("pausing", RuntimeState.STOPPING),
+            ("resizing", None),
+            ("destroying", None),
+            ("unknown", None),
+            ("build_failed", RuntimeState.ERROR),
+        ],
+    )
+    async def test_only_a_failure_reads_as_an_error_and_the_unknown_as_nothing(
+        self, raw, state
+    ):
+        provider, _ = self._provider(state=SimpleNamespace(value=raw))
+
+        assert (await provider.allocation("sbx")).state is state
+
+    @pytest.mark.asyncio
+    async def test_a_destroyed_sandbox_is_gone(self):
+        provider, _ = self._provider(state=SimpleNamespace(value="destroyed"))
+
+        with pytest.raises(SandboxGoneError):
+            await provider.allocation("sbx")

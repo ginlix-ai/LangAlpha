@@ -36,14 +36,20 @@
 
    A harness row, `<kind>_changed` for a block in
    `runtime_context/harness_blocks.py` (the MCP roster, the skills manifest,
-   the Chief of Staff's view of the user's activity), reports a block the
-   harness wrote. `render_update_row` passes that block's registry entry in
-   as `harness`, so its subject and element come from there and a new block
-   needs no branch here. The row diffs like a file row and reads like one,
-   but it names no file and no writer: the harness wrote the text, nobody
-   edited it, and there is nothing on disk to go and read. So it gets its own
-   paragraph rather than the file one, which promises a file the model could
-   open.
+   the subagent roster, the Chief of Staff's view of the user's activity, the
+   model), reports a block the harness wrote. `render_update_row` passes that
+   block's registry entry in as `harness`, so its subject and element come
+   from there and a new block needs no branch here. The row diffs like a
+   file row and reads like one, but it names no file and no writer: the
+   harness wrote the text, nobody edited it, and there is nothing on disk to
+   go and read. So it gets its own paragraph rather than the file one, which
+   promises a file the model could open.
+
+   A block holding one value rather than a document (the model) sets
+   `value_intro` in its entry. Its row's text is the value now rather than a
+   diff (`_file_row` in `runtime_context/epoch.py`), so it gets a paragraph
+   stating that value: the generic one, which says the text compares it with
+   the frozen copy, would be wrong.
 
    A `baseline_rebuilt` row is filed by a rebuild that found change rows
    still in view: those rows keep saying to trust them over the block, and
@@ -67,6 +73,19 @@
    A `notes_check_in` row (`turn.NOTES_CHECK_IN_ROW_KIND`) asks between
    summaries, once a run of tool calls has gone by with no write to the
    notes, and splits its words the same way.
+   A `plan_check_in` row (`turn.PLAN_CHECK_IN_ROW_KIND`) follows a run of
+   tool calls since the plan last moved or was checked in on, counted across
+   the turns that carry its request on, with a step still shown running
+   (`middleware/plan.py`). Its text names the step and the count; the ask is
+   here.
+   A `plan_nudge` row (`turn.PLAN_NUDGE_ROW_KIND`) follows a run of tool
+   calls in a request with no plan, once per request (`middleware/plan.py`).
+   Its text gives the count; the ask is here.
+   A `plan_close_out` row (`turn.PLAN_CLOSE_OUT_ROW_KIND`) follows a final
+   answer that left plan steps unfinished with nothing set to report back
+   (`middleware/plan_close_out.py`). Its text names the steps; the ask is
+   here. The model call it asks for is never streamed, and only its
+   `UpdatePlan` calls are kept, which is what the ask tells the model.
    A `rebuild_notes` row (`turn.REBUILD_NOTES_ROW_KIND`) asks for the notes
    once, on the step before a summary that keeps no turn mid-turn, when the
    prompt is rebuilt; its text is empty, the folder rides
@@ -98,25 +117,42 @@
    too: its text is already the whole notice, and it compares nothing with a
    frozen block.
 
+   A `comment_guidance` row (`turn.COMMENT_GUIDANCE_ROW_KIND`) says how to
+   answer the comments a send carries, only the parts no row in view says
+   yet (`middleware/comment_guidance.py`). It renders bare too: its text is
+   the whole guidance, and the comments themselves stay in the send.
+
    A `subagents_switched` row (`turn.SUBAGENTS_ROW_KIND`) says the
    user flipped the thread's subagent switch, which `provenance.allowed`
    carries; its text is empty and every word is here. It names no tool, since
    a row outlives the tool list it was written under, and it compares nothing
    with a frozen block, so it has no paragraph explaining one: the next such
-   row is simply the later word. A kind this template has no words for
+   row is simply the later word.
+
+   A `file_mount` row (`turn.FILE_MOUNT_ROW_KIND`) says the file mount was
+   found not serving under a prompt that says it serves, or serves again,
+   which `provenance.serving` carries; its text is empty and every word is
+   here (`middleware/file_mount_notice.py`). It is the later word the same
+   way. A kind this template has no words for
    keeps the labelled form, so a new kind reads as unlabelled rather than as
    prose that quietly describes the wrong thing.
 
    State only, so it renders the same at both guidance levels. The standing
    rules for reading a row are static prose in the system prefix. #}
 {% if update %}
-{% if update.kind in ("turn_opened", "wakeup_cancelled", "market_watch") %}
+{% if update.kind in ("turn_opened", "wakeup_cancelled", "market_watch", "comment_guidance") %}
 {{ update.text }}
 {% elif update.kind == "subagents_switched" %}
 {% if update.provenance.get("allowed") is false %}
 The user turned subagents off for this thread. Do the work yourself rather than delegating it: starting, resuming, or redirecting a subagent will be refused until the user turns them back on. Subagents already running keep going, and their results can still be collected.
 {% else %}
 The user turned subagents back on for this thread. Delegate to them when it helps.
+{% endif %}
+{% elif update.kind == "file_mount" %}
+{% if update.provenance.get("serving") is false %}
+The file mount is not serving on this computer for now. Bash and code cannot open the files kept on the server (memory, memos, profile, automations, workflows); use Read, Edit and Write for them. Transcripts of past conversations are out of reach until it serves again.
+{% else %}
+The file mount is serving again on this computer.
 {% endif %}
 {% else %}
 {% set writer = update.provenance.get("writer") if update.provenance is mapping else none %}
@@ -178,6 +214,14 @@ This conversation will be summarized soon
 Your checkpoint notes have not been written for a while
 
 {{ update.text }} If something significant has happened since, add it to the note of the task it belongs to, starting that note if there is none, one terse line each: what the user decided or told you, an approach you took or dropped and why, a finding with its source, a step finished and what it produced, a hand-off sent or reported back. Correct in place, or remove, any line that is no longer true, a plan line included. If nothing significant happened, or this is a quick answer, carry on without writing: a line that only says the work continues adds nothing.
+{% elif update.kind == "plan_check_in" %}
+Your plan has not moved for a while
+
+{{ update.text }} If that step is done, call `UpdatePlan` with `advance` in the same message as your next tool call, or send the new `steps` if the plan itself has changed. If you are still on that step, carry on without calling it.
+{% elif update.kind == "plan_nudge" %}
+{{ update.text }} If the work has three or more distinct steps, show it with `UpdatePlan`.
+{% elif update.kind == "plan_close_out" %}
+{{ update.text }} Nothing you started will report back. Mark the ones you finished with `UpdatePlan` (`done` or `advance`) and leave the rest. Send only that call: the user already has your answer, and any text or other call here is discarded.
 {% elif update.kind == "rebuild_notes" %}
 This conversation will be summarized after your next step
 
@@ -202,6 +246,10 @@ The workspace changed after the copy in <workspace> was frozen
 The lines below say what is true now. Where the frozen block says otherwise, trust these until it is rebuilt. A later workspace row supersedes this one.
 
 {{ update.text }}
+{% elif harness and harness.value_intro %}
+The {{ harness.subject }} changed after the copy in {{ harness.label }} was frozen
+
+{{ harness.value_intro }} {{ update.text }}. Where {{ harness.label }} says otherwise, this row is current.
 {% elif harness %}
 The {{ harness.subject }} changed after the copy in {{ harness.label }} was frozen
 

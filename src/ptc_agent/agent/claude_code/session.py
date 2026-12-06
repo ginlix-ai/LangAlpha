@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
@@ -29,6 +29,7 @@ from langgraph.channels import DeltaChannel
 
 from ptc_agent.agent.claude_code.relay import anthropic_content
 from ptc_agent.agent.pending_calls import pending_calls
+from src.llms.claude_code import COMPUTER_LOST, ClaudeTurnFailed, computer_lost
 
 SESSION_SNAPSHOT_FREQUENCY = 250
 #: How long a step waits for the CLI's records behind the messages it commits.
@@ -39,8 +40,21 @@ SETTLE_TIMEOUT_S = 10.0
 #: the SDK, and the server reads the key on every thread to learn whether it
 #: needs the SDK at all.
 RULES_KEY = "_claude_code_rules"
+
+
+def claude_code_rules(values: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The rules the thread's last Claude Code turn ran under, read off the
+    checkpointed ``values``, when its last answer was Claude Code's; None
+    when it never ran one, or another model has answered since."""
+    rules = values.get(RULES_KEY)
+    if not rules or rules.get("at", 0) < (values.get("_last_model_response_at") or 0):
+        return None
+    return rules
 #: The record the CLI writes for a call a PreToolUse hook deferred.
 _DEFERRED = "hook_deferred_tool"
+#: The record of the prompt and tools a launch ran on, which the CLI writes
+#: at each launch and replays, the newest of them, on every later one.
+_PROMPT_SNAPSHOT = "prompt_snapshot"
 #: What a record the CLI writes carries besides its own content, as a result
 #: it records takes it from the call's deferral, whose place in the chain
 #: (``uuid``) it takes too, so the records written after it still lead to it.
@@ -68,10 +82,12 @@ class ToolDefinition(TypedDict):
 class SessionPin(TypedDict):
     """The system prompt and tool definitions a session runs on, byte for byte.
 
-    Claude's thinking is bound to the prefix in front of it, so every turn of
-    a session is launched from these rather than from what the current build
-    would send: a deploy that changes the prompt or a tool reaches a session
-    only where its prefix is rewritten anyway. The build's prompt sources and
+    Claude's thinking is bound to the prefix in front of it: under another
+    prompt or tool list the API reads past every earlier block, and the cache
+    holds none of the session. So every turn of a session is launched from
+    these rather than from what the current build would send: a deploy that
+    changes the prompt or a tool reaches a session only where its prefix is
+    rewritten anyway, at a compaction. The build's prompt sources and
     ``prompt_version`` are kept beside them, to tell a deploy's change from
     a change of per-turn inputs (``compaction.py``).
     """
@@ -107,6 +123,10 @@ class SessionWrite(TypedDict):
     repin_due: NotRequired[bool]
 
 
+#: The write that ends the session held, so the next run starts one of its own.
+ENDED: SessionWrite = {"session_id": "", "entries": []}
+
+
 def compacted(entry: Mapping[str, Any]) -> bool:
     """Whether a record is the CLI compacting the session, which summarizes
     away the turn its baseline was sent in."""
@@ -124,12 +144,14 @@ def session_records_reducer(
     the same value, which ``DeltaChannel`` requires to replay its writes.
     A write naming another session id starts that session over, pin and
     baseline included: the CLI mints a new id only when it starts a new
-    session, and nothing of the old one is resumed after that. A write's pin
+    session, and nothing of the old one is resumed after that. ``ENDED``
+    names none, which leaves no session for the next run to resume. A write's pin
     and baseline apply ahead of its records, and a compaction among them
     voids the baseline. The pin holds: the CLI records the prompt and tools
-    of the launch that compacted on its next request and replays that record
-    from then on, whatever a later launch passes, so the session goes on
-    running on the pin it was launched with. A write that names a pin says
+    of each launch (``_PROMPT_SNAPSHOT``) and replays the newest record on
+    every later launch, whatever that launch passes, so the session goes on
+    running on the pin it was launched with until a launch is handed none
+    of the records that keep it (``unpinned``). A write that names a pin says
     whether the session is due to move from it, so a new pin clears it.
     """
     state = state or {}
@@ -163,6 +185,55 @@ def session_records_reducer(
     if due:
         out["repin_due"] = True
     return out
+
+
+def _snapshot(entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    attachment = entry.get("attachment") if entry.get("type") == "attachment" else None
+    return attachment if isinstance(attachment, Mapping) and attachment.get("type") == _PROMPT_SNAPSHOT else None
+
+
+def same_pin(a: SessionPin, b: SessionPin) -> bool:
+    """Whether two pins send the same prefix, whichever build recorded them."""
+    return a["system_prompt"] == b["system_prompt"] and a["tools"] == b["tools"]
+
+
+def _last_boundary(entries: Sequence[Mapping[str, Any]]) -> int | None:
+    """The index of the session's last compaction boundary, which the CLI
+    replays from."""
+    return next((i for i in range(len(entries) - 1, -1, -1) if entries[i].get("subtype") == "compact_boundary"), None)
+
+
+def records_pin(entry: Mapping[str, Any]) -> bool:
+    """Whether a record is the CLI's record of the prompt and tools a launch
+    runs on, the one a moved pin waits for: the snapshot it writes as a
+    launch opens names the prompt alone, and a later one the tools too."""
+    snapshot = _snapshot(entry)
+    return snapshot is not None and "tools" in snapshot
+
+
+def unpinned(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """``entries`` without the CLI's records of the prompt and tools it ran on
+    since the session's last compaction, for a launch that moves the session
+    to another pin. The CLI replays the newest such record, and before the
+    compaction it replays none, so the launch then runs on the prompt and
+    tools it is given. Thinking already in the session stays, and Claude
+    reads past what was written under another prefix. The CLI reads the
+    session back along each record's ``parentUuid``, so a record whose
+    parent is left out takes that parent's own."""
+    start = _last_boundary(entries)
+    if start is None:
+        return [dict(e) for e in entries]
+    dropped = {e.get("uuid"): e.get("parentUuid") for i, e in enumerate(entries)
+               if i > start and _snapshot(e) is not None and e.get("uuid")}
+    kept = [dict(e) for i, e in enumerate(entries) if i <= start or _snapshot(e) is None]
+    for e in kept:
+        parent, seen = e.get("parentUuid"), set()
+        while parent in dropped and parent not in seen:
+            seen.add(parent)
+            parent = dropped[parent]
+        if "parentUuid" in e:
+            e["parentUuid"] = parent
+    return kept
 
 
 def pending_deferral(records: SessionRecords | None) -> str | None:
@@ -251,11 +322,53 @@ class SessionState(TypedDict):
     claude_session: NotRequired[Annotated[SessionRecords, session_channel()]]
 
 
+class Reach:
+    """Whether the CLI can be reached now: off while its transport reattaches
+    after a lost connection (``SSHTransport``), when nothing it would
+    report can arrive, and for good once the transport gave up (``gone``).
+    ``probe``, set by a transport that can ask, says whether the machine
+    still answers, for a wait that ran out with the CLI in reach."""
+
+    def __init__(self) -> None:
+        self.up = asyncio.Event()
+        self.up.set()
+        #: How many times the CLI has gone out of reach.
+        self.drops = 0
+        #: Why the transport gave up reaching the CLI, once it has.
+        self.failure: BaseException | None = None
+        self.probe: Callable[[], Awaitable[bool]] | None = None
+
+    def lost(self) -> None:
+        """Out of reach until ``back``; never once the transport gave up, whose
+        failure the waits must still find."""
+        if self.failure is None and self.up.is_set():
+            self.drops += 1
+            self.up.clear()
+
+    def back(self) -> None:
+        self.up.set()
+
+    def gone(self, failure: BaseException) -> None:
+        self.failure = failure
+        self.up.set()
+
+    def still(self, drops: int) -> bool:
+        """Whether the CLI has stayed in reach since it had gone out of it
+        ``drops`` times, the transport not having given up."""
+        return self.failure is None and self.drops == drops and self.up.is_set()
+
+    async def answers(self) -> bool:
+        """Whether the machine still answers (``probe``); a probe that finds
+        it does not also takes the CLI out of reach, as a lost connection would."""
+        return self.probe is None or await self.probe()
+
+
 class Arrivals:
     """Values the CLI's side reported, by key, and a wait for the ones a step needs."""
 
-    def __init__(self, what: str) -> None:
+    def __init__(self, what: str, reach: Reach) -> None:
         self._what = what
+        self._reach = reach
         self._got: dict[str, str] = {}
         self._changed = asyncio.Condition()
 
@@ -265,18 +378,39 @@ class Arrivals:
             self._changed.notify_all()
 
     async def wait(self, keys: Sequence[str], timeout: float) -> list[str]:
-        """The value of each key, once all have arrived; ``SessionDrift`` if they don't in time."""
+        """The value of each key, once all have arrived; ``SessionDrift`` if
+        they don't in time. A wait the CLI went out of reach during is given
+        the time again once it is back: what it would report could not come.
+        One that ran out first asks whether the machine still answers
+        (``Reach.answers``). Its time starts only with the CLI in reach. Once
+        the transport gave up, the wait ends with its failure: the turn's
+        lost computer, else a drift."""
 
         async def ready() -> None:
             async with self._changed:
                 await self._changed.wait_for(lambda: all(k in self._got for k in keys))
 
-        try:
-            await asyncio.wait_for(ready(), timeout)
-        except TimeoutError:
-            missing = [k for k in keys if k not in self._got]
-            raise SessionDrift(f"{self._what} {missing} did not arrive within {timeout:g}s") from None
-        return [self._got[k] for k in keys]
+        def missing() -> list[str]:
+            return [k for k in keys if k not in self._got]
+
+        while True:
+            if missing():
+                while not self._reach.up.is_set():
+                    await self._reach.up.wait()
+                if (failure := self._reach.failure) is not None:
+                    if (lost := computer_lost(failure)) is not None:
+                        raise ClaudeTurnFailed(COMPUTER_LOST, str(lost)) from failure
+                    raise SessionDrift(f"{self._what} {missing()} did not arrive: the CLI's connection ended") from failure
+            drops = self._reach.drops
+            try:
+                await asyncio.wait_for(ready(), timeout)
+                return [self._got[k] for k in keys]
+            except TimeoutError:
+                if self._reach.still(drops) and await self._reach.answers():
+                    if not missing():
+                        return [self._got[k] for k in keys]
+                    if self._reach.still(drops):
+                        raise SessionDrift(f"{self._what} {missing()} did not arrive within {timeout:g}s") from None
 
 
 class CheckpointSessionStore:
@@ -301,14 +435,16 @@ class CheckpointSessionStore:
     def __init__(self) -> None:
         #: (session id, record), in the order the CLI wrote them.
         self._pending: list[tuple[str, dict[str, Any]]] = []
-        self.arrived = Arrivals("session records")
+        #: Whether the CLI can be reached, which its transport keeps.
+        self.reach = Reach()
+        self.arrived = Arrivals("session records", self.reach)
         #: The record of each tool result, by tool use id, including the ones
         #: the CLI writes without saying so on its stream (a cut-off call's).
-        self.results = Arrivals("tool result records")
+        self.results = Arrivals("tool result records", self.reach)
         #: Each result's (record, block), by tool use id.
         self.result_blocks: dict[str, tuple[str, dict[str, Any]]] = {}
         #: The record of each call a hook deferred, by tool use id.
-        self.deferrals = Arrivals("deferred call records")
+        self.deferrals = Arrivals("deferred call records", self.reach)
 
     async def append(self, key: dict[str, Any], entries: list[dict[str, Any]]) -> None:
         if key.get("subpath"):

@@ -1,6 +1,6 @@
 /** ChatView's local type contracts, carved out of ChatView.tsx (5.9b). */
 import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
-import type { ChartSelectionSnapshot } from '@/pages/MarketView/stores/chartSelectionStore';
+import type { AttachmentMeta } from '../../utils/fileUpload';
 import type { SubagentTokenUsage } from '../../utils/tokenUsage';
 
 export type { MessageRecord } from '../../hooks/utils/types';
@@ -9,7 +9,7 @@ export interface LocationState {
   workspaceStatus?: string | null;
   initialMessage?: string;
   additionalContext?: Record<string, unknown>[] | null;
-  attachmentMeta?: Record<string, unknown>[] | null;
+  attachmentMeta?: AttachmentMeta[] | null;
   model?: string;
   /** The level `initialMessage` runs at, as the sending composer showed it. */
   reasoningEffort?: string;
@@ -26,11 +26,26 @@ export interface LocationState {
    * the thread that send starts. Absent leaves it to the user's default.
    */
   subagentsAllowed?: boolean;
+  /** In a shared workspace, the composer that sent `initialMessage` started
+   *  its thread shared with everyone there; absent, it is private. */
+  sharedWithWorkspace?: boolean;
   /**
    * Text to leave in the composer, unsent, for the user to finish: "Set up a
    * subagent that ". Ignored alongside `initialMessage`, which is sent.
    */
   draftMessage?: string;
+  /**
+   * Slash commands to leave picked beside `draftMessage`, as the composer's
+   * own menu would have picked them: the command palette's "use this skill"
+   * hands over `/dcf-model ` with the skill as its pill, so the send carries
+   * the skill rather than leaning on the server reading the text.
+   */
+  draftCommands?: SlashCommand[];
+  /**
+   * Put `draftMessage` after what is already typed rather than over it: an
+   * existing thread's composer may hold the user's own words.
+   */
+  draftAppend?: boolean;
   /**
    * The first send opens its turn with no message of its own, its
    * `initialMessage` empty (`SendOptions.hiddenOpener`): the welcome flow
@@ -48,6 +63,13 @@ export interface LocationState {
   handoff?: boolean;
   workspaceId?: string;
   workspaceName?: string;
+  /**
+   * The backend turn index to open the thread at: its opening bubble is
+   * brought under the viewport top and tinted, with older pages loaded back
+   * to it (useFocusTurn). The command palette's "In conversations" hit. A
+   * turn the thread does not have leaves the reader at the newest one.
+   */
+  focusTurn?: number;
   fromThreadId?: string;
   fromWorkspaceId?: string;
   /**
@@ -58,12 +80,8 @@ export interface LocationState {
    * the bus state powers the visual chips and any follow-up the user types.
    */
   widgetSnapshots?: WidgetContextSnapshot[];
-  /**
-   * Chart selection snapshots forwarded from MarketView's PTC send so the
-   * auto-fired user message renders the selection cards live (they also persist
-   * to metadata, so replay re-renders them regardless).
-   */
-  chartSelections?: import('@/pages/MarketView/stores/chartSelectionStore').ChartSelectionSnapshot[];
+  /** What MarketView's chart showed at the send, for `initialMessage`'s `chart_views`. */
+  chartViews?: import('@/pages/MarketView/types/chartView').ChartView[];
   /**
    * Skill names to preload as hidden skills (chart-annotation forwarding from
    * MarketView). Merged into `additionalContext` as `{type:'skills',name}` on
@@ -159,8 +177,6 @@ export interface ModelOptions {
    * per snapshot) by `handleSendWithAttachments`.
    */
   widgetSnapshots?: WidgetContextSnapshot[];
-  /** Chart selections riding this send, so the user bubble renders their cards. */
-  chartSelections?: ChartSelectionSnapshot[];
   /**
    * The thread's subagents setting, carried only by the send that creates the
    * thread (`useThreadSubagents`).

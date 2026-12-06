@@ -30,6 +30,11 @@ from src.server.services.oauth_protocol import (
     DeviceUpstreamUnavailable,
     TokenSet,
 )
+from src.server.services.features import user_feature_enabled
+from src.server.services import activity
+from src.server.services.activity import Action
+from src.server.services.policy import OWN_SUBSCRIPTIONS
+from src.server.services.account import require_policy
 from src.server.services.oauth_providers import SUBSCRIPTIONS
 from src.server.services.oauth_signin import (
     OAuthRefusal,
@@ -73,6 +78,10 @@ async def _save(cache, key: str, raw, user_id: str, provider: str, tokens: Token
         logger.exception(f"[oauth] Saving {provider} tokens failed for user_id={user_id}")
         raise _fail(500, "save_failed", "The account could not be saved. Start again.", retryable=False)
     await connection_changed(user_id)
+    activity.record(
+        user_id, Action.MODEL_SIGN_IN_CONNECTED, resource=("model_provider", provider),
+        detail={"provider": provider},
+    )
     return True
 
 
@@ -120,7 +129,9 @@ async def device_initiate(key: str, user_id: CurrentUserId):
     verification_url_has_code, interval, expires_at}``, where
     ``verification_url_has_code`` says the page already carries the code. Poll
     every ``interval`` seconds until ``status`` is no longer ``pending``."""
-    return await _device_initiate(_device_flow(key), user_id)
+    flow = _device_flow(key)
+    (await require_policy(user_id)).require(OWN_SUBSCRIPTIONS, "Connecting a model sign-in")
+    return await _device_initiate(flow, user_id)
 
 
 @router.post("/{key}/device/poll")
@@ -130,7 +141,9 @@ async def device_poll(key: str, user_id: CurrentUserId):
     account_id}), ``denied`` or ``expired`` (``code`` says whether the code
     expired or no flow is pending); the last two mean start again. A retryable
     error (``upstream_unavailable``) means poll again."""
-    return await _device_poll(_device_flow(key), user_id)
+    flow = _device_flow(key)
+    (await require_policy(user_id)).require(OWN_SUBSCRIPTIONS, "Connecting a model sign-in")
+    return await _device_poll(flow, user_id)
 
 
 # Each start asks the provider for a code from the deployment's one address,
@@ -292,6 +305,22 @@ def _claude_key(user_id: str) -> str:
     return f"oauth:claude:{user_id}"
 
 
+async def _sign_in_feature_allows(user_id: str, provider: str) -> bool:
+    """Whether the provider's ``sign_in_feature``, where it has one, lets the
+    user start a new sign-in. A stored connection may always sign in again as
+    it lapses, whatever became of the grant, so every caller ORs that in."""
+    feature = SUBSCRIPTIONS[provider].sign_in_feature
+    return feature is None or await user_feature_enabled(user_id, feature)
+
+
+async def _require_claude_sign_in(user_id: str) -> None:
+    (await require_policy(user_id)).require(OWN_SUBSCRIPTIONS, "Connecting a model sign-in")
+    provider = claude_oauth.CLAUDE_PROVIDER
+    if await _sign_in_feature_allows(user_id, provider) or await get_oauth_connection(user_id, provider) is not None:
+        return
+    raise _fail(403, "unavailable", "Signing in with Claude isn't available for this account.")
+
+
 @router.post("/claude/initiate")
 async def claude_initiate(user_id: CurrentUserId):
     """Generate a PKCE pair and return the authorize URL.
@@ -299,6 +328,7 @@ async def claude_initiate(user_id: CurrentUserId):
     The frontend opens it in a new tab; once the user authorizes, Anthropic's
     page shows a code they paste back via POST /claude/callback.
     """
+    await _require_claude_sign_in(user_id)
     started = await PendingSignIn(_claude_key(user_id)).start(claude_oauth.generate_authorize_url)
     logger.info(f"[oauth] Claude OAuth initiated for user_id={user_id}")
     return started
@@ -316,6 +346,7 @@ async def claude_callback(user_id: CurrentUserId, body: ClaudeCallbackRequest):
     second waits instead, and answers as the first did when that one connected
     this same sign-in.
     """
+    await _require_claude_sign_in(user_id)
     flow = PendingSignIn(_claude_key(user_id))
     cache = flow.cache
     lock_key = f"{flow.key}:callback"
@@ -373,8 +404,16 @@ async def _claude_exchange(flow: PendingSignIn, user_id: str, body: ClaudeCallba
 
 @router.get("/{key}/status", response_model=OAuthStatus)
 async def oauth_status(key: str, user_id: CurrentUserId) -> OAuthStatus:
-    """The connection's status, read without decrypting its tokens."""
-    return OAuthStatus.from_row(await get_oauth_connection(user_id, _subscription(key)))
+    """The connection's status, read without decrypting its tokens. It says
+    whether the user may start a sign-in, so the web never guesses from a
+    flags read that can fail or lag."""
+    provider = _subscription(key)
+    row = await get_oauth_connection(user_id, provider)
+    return OAuthStatus.from_row(
+        row,
+        can_sign_in=row is not None or await _sign_in_feature_allows(user_id, provider),
+        ends_on=SUBSCRIPTIONS[provider].ends_on(),
+    )
 
 
 def _pending_flow_key(key: str, user_id: str) -> str | None:
@@ -399,5 +438,9 @@ async def oauth_disconnect(key: str, user_id: CurrentUserId):
             await cache.client.delete(flow_key)
         await delete_oauth_tokens(user_id, provider, conn=conn)
     await connection_changed(user_id)
+    activity.record(
+        user_id, Action.MODEL_SIGN_IN_DISCONNECTED, resource=("model_provider", provider),
+        detail={"provider": provider},
+    )
     logger.info(f"[oauth] {provider} disconnected for user_id={user_id}")
     return {"success": True}

@@ -20,6 +20,7 @@ from ptc_agent.agent.tools.code_admission import (
     resource_tiers_of,
 )
 from ptc_agent.agent.tools.command_handoff import CommandCall, HandOff
+from ptc_agent.agent.tools.command_wake import Wake
 from ptc_agent.agent.tools.mount_guard import run_guarded
 from ptc_agent.agent.tools.utils import resource_tier_of
 from ptc_agent.core.paths import (
@@ -29,13 +30,14 @@ from ptc_agent.core.paths import (
 )
 from ptc_agent.core.sandbox import livefs_mount
 from ptc_agent.core.sandbox.execution import JobExecFailed
-from ptc_agent.core.sandbox.jobs import Ended, Failed, JobOutcome
+from ptc_agent.core.sandbox.jobs import Arrival, Ended, Failed, JobContext, JobOutcome
 from src.observability import (
     TOOL_CHANNEL,
     TOOL_PROVIDER,
     mark_tool_failed,
     stamp_resource_tier,
 )
+from src.tools.turn_tool import input_schema
 
 logger = structlog.get_logger(__name__)
 
@@ -68,6 +70,19 @@ _FILE_TOOLS_ONLY_ERROR = (
     "Read tool and pass the content in if your code needs it; change them with Edit "
     "and Write."
 )
+
+#: A shared workspace member's memory, which Read and Glob alone reach and
+#: nothing writes. What a Read of it returns is kept from the other members,
+#: and code they all see is no place for it.
+_MEMBER_MEMORY_ERROR = (
+    "ERROR: {dir}/ is reachable only through Read and Glob, and is read-only. Read "
+    "the file you need there, and keep what it says out of your code: every member "
+    "of the workspace sees the code you run."
+)
+
+#: The refusal of a command naming a folder only the file tools reach, where
+#: it is not ``_FILE_TOOLS_ONLY_ERROR``.
+_FILE_TOOLS_ONLY_ERRORS = {WorkspaceLayout.MEMBERS_DIR: _MEMBER_MEMORY_ERROR}
 
 
 _CODE_DOC = """\
@@ -109,6 +124,7 @@ def create_execute_code_tool(
     file_tools_only: tuple[str, ...] = (),
     allowed_servers: frozenset[str] | None = None,
     hand_off: HandOff | None = None,
+    wake: Wake | None = None,
 ) -> BaseTool:
     """Factory function to create execute_code tool with injected dependencies.
 
@@ -129,6 +145,8 @@ def create_execute_code_tool(
         hand_off: The main agent's thread, which a run still going at the
             wait is handed to. None for a subagent, whose call waits until the
             run ends.
+        wake: What ends a call's wait early: something arriving for the
+            agent to read (``command_wake``).
 
     Returns:
         Configured execute_code tool function
@@ -142,7 +160,7 @@ def create_execute_code_tool(
         tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> tuple[str, dict[str, Any]]:
         call = CommandCall("ExecuteCode", code, description, config, tool_call_id, session)
-        return await _guarded(code, lambda call_id: _run(call, call_id))
+        return await _guarded(code, config, lambda call_id: _run(call, call_id))
 
     async def subagent_execute_code(
         code: str,
@@ -151,9 +169,9 @@ def create_execute_code_tool(
         config: RunnableConfig,
     ) -> tuple[str, dict[str, Any]]:
         call = CommandCall("ExecuteCode", code, description, config, None, session)
-        return await _guarded(code, lambda call_id: _run(call, call_id))
+        return await _guarded(code, config, lambda call_id: _run(call, call_id))
 
-    async def _guarded(code: str, run: Any) -> tuple[str, dict[str, Any]]:
+    async def _guarded(code: str, config: RunnableConfig, run: Any) -> tuple[str, dict[str, Any]]:
         return await run_guarded(
             backend,
             code,
@@ -163,7 +181,9 @@ def create_execute_code_tool(
             files_error=_FILES_ROUTE_ERROR,
             file_tools_only=file_tools_only,
             file_tools_error=_FILE_TOOLS_ONLY_ERROR,
+            file_tools_errors=_FILE_TOOLS_ONLY_ERRORS,
             blocked_event="Blocked execute_code referencing a store-backed path",
+            config=config,
             code_length=len(code),
         )
 
@@ -183,18 +203,22 @@ def create_execute_code_tool(
         stamp_resource_tier(resource_tier_of(session, backend))
         logger.info("Executing code in sandbox", code_length=len(call.command), thread_id=thread_id)
 
-        async def launch(wait_s: float) -> JobOutcome:
+        async def launch(wait_s: float, until: Arrival | None) -> JobOutcome:
             return await backend.start_code_job(
                 call.command,
                 wait_s=wait_s,
-                thread_id=thread_id or None,
-                call_id=call_id,
-                allowed_servers=allowed_servers,
+                context=JobContext(
+                    thread_id=thread_id or None,
+                    call_id=call_id,
+                    allowed_servers=allowed_servers,
+                    env=command_handoff.turn_job_env(call.config),
+                ),
+                until=until,
             )
 
         try:
             return await command_handoff.run_command(
-                backend, call, launch, _result, hand_off=hand_off, slot=_slot
+                backend, call, launch, _result, hand_off=hand_off, slot=_slot, wake=wake
             )
         except Exception as e:
             return _raised(e)
@@ -225,9 +249,11 @@ def create_execute_code_tool(
         mark_tool_failed(e.cause if isinstance(e, JobExecFailed) else e)
         return f"ERROR: {e!s}", {"mcp_trace": []}
 
+    run = execute_code if hand_off is not None else subagent_execute_code
     tool = StructuredTool.from_function(
-        coroutine=execute_code if hand_off is not None else subagent_execute_code,
+        coroutine=run,
         name="ExecuteCode",
+        args_schema=input_schema("ExecuteCode", run),
         description=code_description(hand_off),
         response_format="content_and_artifact",
     )

@@ -63,7 +63,7 @@ function KeyStep({ state, form, fields, option, place }: {
   place?: KeyPlace;
 }) {
   const navigate = useNavigate();
-  const connected = useProviderConnected();
+  const connected = useProviderConnected(state.answering === true);
   const { t } = useTranslation();
   const headingId = useId();
 
@@ -76,7 +76,7 @@ function KeyStep({ state, form, fields, option, place }: {
     const { fresh } = form;
     const savedAs = await form.save();
     if (!savedAs) return;
-    const next = { method, list: state.list, provider: savedAs, displayName, modelsFrom, justConnected: fresh };
+    const next = { method, list: state.list, provider: savedAs, displayName, modelsFrom, justConnected: fresh, answering: state.answering };
     // A local server has no models until some are picked from its list, so it
     // goes on to the model step whatever page sent the user here; the return
     // then happens from the last step.
@@ -84,7 +84,7 @@ function KeyStep({ state, form, fields, option, place }: {
     else connected(next);
   };
 
-  const handleBack = () => navigate('/setup/provider', { state: { list: state.list } });
+  const handleBack = () => navigate('/setup/provider', { state: { list: state.list, answering: state.answering } });
 
   return (
     <div>
@@ -94,23 +94,23 @@ function KeyStep({ state, form, fields, option, place }: {
           <ProviderTitle
             name={displayName}
             markProvider={place?.group.markProvider ?? entry.provider}
-            title={t('setup.connectTitle', { provider: displayName })}
+            title={t('setup:connectTitle', { provider: displayName })}
             size="md"
           />
         }
         helper={
           form.local
-            ? t('setup.localServerDesc')
+            ? t('setup:localServerDesc')
             : entry.access_type === 'coding_plan'
-              ? t('setup.codingPlanDesc')
-              : t('setup.apiKeyInputDesc')
+              ? t('setup:codingPlanDesc')
+              : t('setup:apiKeyInputDesc')
         }
       />
       <div className="flex flex-col gap-4">{fields}</div>
       <SetupFooter
-        back={{ label: t('setup.back'), onClick: handleBack }}
+        back={{ label: t('setup:back'), onClick: handleBack }}
         primary={{
-          label: form.saving ? t('setup.saving') : t('setup.continue'),
+          label: form.saving ? t('setup:saving') : t('setup:continue'),
           onClick: handleSave,
           disabled: !form.canSave,
           busy: form.saving,

@@ -18,19 +18,23 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from ptc_agent.config.agent import CredentialPayer, Payer
+from src.config import settings as app_settings
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import LLM as LLMFactory
-from src.server.database.api_keys import get_byok_configs_for_providers, is_byok_active
+from src.server.database.api_keys import get_byok_configs_for_providers
 from src.server.database.oauth_tokens import get_oauth_connection
-from src.server.dependencies.usage_limits import platform_gating_active
+from src.server.services.platform_client import platform_gating_active
 from src.server.services.claude_code.flow import rows_on
 from src.server.services.claude_code.hosted import saved_token_runs
 from src.server.services.claude_code.saved import usable_token
 from src.server.services.claude_oauth import CLAUDE_PROVIDER
 from src.server.services.oauth_providers import SUBSCRIPTIONS
+from src.server.services.policy import MODELS_ALLOWED
+from src.server.services.account import own_access
 
 from . import user_models
-from .availability import model_on_plan
+from .availability import builtins_only, model_on_plan, policy_refuses
 from .byok import byok_candidates
 from .capabilities import PlanTier
 from .clients import (
@@ -52,17 +56,81 @@ class ModelPayer(BaseModel):
     whether it can serve a turn now), ``own_key``, ``credits``,
     ``server_key``, ``local`` (a server on the user's machine, which nobody
     bills), or None when nothing serves it, ``needs`` then saying what would:
-    ``plan`` or ``key``. Fields a row has no answer for are left unset, and
-    the route leaves them out.
+    ``plan`` or ``key``, or ``policy`` for a model the user's policy does not
+    let a turn run, ``rule`` naming the rule. Fields a row has no answer for
+    are left unset, and the route leaves them out.
     """
 
     name: str
     provider: str
     custom: bool
-    payer: Literal["subscription", "own_key", "credits", "server_key", "local"] | None
+    payer: Payer | None
     plan: str | None = None
     signed_in: bool | None = None
-    needs: Literal["plan", "key"] | None = None
+    needs: Literal["plan", "key", "policy"] | None = None
+    rule: str | None = None
+
+
+def _plan_name(provider: str, mc) -> str:
+    """A subscription named as its maker sells it, a coding plan by its catalog name."""
+    subscription = SUBSCRIPTIONS.get(provider)
+    return subscription.account_name if subscription else mc.get_display_name(provider)
+
+
+#: A subscription tier as its maker sells it, where title case gets it wrong.
+_PLAN_TIERS = {"prolite": "Pro Lite"}
+
+
+def plan_display_name(account: str, tier: str | None) -> str:
+    """A subscription's plan as its maker sells it: the account and the tier
+    the provider reported (``ChatGPT`` and ``plus`` read ``ChatGPT Plus``),
+    or the account alone where it already names the tier or none was given."""
+    if not tier or tier.lower() in account.lower():
+        return account
+    return f"{account} {_PLAN_TIERS.get(tier.lower(), tier.replace('_', ' ').title())}"
+
+
+def source_payer(credential_source: object) -> CredentialPayer:
+    """Who pays when only the credential's source is known.
+
+    ``platform`` means opposite things in the two host modes: self-hosted, the
+    key is the operator's own and the operator is the reader; hosted, the user
+    holds no key and the call bills credits. An unknown source on a hosted
+    deployment reads as credits, since telling a user to fix an account they
+    do not hold is worse than a generic failure.
+    """
+    source = str(credential_source)
+    if source == "oauth":
+        return CredentialPayer("subscription")
+    if source == "byok":
+        return CredentialPayer("own_key")
+    return CredentialPayer("server_key" if app_settings.HOST_MODE == "oss" else "credits")
+
+
+def route_payer(route: Route, mc) -> CredentialPayer | None:
+    """Who ``route`` bills when it is a credential of the user's, and the
+    account it bills, for the picker's badge and a failed turn's card alike:
+    a coding plan is a subscription bought with a key, and a local server is
+    nobody's account. None for the deployment's route, or no route, which
+    the caller words."""
+    if isinstance(route, ClaudeCodeRoute):
+        return CredentialPayer("subscription", _plan_name(CLAUDE_PROVIDER, mc))
+    if isinstance(route, SubscriptionRoute):
+        return CredentialPayer("subscription", route.subscription.account_name)
+    if isinstance(route, NoRoute):
+        return None
+    if route.provider and mc.get_provider_info(route.provider).get("access_type") == "local":
+        return CredentialPayer("local")
+    if isinstance(route, OwnKeyRoute):
+        # The key bills the account it was saved for, which is not the
+        # model's own provider where a base URL let a sibling's key serve.
+        holder = route.holding or route.provider
+        info = mc.get_provider_info(holder)
+        if info.get("access_type") == "coding_plan":
+            return CredentialPayer("subscription", _plan_name(holder, mc))
+        # A provider the user added is named as they named it.
+        return CredentialPayer("own_key", mc.get_display_name(holder) if info else holder)
+    return None
 
 
 async def _sign_ins(user_id: str) -> dict[str, dict | None]:
@@ -88,12 +156,14 @@ async def model_payers(user_id: str) -> list[ModelPayer]:
     """One row per model the user can pick: the manifest's visible models,
     then the ones they added, a custom model taking a built-in's place."""
     mc = LLMFactory.get_model_config()
-    model_pref, is_byok, sign_ins, (claude_code_on, claude_code_signed_in) = await asyncio.gather(
+    model_pref, own, sign_ins, (claude_code_on, claude_code_signed_in) = await asyncio.gather(
         user_models.get_model_preference(user_id),
-        is_byok_active(user_id),
+        # Own access the policy denies is not there, as a turn reads it.
+        own_access(user_id, sign_ins=False),
         _sign_ins(user_id),
         _claude_code(user_id),
     )
+    policy, is_byok = own.policy, own.api_keys
     gated = platform_gating_active()
     exempt = plan_exempt_models(deployment_llm(), "primary")
     permits = PlanTier(user_id)
@@ -102,6 +172,15 @@ async def model_payers(user_id: str) -> list[ModelPayer]:
         if isinstance(cm, dict) and isinstance(cm.get("name"), str)
     ]
     custom_names = {cm["name"] for cm in customs}
+    # Read as a turn reads them: under an allow-list a custom entry is not
+    # considered, so a built-in it is named like is the row, and the rest are
+    # listed as the list refuses them.
+    refused_customs: list[dict] = []
+    if policy.models_allowed is not None:
+        model_pref = builtins_only(policy, model_pref)
+        manifest = mc.get_model_metadata()
+        refused_customs = [cm for cm in customs if cm["name"] not in manifest]
+        customs, custom_names = [], set()
     builtins = {
         name: meta for name, meta in mc.get_model_metadata().items()
         if name not in custom_names
@@ -126,17 +205,12 @@ async def model_payers(user_id: str) -> list[ModelPayer]:
         found = await get_byok_configs_for_providers(user_id, sorted(slugs))
         byok_cache = {slug: found.get(slug) for slug in slugs}
 
-    def plan_name(provider: str) -> str:
-        """A subscription named as its maker sells it, a coding plan by its catalog name."""
-        subscription = SUBSCRIPTIONS.get(provider)
-        return subscription.account_name if subscription else mc.get_display_name(provider)
-
     async def bills(name: str, route: Route) -> dict:
+        paid = route_payer(route, mc)
         if isinstance(route, SubscriptionRoute):
-            provider = route.model_info["provider"]
-            connection = sign_ins.get(provider)
+            connection = sign_ins.get(route.model_info["provider"])
             signed_in = connection is not None and not connection.get("needs_reauth_at")
-            named = {"plan": plan_name(provider), "signed_in": signed_in}
+            named = {"plan": paid.account, "signed_in": signed_in}
             # The turn refuses a model the connected plan does not include
             # (``oauth_plan_unsupported``) rather than moving to a key.
             if signed_in and not plan_includes(route.model_info, connection.get("plan_type")):
@@ -144,24 +218,17 @@ async def model_payers(user_id: str) -> list[ModelPayer]:
             return {"payer": "subscription", **named}
 
         if isinstance(route, ClaudeCodeRoute):
-            return {"payer": "subscription", "plan": plan_name(CLAUDE_PROVIDER),
-                    "signed_in": claude_code_signed_in}
-
+            return {"payer": "subscription", "plan": paid.account, "signed_in": claude_code_signed_in}
+        if paid is not None:
+            # A key of the user's, a coding plan bought with one, or a server
+            # on their machine.
+            if paid.payer == "subscription":
+                return {"payer": "subscription", "plan": paid.account, "signed_in": True}
+            return {"payer": paid.payer}
         if isinstance(route, NoRoute):
             # Only the user's own credential runs a model they added.
             return {"payer": None, "needs": "key"}
         provider = route.provider
-        access = mc.get_provider_info(provider).get("access_type") if provider else None
-        if access == "local":
-            return {"payer": "local"}
-        if isinstance(route, OwnKeyRoute):
-            # The key bills the account it was saved for, which is not the
-            # model's own provider where a base URL let a sibling's key serve.
-            holder = route.holding or provider
-            # A coding plan is a subscription bought with a key.
-            if mc.get_provider_info(holder).get("access_type") == "coding_plan":
-                return {"payer": "subscription", "plan": plan_name(holder), "signed_in": True}
-            return {"payer": "own_key"}
         if gated:
             if name in exempt or await model_on_plan(
                 user_id, name, model_pref=model_pref, permits=permits,
@@ -177,12 +244,24 @@ async def model_payers(user_id: str) -> list[ModelPayer]:
         return {"payer": None, "needs": "key"}
 
     async def row(name: str, provider: str, custom: bool) -> ModelPayer:
+        if rule := policy_refuses(policy, model_pref, name):
+            return ModelPayer(
+                name=name, provider=provider, custom=custom, payer=None, needs="policy", rule=rule,
+            )
         route = await credential_route(
-            user_id, name, is_byok=is_byok, _pref_cache=model_pref, _byok_cache=byok_cache,
+            user_id, name, is_byok=is_byok, policy=policy,
+            _pref_cache=model_pref, _byok_cache=byok_cache,
         )
         return ModelPayer(name=name, provider=provider, custom=custom, **await bills(name, route))
 
     return [
         *[await row(name, meta["provider"], False) for name, meta in builtins.items()],
         *[await row(cm["name"], cm.get("provider") or "", True) for cm in customs],
+        *[
+            ModelPayer(
+                name=cm["name"], provider=cm.get("provider") or "", custom=True,
+                payer=None, needs="policy", rule=MODELS_ALLOWED,
+            )
+            for cm in refused_customs
+        ],
     ]

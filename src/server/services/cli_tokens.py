@@ -6,8 +6,9 @@ opaque and stored as a digest like the file mount's (see
 ``src.server.auth.computer_token_core``), but its own kind. It differs from
 the mount's in who may read it, since agent code reads this one by design,
 and in what it reaches: the API routes that declare a scope in ``SCOPES``,
-and on them only what the computer itself holds
-(``src.server.dependencies.principal``).
+for every computer of the user's and Home, under the rules every computer's
+token shares (``src.server.dependencies.principal``), among them the user's
+OK in the app before it starts work on another computer.
 
 Same lifecycle as the market-data token: written on acquire, start and
 reconnect, and by the sweep (``cli_token_sweep``) for a computer left
@@ -28,6 +29,7 @@ from typing import Any
 from src.server.auth import computer_token_core as core
 from src.server.database import computer_cli_tokens as db
 from src.utils.cache.redis_cache import get_cache_client
+from src.server.database.shared_workspaces import is_holder
 
 logger = logging.getLogger(__name__)
 
@@ -38,14 +40,17 @@ PREFIX = "lac1"
 REFRESH_BELOW = timedelta(minutes=30)
 
 # What a computer's token may do: every one may do the same, so the row keeps
-# none. Hard deletes, approvals and orders are not scopes at all: the
-# principal refuses them to a computer whatever it holds.
+# none. Approvals and orders are not scopes at all: the principal refuses
+# them to a computer whatever it holds, and the deletes it may make wait for
+# the user's OK in the app (``dependencies.cli_approval``).
 SCOPES: tuple[str, ...] = (
     "agent:read",
     "agent:run",
     "workspace:write",
     "computer:write",
     "data:read",
+    "drive:read",
+    "drive:write",
 )
 
 
@@ -127,7 +132,8 @@ async def keep(
     raises: a computer without the CLI's token still runs every turn."""
     from src.server.services.egress.reachability import effective_relay_base_url
 
-    if not user_id or not sandbox_id or not provider:
+
+    if not user_id or not sandbox_id or not provider or is_holder(user_id):
         return False
     computer_id = str(computer_id)
     try:

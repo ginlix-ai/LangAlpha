@@ -1,5 +1,5 @@
 {
- "claude-fable-5-1": {
+ "claude-fable-5-2": {
   "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
@@ -8,6 +8,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -17,12 +18,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -35,6 +39,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -42,7 +47,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -56,17 +61,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -74,11 +79,11 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "claude-fable-5-1",
-   "pricing_model_id": "claude-fable-5-1",
+   "manifest_model": "claude-fable-5-2",
+   "pricing_model_id": "claude-fable-5-2",
    "pricing_provider": "anthropic",
    "provider_route": "anthropic",
-   "reasoning_effort": "high"
+   "reasoning_effort": "medium"
   },
   "request": {
    "body": {
@@ -89,9 +94,9 @@
       "role": "user"
      }
     ],
-    "model": "claude-fable-5-1",
+    "model": "claude-fable-5-2",
     "output_config": {
-     "effort": "high"
+     "effort": "medium"
     },
     "stream": true,
     "system": "You are a lock probe.",
@@ -122,7 +127,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "thinking-binding-controls-2026-08-01,mid-conversation-system-clear-at-2026-08-21,compact-2026-09-04",
+    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -132,8 +137,8 @@
    "url": "https://api.anthropic.com/v1/messages"
   }
  },
- "claude-fable-5-1-oauth": {
-  "client": "ChatAnthropicOAuth",
+ "claude-fable-5-2-code": {
+  "client": "ClaudeCodeTarget",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
@@ -141,6 +146,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -150,12 +156,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -168,6 +177,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -175,7 +185,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "64deab1933e87ce3e2f8a19b8c9fb94ccb06dcf72ad40605102c78a1a7df40aa",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -189,17 +199,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -207,11 +217,99 @@
   },
   "metadata": {
    "billing_type": "oauth",
-   "manifest_model": "claude-fable-5-1-oauth",
-   "pricing_model_id": "claude-fable-5-1",
+   "manifest_model": "claude-fable-5-2-code",
+   "pricing_model_id": "claude-fable-5-2",
+   "pricing_provider": "claude-code",
+   "provider_route": "claude-code",
+   "reasoning_effort": "medium"
+  },
+  "request": null
+ },
+ "claude-fable-5-2-oauth": {
+  "client": "ChatAnthropicOAuth",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "oauth",
+   "manifest_model": "claude-fable-5-2-oauth",
+   "pricing_model_id": "claude-fable-5-2",
    "pricing_provider": "claude-oauth",
    "provider_route": "claude-oauth",
-   "reasoning_effort": "high"
+   "reasoning_effort": "medium"
   },
   "request": {
    "body": {
@@ -222,9 +320,9 @@
       "role": "user"
      }
     ],
-    "model": "claude-fable-5-1",
+    "model": "claude-fable-5-2",
     "output_config": {
-     "effort": "high"
+     "effort": "medium"
     },
     "stream": true,
     "system": [
@@ -264,7 +362,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,mid-conversation-system-clear-at-2026-08-21,compact-2026-09-04",
+    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -284,6 +382,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -293,12 +392,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -311,6 +413,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -318,7 +421,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -332,17 +435,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -398,7 +501,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "thinking-binding-controls-2026-08-01,mid-conversation-system-clear-at-2026-08-21,compact-2026-09-04",
+    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -415,7 +518,9 @@
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
     "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -425,12 +530,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -443,6 +551,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -450,7 +559,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "bdb73edd33e4848d52de81f14315ca9ff4062c55dfe291d49660084f37d60431",
+   "system_prompt_sha256": "a0f5812991a7746e2e6eb07f6c4d6d819e9a9ddae977fae85097a9e0a385449d",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -460,19 +569,21 @@
     "Glob",
     "Grep",
     "Read",
+    "RunWorkflow",
     "ShowWidget",
+    "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -497,6 +608,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -506,12 +618,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -524,6 +639,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -531,7 +647,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -545,17 +661,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -620,7 +736,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,mid-conversation-system-clear-at-2026-08-21,compact-2026-09-04",
+    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -640,6 +756,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -649,12 +766,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -667,6 +787,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -674,7 +795,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -688,17 +809,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -754,7 +875,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "thinking-binding-controls-2026-08-01,mid-conversation-system-clear-at-2026-08-21,compact-2026-09-04",
+    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -771,7 +892,9 @@
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
     "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -781,12 +904,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -799,6 +925,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -806,7 +933,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "56260f1ac844604bac8df7d99ac3d48f62d5e004e34dfb85e6ece08298570bce",
+   "system_prompt_sha256": "64deab1933e87ce3e2f8a19b8c9fb94ccb06dcf72ad40605102c78a1a7df40aa",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -816,19 +943,21 @@
     "Glob",
     "Grep",
     "Read",
+    "RunWorkflow",
     "ShowWidget",
+    "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -853,6 +982,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -862,12 +992,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -880,6 +1013,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -887,7 +1021,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -901,17 +1035,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -976,7 +1110,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,mid-conversation-system-clear-at-2026-08-21,compact-2026-09-04",
+    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -996,6 +1130,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -1005,12 +1140,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -1023,6 +1161,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -1030,7 +1169,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1044,17 +1183,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -1110,7 +1249,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "thinking-binding-controls-2026-08-01,mid-conversation-system-clear-at-2026-08-21,compact-2026-09-04",
+    "anthropic-beta": "thinking-binding-controls-2026-08-01,compact-2026-09-04",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -1127,7 +1266,9 @@
     "FrozenPromptMiddleware",
     "TimeUpToolStopMiddleware",
     "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -1137,12 +1278,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -1155,6 +1299,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -1162,7 +1307,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "56260f1ac844604bac8df7d99ac3d48f62d5e004e34dfb85e6ece08298570bce",
+   "system_prompt_sha256": "64deab1933e87ce3e2f8a19b8c9fb94ccb06dcf72ad40605102c78a1a7df40aa",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1172,19 +1317,21 @@
     "Glob",
     "Grep",
     "Read",
+    "RunWorkflow",
     "ShowWidget",
+    "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -1209,6 +1356,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -1218,12 +1366,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -1236,6 +1387,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -1243,7 +1395,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1257,17 +1409,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -1332,7 +1484,7 @@
    },
    "headers": {
     "accept": "application/json",
-    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,mid-conversation-system-clear-at-2026-08-21,compact-2026-09-04",
+    "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,thinking-binding-controls-2026-08-01,compact-2026-09-04",
     "anthropic-version": "2023-06-01",
     "connection": "keep-alive",
     "content-type": "application/json",
@@ -1352,6 +1504,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -1361,12 +1514,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -1379,6 +1535,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -1386,7 +1543,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1400,17 +1557,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -1480,6 +1637,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -1489,12 +1647,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -1507,6 +1668,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -1514,7 +1676,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1528,17 +1690,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -1609,7 +1771,7 @@
    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite-preview:generateContent"
   }
  },
- "gemini-3.8-flash": {
+ "gemini-4-carbon": {
   "client": "ChatGoogleGenerativeAI",
   "graph_build": {
    "middleware": [
@@ -1618,6 +1780,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -1627,12 +1790,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -1645,6 +1811,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -1652,7 +1819,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1666,17 +1833,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -1684,8 +1851,8 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "gemini-3.8-flash",
-   "pricing_model_id": "gemini-3.8-flash",
+   "manifest_model": "gemini-4-carbon",
+   "pricing_model_id": "gemini-4-carbon",
    "pricing_provider": "gemini",
    "provider_route": "gemini",
    "reasoning_effort": "medium"
@@ -1744,10 +1911,10 @@
     "x-server-timeout": "600"
    },
    "method": "POST",
-   "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+   "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent"
   }
  },
- "gemini-4-argon": {
+ "gemini-4-hydrogen": {
   "client": "ChatGoogleGenerativeAI",
   "graph_build": {
    "middleware": [
@@ -1756,6 +1923,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -1765,12 +1933,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -1783,6 +1954,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -1790,7 +1962,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1804,17 +1976,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -1822,8 +1994,8 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "gemini-4-argon",
-   "pricing_model_id": "gemini-4-argon",
+   "manifest_model": "gemini-4-hydrogen",
+   "pricing_model_id": "gemini-4-hydrogen",
    "pricing_provider": "gemini",
    "provider_route": "gemini",
    "reasoning_effort": "medium"
@@ -1882,11 +2054,11 @@
     "x-server-timeout": "600"
    },
    "method": "POST",
-   "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon:generateContent"
+   "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
   }
  },
- "glm-5.2": {
-  "client": "ChatZai",
+ "gemini-4-neon": {
+  "client": "ChatGoogleGenerativeAI",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
@@ -1894,6 +2066,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -1903,12 +2076,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -1921,6 +2097,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -1928,7 +2105,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -1942,17 +2119,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -1960,193 +2137,67 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "glm-5.2",
-   "pricing_model_id": "glm-5.2",
-   "pricing_provider": "z-ai",
-   "provider_route": "z-ai",
-   "reasoning_effort": "high"
+   "manifest_model": "gemini-4-neon",
+   "pricing_model_id": "gemini-4-neon",
+   "pricing_provider": "gemini",
+   "provider_route": "gemini",
+   "reasoning_effort": "medium"
   },
   "request": {
    "body": {
-    "max_tokens": 128000,
-    "messages": [
+    "contents": [
      {
-      "content": "You are a lock probe.",
-      "role": "system"
-     },
-     {
-      "content": "Look up AAPL.",
+      "parts": [
+       {
+        "text": "Look up AAPL."
+       }
+      ],
       "role": "user"
      }
     ],
-    "model": "glm-5.2",
-    "reasoning_effort": "high",
-    "stream": false,
-    "thinking": {
-     "clear_thinking": false,
-     "type": "enabled"
+    "generationConfig": {
+     "candidateCount": 1,
+     "thinkingConfig": {
+      "include_thoughts": true,
+      "thinking_level": "MEDIUM"
+     }
+    },
+    "safetySettings": [],
+    "systemInstruction": {
+     "parts": [
+      {
+       "text": "You are a lock probe."
+      }
+     ]
     },
     "tools": [
      {
-      "function": {
-       "description": "Look up a symbol.",
-       "name": "lock_probe",
-       "parameters": {
-        "properties": {
-         "symbol": {
-          "type": "string"
-         }
-        },
-        "required": [
-         "symbol"
-        ],
-        "type": "object"
+      "functionDeclarations": [
+       {
+        "description": "Look up a symbol.",
+        "name": "lock_probe",
+        "parameters": {
+         "properties": {
+          "symbol": {
+           "type": "STRING"
+          }
+         },
+         "required": [
+          "symbol"
+         ],
+         "type": "OBJECT"
+        }
        }
-      },
-      "type": "function"
+      ]
      }
     ]
    },
    "headers": {
-    "accept": "application/json",
-    "connection": "keep-alive",
     "content-type": "application/json",
-    "host": "api.z.ai"
+    "x-server-timeout": "600"
    },
    "method": "POST",
-   "url": "https://api.z.ai/api/paas/v4/chat/completions"
-  }
- },
- "glm-5.2-cn": {
-  "client": "ChatZai",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "WakeupQuietGuardMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "draw_chart_annotation",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_annotations",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "byok",
-   "manifest_model": "glm-5.2-cn",
-   "pricing_model_id": "glm-5.2",
-   "pricing_provider": "z-ai-cn",
-   "provider_route": "z-ai-cn",
-   "reasoning_effort": "high"
-  },
-  "request": {
-   "body": {
-    "max_tokens": 128000,
-    "messages": [
-     {
-      "content": "You are a lock probe.",
-      "role": "system"
-     },
-     {
-      "content": "Look up AAPL.",
-      "role": "user"
-     }
-    ],
-    "model": "glm-5.2",
-    "reasoning_effort": "high",
-    "stream": false,
-    "thinking": {
-     "clear_thinking": false,
-     "type": "enabled"
-    },
-    "tools": [
-     {
-      "function": {
-       "description": "Look up a symbol.",
-       "name": "lock_probe",
-       "parameters": {
-        "properties": {
-         "symbol": {
-          "type": "string"
-         }
-        },
-        "required": [
-         "symbol"
-        ],
-        "type": "object"
-       }
-      },
-      "type": "function"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "open.bigmodel.cn"
-   },
-   "method": "POST",
-   "url": "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+   "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent"
   }
  },
  "glm-5.3": {
@@ -2158,6 +2209,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -2167,12 +2219,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -2185,6 +2240,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -2192,7 +2248,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2206,17 +2262,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -2290,6 +2346,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -2299,12 +2356,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -2317,6 +2377,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -2324,7 +2385,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2338,17 +2399,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -2422,6 +2483,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -2431,12 +2493,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -2449,6 +2514,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -2456,7 +2522,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2470,17 +2536,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -2554,6 +2620,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -2563,12 +2630,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -2581,6 +2651,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -2588,7 +2659,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -2602,17 +2673,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -2677,401 +2748,6 @@
    "url": "https://open.bigmodel.cn/api/paas/v4/chat/completions"
   }
  },
- "gpt-5.3-codex-spark-oauth": {
-  "client": "ChatCodexOpenAI",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "WakeupQuietGuardMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "draw_chart_annotation",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_annotations",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "oauth",
-   "manifest_model": "gpt-5.3-codex-spark-oauth",
-   "pricing_model_id": "gpt-5.3-codex-spark",
-   "pricing_provider": "codex-oauth",
-   "provider_route": "codex-oauth",
-   "reasoning_effort": "medium"
-  },
-  "request": {
-   "body": {
-    "include": [
-     "reasoning.encrypted_content"
-    ],
-    "input": [
-     {
-      "content": "Look up AAPL.",
-      "role": "user",
-      "type": "message"
-     }
-    ],
-    "instructions": "You are a lock probe.",
-    "model": "gpt-5.3-codex-spark",
-    "reasoning": {
-     "effort": "medium",
-     "summary": "auto"
-    },
-    "store": false,
-    "stream": true,
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "name": "lock_probe",
-      "parameters": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "type": "function"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "chatgpt.com",
-    "originator": "codex_cli_rs"
-   },
-   "method": "POST",
-   "url": "https://chatgpt.com/backend-api/codex/responses"
-  }
- },
- "gpt-6-astra": {
-  "client": "ChatOpenAI",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "WakeupQuietGuardMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "draw_chart_annotation",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_annotations",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "byok",
-   "manifest_model": "gpt-6-astra",
-   "pricing_model_id": "gpt-6-astra",
-   "pricing_provider": "openai",
-   "provider_route": "openai",
-   "reasoning_effort": "medium"
-  },
-  "request": {
-   "body": {
-    "input": [
-     {
-      "content": "You are a lock probe.",
-      "role": "system",
-      "type": "message"
-     },
-     {
-      "content": "Look up AAPL.",
-      "role": "user",
-      "type": "message"
-     }
-    ],
-    "model": "gpt-6-astra",
-    "prompt_cache_options": {
-     "mode": "implicit"
-    },
-    "reasoning": {
-     "effort": "medium",
-     "summary": "auto"
-    },
-    "stream": false,
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "name": "lock_probe",
-      "parameters": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "type": "function"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "api.openai.com"
-   },
-   "method": "POST",
-   "url": "https://api.openai.com/v1/responses"
-  }
- },
- "gpt-6-astra-oauth": {
-  "client": "ChatCodexOpenAI",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "WakeupQuietGuardMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "draw_chart_annotation",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_annotations",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "oauth",
-   "manifest_model": "gpt-6-astra-oauth",
-   "pricing_model_id": "gpt-6-astra",
-   "pricing_provider": "codex-oauth",
-   "provider_route": "codex-oauth",
-   "reasoning_effort": "medium"
-  },
-  "request": {
-   "body": {
-    "include": [
-     "reasoning.encrypted_content"
-    ],
-    "input": [
-     {
-      "content": "Look up AAPL.",
-      "role": "user",
-      "type": "message"
-     }
-    ],
-    "instructions": "You are a lock probe.",
-    "model": "gpt-6-astra",
-    "reasoning": {
-     "effort": "medium",
-     "summary": "auto"
-    },
-    "store": false,
-    "stream": true,
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "name": "lock_probe",
-      "parameters": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "type": "function"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "chatgpt.com",
-    "originator": "codex_cli_rs"
-   },
-   "method": "POST",
-   "url": "https://chatgpt.com/backend-api/codex/responses"
-  }
- },
  "gpt-6-luna": {
   "client": "ChatOpenAI",
   "graph_build": {
@@ -3081,6 +2757,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -3090,12 +2767,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -3108,6 +2788,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -3115,7 +2796,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3129,17 +2810,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -3214,6 +2895,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -3223,12 +2905,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -3241,6 +2926,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -3248,7 +2934,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3262,17 +2948,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -3293,12 +2979,16 @@
     ],
     "input": [
      {
+      "content": "You are a lock probe.",
+      "role": "developer",
+      "type": "message"
+     },
+     {
       "content": "Look up AAPL.",
       "role": "user",
       "type": "message"
      }
     ],
-    "instructions": "You are a lock probe.",
     "model": "gpt-6-luna",
     "reasoning": {
      "effort": "medium",
@@ -3330,271 +3020,9 @@
     "connection": "keep-alive",
     "content-type": "application/json",
     "host": "chatgpt.com",
-    "originator": "codex_cli_rs"
-   },
-   "method": "POST",
-   "url": "https://chatgpt.com/backend-api/codex/responses"
-  }
- },
- "gpt-6.1-sol": {
-  "client": "ChatOpenAI",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "WakeupQuietGuardMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "draw_chart_annotation",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_annotations",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "byok",
-   "manifest_model": "gpt-6.1-sol",
-   "pricing_model_id": "gpt-6.1-sol",
-   "pricing_provider": "openai",
-   "provider_route": "openai",
-   "reasoning_effort": "medium"
-  },
-  "request": {
-   "body": {
-    "input": [
-     {
-      "content": "You are a lock probe.",
-      "role": "system",
-      "type": "message"
-     },
-     {
-      "content": "Look up AAPL.",
-      "role": "user",
-      "type": "message"
-     }
-    ],
-    "model": "gpt-6.1-sol",
-    "prompt_cache_options": {
-     "mode": "implicit"
-    },
-    "reasoning": {
-     "effort": "medium",
-     "summary": "auto"
-    },
-    "stream": false,
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "name": "lock_probe",
-      "parameters": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "type": "function"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "api.openai.com"
-   },
-   "method": "POST",
-   "url": "https://api.openai.com/v1/responses"
-  }
- },
- "gpt-6.1-sol-oauth": {
-  "client": "ChatCodexOpenAI",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "WakeupQuietGuardMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "draw_chart_annotation",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_annotations",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "oauth",
-   "manifest_model": "gpt-6.1-sol-oauth",
-   "pricing_model_id": "gpt-6.1-sol",
-   "pricing_provider": "codex-oauth",
-   "provider_route": "codex-oauth",
-   "reasoning_effort": "medium"
-  },
-  "request": {
-   "body": {
-    "include": [
-     "reasoning.encrypted_content"
-    ],
-    "input": [
-     {
-      "content": "Look up AAPL.",
-      "role": "user",
-      "type": "message"
-     }
-    ],
-    "instructions": "You are a lock probe.",
-    "model": "gpt-6.1-sol",
-    "reasoning": {
-     "effort": "medium",
-     "summary": "auto"
-    },
-    "store": false,
-    "stream": true,
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "name": "lock_probe",
-      "parameters": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "type": "function"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "chatgpt.com",
-    "originator": "codex_cli_rs"
+    "originator": "codex_cli_rs",
+    "x-codex-exclude": "tools,usage.attribution",
+    "x-codex-exclude-stream-fields": "delta.sequence_number,reasoning.added.encrypted_content"
    },
    "method": "POST",
    "url": "https://chatgpt.com/backend-api/codex/responses"
@@ -3609,6 +3037,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -3618,12 +3047,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -3636,6 +3068,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -3643,7 +3076,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3657,17 +3090,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -3742,6 +3175,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -3751,12 +3185,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -3769,6 +3206,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -3776,7 +3214,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3790,17 +3228,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -3821,12 +3259,16 @@
     ],
     "input": [
      {
+      "content": "You are a lock probe.",
+      "role": "developer",
+      "type": "message"
+     },
+     {
       "content": "Look up AAPL.",
       "role": "user",
       "type": "message"
      }
     ],
-    "instructions": "You are a lock probe.",
     "model": "gpt-6.1-terra",
     "reasoning": {
      "effort": "medium",
@@ -3858,13 +3300,15 @@
     "connection": "keep-alive",
     "content-type": "application/json",
     "host": "chatgpt.com",
-    "originator": "codex_cli_rs"
+    "originator": "codex_cli_rs",
+    "x-codex-exclude": "tools,usage.attribution",
+    "x-codex-exclude-stream-fields": "delta.sequence_number,reasoning.added.encrypted_content"
    },
    "method": "POST",
    "url": "https://chatgpt.com/backend-api/codex/responses"
   }
  },
- "grok-4.3": {
+ "gpt-6.2-astra": {
   "client": "ChatOpenAI",
   "graph_build": {
    "middleware": [
@@ -3873,6 +3317,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -3882,12 +3327,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -3900,6 +3348,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -3907,7 +3356,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -3921,17 +3370,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -3939,17 +3388,14 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "grok-4.3",
-   "pricing_model_id": "grok-4.3",
-   "pricing_provider": "xai",
-   "provider_route": "xai",
+   "manifest_model": "gpt-6.2-astra",
+   "pricing_model_id": "gpt-6.2-astra",
+   "pricing_provider": "openai",
+   "provider_route": "openai",
    "reasoning_effort": "medium"
   },
   "request": {
    "body": {
-    "include": [
-     "reasoning.encrypted_content"
-    ],
     "input": [
      {
       "content": "You are a lock probe.",
@@ -3962,12 +3408,14 @@
       "type": "message"
      }
     ],
-    "model": "grok-4.3",
+    "model": "gpt-6.2-astra",
+    "prompt_cache_options": {
+     "mode": "implicit"
+    },
     "reasoning": {
      "effort": "medium",
      "summary": "auto"
     },
-    "store": false,
     "stream": false,
     "tools": [
      {
@@ -3992,14 +3440,14 @@
     "accept": "application/json",
     "connection": "keep-alive",
     "content-type": "application/json",
-    "host": "api.x.ai"
+    "host": "api.openai.com"
    },
    "method": "POST",
-   "url": "https://api.x.ai/v1/responses"
+   "url": "https://api.openai.com/v1/responses"
   }
  },
- "grok-4.3-oauth": {
-  "client": "ChatOpenAI",
+ "gpt-6.2-astra-oauth": {
+  "client": "ChatCodexOpenAI",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
@@ -4007,6 +3455,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -4016,12 +3465,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -4034,6 +3486,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -4041,7 +3494,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4055,17 +3508,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -4073,10 +3526,10 @@
   },
   "metadata": {
    "billing_type": "oauth",
-   "manifest_model": "grok-4.3-oauth",
-   "pricing_model_id": "grok-4.3",
-   "pricing_provider": "grok-oauth",
-   "provider_route": "grok-oauth",
+   "manifest_model": "gpt-6.2-astra-oauth",
+   "pricing_model_id": "gpt-6.2-astra",
+   "pricing_provider": "codex-oauth",
+   "provider_route": "codex-oauth",
    "reasoning_effort": "medium"
   },
   "request": {
@@ -4087,7 +3540,7 @@
     "input": [
      {
       "content": "You are a lock probe.",
-      "role": "system",
+      "role": "developer",
       "type": "message"
      },
      {
@@ -4096,13 +3549,13 @@
       "type": "message"
      }
     ],
-    "model": "grok-4.3",
+    "model": "gpt-6.2-astra",
     "reasoning": {
      "effort": "medium",
      "summary": "auto"
     },
     "store": false,
-    "stream": false,
+    "stream": true,
     "tools": [
      {
       "description": "Look up a symbol.",
@@ -4126,13 +3579,16 @@
     "accept": "application/json",
     "connection": "keep-alive",
     "content-type": "application/json",
-    "host": "api.x.ai"
+    "host": "chatgpt.com",
+    "originator": "codex_cli_rs",
+    "x-codex-exclude": "tools,usage.attribution",
+    "x-codex-exclude-stream-fields": "delta.sequence_number,reasoning.added.encrypted_content"
    },
    "method": "POST",
-   "url": "https://api.x.ai/v1/responses"
+   "url": "https://chatgpt.com/backend-api/codex/responses"
   }
  },
- "grok-4.5": {
+ "gpt-6.2-sol": {
   "client": "ChatOpenAI",
   "graph_build": {
    "middleware": [
@@ -4141,6 +3597,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -4150,12 +3607,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -4168,6 +3628,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -4175,7 +3636,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4189,17 +3650,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -4207,17 +3668,14 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "grok-4.5",
-   "pricing_model_id": "grok-4.5",
-   "pricing_provider": "xai",
-   "provider_route": "xai",
+   "manifest_model": "gpt-6.2-sol",
+   "pricing_model_id": "gpt-6.2-sol",
+   "pricing_provider": "openai",
+   "provider_route": "openai",
    "reasoning_effort": "medium"
   },
   "request": {
    "body": {
-    "include": [
-     "reasoning.encrypted_content"
-    ],
     "input": [
      {
       "content": "You are a lock probe.",
@@ -4230,12 +3688,14 @@
       "type": "message"
      }
     ],
-    "model": "grok-4.5",
+    "model": "gpt-6.2-sol",
+    "prompt_cache_options": {
+     "mode": "implicit"
+    },
     "reasoning": {
      "effort": "medium",
      "summary": "auto"
     },
-    "store": false,
     "stream": false,
     "tools": [
      {
@@ -4260,14 +3720,14 @@
     "accept": "application/json",
     "connection": "keep-alive",
     "content-type": "application/json",
-    "host": "api.x.ai"
+    "host": "api.openai.com"
    },
    "method": "POST",
-   "url": "https://api.x.ai/v1/responses"
+   "url": "https://api.openai.com/v1/responses"
   }
  },
- "grok-4.5-oauth": {
-  "client": "ChatOpenAI",
+ "gpt-6.2-sol-oauth": {
+  "client": "ChatCodexOpenAI",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
@@ -4275,6 +3735,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -4284,12 +3745,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -4302,6 +3766,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -4309,7 +3774,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4323,17 +3788,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -4341,10 +3806,10 @@
   },
   "metadata": {
    "billing_type": "oauth",
-   "manifest_model": "grok-4.5-oauth",
-   "pricing_model_id": "grok-4.5",
-   "pricing_provider": "grok-oauth",
-   "provider_route": "grok-oauth",
+   "manifest_model": "gpt-6.2-sol-oauth",
+   "pricing_model_id": "gpt-6.2-sol",
+   "pricing_provider": "codex-oauth",
+   "provider_route": "codex-oauth",
    "reasoning_effort": "medium"
   },
   "request": {
@@ -4355,7 +3820,7 @@
     "input": [
      {
       "content": "You are a lock probe.",
-      "role": "system",
+      "role": "developer",
       "type": "message"
      },
      {
@@ -4364,13 +3829,13 @@
       "type": "message"
      }
     ],
-    "model": "grok-4.5",
+    "model": "gpt-6.2-sol",
     "reasoning": {
      "effort": "medium",
      "summary": "auto"
     },
     "store": false,
-    "stream": false,
+    "stream": true,
     "tools": [
      {
       "description": "Look up a symbol.",
@@ -4394,10 +3859,13 @@
     "accept": "application/json",
     "connection": "keep-alive",
     "content-type": "application/json",
-    "host": "api.x.ai"
+    "host": "chatgpt.com",
+    "originator": "codex_cli_rs",
+    "x-codex-exclude": "tools,usage.attribution",
+    "x-codex-exclude-stream-fields": "delta.sequence_number,reasoning.added.encrypted_content"
    },
    "method": "POST",
-   "url": "https://api.x.ai/v1/responses"
+   "url": "https://chatgpt.com/backend-api/codex/responses"
   }
  },
  "grok-4.6": {
@@ -4409,6 +3877,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -4418,12 +3887,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -4436,6 +3908,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -4443,7 +3916,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4457,17 +3930,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -4543,6 +4016,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -4552,12 +4026,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -4570,6 +4047,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -4577,7 +4055,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4591,17 +4069,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -4677,6 +4155,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -4686,12 +4165,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -4704,6 +4186,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -4711,7 +4194,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4725,17 +4208,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -4811,6 +4294,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -4820,12 +4304,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -4838,6 +4325,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -4845,7 +4333,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4859,17 +4347,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -4945,6 +4433,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -4954,12 +4443,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -4972,6 +4464,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -4979,7 +4472,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -4993,17 +4486,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -5077,6 +4570,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -5086,12 +4580,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -5104,6 +4601,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -5111,7 +4609,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5125,17 +4623,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -5200,136 +4698,6 @@
    "url": "https://api.x.ai/v1/responses"
   }
  },
- "kimi-k3-coding": {
-  "client": "ChatOpenAI",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "WakeupQuietGuardMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "draw_chart_annotation",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_annotations",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "byok",
-   "manifest_model": "kimi-k3-coding",
-   "pricing_model_id": "k3",
-   "pricing_provider": "moonshot-coding",
-   "provider_route": "moonshot-coding",
-   "reasoning_effort": "high"
-  },
-  "request": {
-   "body": {
-    "input": [
-     {
-      "content": "You are a lock probe.",
-      "role": "system",
-      "type": "message"
-     },
-     {
-      "content": "Look up AAPL.",
-      "role": "user",
-      "type": "message"
-     }
-    ],
-    "model": "k3",
-    "reasoning": {
-     "effort": "high",
-     "summary": "auto"
-    },
-    "stream": false,
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "name": "lock_probe",
-      "parameters": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "type": "function"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "api.kimi.ai"
-   },
-   "method": "POST",
-   "url": "https://api.kimi.ai/coding/v1/responses"
-  }
- },
  "kimi-k3.1-pro": {
   "client": "ChatAnthropic",
   "graph_build": {
@@ -5339,6 +4707,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -5348,12 +4717,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -5366,6 +4738,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -5373,7 +4746,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5387,17 +4760,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -5464,6 +4837,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -5473,12 +4847,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -5491,6 +4868,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -5498,7 +4876,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5512,17 +4890,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -5594,6 +4972,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -5603,12 +4982,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -5621,6 +5003,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -5628,7 +5011,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5642,17 +5025,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -5719,6 +5102,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -5728,12 +5112,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -5746,6 +5133,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -5753,7 +5141,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -5767,17 +5155,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -5840,131 +5228,6 @@
    "url": "https://api.kimi.ai/coding/v1/responses"
   }
  },
- "minimax-m3": {
-  "client": "ChatAnthropic",
-  "graph_build": {
-   "middleware": [
-    "FrozenPromptMiddleware",
-    "TimeUpToolStopMiddleware",
-    "LargeResultEvictionMiddleware",
-    "SubAgentMiddleware",
-    "WakeupQuietGuardMiddleware",
-    "CreditGateMiddleware",
-    "RepeatCallGuardMiddleware",
-    "ToolArgumentParsingMiddleware",
-    "ComputerArgumentGuardMiddleware",
-    "ProtectedPathMiddleware",
-    "CodeValidationMiddleware",
-    "ToolErrorHandlingMiddleware",
-    "LeakDetectionMiddleware",
-    "ToolResultNormalizationMiddleware",
-    "FileOperationMiddleware",
-    "ProvenanceMiddleware",
-    "SkillsMiddleware",
-    "SteeringMiddleware",
-    "BackgroundSubagentMiddleware",
-    "AskUserMiddleware",
-    "StreamHeartbeatMiddleware",
-    "CompactionMiddleware",
-    "ModelResilienceMiddleware",
-    "MultimodalStripMiddleware",
-    "MultimodalMiddleware",
-    "AnthropicPromptCachingMiddleware",
-    "SystemPromptCacheMiddleware",
-    "ToolSurfaceMiddleware",
-    "EmptyToolCallRetryMiddleware",
-    "PatchToolCallsMiddleware",
-    "TurnContextMiddleware",
-    "BaselineContextMiddleware",
-    "NotesDueMiddleware",
-    "RowCarrierMiddleware",
-    "SystemPinMiddleware",
-    "ReasoningCompatibilityMiddleware"
-   ],
-   "model_is_the_client": true,
-   "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
-   "tools": [
-    "AskUserQuestion",
-    "Bash",
-    "Edit",
-    "ExecuteCode",
-    "GetPreviewUrl",
-    "Glob",
-    "Grep",
-    "Read",
-    "RunWorkflow",
-    "ShowWidget",
-    "TaskOutput",
-    "ThreadStatus",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-    "draw_chart_annotation",
-    "get_company_overview",
-    "get_daily_prices",
-    "get_market_overview",
-    "get_options_chain",
-    "get_quote",
-    "get_sec_filing",
-    "manage_chart_annotations",
-    "reply_to_comment",
-    "schedule_wakeup",
-    "screen_stocks"
-   ]
-  },
-  "metadata": {
-   "billing_type": "byok",
-   "manifest_model": "minimax-m3",
-   "pricing_model_id": "MiniMax-M3",
-   "pricing_provider": "minimax",
-   "provider_route": "minimax",
-   "reasoning_effort": "high"
-  },
-  "request": {
-   "body": {
-    "max_tokens": 128000,
-    "messages": [
-     {
-      "content": "Look up AAPL.",
-      "role": "user"
-     }
-    ],
-    "model": "MiniMax-M3",
-    "stream": true,
-    "system": "You are a lock probe.",
-    "thinking": {
-     "type": "adaptive"
-    },
-    "tools": [
-     {
-      "description": "Look up a symbol.",
-      "input_schema": {
-       "properties": {
-        "symbol": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "symbol"
-       ],
-       "type": "object"
-      },
-      "name": "lock_probe"
-     }
-    ]
-   },
-   "headers": {
-    "accept": "application/json",
-    "anthropic-version": "2023-06-01",
-    "connection": "keep-alive",
-    "content-type": "application/json",
-    "host": "api.minimax.io"
-   },
-   "method": "POST",
-   "url": "https://api.minimax.io/anthropic/v1/messages"
-  }
- },
  "minimax-m3.1-flash": {
   "client": "ChatAnthropic",
   "graph_build": {
@@ -5974,6 +5237,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -5983,12 +5247,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -6001,6 +5268,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -6008,7 +5276,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6022,17 +5290,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -6090,8 +5358,8 @@
    "url": "https://api.minimax.io/anthropic/v1/messages"
   }
  },
- "qwen3.7-plus": {
-  "client": "ChatDashScope",
+ "minimax-m4": {
+  "client": "ChatAnthropic",
   "graph_build": {
    "middleware": [
     "FrozenPromptMiddleware",
@@ -6099,6 +5367,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -6108,12 +5377,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -6126,6 +5398,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -6133,7 +5406,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6147,17 +5420,147 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
+    "reply_to_comment",
+    "schedule_wakeup",
+    "screen_stocks"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "minimax-m4",
+   "pricing_model_id": "MiniMax-M4",
+   "pricing_provider": "minimax",
+   "provider_route": "minimax",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 128000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "model": "MiniMax-M4",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.minimax.io"
+   },
+   "method": "POST",
+   "url": "https://api.minimax.io/anthropic/v1/messages"
+  }
+ },
+ "qwen3.7-plus": {
+  "client": "ChatDashScope",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "PatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -6229,6 +5632,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -6238,12 +5642,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -6256,6 +5663,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -6263,7 +5671,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6277,17 +5685,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -6359,6 +5767,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -6368,12 +5777,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -6386,6 +5798,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -6393,7 +5806,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6407,17 +5820,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -6489,6 +5902,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -6498,12 +5912,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -6516,6 +5933,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -6523,7 +5941,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "65c7c3deab38ee84522565a747820b853082392fbbcf79c19afb2bf474d6de3b",
+   "system_prompt_sha256": "72a05c03f81d363d2d5223ca4d11a9f17ada74f15bd5578f68549ace559ab105",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6537,17 +5955,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -6610,7 +6028,7 @@
    "url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/responses"
   }
  },
- "qwen3.8-max": {
+ "qwen4-max": {
   "client": "ChatDashScope",
   "graph_build": {
    "middleware": [
@@ -6619,6 +6037,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -6628,12 +6047,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -6646,6 +6068,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -6653,7 +6076,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6667,17 +6090,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -6685,11 +6108,11 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "qwen3.8-max",
-   "pricing_model_id": "qwen3.8-max",
+   "manifest_model": "qwen4-max",
+   "pricing_model_id": "qwen4-max",
    "pricing_provider": "dashscope",
    "provider_route": "dashscope",
-   "reasoning_effort": "medium"
+   "reasoning_effort": "high"
   },
   "request": {
    "body": {
@@ -6705,9 +6128,9 @@
       "type": "message"
      }
     ],
-    "model": "qwen3.8-max",
+    "model": "qwen4-max",
     "reasoning": {
-     "effort": "medium"
+     "effort": "high"
     },
     "stream": false,
     "tools": [
@@ -6740,7 +6163,7 @@
    "url": "https://dashscope.aliyuncs.com/compatible-mode/v1/responses"
   }
  },
- "qwen3.8-max-intl": {
+ "qwen4-max-intl": {
   "client": "ChatDashScope",
   "graph_build": {
    "middleware": [
@@ -6749,6 +6172,7 @@
     "LargeResultEvictionMiddleware",
     "SubAgentMiddleware",
     "WakeupQuietGuardMiddleware",
+    "PlanCloseOutMiddleware",
     "CreditGateMiddleware",
     "RepeatCallGuardMiddleware",
     "ToolArgumentParsingMiddleware",
@@ -6758,12 +6182,15 @@
     "ToolErrorHandlingMiddleware",
     "LeakDetectionMiddleware",
     "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
     "FileOperationMiddleware",
     "ProvenanceMiddleware",
     "SkillsMiddleware",
     "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
+    "PlanStateMiddleware",
     "StreamHeartbeatMiddleware",
     "CompactionMiddleware",
     "ModelResilienceMiddleware",
@@ -6776,6 +6203,7 @@
     "PatchToolCallsMiddleware",
     "TurnContextMiddleware",
     "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
     "NotesDueMiddleware",
     "RowCarrierMiddleware",
     "SystemPinMiddleware",
@@ -6783,7 +6211,7 @@
    ],
    "model_is_the_client": true,
    "state_schema": "MainAgentState",
-   "system_prompt_sha256": "9ec7a8264c56cff7f57212cbc05507720fe4f30d555fb9dd395dfe6de9150ecd",
+   "system_prompt_sha256": "eab19abaf0984d35bf51461bf6c34eaa9ed42c173793f777b56955818e4fea0a",
    "tools": [
     "AskUserQuestion",
     "Bash",
@@ -6797,17 +6225,17 @@
     "ShowWidget",
     "TaskOutput",
     "ThreadStatus",
+    "UpdatePlan",
     "WebFetch",
     "WebSearch",
     "Write",
-    "draw_chart_annotation",
     "get_company_overview",
     "get_daily_prices",
     "get_market_overview",
     "get_options_chain",
     "get_quote",
     "get_sec_filing",
-    "manage_chart_annotations",
+    "manage_chart_layers",
     "reply_to_comment",
     "schedule_wakeup",
     "screen_stocks"
@@ -6815,11 +6243,11 @@
   },
   "metadata": {
    "billing_type": "byok",
-   "manifest_model": "qwen3.8-max-intl",
-   "pricing_model_id": "qwen3.8-max",
+   "manifest_model": "qwen4-max-intl",
+   "pricing_model_id": "qwen4-max",
    "pricing_provider": "dashscope-intl",
    "provider_route": "dashscope-intl",
-   "reasoning_effort": "medium"
+   "reasoning_effort": "high"
   },
   "request": {
    "body": {
@@ -6835,9 +6263,9 @@
       "type": "message"
      }
     ],
-    "model": "qwen3.8-max",
+    "model": "qwen4-max",
     "reasoning": {
-     "effort": "medium"
+     "effort": "high"
     },
     "stream": false,
     "tools": [

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Select } from '@/components/ui/select';
@@ -41,6 +41,9 @@ export function GeneralPanel() {
   const languageId = useId();
   // The pick shows at once; the account catches up when the save lands.
   const [timezoneDraft, setTimezoneDraft] = useState<string | null>(null);
+  // Counts the picks, so a failed save clears only a draft no later pick has
+  // replaced, even one naming the same zone.
+  const timezonePicks = useRef(0);
   const timezone = timezoneDraft ?? ((authUser?.timezone as string) || '');
   const [shareLinkOpen, setShareLinkOpenState] = useState(getShareLinkOpen);
 
@@ -54,7 +57,7 @@ export function GeneralPanel() {
 
   return (
     <>
-      <SettingsGroup title={t('settings.regionGroup')}>
+      <SettingsGroup title={t('settings:regionGroup')}>
         <SettingRow {...copy(SETTINGS.language)} htmlFor={languageId} wide>
           <Select
             id={languageId}
@@ -75,10 +78,17 @@ export function GeneralPanel() {
             value={timezone}
             onChange={(next: string) => {
               setTimezoneDraft(next);
-              void saveUser({ timezone: next });
+              const pick = ++timezonePicks.current;
+              const saved = updateUser({ timezone: next });
+              // A pick that did not save goes back to the account's zone, unless
+              // a later pick has taken its place.
+              saved.catch(() => {
+                if (timezonePicks.current === pick) setTimezoneDraft(null);
+              });
+              void reportFailure(saved);
             }}
             home={{ zone: deviceTimezone(), label: t('timezone.thisDevice') }}
-            placeholder={t('settings.selectTimezone')}
+            placeholder={t('settings:selectTimezone')}
             className="w-full"
             // The card fill the language select beside it takes.
             triggerClassName="bg-(--color-bg-card)"
@@ -88,20 +98,20 @@ export function GeneralPanel() {
 
       {/* Desktop only: the browser has tabs, and keeps them for these links. */}
       {isDesktopShell() && (
-        <SettingsGroup title={t('settings.desktopGroup')}>
+        <SettingsGroup title={t('settings:desktopGroup')}>
           <SegmentedRow
             {...copy(SETTINGS.linkTarget)}
             value={shareLinkOpen}
             onChange={(v) => { setShareLinkOpen(v); setShareLinkOpenState(v); }}
             options={[
-              { value: 'panel', label: t('settings.shareLinkOpenPanel') },
-              { value: 'browser', label: t('settings.shareLinkOpenBrowser') },
+              { value: 'panel', label: t('settings:shareLinkOpenPanel') },
+              { value: 'browser', label: t('settings:shareLinkOpenBrowser') },
             ]}
           />
         </SettingsGroup>
       )}
 
-      <SettingsGroup title={t('settings.helpGroup')}>
+      <SettingsGroup title={t('settings:helpGroup')}>
         <SettingRow {...copy(SETTINGS.guides)}>
           <div className="flex flex-wrap gap-2">
             <Button

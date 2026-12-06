@@ -1,4 +1,5 @@
 import React from 'react';
+import { TickerLabel } from '@/components/TickerLogo';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
 import { formatMoney } from '@/lib/bars';
@@ -9,7 +10,7 @@ import { extendedHoursLabel, marketStatusLabel } from './cardWords';
 import { FreshnessBadge } from './FreshnessBadge';
 import { DualName, PriceHero } from './PriceHero';
 import { TermCard, TermChange, TermRange, TermTag } from './TermCard';
-import { percentMove } from './termChange';
+import { percentMove } from '@/lib/priceMove';
 import { useCardNarrow } from './termContext';
 import { commonFreshness } from './termFreshness';
 import { TermTable, type TermColumn } from './TermTable';
@@ -83,6 +84,7 @@ function QuoteHero({
   return (
     <TermCard
       title={d.symbol}
+      symbol={d.symbol}
       sub={d.name && <DualName first={d.name} second={narrow ? null : d.secondaryName} />}
       meta={[status && <TermTag key="status">{marketStatusLabel(t, status)}</TermTag>, !narrow && stampEl]}
       onClick={onClick}
@@ -94,10 +96,10 @@ function QuoteHero({
       >
         {hasRange(d) && (
           <div className="term-line term-range-line">
-            <span className="term-t3 term-label">{t('toolArtifact.low')}</span>
+            <span className="term-t3 term-label">{t('toolArtifact:low')}</span>
             <span>{money(d.low)}</span>
             <TermRange low={d.low} high={d.high} value={d.price} fill />
-            <span className="term-t3 term-label">{t('toolArtifact.high')}</span>
+            <span className="term-t3 term-label">{t('toolArtifact:high')}</span>
             <span>{money(d.high)}</span>
           </div>
         )}
@@ -161,14 +163,14 @@ function QuoteTable({
   const columns: Array<TermColumn<QuoteDisplay>> = [
     {
       key: 'sym',
-      label: t('toolArtifact.termHead.sym'),
+      label: t('toolArtifact:termHead.sym'),
       fill: 'clip',
       className: 'term-code',
       cell: (d) => {
         const status = rowStatus(d);
         return (
           <>
-            <span className="term-strong">{d.symbol}</span>
+            <TickerLabel symbol={d.symbol} className="term-strong" />
             {/* Only a row whose freshness differs from the header's keeps a
                 mark, or one whose venue time has no column to sit in: the
                 mark's tooltip carries it. */}
@@ -182,7 +184,7 @@ function QuoteTable({
     },
     {
       key: 'name',
-      label: t('toolArtifact.termHead.name'),
+      label: t('toolArtifact:termHead.name'),
       fill: 'clip',
       className: 'term-t3',
       show: showName,
@@ -190,7 +192,7 @@ function QuoteTable({
     },
     {
       key: 'ext',
-      label: oneSession ? extendedHoursLabel(t, extRows[0]?.status, 'long') : t('toolArtifact.termHead.extended'),
+      label: oneSession ? extendedHoursLabel(t, extRows[0]?.status, 'long') : t('toolArtifact:termHead.extended'),
       num: true,
       className: 'term-t3',
       show: showExt,
@@ -210,14 +212,14 @@ function QuoteTable({
     },
     {
       key: 'range',
-      label: t('toolArtifact.termHead.dayRange'),
+      label: t('toolArtifact:termHead.dayRange'),
       num: true,
       show: !narrow && displays.some(hasRange),
       cell: (d) => <TermRange low={d.low} high={d.high} value={d.price} />,
     },
     {
       key: 'asOf',
-      label: t('toolArtifact.termHead.asOf'),
+      label: t('toolArtifact:termHead.asOf'),
       num: true,
       className: 'term-t3',
       show: showStamps,
@@ -225,17 +227,17 @@ function QuoteTable({
       title: (d) => {
         const stamp = stampOf(d);
         if (!stamp) return undefined;
-        return d.printed ? localTitle(asOfTs, locale) : t('toolArtifact.retrievedAt', { time: stamp });
+        return d.printed ? localTitle(asOfTs, locale) : t('toolArtifact:retrievedAt', { time: stamp });
       },
       cell: stampOf,
     },
-    { key: 'last', label: t('toolArtifact.termHead.last'), num: true, cell: (d) => (d.price != null ? money(d.price, d) : '') },
-    { key: 'change', label: t('toolArtifact.termHead.change'), num: true, cell: (d) => <TermChange value={d.changePct} /> },
+    { key: 'last', label: t('toolArtifact:termHead.last'), num: true, cell: (d) => (d.price != null ? money(d.price, d) : '') },
+    { key: 'change', label: t('toolArtifact:termHead.change'), num: true, cell: (d) => <TermChange value={d.changePct} /> },
   ];
 
   return (
     <TermCard
-      title={allLive ? t('toolArtifact.liveQuotes') : t('toolArtifact.quotes')}
+      title={allLive ? t('toolArtifact:liveQuotes') : t('toolArtifact:quotes')}
       meta={[
         sharedTag && statusTag(sharedTag),
         common && <FreshnessBadge key="fresh" tier={common.tier} freshness={common.freshness} source={common.source} />,

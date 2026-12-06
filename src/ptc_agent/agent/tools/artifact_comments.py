@@ -4,7 +4,10 @@ from typing import Any
 
 import structlog
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool, tool
+from langchain_core.tools import BaseTool
+
+from ptc_agent.core.paths import drive_file_path
+from src.tools.turn_tool import turn_tool
 
 logger = structlog.get_logger(__name__)
 
@@ -25,16 +28,16 @@ def _shown(body: str) -> tuple[str, bool]:
 
 
 def create_reply_to_comment_tool() -> BaseTool:
-    @tool(response_format="content_and_artifact")
+    @turn_tool(response_format="content_and_artifact")
     async def reply_to_comment(
         comment_id: str,
         text: str,
         config: RunnableConfig,
         resolve: bool = False,
     ) -> tuple[str, dict[str, Any]]:
-        """Answer a comment the user left on a file. The answer shows under that comment beside the file.
+        """Answer a comment the user left on a file or a chart. The answer shows under that comment.
 
-        If the comment asked for a change, edit the file in <file>, then say in the reply what changed.
+        If the comment asked for a change, make it first, then say in the reply what changed.
 
         Args:
             comment_id: The comment's id, from its block in the user's message.
@@ -87,10 +90,18 @@ def create_reply_to_comment_tool() -> BaseTool:
             artifact_id=reply.artifact_id,
             workspace_id=reply.workspace_id,
             path=reply.path,
+            kind=reply.kind,
             thread_id=str(thread_id),
             comment_ids=[comment_id],
         )
-        where = f"comment {reply.number} on {reply.path}"
+        if reply.kind == "chart":
+            on = f"the {reply.place} chart"
+        elif reply.kind == "drive":
+            # Where the comment named it, the same in every folder.
+            on = drive_file_path(reply.place)
+        else:
+            on = reply.place
+        where = f"comment {reply.number} on {on}"
         if reply.kept_open:
             content = (
                 f"Replied to {where}. It stays open: the user has written more in "
@@ -106,6 +117,7 @@ def create_reply_to_comment_tool() -> BaseTool:
             "artifact_id": reply.artifact_id,
             "workspace_id": reply.workspace_id,
             "path": reply.path,
+            "kind": reply.kind,
             "comment_id": comment_id,
             "number": reply.number,
             "resolved": reply.resolved,

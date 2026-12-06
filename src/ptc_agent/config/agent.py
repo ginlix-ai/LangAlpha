@@ -7,9 +7,10 @@ Use src.config.loaders for file-based loading.
 """
 
 import os
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NotRequired, Protocol, TypedDict, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -33,12 +34,14 @@ if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
 
 
-class SubagentModel(TypedDict):
-    """The model a subagent runs when it is not its launcher's: the catalog
-    name and the provider serving it."""
+class RunModel(TypedDict):
+    """The model a run is on, as its card names it: the catalog name, the
+    provider serving it, and the level it sends (absent for a model with no
+    levels). Named for every run, its launcher's model included."""
 
     id: str
     provider: str
+    effort: NotRequired[str]
 
 
 class CredentialSource(StrEnum):
@@ -55,20 +58,43 @@ class CredentialSource(StrEnum):
     NONE = "none"
 
 
+#: Who a model call bills, as the model picker and a failed turn's card name
+#: it. ``local`` is a server on the user's machine, which nobody bills.
+Payer = Literal["subscription", "own_key", "credits", "server_key", "local"]
+
+
+class CredentialPayer(NamedTuple):
+    """Who the turn's credential bills, and the user's account it bills when
+    it is theirs (``DeepSeek``, ``ChatGPT``, ``GLM Coding Plan``)."""
+
+    payer: Payer
+    account: str | None = None
+
+
 class IdleCompactConfig(BaseModel):
     """Compaction of a thread idle after a turn, while its prompt cache is
     warm, on routes whose cache entries live an hour (see
-    ``compaction.rebuild.TurnStartRebuilds.idle``). On only with the
+    ``compaction.rebuild.TurnStartRebuilds.idle``, and for a Claude Code
+    session ``CompactionRules.idle_plan``). On only with the
     ``idle_compaction`` feature (``src.config.features``)."""
 
     #: The least context an idle thread is summarized at keeping its tail
-    #: (I2); None takes ``cold_compact_tokens``. Never where the user turned
-    #: the summary after a break off (see ``CompactionConfig.idle_tokens``).
+    #: (I2), and a Claude Code session compacted at; None takes
+    #: ``cold_compact_tokens``. Never where the user turned the summary after
+    #: a break off (see ``CompactionConfig.idle_tokens``).
     threshold_tokens: int | None = Field(default=None, ge=0)
     #: How long before the cache entry the summary reads expires it fires:
     #: a minute past the five a firing is given up at, so a sweep or two can
     #: claim it, and under the hour.
     lead_seconds: int = Field(default=900, ge=360, lt=3600)
+    #: Start a computer the idle sweep stopped (a Daytona or E2B one, not
+    #: always-on) to run the summary; the sweep stops it again an idle
+    #: timeout later unless it is used. Off, a thread
+    #: there is not summarized: the sweep stops it within twenty minutes,
+    #: well before any firing. A machine the user brings is never started,
+    #: and a Claude Code thread whose CLI runs off the workspace's computer
+    #: needs none of it.
+    start_computer: bool = True
 
 
 class CompactionConfig(BaseModel):
@@ -341,6 +367,143 @@ class LLMConfig(BaseModel):
         return list(dict.fromkeys(m for m in self.fallback or () if m and m != model))
 
 
+class Admitted(NamedTuple):
+    """What admission let a Claude Code CLI run on: ``hosted``, its credential
+    on a cloud computer (``saved_token`` or ``stored_token``, None on an own
+    computer), ``saved``, which setup token the user saved it may sign in
+    with, there or relayed to an own computer (named as ``hosted`` is), None
+    where it may sign in with none, and ``cli_computer``, the own computer
+    the server picked to run it for a workspace on a cloud computer that runs
+    none, None where the workspace's computer or the server runs it."""
+
+    hosted: str | None = None
+    saved: str | None = None
+    cli_computer: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskAsk:
+    """What one Task named for its run: a model and an effort, each None
+    where it named none.
+
+    The run's ledger row keeps it (``facts``) and a resume naming neither
+    carries it over (``from_facts``), so a task stays on what it was asked
+    to run on and never on what that happened to resolve to: a Task naming
+    only an effort leaves its subagent's model free to follow the chat's.
+    """
+
+    model: str | None = None
+    effort: str | None = None
+
+    def __bool__(self) -> bool:
+        return self.model is not None or self.effort is not None
+
+    @property
+    def complete(self) -> bool:
+        return self.model is not None and self.effort is not None
+
+    def over(self, earlier: "TaskAsk") -> "TaskAsk":
+        """This ask, with ``earlier``'s for what it leaves out."""
+        return TaskAsk(self.model or earlier.model, self.effort or earlier.effort)
+
+    def facts(self) -> dict[str, str]:
+        """The run ledger's ``start_task_run`` keyword facts."""
+        return {
+            **({"model_override": self.model} if self.model else {}),
+            **({"effort_override": self.effort} if self.effort else {}),
+        }
+
+    @classmethod
+    def from_facts(cls, facts: dict[str, Any]) -> "TaskAsk":
+        return cls(facts.get("model_override") or None, facts.get("effort_override") or None)
+
+
+@dataclass(frozen=True)
+class RunOn:
+    """What one subagent run is admitted on: its subagent type's, or the
+    model its Task named (``TaskModel.run_on``).
+
+    ``model`` is what the run's card shows, None where no catalog provider
+    serves it.
+    ``claude_code`` is where admission placed its CLI, set only for a run on
+    a Claude Code row, and ``claude_code_model`` the model that CLI runs.
+    ``ask`` is what the Task named, which the run's row keeps for a resume
+    that names none.
+    """
+
+    model: RunModel | None = None
+    claude_code: Admitted | None = None
+    claude_code_model: str | None = None
+    ask: TaskAsk = TaskAsk()
+
+    def admission_kwargs(self) -> dict[str, Any]:
+        """The run ledger's ``start_task_run`` facts."""
+        admitted = self.claude_code
+        return {
+            "model": self.model,
+            "claude_code": admitted is not None,
+            "stored_token": bool(admitted is not None and admitted.saved),
+            "claude_code_model": self.claude_code_model,
+            "cli_computer": admitted.cli_computer if admitted is not None else None,
+            **self.ask.facts(),
+        }
+
+
+@dataclass(frozen=True)
+class TaskModel:
+    """The model one Task runs on in place of its subagent's own, resolved
+    and gated as a turn's own model is.
+
+    ``name`` is the catalog name and ``effort`` the level the client was
+    asked for, which it may send stepped down (``client_effort``). ``model``
+    is what the run's card shows, with the level the client sends.
+    ``claude_code`` is what admission let the run's CLI run on, set only for
+    a Claude Code row.
+    """
+
+    name: str
+    display_name: str
+    client: Any
+    guidance: str
+    model: RunModel | None = None
+    claude_code: Admitted | None = None
+    effort: str | None = None
+
+    @property
+    def on_claude_code(self) -> bool:
+        return self.claude_code is not None
+
+    @property
+    def run_on(self) -> RunOn:
+        return RunOn(
+            model=self.model,
+            claude_code=self.claude_code,
+            claude_code_model=self.client.model if self.on_claude_code else None,
+        )
+
+
+class TaskModelRefused(NamedTuple):
+    """Why a Task cannot run on the model it names: ``message`` is the whole
+    reply to the agent, ``reason`` the short form a resume of a task that
+    ran on it quotes."""
+
+    message: str
+    reason: str
+
+
+@runtime_checkable
+class TaskModelResolver(Protocol):
+    """The models one turn's Tasks name, gated as the turn's own model was."""
+
+    async def resolve(
+        self, ask: TaskAsk, subagent_type: str
+    ) -> "TaskModel | TaskModelRefused | None":
+        """What ``ask`` runs a task of ``subagent_type`` on (no model named:
+        the subagent's own), or why it cannot run there; None where that is
+        the subagent's own model at its own effort."""
+        ...
+
+
 class AgentConfig(BaseModel):
     """Agent-specific configuration.
 
@@ -376,7 +539,7 @@ class AgentConfig(BaseModel):
     #: what the deployment and the manifest declare.
     prompt_guidance: str | None = None
 
-    # Search API provider (tavily, serper, bocha, exa, parallel)
+    # Search API provider (tavily, serper, bocha, exa, parallel, deepseek)
     search_api: str = "tavily"
 
     # Search depth level name from the provider's manifest entry
@@ -415,33 +578,41 @@ class AgentConfig(BaseModel):
     credential_source: CredentialSource = Field(
         default=CredentialSource.NONE, exclude=True
     )
+    # Who that credential bills, as a failed turn names it; set beside it.
+    credential_payer: CredentialPayer | None = Field(default=None, exclude=True)
     subsidiary_llm_clients: dict[str, Any] = Field(default_factory=dict, exclude=True)
     # Scaffolding level per role key, for the model that role actually runs.
     # Written alongside the clients above, because a role without a client of
     # its own still runs a model: by name, or by inheriting the main one.
     role_prompt_guidance: dict[str, str] = Field(default_factory=dict, exclude=True)
-    # Each subagent whose clients above run a model other than the turn's.
+    # The model and level each subagent's runs use, the turn's own included.
     # Admission records it on the run, because nothing downstream of the
     # build can still tell which model a run used.
-    subagent_models: dict[str, SubagentModel] = Field(
+    subagent_models: dict[str, RunModel] = Field(
         default_factory=dict, exclude=True
     )
-    # What a Claude Code turn on a cloud computer was admitted to sign in
-    # with, None on any other turn; the run's row is stamped from it, so the
-    # turn is counted as what admission let it run on.
-    claude_code_hosted: str | None = Field(default=None, exclude=True)
-    # Which setup token the user saved it may sign in with, there or relayed
-    # to an own computer (``saved_token`` or ``stored_token``), None for none.
-    claude_code_saved: str | None = Field(default=None, exclude=True)
+    # The turn's own model and level, as a card names a run's; a dispatched
+    # turn's reply carries it to the Chief of Staff's hand-off card.
+    runs_on: RunModel | None = Field(default=None, exclude=True)
+    # Whether admission let the turn run on Claude Code, which its run's row
+    # is stamped with, so its computer counts its CLI.
+    claude_code: bool = Field(default=False, exclude=True)
+    # What admission let a Claude Code turn run on, None on any other turn;
+    # the run's row is stamped from it, so the turn is counted as what it was
+    # let run on, and its CLI signs in with it.
+    claude_code_admitted: Admitted | None = Field(default=None, exclude=True)
+    # On a turn of another model, what admission let its subagents' Claude
+    # Code pins run on; None where they run the turn's model.
+    claude_code_pins: Admitted | None = Field(default=None, exclude=True)
+    # Resolves the model a Task names for one task, gated as this turn's own
+    # model was; None on a build that never went through the resolver, where
+    # a Task cannot name one.
+    task_models: TaskModelResolver | None = Field(default=None, exclude=True)
     # None permits standalone name resolution; [] means resolution rejected all candidates.
     fallback_llm_clients: list[Any] | None = Field(default=None, exclude=True)
     # Display names aligned index-for-index with ``fallback_llm_clients``
     # (skipped fallbacks drop from both lists).
     fallback_llm_names: list[str] | None = Field(default=None, exclude=True)
-    # Whether the fallbacks are a list the user saved rather than the
-    # deployment's. Only the user's may move a call their own key or
-    # subscription pays for onto the platform's key.
-    fallback_users_choice: bool = Field(default=False, exclude=True)
     # Forwarded by ``get_llm_client()`` to ``create_llm(cache_key=...)`` for
     # the lazy factory path.
     cache_key: str | None = Field(default=None, exclude=True)
@@ -454,6 +625,10 @@ class AgentConfig(BaseModel):
     # with ``SkillsConfig.user_skills_dir``, a config-file path.
     user_skills: list[Any] = Field(default_factory=list, exclude=True)
     disabled_skills: frozenset[str] = Field(default_factory=frozenset, exclude=True)
+    # Shipped skills the turn's computer does not carry (a shared workspace's
+    # leaves out those whose work is a person's own data). Not a disable: a
+    # skill another one requires still goes, and the filesystem scan skips it.
+    withheld_skills: frozenset[str] = Field(default_factory=frozenset, exclude=True)
     user_skill_dir: str | None = Field(default=None, exclude=True)
     # Workspace-tier bodies: a second host dir, because the sandbox delivery
     # path uploads ``user_skill_dir`` wholesale and must not touch these.

@@ -7,6 +7,7 @@ This module contains middleware classes that handle tool input/output processing
 """
 
 from .argument_parsing import ToolArgumentParsingMiddleware
+from .asset_gate import AssetGateMiddleware
 from .code_validation import CodeValidationMiddleware
 from .computer_guard import ComputerArgumentGuardMiddleware
 from .empty_call_retry import EmptyToolCallRetryMiddleware
@@ -17,10 +18,17 @@ from .error_handling import (
 from .leak_detection import LeakDetectionMiddleware
 from .protected_path import ProtectedPathMiddleware
 from .result_normalization import ToolResultNormalizationMiddleware
+from .unreachable_stop import (
+    ComputerUnreachableError,
+    ComputerUnreachableStopMiddleware,
+)
 
 __all__ = [
+    "AssetGateMiddleware",
     "CodeValidationMiddleware",
     "ComputerArgumentGuardMiddleware",
+    "ComputerUnreachableError",
+    "ComputerUnreachableStopMiddleware",
     "EmptyToolCallRetryMiddleware",
     "LeakDetectionMiddleware",
     "ProtectedPathMiddleware",

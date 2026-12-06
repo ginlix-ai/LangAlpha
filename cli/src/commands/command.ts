@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
-import { Args, type Flag, type Flags, type Parsed, parse } from "../args.js";
+import { Args, asUsage, type Flag, type Flags, type Parsed, parse } from "../args.js";
 import { CliError, Exit, usage } from "../errors.js";
+import { bind as bindOperands, flagName, operandSpec, type Selection as GrammarSelection, select as selectIn } from "../grammar.js";
 import type { Api, Query } from "../http.js";
 import { print } from "../output.js";
 
@@ -20,28 +21,37 @@ export const GLOBAL = {
 
 export type GlobalFlag = keyof typeof GLOBAL;
 
-export interface Ctx<F extends string = string, O extends string = string> {
+export interface Ctx<F extends string = string, O extends string = string, P extends string = string> {
   api: Api;
-  args: Args<F | GlobalFlag, O>;
+  args: Args<F | GlobalFlag, O, P>;
   json: boolean;
 }
 
-type OperandName<S> = S extends `${infer N}...` ? N : S;
+type RequiredOperand<S> = S extends `${string}?` ? never : S extends `${infer N}...` ? N : S;
+type OptionalOperand<S> = S extends `${infer N}...?` ? N : S extends `${infer N}?` ? N : never;
 
 /** A command, declared once: the parser accepts exactly what it declares and
  *  the help lists exactly that, so the two cannot drift apart. */
 export interface Command<O extends readonly string[] = readonly string[], F extends Flags = Flags> {
   words: readonly string[];
   summary: string;
-  /** All required, in order; a last one ending in ``...`` takes the rest of
-   *  the words, joined, so a message needs no quotes. */
+  /** All required, in order, but a last one ending in ``?``, which may be
+   *  left out; a last one ending in ``...`` takes the rest of the words,
+   *  joined, so a message needs no quotes (``...?`` may also be left out). */
   operands?: O;
   flags?: F;
-  run(ctx: Ctx<Extract<keyof F, string>, OperandName<O[number]>>): Promise<number | void>;
+  /** Rewrites the parsed words before they are bound, for a command whose operands
+   *  may be named in another form than the one it takes. */
+  prepare?(parsed: Parsed): Parsed;
+  run(ctx: Ctx<Extract<keyof F, string>, RequiredOperand<O[number]>, OptionalOperand<O[number]>>): Promise<number | void>;
 }
 
 /** Infers the operand and flag names, so ``run`` is typed by its own spec. */
 export function command<const O extends readonly string[] = [], F extends Flags = {}>(c: Command<O, F>): Command<O, F> {
+  const optional = (c.operands ?? []).findIndex((o) => operandSpec(o).optional);
+  if (optional !== -1 && optional !== c.operands!.length - 1) {
+    throw new Error(`${c.words.join(" ")}: optional operand <${c.operands![optional]}> must be last`);
+  }
   return c;
 }
 
@@ -49,60 +59,29 @@ export const WORKSPACE: Flag = { type: "string", short: "w", value: "WS", help: 
 export const MODEL: Flag = { type: "string", short: "m", value: "MODEL", help: "the model to run the turn on" };
 export const YES: Flag = { type: "bool", short: "y", help: "skip the confirmation" };
 
-export interface Selection {
-  command?: Command;
-  /** Everything after the leading global options. */
-  words: readonly string[];
-  /** What is left to parse against the command's flags and GLOBAL. */
-  rest: readonly string[];
-}
+export type Selection = GrammarSelection<Command>;
 
 /** Find the command ``argv`` names. Its words come first; only global
  *  options may precede them. */
 export function select(commands: readonly Command[], argv: readonly string[]): Selection {
-  let i = 0;
-  while (i < argv.length && argv[i]!.startsWith("-") && argv[i] !== "--") i += takesValue(argv[i]!) ? 2 : 1;
-  const words = argv.slice(i);
-  const command = commands.find((c) => c.words.every((w, k) => words[k] === w));
-  const rest = command ? words.slice(command.words.length) : [];
-  return { command, words, rest: [...argv.slice(0, i), ...rest] };
+  return selectIn(commands, GLOBAL, argv);
 }
 
 export function parseFor(command: Command | undefined, argv: readonly string[]): Parsed {
   return parse(argv, { ...GLOBAL, ...command?.flags });
 }
 
-function takesValue(arg: string): boolean {
-  const name = arg.slice(2);
-  return arg.startsWith("--") && Object.hasOwn(GLOBAL, name) && (GLOBAL as Flags)[name]!.type !== "bool";
-}
-
 export function bind(command: Command, parsed: Parsed): Args {
-  const specs = command.operands ?? [];
-  const operands = new Map<string, string>();
-  specs.forEach((spec, i) => {
-    const rest = spec.endsWith("...");
-    const name = rest ? spec.slice(0, -3) : spec;
-    const value = rest ? parsed.operands.slice(i).join(" ").trim() : parsed.operands[i];
-    if (!value) throw usage(`Missing <${name}>`);
-    operands.set(name, value);
-  });
-  if (parsed.values.has("wait") && parsed.values.has("detach")) throw usage("Pass --wait or --detach, not both");
-  const extra = parsed.operands[specs.length];
-  if (extra !== undefined && !specs.at(-1)?.endsWith("...")) throw usage(`Unexpected argument "${extra}"`);
-  for (const [name, flag] of Object.entries(command.flags ?? {})) {
-    if (flag.required && !parsed.values.has(name)) throw usage(`Missing ${flagName(name, flag)}`);
-  }
-  return new Args(parsed.values, operands);
-}
-
-function flagName(name: string, flag: Flag): string {
-  const text = flag.short ? `-${flag.short}` : `--${name}`;
-  return flag.type === "bool" ? text : `${text} ${flag.value ?? "VALUE"}`;
+  const prepared = command.prepare?.(parsed) ?? parsed;
+  return new Args(prepared.values, asUsage(() => bindOperands(command, prepared)));
 }
 
 export function synopsis(c: Command): string {
-  const parts = [...c.words, ...(c.operands ?? []).map((o) => `<${o}>`)];
+  const parts = [...c.words, ...(c.operands ?? []).map((o) => {
+      const { name, rest, optional } = operandSpec(o);
+      const shown = name + (rest ? "..." : "");
+      return optional ? `[${shown}]` : `<${shown}>`;
+    })];
   for (const [name, flag] of Object.entries(c.flags ?? {})) {
     parts.push(flag.required ? flagName(name, flag) : `[${flagName(name, flag)}]`);
   }

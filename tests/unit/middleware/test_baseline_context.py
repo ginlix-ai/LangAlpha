@@ -33,16 +33,15 @@ from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 
+from ptc_agent.agent.tools.context_file_policy import MAX_AGENT_MD_SIZE
 from ptc_agent.agent.middleware.runtime_context import (
     ENVELOPE_OPEN,
     HARNESS_BLOCKS,
-    MAX_AGENT_MD_SIZE,
     RUNTIME_UPDATE_KEY,
     BaselineContextMiddleware,
     BaselineEpoch,
     BaselineSources,
     FrozenPromptMiddleware,
-    MemoSource,
     MemoryTierSource,
     Observations,
     RowCarrierMiddleware,
@@ -53,11 +52,16 @@ from ptc_agent.agent.middleware.runtime_context import (
 )
 from ptc_agent.agent.middleware.runtime_context.baseline import _workspace_block
 from ptc_agent.agent.middleware.runtime_context.changes import render_diff, sha256_text
+from ptc_agent.agent.middleware.runtime_context.durable import (
+    DurableUpdate,
+    build_update_message,
+)
 from ptc_agent.agent.middleware.runtime_context.epoch import (
     ANALYST_MACHINE,
     HOME_MACHINE,
     HOSTED,
     MAC_TOOLS,
+    MemoRef,
     MACHINE_PHRASES,
     MOVED,
     OTHER_COMPUTERS,
@@ -129,7 +133,7 @@ _MEMORY_DISPLAY = {
 }
 
 
-def _sources(store, *, memory: dict | None = None, memo=None) -> BaselineSources:
+def _sources(store, *, memory: dict | None = None) -> BaselineSources:
     """The store-backed tiers, wired the way the agent build wires them."""
     return BaselineSources(
         store=store,
@@ -140,7 +144,6 @@ def _sources(store, *, memory: dict | None = None, memo=None) -> BaselineSources
             )
             for tier, ns in (memory or {}).items()
         },
-        memo=MemoSource(namespace_factory=(lambda: memo)) if memo else None,
     )
 
 
@@ -606,61 +609,6 @@ class TestCrossWriterChanges:
         assert "still_in_force" not in rows[0].provenance
 
     @pytest.mark.asyncio
-    async def test_a_memo_upload_mid_thread_files_a_row_rather_than_waiting(self):
-        """The memo pointer is a count, so the row carries the number, not a diff."""
-        counts = {"memo_count": 2}
-        store = MagicMock()
-
-        async def aget(namespace, key):
-            item = MagicMock()
-            item.value = dict(counts)
-            return item
-
-        store.aget = AsyncMock(side_effect=aget)
-        mw = _middleware(
-            None, sources=_sources(store, memo=("u", "memos"))
-        )
-        state = await mw.abefore_agent({}, None)
-        assert state[STATE_BASELINE]["memo"]["display"] == "2"
-
-        counts["memo_count"] = 5
-        second = await mw.abefore_agent(state, None)
-
-        row = runtime_update_from_message(_rows(second)[0])
-        assert row.kind == "memo_changed"
-        assert "5 memo(s)" in row.text
-        assert row.provenance == {"source": "store", "tier": "memo"}
-
-        # Once observed, it does not re-fire every turn.
-        assert await mw.abefore_agent({**state, **second}, None) is None
-
-    @pytest.mark.asyncio
-    async def test_a_memo_count_that_did_not_answer_marks_the_epoch_incomplete(self):
-        """A frozen None would leave every later count with nothing to compare against."""
-        counts: dict = {}
-        store = MagicMock()
-
-        async def aget(namespace, key):
-            if not counts:
-                raise RuntimeError("store down")
-            item = MagicMock()
-            item.value = dict(counts)
-            return item
-
-        store.aget = AsyncMock(side_effect=aget)
-        mw = _middleware(
-            None, sources=_sources(store, memo=("u", "memos"))
-        )
-        state = await mw.abefore_agent({}, None)
-        assert state[STATE_BASELINE]["incomplete"] is True
-
-        counts["memo_count"] = 3
-        second = await mw.abefore_agent(state, None)
-        assert second[STATE_BASELINE]["reason"] == "incomplete"
-        assert second[STATE_BASELINE]["memo"]["count"] == 3
-        assert second[STATE_BASELINE]["incomplete"] is False
-
-    @pytest.mark.asyncio
     async def test_the_writer_stamp_labels_one_change_only(self):
         """A local stamp left in place would label a later foreign write too."""
         session = _session("# Notes\nalpha")
@@ -720,6 +668,33 @@ class TestCrossWriterChanges:
         assert "matches its frozen copy again" in updates[0].text
         assert advanced is not None
         assert advanced.cursor.observed["agent_md"] == sha256_text("original")
+
+    def test_a_change_past_the_cut_does_not_show_the_hidden_part(self):
+        """The row is diffed against the file as cut, so what the cut hides
+        never arrives through the side door of a change row."""
+        from ptc_agent.agent.middleware.runtime_context.changes import SourceRead
+        from ptc_agent.agent.tools.context_file_policy import AGENT_MD, visible
+
+        shown = "kept line\n" * (MAX_AGENT_MD_SIZE // 10)
+        before = shown + "hidden before\n" * 50
+        after = shown + "hidden after\n" * 50
+        epoch = BaselineEpoch.from_state(
+            {"agent_md": {"text": visible(AGENT_MD, before), "sha256": sha256_text(before)}}
+        )
+        read = SourceRead(
+            kind="agent_md",
+            update_kind="agent_md_changed",
+            path="/agent.md",
+            text=after,
+            cap=AGENT_MD,
+        )
+        _advanced, updates = advance_epoch(
+            epoch, Observations(now=NOW, reads=(read,)), _unrendered
+        )
+
+        assert len(updates) == 1
+        assert "changed past the part shown in its frozen copy" in updates[0].text
+        assert "hidden" not in updates[0].text
 
 
 # ---------------------------------------------------------------------------
@@ -1223,7 +1198,7 @@ class TestRendering:
     async def test_a_large_agent_md_is_truncated(self):
         mw = _middleware(_session("x" * (MAX_AGENT_MD_SIZE + 1000)))
         state = await mw.abefore_agent({}, None)
-        assert "[... truncated ...]" in _text(await _render(mw, state))
+        assert "[... truncated: agent.md is past its size limit" in _text(await _render(mw, state))
 
     @pytest.mark.asyncio
     async def test_a_renamed_workspace_is_a_row_and_the_block_stays(self):
@@ -1310,25 +1285,62 @@ class TestRendering:
         assert row.text.endswith("The workspace is back to what <workspace> says.")
 
     @pytest.mark.asyncio
-    async def test_a_build_with_no_memo_source_drops_the_pointer_a_ptc_epoch_froze(self):
-        store = MagicMock()
-
-        async def aget(namespace, key):
-            item = MagicMock()
-            item.value = {"memo_count": 3}
-            return item
-
-        store.aget = AsyncMock(side_effect=aget)
-        ptc = _middleware(
-            _session("# Notes"), sources=_sources(store, memo=("u", "memos"))
+    async def test_an_epoch_frozen_with_a_memo_pointer_keeps_it_until_its_next_rebuild(self):
+        """A thread from before memos stopped being announced: its stored epoch
+        has the pointer, and a ``memo_changed`` row sits in its history. The
+        block stays as its cache and reasoning have it, no row says the line
+        went, and the next rebuild drops it."""
+        mw = _middleware(_session("# Notes"))
+        fresh = await mw.abefore_agent({}, None)
+        stored = dict(fresh[STATE_BASELINE])
+        stored["memo"] = {"count": 3, "display": "3", "path": ".agents/user/memo/"}
+        stored["observed"] = {**stored["observed"], "memo": "4"}
+        row = build_update_message(
+            DurableUpdate(
+                kind="memo_changed",
+                schema_version=1,
+                text="4 memo(s) now under .agents/user/memo/ (the index in your baseline block says 3).",
+                provenance={"source": "store", "tier": "memo"},
+            )
         )
-        state = await ptc.abefore_agent({}, None)
-        assert "<memo-index" in _text(await _render(ptc, state))
+        old = {STATE_BASELINE: stored, "messages": [row]}
+        line = '<memo-index count="3" path=".agents/user/memo/"/>'
 
-        bare = _middleware(None)
-        second = await bare.abefore_agent(state, None)
-        assert second[STATE_BASELINE]["reason"] == "source_removed"
-        assert "<memo-index" not in _text(await _render(bare, {**state, **second}))
+        epoch = BaselineEpoch.from_state(stored)
+        assert epoch.memo is not None and epoch.to_state()["memo"] == stored["memo"]
+        before = _text(await _render(mw, old))
+        assert before.endswith(line)
+
+        # The next turn: nothing moved, no row, the same block.
+        assert await mw.abefore_agent(old, None) is None
+        assert _text(await _render(mw, old)) == before
+
+        # The next rebuild: the line is gone, and no row names it.
+        compacted = {**old, "_summarization_event": _compaction_event("a1", cutoff=0)}
+        rebuilt = await mw.abefore_agent(compacted, None)
+        assert rebuilt[STATE_BASELINE]["reason"] == "compaction"
+        assert "memo" not in rebuilt[STATE_BASELINE]
+        assert "<memo-index" not in _text(await _render(mw, {**compacted, **rebuilt}))
+        assert all("memo" not in m.content for m in _rows(rebuilt))
+
+    def test_a_restatement_after_a_summary_never_names_the_memo_pointer_gone(self):
+        """Where the block stands for the reasoning bound to it, the pointer it
+        holds is neither restated nor named gone: nothing says it moved."""
+        mw = _middleware(None)
+        epoch = BaselineEpoch(
+            stored=True,
+            profile=ProfileSnapshot(),
+            memo=MemoRef(count=3, display="3", path=".agents/user/memo/"),
+        )
+        obs = Observations(
+            now=datetime(2026, 11, 23, tzinfo=UTC),
+            compaction="1:a:s",
+            thinking_bound=True,
+            workspace_configured=False,
+        )
+        kept, rows = advance_epoch(epoch, obs, mw._render_sections)
+        assert kept.memo == epoch.memo
+        assert all("gone" not in r.provenance and "memo" not in r.text for r in rows)
 
     def test_the_workspace_name_is_escaped_as_element_text(self):
         block = _workspace_block(
@@ -1751,6 +1763,114 @@ class TestTheHarnessBlocks:
         assert epoch.blocks["skills"].text == self.MANIFEST
         assert epoch.to_state()["blocks"] == stored["blocks"]
         assert epoch.cursor.observed["skills"] == sha256_text(self.MANIFEST)
+
+
+class TestTheModelBlock:
+    """The model a thread runs on is frozen like any block, and a switch
+    between turns arrives as a row that states the new model whole."""
+
+    OPUS = "Claude Opus 5.5, reasoning effort high"
+
+    def _middleware(self, label: dict):
+        return _middleware(
+            _session("# Notes"), blocks={"model": lambda _state: label["model"]}
+        )
+
+    async def _switch(self, mw, state: dict, label: dict, to: str) -> list:
+        label["model"] = to
+        update = await mw.abefore_agent(state, None) or {}
+        return [runtime_update_from_message(m) for m in _rows(update)], update
+
+    @staticmethod
+    def _states(rows: list, label: str) -> bool:
+        """One model row, which states ``label`` as what the thread runs on now."""
+        return [r.kind for r in rows] == ["model_changed"] and (
+            f"From this turn on you run on {label}." in rows[0].text
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_block_states_the_model_first_among_the_harness_blocks(self):
+        mw = _middleware(
+            _session("# Notes"),
+            blocks={
+                "model": lambda _state: self.OPUS,
+                "mcp_servers": lambda _state: "- yfinance: quotes",
+            },
+        )
+        state = await mw.abefore_agent({}, None)
+
+        text = _text(await _render(mw, state))
+        assert f"<model>\nYou run on {self.OPUS}." in text
+        assert text.index("<model>") < text.index("<mcp-servers>")
+
+    @pytest.mark.asyncio
+    async def test_a_switch_files_one_row_stating_the_new_model(self):
+        label = {"model": self.OPUS}
+        mw = self._middleware(label)
+        state = await mw.abefore_agent({}, None)
+
+        rows, second = await self._switch(mw, state, label, "GPT-6 Astra")
+
+        assert self._states(rows, "GPT-6 Astra")
+        assert "frozen copy" not in rows[0].text
+        assert rows[0].provenance == {"source": "harness"}
+        assert second[STATE_BASELINE]["epoch"] == 1
+        assert second[STATE_BASELINE]["blocks"]["model"]["text"] == self.OPUS
+        # The same model on the next turn files nothing more.
+        assert await mw.abefore_agent({**state, **second}, None) is None
+
+    @pytest.mark.asyncio
+    async def test_an_effort_change_alone_is_a_switch(self):
+        label = {"model": self.OPUS}
+        mw = self._middleware(label)
+        state = await mw.abefore_agent({}, None)
+
+        rows, _ = await self._switch(
+            mw, state, label, "Claude Opus 5.5, reasoning effort low"
+        )
+
+        assert self._states(rows, "Claude Opus 5.5, reasoning effort low")
+
+    @pytest.mark.asyncio
+    async def test_switching_back_states_the_frozen_model_rather_than_a_match(self):
+        """The row says what the thread runs on; the earlier row is now wrong."""
+        label = {"model": self.OPUS}
+        mw = self._middleware(label)
+        state = await mw.abefore_agent({}, None)
+        _, second = await self._switch(mw, state, label, "GPT-6 Astra")
+
+        rows, _ = await self._switch(
+            mw, {**state, **second}, label, self.OPUS
+        )
+
+        assert self._states(rows, self.OPUS)
+        assert "matches its frozen copy" not in rows[0].text
+
+    @pytest.mark.asyncio
+    async def test_the_same_model_files_no_row(self):
+        label = {"model": self.OPUS}
+        mw = self._middleware(label)
+        state = await mw.abefore_agent({}, None)
+
+        assert await mw.abefore_agent(state, None) is None
+
+    @pytest.mark.asyncio
+    async def test_a_compaction_rebuild_freezes_the_new_model_into_the_block(self):
+        label = {"model": self.OPUS}
+        mw = self._middleware(label)
+        state = await mw.abefore_agent({}, None)
+        _, second = await self._switch(mw, state, label, "GPT-6 Astra")
+
+        rebuilt = await mw.abefore_agent(
+            {**state, **second, "_summarization_event": _compaction_event("m1")},
+            None,
+        )
+
+        assert rebuilt[STATE_BASELINE]["reason"] == "compaction"
+        assert rebuilt[STATE_BASELINE]["blocks"]["model"]["text"] == "GPT-6 Astra"
+        text = _text(await _render(mw, rebuilt))
+        assert "You run on GPT-6 Astra." in text
+        assert self.OPUS not in text
 
 
 # ---------------------------------------------------------------------------

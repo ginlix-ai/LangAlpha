@@ -2,8 +2,10 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Check, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { effortLabelFor } from '@/lib/effortLabels';
 import { cn } from '@/lib/utils';
 import { AUTO_APPROVE, useApproveAlways } from '@/hooks/useAutoApprove';
+import { useModelName } from '@/hooks/useModelName';
 import Markdown from '../Markdown';
 import { RunGlyph } from '../messageList/runCard';
 import { AnalystMark } from './AnalystMark';
@@ -34,8 +36,15 @@ export function HandoffApproval({ proposal, onApprove, onReject }: HandoffApprov
   const [expanded, setExpanded] = useState(false);
   const { approveAlways, saving } = useApproveAlways(AUTO_APPROVE.handoffs);
   const briefId = useId();
+  const modelName = useModelName();
 
   const brief = plainBrief(proposal.question);
+  // What the turn is asked to run on, so a costly level is seen before it is approved.
+  const effort = effortLabelFor(t, proposal.effort ?? null);
+  const runsOn = [
+    proposal.model ? t('chat.ptcCard.onModel', { model: modelName(proposal.model) }) : null,
+    effort ? t('chat.ptcCard.atEffort', { effort }) : null,
+  ].filter(Boolean);
   const clampRef = useRef<HTMLParagraphElement>(null);
   const [clamped, setClamped] = useState(false);
   // Measured on the clamped line itself, as it rewraps with the column. While
@@ -75,6 +84,9 @@ export function HandoffApproval({ proposal, onApprove, onReject }: HandoffApprov
               )}
             </span>
           </p>
+          {runsOn.length > 0 && (
+            <p className="text-xs text-(--color-text-secondary)">{runsOn.join(' · ')}</p>
+          )}
           {expanded ? (
             <div id={briefId} className="mt-0.5 text-(--color-text-secondary)">
               <Markdown variant="compact" content={proposal.question} className="text-[0.8125rem] leading-relaxed" />

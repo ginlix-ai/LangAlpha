@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 import shlex
-from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
@@ -26,6 +24,7 @@ from src.config.settings import get_conversation_pool_max
 from src.server.database import workspace_file_uploads as db
 from src.server.database.workspace_file import WorkspaceSyncBusy, workspace_sync_lock
 from src.server.models.workspace import served_from_mirror
+from src.server.services.artifacts.snapshot import keep_updated_after_change
 from src.server.services.background_starts import schedule_start
 from src.server.services.computer_disk import (
     CRITICAL_FREE_BYTES,
@@ -37,30 +36,29 @@ from src.server.services.workspace_files import (
     acquire_sandbox_to_change,
     contained_target,
     not_running_for_upload,
-    owned_workspace_on_computer,
+    reached_workspace_on_computer,
     owner_layout,
     previous_dir_names_of,
     record_fs_bytes,
 )
 from src.server.services.workspace_manager import WorkspaceManager
+from src.server.services.store_multipart import (
+    Assembly,
+    MultipartUpload,
+    assemble_parts,
+    discard_upload,
+)
+from src.server.services.sweep_loop import JitteredSweeper
+from src.server.services.thread_folders import ThreadFolderGate
 from src.server.utils.error_sanitization import single_line
 from src.utils.concurrency import cancel_and_join
-from src.utils.storage import (
-    abort_multipart_upload,
-    complete_multipart_upload,
-    delete_object,
-    get_signed_url,
-    is_storage_enabled,
-    list_uploaded_parts,
-    object_size,
-)
+from src.utils.storage import get_signed_url, is_storage_enabled
 
 logger = logging.getLogger(__name__)
 
 _MB = 1024 * 1024
 
 UPLOAD_FAILED = "Upload failed"
-STORE_UNREACHABLE = "Could not reach file storage. Try again."
 
 # Long enough to list the parts and assemble two gigabytes, which the store
 # does without moving the bytes.
@@ -148,59 +146,11 @@ def has_room(free_bytes: int, size: int) -> bool:
     return free_bytes - CRITICAL_FREE_BYTES >= size
 
 
-def part_size_of(row: dict[str, Any], number: int) -> int:
-    """Every part but the last is ``part_size``; the last is what remains."""
-    if number < row["part_count"]:
-        return int(row["part_size"])
-    return int(row["size"]) - int(row["part_size"]) * (int(row["part_count"]) - 1)
-
-
 # --- assembling ----------------------------------------------------------------
 
 
-@dataclass
-class Assembly:
-    """How assembling went: ``ok``, or the parts still owed, or a store failure
-    worth retrying (``unreachable``), or an object that is not what was sent
-    (``mismatch``)."""
-
-    ok: bool = False
-    missing: list[int] = field(default_factory=list)
-    unreachable: bool = False
-    mismatch: bool = False
-
-
 def _assemble(row: dict[str, Any]) -> Assembly:
-    """Assemble the parts the store holds, checked against the row, not the client.
-
-    The parts and their sizes come from the store's own listing, so a client
-    cannot finish an upload short, long, or with parts it was never granted.
-    An upload the store no longer knows may be one an earlier attempt
-    assembled before its answer was lost, so the object's size settles it.
-    """
-    key, store_upload_id, size = row["object_key"], row["store_upload_id"], int(row["size"])
-    parts = list_uploaded_parts(key, store_upload_id)
-    if parts is None:
-        held = object_size(key)
-        if held is None:
-            return Assembly(unreachable=True)
-        return Assembly(ok=held == size, mismatch=held != size)
-    by_number = {p["part_number"]: p for p in parts}
-    missing = [
-        n
-        for n in range(1, int(row["part_count"]) + 1)
-        if n not in by_number or by_number[n]["size"] != part_size_of(row, n)
-    ]
-    if missing:
-        return Assembly(missing=missing)
-    numbered = [(n, by_number[n]["etag"]) for n in range(1, int(row["part_count"]) + 1)]
-    completed = complete_multipart_upload(key, store_upload_id, numbered)
-    held = object_size(key)
-    if held is None:
-        return Assembly(unreachable=True)
-    if held != size:
-        return Assembly(mismatch=True) if completed else Assembly(unreachable=True)
-    return Assembly(ok=True)
+    return assemble_parts(MultipartUpload.of_row(row))
 
 
 async def assemble_and_pull(row: dict[str, Any]) -> tuple[dict[str, Any] | None, Assembly]:
@@ -361,6 +311,9 @@ async def pull_upload(row: dict[str, Any]) -> None:
     if await _end_pull(upload_id, attempt, state="done"):
         record_fs_bytes("upload", int(row["size"]))
         logger.info(f"Upload {upload_id} placed in workspace {row['workspace_id']}")
+        keep_updated_after_change(
+            workspace_id=str(row["workspace_id"]), user_id=str(row["user_id"])
+        )
 
 
 async def _end_pull(
@@ -377,7 +330,7 @@ async def _pull_once(row: dict[str, Any], held: dict[str, Any]) -> None:
     workspace_id, user_id = row["workspace_id"], row["user_id"]
     size = int(row["size"])
     try:
-        current = await owned_workspace_on_computer(workspace_id, user_id)
+        current, _ = await reached_workspace_on_computer(workspace_id, user_id)
     except HTTPException as e:
         # Deleted, or no longer this user's: nothing will take the file.
         if e.status_code in (400, 403, 404):
@@ -387,7 +340,7 @@ async def _pull_once(row: dict[str, Any], held: dict[str, Any]) -> None:
     # refuse it, rather than starting the computer again under its owner.
     if served_from_mirror(current.get("status")):
         raise _Refused(not_running_for_upload(current).detail)
-    async with acquire_sandbox_to_change(workspace_id, user_id) as (sandbox, workspace):
+    async with acquire_sandbox_to_change(workspace_id, user_id, "upload") as (sandbox, workspace):
         held["sandbox"] = sandbox
         layout = owner_layout(workspace)
         work_dir = layout.workspace
@@ -401,6 +354,12 @@ async def _pull_once(row: dict[str, Any], held: dict[str, Any]) -> None:
             raise _Refused(UPLOAD_FAILED) from None
         rel = target[len(work_dir.rstrip("/")) + 1 :]
         staged = f"{_STAGING_PREFIX}{row['upload_id']}"
+        # The start judged the path for the sender, but a thread made private
+        # since takes its folder out of their reach, so it is judged again,
+        # as the start did, before the file is fetched and when it is placed.
+        gate = ThreadFolderGate.of(workspace, user_id)
+        if await gate.hidden((row["path"], rel)):
+            raise _Refused(UPLOAD_FAILED)
         item: dict[str, Any] = {"kind": "file", "size": size, "mode": 0o644}
         if row.get("sha256"):
             item["sha256"] = row["sha256"]
@@ -444,6 +403,9 @@ async def _pull_once(row: dict[str, Any], held: dict[str, Any]) -> None:
                     sandbox, [{**item, "path": staged, "url": url}], layout=layout
                 )
                 _raise_unless_ok(row, fetched.get(staged))
+            if await gate.hidden((row["path"], rel)):
+                await _remove(sandbox, f"{work_dir.rstrip('/')}/{staged}")
+                raise _Refused(UPLOAD_FAILED)
             inode = await _inode_of(sandbox, f"{work_dir.rstrip('/')}/{staged}")
             if not await db.mark_placing(row["upload_id"], int(row["attempts"]), inode):
                 raise _ClaimLost
@@ -544,24 +506,19 @@ async def _remove(sandbox: Any, path: str) -> None:
 # --- cleaning up ---------------------------------------------------------------
 
 
-def _clean_store(row: dict[str, Any]) -> bool:
-    """Remove what the upload left in the store; whether nothing is left.
-
-    An upload never assembled holds parts under its open upload, which only
-    an abort removes, so an abort the store did not confirm leaves the row
-    for the sweep to try again. The object itself goes either way, since an
-    attempt may have assembled it unrecorded.
-    """
-    key = row["object_key"]
-    if row["attempts"] == 0 and not abort_multipart_upload(key, row["store_upload_id"]):
-        return False
-    return delete_object(key)
-
-
 async def clean_up(row: dict[str, Any]) -> None:
-    """Clean an ended row's store bytes now; the sweep retries one that fails."""
+    """Clean an ended row's store bytes now; the sweep retries one that fails.
+
+    Only a pull assembles the parts, so an upload no pull was started for
+    still holds them.
+    """
     try:
-        cleaned = await asyncio.to_thread(_clean_store, row)
+        cleaned = await asyncio.to_thread(
+            discard_upload,
+            row["object_key"],
+            row["store_upload_id"],
+            assembled=row["attempts"] > 0,
+        )
     except Exception as e:
         logger.warning(f"Upload {row['upload_id']} cleanup failed: {e}")
         return
@@ -571,9 +528,7 @@ async def clean_up(row: dict[str, Any]) -> None:
 
 # --- sweep ---------------------------------------------------------------------
 
-SWEEP_INTERVAL_S = 60.0
 SWEEP_BATCH_LIMIT = 25
-STOP_GRACE = 30.0
 
 
 async def sweep_once() -> None:
@@ -630,60 +585,13 @@ async def _sweep_step(row: dict[str, Any], what: str, step) -> None:
         logger.error(f"Upload {row['upload_id']} {what} failed in the sweep", exc_info=True)
 
 
-class UploadSweeper:
-    _instance: UploadSweeper | None = None
+class UploadSweeper(JitteredSweeper):
+    name = "UploadSweeper"
+    interval = 60.0
 
-    def __init__(self, *, interval: float = SWEEP_INTERVAL_S) -> None:
-        self._interval = interval
-        self._loop_task: asyncio.Task | None = None
-        self._stop_event = asyncio.Event()
+    def enabled(self) -> bool:
+        """Inert without object storage, where no upload goes through it."""
+        return is_storage_enabled()
 
-    @classmethod
-    def get_instance(cls) -> UploadSweeper:
-        if cls._instance is None:
-            cls._instance = UploadSweeper()
-        return cls._instance
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
-    def start(self) -> None:
-        """Start the sweep loop; inert without object storage, where no upload goes through it."""
-        if not is_storage_enabled():
-            return
-        if self._loop_task is not None and not self._loop_task.done():
-            return
-        self._stop_event = asyncio.Event()
-        self._loop_task = asyncio.create_task(self._loop(), name="upload-sweeper")
-        logger.info(f"[UploadSweeper] started (interval={self._interval:.0f}s)")
-
-    async def stop(self) -> None:
-        if self._loop_task is None:
-            return
-        self._stop_event.set()
-        try:
-            await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
-        except TimeoutError:
-            await cancel_and_join(self._loop_task)
-        except Exception:
-            logger.warning("[UploadSweeper] loop ended with an error at shutdown", exc_info=True)
-        self._loop_task = None
-        self._stop_event = asyncio.Event()
-
-    async def _loop(self) -> None:
-        while not self._stop_event.is_set():
-            # Jitter first, so workers started by one deploy do not all claim
-            # at once.
-            jitter = self._interval * (0.8 + 0.4 * random.random())
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
-                return
-            except TimeoutError:
-                pass
-            try:
-                await sweep_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.error("[UploadSweeper] sweep failed", exc_info=True)
+    async def sweep_once(self) -> None:
+        await sweep_once()

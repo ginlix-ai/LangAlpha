@@ -12,6 +12,7 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { buttonSlot } from '@/components/ui/button-class';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -52,7 +53,7 @@ export function SurfaceSection({
     <section className={cn('surface-section', className)}>
       <div className="surface-section-head">
         {attention && <span className="surface-dot surface-dot-attn surface-section-dot" aria-hidden />}
-        <h2>{title}</h2>
+        <h2 className="open-style:label-voice">{title}</h2>
         {typeof count === 'number' && <span className="surface-count">{count}</span>}
         {note && <span className="surface-note">{note}</span>}
         {action && <div className="surface-section-side">{action}</div>}
@@ -146,12 +147,12 @@ export function SurfaceGrid({
         <button type="button" className="surface-more" onClick={() => setExpanded(true)}>
           <ChevronDown className="h-3.5 w-3.5" aria-hidden />
           {names.length >= 3
-            ? t('plugins.surface.seeMoreNamed', { first: names[0], second: names[1], count: hidden - 2 })
+            ? t('plugins:surface.seeMoreNamed', { first: names[0], second: names[1], count: hidden - 2 })
             : names.length === 2
-              ? t('plugins.surface.seeTwo', { first: names[0], second: names[1] })
+              ? t('plugins:surface.seeTwo', { first: names[0], second: names[1] })
               : names.length === 1
-                ? t('plugins.surface.seeOne', { first: names[0] })
-                : t('plugins.surface.seeMore', { count: hidden })}
+                ? t('plugins:surface.seeOne', { first: names[0] })
+                : t('plugins:surface.seeMore', { count: hidden })}
         </button>
       )}
     </>
@@ -301,7 +302,7 @@ export function CellState({
 }) {
   const { t } = useTranslation();
   if (state === 'off') {
-    return <span className="surface-state-off">{label ?? t('plugins.surface.off')}</span>;
+    return <span className="surface-state-off">{label ?? t('plugins:surface.off')}</span>;
   }
   if (state === 'warn') {
     return (
@@ -311,7 +312,7 @@ export function CellState({
     );
   }
   return (
-    <span className="surface-state-on" title={label} aria-label={label ?? t('plugins.surface.on')} role="img">
+    <span className="surface-state-on" title={label} aria-label={label ?? t('plugins:surface.on')} role="img">
       <Check className="h-4 w-4" />
     </span>
   );
@@ -339,7 +340,7 @@ export function CellAction({
 }) {
   if (to) {
     return (
-      <Link to={to} className="surface-cell-action" data-testid={testId}>
+      <Link to={to} {...buttonSlot('outline')} className="surface-cell-action" data-testid={testId}>
         {icon}
         {children}
       </Link>
@@ -348,6 +349,7 @@ export function CellAction({
   return (
     <button
       type="button"
+      {...buttonSlot('outline')}
       className="surface-cell-action"
       onClick={onClick}
       disabled={disabled}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useEffectEvent, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Previewer } from 'pagedjs';
 import { useReactToPrint } from 'react-to-print';
 import { useTranslation } from 'react-i18next';
@@ -406,7 +407,7 @@ export default function ExportPreviewModal({
         }
       }}
     >
-      {!activePreset && <option value="">{t('filePanel.custom') ?? 'Custom'}</option>}
+      {!activePreset && <option value="">{t('filePanel:custom') ?? 'Custom'}</option>}
       {PRINT_PRESETS.map((p) => (
         <option key={p.label} value={p.label}>
           {p.label}
@@ -491,7 +492,7 @@ export default function ExportPreviewModal({
 
   const pageCountLabel = !loading && !error && pageCount > 0 && (
     <span className="export-preview-page-count">
-      {t('filePanel.pages', { count: pageCount }) ?? `~${pageCount} pages`}
+      {t('filePanel:pages', { count: pageCount }) ?? `~${pageCount} pages`}
     </span>
   );
 
@@ -508,22 +509,22 @@ export default function ExportPreviewModal({
       disabled={rendering || typoPending || saving}
       style={rendering || typoPending || saving ? { opacity: 0.6, cursor: 'wait' } : undefined}
     >
-      {saving ? t('filePanel.pdfGenerating') : t('filePanel.saveAsPdf')}
+      {saving ? t('filePanel:pdfGenerating') : t('filePanel:saveAsPdf')}
     </button>
   );
 
   // ---- Desktop sidebar (vertical stack) ----
   const desktopSidebar = (
     <div className="export-preview-sidebar">
-      <label className="export-preview-sidebar-label">{t('filePanel.style')}</label>
+      <label className="export-preview-sidebar-label">{t('filePanel:style')}</label>
       {presetSelect}
-      <label className="export-preview-sidebar-label">{t('filePanel.font')}</label>
+      <label className="export-preview-sidebar-label">{t('filePanel:font')}</label>
       {fontSelect}
-      <label className="export-preview-sidebar-label">{t('filePanel.fontSize')}</label>
+      <label className="export-preview-sidebar-label">{t('filePanel:fontSize')}</label>
       {fontSizeStepper}
-      <label className="export-preview-sidebar-label">{t('filePanel.lineHeight')}</label>
+      <label className="export-preview-sidebar-label">{t('filePanel:lineHeight')}</label>
       {lineHeightStepper}
-      <label className="export-preview-sidebar-label">{t('filePanel.zoom') ?? 'Zoom'}</label>
+      <label className="export-preview-sidebar-label">{t('filePanel:zoom') ?? 'Zoom'}</label>
       {zoomStepper}
       {pageCountLabel}
       {saveBtn}
@@ -534,24 +535,24 @@ export default function ExportPreviewModal({
   const mobileSettings = (
     <div className="export-preview-mobile-settings">
       <div className="export-preview-mobile-row">
-        <label className="export-preview-sidebar-label">{t('filePanel.style')}</label>
+        <label className="export-preview-sidebar-label">{t('filePanel:style')}</label>
         {presetSelect}
       </div>
       <div className="export-preview-mobile-row">
-        <label className="export-preview-sidebar-label">{t('filePanel.font')}</label>
+        <label className="export-preview-sidebar-label">{t('filePanel:font')}</label>
         {fontSelect}
       </div>
       <div className="export-preview-mobile-row-pair">
         <div className="export-preview-mobile-row">
-          <label className="export-preview-sidebar-label">{t('filePanel.fontSize')}</label>
+          <label className="export-preview-sidebar-label">{t('filePanel:fontSize')}</label>
           {fontSizeStepper}
         </div>
         <div className="export-preview-mobile-row">
-          <label className="export-preview-sidebar-label">{t('filePanel.lineHeight')}</label>
+          <label className="export-preview-sidebar-label">{t('filePanel:lineHeight')}</label>
           {lineHeightStepper}
         </div>
         <div className="export-preview-mobile-row">
-          <label className="export-preview-sidebar-label">{t('filePanel.zoom') ?? 'Zoom'}</label>
+          <label className="export-preview-sidebar-label">{t('filePanel:zoom') ?? 'Zoom'}</label>
           {zoomStepper}
         </div>
         <div className="export-preview-mobile-row">
@@ -568,15 +569,15 @@ export default function ExportPreviewModal({
       {error ? (
         <div className="export-preview-error">
           <p>
-            {t('filePanel.exportLoadError') ??
+            {t('filePanel:exportLoadError') ??
               'Could not load full content. Export may be incomplete.'}
           </p>
           <div style={{ display: 'flex', gap: 8 }}>
             <button onClick={() => fetchContent()} className="export-preview-retry-btn">
-              {t('filePanel.tryAgain') ?? 'Try Again'}
+              {t('filePanel:tryAgain') ?? 'Try Again'}
             </button>
             <button onClick={() => { setError(null); setFullContent(content); }} className="export-preview-anyway-btn">
-              {t('filePanel.exportAnyway') ?? 'Export Anyway'}
+              {t('filePanel:exportAnyway') ?? 'Export Anyway'}
             </button>
           </div>
         </div>
@@ -603,6 +604,8 @@ export default function ExportPreviewModal({
               drops every other body child out of the flow, and an invisible app
               still lays out — the first attempt at this produced a 57-page PDF
               with the report buried in blank pages of chat. */}
+          {/* Parked off-screen, so it covers nothing. */}
+          {/* eslint-disable-next-line no-restricted-syntax */}
           {createPortal(
             <div className="export-pdf-host">
               <div
@@ -627,21 +630,22 @@ export default function ExportPreviewModal({
   // (FilePanel's mobile overlay has zIndex:30, trapping children below the
   // BottomTabBar at z-1000). Portaling lets z-1020 work as intended.
   if (isMobile) {
-    return createPortal(
-      <MobileBottomSheet
-        open={open}
-        onClose={() => onOpenChange(false)}
-        sizing="fixed"
-        height="92vh"
-        style={{ paddingBottom: 'calc(var(--bottom-tab-height, 0px) + 16px)' }}
-      >
-        <div className="export-preview-mobile-header">
-          <h2 className="export-preview-mobile-title">{t('filePanel.exportPreview')}</h2>
-        </div>
-        {mobileSettings}
-        {previewArea}
-      </MobileBottomSheet>,
-      document.body,
+    return (
+      <OverlayPortal>
+        <MobileBottomSheet
+          open={open}
+          onClose={() => onOpenChange(false)}
+          sizing="fixed"
+          height="92vh"
+          style={{ paddingBottom: 'calc(var(--bottom-tab-height, 0px) + 16px)' }}
+        >
+          <div className="export-preview-mobile-header">
+            <h2 className="export-preview-mobile-title">{t('filePanel:exportPreview')}</h2>
+          </div>
+          {mobileSettings}
+          {previewArea}
+        </MobileBottomSheet>
+      </OverlayPortal>
     );
   }
 
@@ -654,7 +658,7 @@ export default function ExportPreviewModal({
         aria-describedby={undefined}
       >
         <DialogHeader className="px-6 pt-6 pb-0">
-          <DialogTitle>{t('filePanel.exportPreview')}</DialogTitle>
+          <DialogTitle>{t('filePanel:exportPreview')}</DialogTitle>
         </DialogHeader>
 
         <div className="export-preview-body">

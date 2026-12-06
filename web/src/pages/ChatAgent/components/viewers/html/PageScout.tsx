@@ -53,6 +53,8 @@ export function PageScout({ workspaceId, path, onSettled, onFailed }: {
   }, [live.failed]);
   // Clear rather than hidden, or the browser paints nothing and the page never
   // says it settled. On the body, since the dialog's transform would hold it.
+  // Not an overlay: it draws nothing, so it must not cover a native view.
+  // eslint-disable-next-line no-restricted-syntax
   return createPortal(
     <div aria-hidden inert className="fixed left-0 top-0 h-[800px] w-[1280px] opacity-0 pointer-events-none">
       <BridgedFrame

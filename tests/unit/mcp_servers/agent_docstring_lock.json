@@ -70,9 +70,9 @@
   },
   "direct:get_options_chain": {
     "doc_lines": [
-      "Options contracts for an underlying with current session pricing, filterable by",
-      "type, expiration range, and strike. US-listed options only — not for non-US",
-      "underlyings.",
+      "Options contracts for an underlying with each one's latest session price, IV,",
+      "delta and open interest, filterable by type, expiration range, and strike.",
+      "US-listed options only; not for non-US underlyings.",
       "",
       "Args:",
       "    underlying: Underlying ticker (e.g. \"AAPL\", \"TSLA\").",
@@ -153,6 +153,64 @@
     ],
     "required": []
   },
+  "mcp:fundamentals:get_analyst_estimates": {
+    "doc_lines": [
+      "Fetch consensus analyst estimates by fiscal period for revenue, EBITDA,",
+      "EBIT, net income, SG&A and EPS. Past periods keep their final consensus.",
+      "",
+      "Args:",
+      "    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".",
+      "    period: \"annual\" | \"quarter\" (a half-yearly reporter's are half-years).",
+      "    limit: Periods back from the furthest one estimated, often years out",
+      "        (default 10).",
+      "",
+      "Returns:",
+      "    dict: {symbol, currency?, count, data, source, data_type, period}. data:",
+      "    list, latest period end first, of date (period end, \"YYYY-MM-DD\"),",
+      "    revenueAvg, revenueLow, revenueHigh, the same for ebitda, ebit,",
+      "    netIncome, sgaExpense and eps, numAnalystsRevenue, numAnalystsEps.",
+      "    Figures are in currency (the filings') and EPS on the statements'",
+      "    per-share basis; null means no estimate. On error: {error: <code>,",
+      "    detail, symbol}."
+    ],
+    "params": [
+      "limit",
+      "period",
+      "symbol"
+    ],
+    "required": [
+      "symbol"
+    ]
+  },
+  "mcp:fundamentals:get_analyst_ratings": {
+    "doc_lines": [
+      "Fetch analyst views: consensus price target, monthly rating counts, and",
+      "each firm's rating changes and price targets. Firm lists are mostly US",
+      "listings.",
+      "",
+      "Args:",
+      "    symbol: Ticker, e.g. \"AAPL\", \"TSM\".",
+      "    limit: Rows per list, 1 to 100.",
+      "",
+      "Returns:",
+      "    dict: {symbol, currency?, count, data, source, data_type}. data is",
+      "    {target_consensus, rating_counts, rating_actions, price_targets}, lists",
+      "    newest first; count sums them. target_consensus: at most one row",
+      "    {high, low, median, mean}. rating_counts, monthly: date, strongBuy,",
+      "    buy, hold, sell, strongSell. rating_actions: date, gradingCompany,",
+      "    previousGrade, newGrade, action. price_targets: date, analystCompany,",
+      "    priceTarget, priceWhenPosted, newsTitle, newsURL.",
+      "    Prices in currency, dates \"YYYY-MM-DD\". On error: {error: <code>,",
+      "    detail, symbol}."
+    ],
+    "params": [
+      "limit",
+      "symbol"
+    ],
+    "required": [
+      "symbol"
+    ]
+  },
   "mcp:fundamentals:get_dividends_and_splits": {
     "doc_lines": [
       "Fetch historical dividend payments and stock splits.",
@@ -177,6 +235,33 @@
       "symbol"
     ]
   },
+  "mcp:fundamentals:get_earnings_surprises": {
+    "doc_lines": [
+      "Fetch each report's EPS and revenue against the consensus estimate",
+      "before it, and the next scheduled report.",
+      "",
+      "Args:",
+      "    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\".",
+      "    limit: Reports, the next scheduled one included (default 12).",
+      "",
+      "Returns:",
+      "    dict: {symbol, currency?, count, data, source, data_type}. data: list,",
+      "    newest first, of date (announcement day), fiscalDateEnding (end of",
+      "    the quarter or half-year reported; null if still to come or",
+      "    unmatched), epsActual, epsEstimated, revenueActual, revenueEstimated;",
+      "    actuals are null for a report to come. EPS is the consensus basis,",
+      "    which often leaves out one-time items, unlike statement epsDiluted.",
+      "    currency is present only for a US listing that files in US dollars.",
+      "    Dates are \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}."
+    ],
+    "params": [
+      "limit",
+      "symbol"
+    ],
+    "required": [
+      "symbol"
+    ]
+  },
   "mcp:fundamentals:get_financial_ratios": {
     "doc_lines": [
       "Fetch raw historical key metrics and financial ratios.",
@@ -189,14 +274,14 @@
       "Returns:",
       "    dict: {symbol, count, data, source, data_type, period, fallback_from?,",
       "    note?}. data is {key_metrics, ratios}: period records, newest first.",
-      "    key_metrics fields: marketCap, enterpriseValue, evToEBITDA,",
+      "    key_metrics fields: marketCap, enterpriseValue, evToEBITDA, evToSales,",
       "    freeCashFlowYield. ratios fields: netProfitMargin, returnOnEquity,",
       "    currentRatio, debtToEquityRatio, priceToEarningsRatio. source \"tushare\"",
-      "    rows lack price-based fields (see get_historical_valuation). date is",
-      "    \"YYYY-MM-DD\". Quarter rows: flow-based fields cover that quarter alone;",
-      "    P/E fields annualize its EPS (x4). fallback_from: source that failed",
-      "    before FMP answered. An empty quarterly read adds a note. On error:",
-      "    {error: <code>, detail, symbol}."
+      "    rows lack both lists' price-based fields (see get_historical_valuation).",
+      "    date is \"YYYY-MM-DD\". Quarter rows: flow-based fields cover that",
+      "    quarter alone; P/E fields annualize its EPS (x4). fallback_from:",
+      "    source that failed before FMP answered. An empty quarterly read adds a",
+      "    note. On error: {error: <code>, detail, symbol}."
     ],
     "params": [
       "limit",
@@ -268,30 +353,28 @@
       "symbol"
     ]
   },
-  "mcp:fundamentals:get_historical_valuation": {
+  "mcp:fundamentals:get_insider_roster": {
     "doc_lines": [
-      "Fetch DCF fair value and enterprise value history.",
+      "Insiders of a US company (officers, directors, 10% owners) and the shares each",
+      "last reported holding on SEC Forms 3, 4 and 5.",
+      "No filing marks an exit, so the roster lists owners who filed in the last two",
+      "years.",
       "",
       "Args:",
-      "    symbol: Ticker, e.g. \"AAPL\", \"0700.HK\", \"600519.SH\".",
-      "    period: \"annual\" | \"quarter\".",
-      "    limit: Number of periods (default 10).",
+      "    symbol: Ticker, e.g. \"AAPL\".",
       "",
       "Returns:",
-      "    dict: {symbol, currency, count, data, source, data_type, period}. data",
-      "    is {current_dcf, historical_dcf, enterprise_value}, each a list; count",
-      "    is the total. current_dcf fields: symbol, date, dcf, stockPrice, per",
-      "    share in `currency` (absent when the venue is unknown). historical_dcf",
-      "    is always []. enterprise_value fields, newest first: date,",
-      "    reportedCurrency, stockPrice, marketCapitalization, enterpriseValue,",
-      "    priced in reportedCurrency (the filings' currency, which can differ",
-      "    from `currency`; null when unknown). Field names are FMP-native",
-      "    camelCase; date is \"YYYY-MM-DD\".",
-      "    On error: {error: <code>, detail, symbol}."
+      "    dict: {symbol, count, data, source}. data is a list of {name, owner_cik,",
+      "    relationship, officer_title, shares_direct, as_of_direct,",
+      "    shares_indirect, as_of_indirect, indirect_detail, latest_transaction,",
+      "    latest_transaction_date, latest_filing_date, url}, most shares (direct",
+      "    plus indirect) first. shares_* are common shares as of the latest report",
+      "    stating them (as_of_*); indirect_detail is a list of {nature, shares};",
+      "    relationship is a list of director, officer, ten_percent_owner, other;",
+      "    latest_transaction is a Form 4 code, e.g. \"S-Sale\"; url is the latest",
+      "    filing. Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}."
     ],
     "params": [
-      "limit",
-      "period",
       "symbol"
     ],
     "required": [
@@ -311,8 +394,9 @@
       "    dict: {symbol, count, data, source, data_type}. data is {trades, stats},",
       "    each a list; count is the total across both. trades fields, newest",
       "    first: filingDate, transactionDate, reportingName, transactionType,",
-      "    securitiesTransacted, price. Only \"P-Purchase\" and \"S-Sale\" are",
-      "    open-market trades; others are awards, exercises or tax withholding.",
+      "    securitiesTransacted, price (null when the filing states none). Only",
+      "    \"P-Purchase\" and \"S-Sale\" are open-market trades; others are awards,",
+      "    exercises or tax withholding.",
       "    stats, one row per calendar quarter: year, quarter, totalPurchases,",
       "    totalSales (counts of P and S trades), totalAcquired, totalDisposed",
       "    (shares, all transaction types). Field names are FMP-native camelCase;",
@@ -320,6 +404,47 @@
     ],
     "params": [
       "limit",
+      "symbol"
+    ],
+    "required": [
+      "symbol"
+    ]
+  },
+  "mcp:fundamentals:get_institutional_holders": {
+    "doc_lines": [
+      "Investment managers holding a US stock, from SEC Form 13F: each manager's share",
+      "position for one quarter and its change from the quarter before.",
+      "13F covers managers with $100M+ in US equities, long share positions only.",
+      "",
+      "Args:",
+      "    symbol: Ticker, e.g. \"AAPL\".",
+      "    period: Quarter end \"YYYY-MM-DD\"; default the latest quarter at least",
+      "        3 days past its 45-day filing deadline; a quarter before its",
+      "        deadline is partial.",
+      "    limit: Holders to return (default 100, at most 500).",
+      "    offset: Holders to skip. Next page: offset=next_offset with the",
+      "        answer's period and build. A build replaced since fails with error",
+      "        rebuilt; start again at offset 0.",
+      "",
+      "Returns:",
+      "    dict: {symbol, period, build, holders_total, offset, next_offset, count,",
+      "    data, source}. data is a list of {holder, filer_cik, shares, value, pctheld,",
+      "    pctchange, value_status, filing_date, accession, url}, most shares first;",
+      "    next_offset is null on the last page. value is US dollars; pctheld (of",
+      "    shares outstanding, null for multi-class issuers and ADRs) and pctchange",
+      "    (null for a new holder, or when either quarter's reports are not all",
+      "    held and readable) are fractions. value_status: as_filed, rescaled",
+      "    (filed in thousands or with a unit error, now dollars), excluded",
+      "    (value null) or null (units not checked). accession is \";\"-joined",
+      "    when an amendment added lines; url is the 13F filing (the first listed",
+      "    when accession holds several), null without an accession. Dates",
+      "    \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}."
+    ],
+    "params": [
+      "build",
+      "limit",
+      "offset",
+      "period",
       "symbol"
     ],
     "required": [
@@ -343,6 +468,154 @@
       "    On error: {error: <code>, detail, symbol}."
     ],
     "params": [
+      "symbol"
+    ],
+    "required": [
+      "symbol"
+    ]
+  },
+  "mcp:fundamentals:get_manager_holdings": {
+    "doc_lines": [
+      "One investment manager's SEC Form 13F portfolio for a quarter, with what it bought",
+      "and sold since the quarter before. 13F filers are managers (Berkshire Hathaway,",
+      "Vanguard Group), not single funds.",
+      "",
+      "Args:",
+      "    manager: SEC CIK, e.g. \"1067983\" or \"0001067983\", or the name as filed.",
+      "        A name matching several managers returns invalid_argument with",
+      "        candidates.",
+      "    period: Quarter end \"YYYY-MM-DD\"; default the latest quarter at least",
+      "        3 days past its 45-day filing deadline. A later quarter answers once",
+      "        the manager has filed it.",
+      "    limit: Positions to return (default 500, at most 5000).",
+      "    offset: Positions to skip. Next page: offset=next_offset with the",
+      "        answer's period and build. A build replaced since fails with error",
+      "        rebuilt; start again at offset 0.",
+      "",
+      "Returns:",
+      "    dict: {manager, filer_cik, period, build, filing_date, url, prior_url,",
+      "    positions_total, offset, next_offset, count, data, source}. url is the",
+      "    13F report's filing; prior_url the quarter before's, null when not",
+      "    held. data is a list of {ticker, issuer, cusip, title_class, sh_prn,",
+      "    put_call, shares, value, value_status, weight, change, shares_prior,",
+      "    accession}, one per cusip, sh_prn and put_call,",
+      "    largest value first, null values and sold_out last; next_offset is",
+      "    null on the last page. value is US dollars; weight is a fraction of the",
+      "    portfolio; change is new, increased, decreased, unchanged or sold_out",
+      "    (shares 0). change and shares_prior are null when either quarter's",
+      "    reports are not all held and readable. accession is the report a",
+      "    position comes from, \";\"-joined when several, null for sold_out. On",
+      "    error: {error: <code>, detail, manager, candidates?}."
+    ],
+    "params": [
+      "build",
+      "limit",
+      "manager",
+      "offset",
+      "period"
+    ],
+    "required": [
+      "manager"
+    ]
+  },
+  "mcp:fundamentals:get_mutual_fund_holders": {
+    "doc_lines": [
+      "Registered funds (mutual funds, ETFs, closed-end funds) holding a US-listed",
+      "security, from each fund's latest public SEC Form N-PORT report.",
+      "No money market funds. A fund's report turns public 60 days after its fiscal",
+      "quarter ends, so funds report as of different dates.",
+      "",
+      "Args:",
+      "    symbol: Ticker, e.g. \"AAPL\".",
+      "    limit: Holders to return (default 100, at most 500).",
+      "    offset: Holders to skip. Next page: offset=next_offset with the",
+      "        answer's build. A build replaced since fails with error rebuilt;",
+      "        start again at offset 0.",
+      "",
+      "Returns:",
+      "    dict: {symbol, build, holders_total, offset, next_offset, count, data,",
+      "    source}.",
+      "    data is a list of {fund, series_id, registrant, shares, value, pctheld,",
+      "    pct_of_fund, pctchange, date_reported, filing_date, accession, url}, most",
+      "    shares first; next_offset is null on the last page. value is US dollars",
+      "    on date_reported; pctheld (of shares outstanding, null for multi-class",
+      "    issuers and ADRs), pct_of_fund (of the fund's net assets) and pctchange",
+      "    (null for a new holder) are fractions; url is the fund's N-PORT filing.",
+      "    Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}."
+    ],
+    "params": [
+      "build",
+      "limit",
+      "offset",
+      "symbol"
+    ],
+    "required": [
+      "symbol"
+    ]
+  },
+  "mcp:fundamentals:get_ownership_breakdown": {
+    "doc_lines": [
+      "The shares of a US company held by insiders (officers and directors, by their",
+      "last Forms 3, 4 and 5) and by 13F institutions, as fractions of shares",
+      "outstanding, with the institution count.",
+      "Fractions are null for multi-class issuers and ADRs, which state no single share",
+      "count.",
+      "",
+      "Args:",
+      "    symbol: Ticker, e.g. \"AAPL\".",
+      "    period: 13F quarter end \"YYYY-MM-DD\"; default the latest quarter at",
+      "        least 3 days past its 45-day filing deadline. Insider shares are the",
+      "        latest reported, whatever the period.",
+      "",
+      "Returns:",
+      "    dict: {symbol, period, count, data, source}. data is {insiders_pct,",
+      "    institutions_pct, institutions_float_pct, institutions_count,",
+      "    insider_shares, institution_shares, shares_outstanding,",
+      "    shares_outstanding_date}. *_pct are fractions (0.66 = 66%), capped at 1",
+      "    (managers sharing a block can both report it); institutions_float_pct",
+      "    divides by shares outstanding less insider shares. On error: {error:",
+      "    <code>, detail, symbol}."
+    ],
+    "params": [
+      "period",
+      "symbol"
+    ],
+    "required": [
+      "symbol"
+    ]
+  },
+  "mcp:fundamentals:get_proposed_insider_sales": {
+    "doc_lines": [
+      "Form 144 notices for a US company: an insider's or affiliate's planned sale of",
+      "restricted or control shares, filed when the order is placed, before any Form 4.",
+      "A notice does not oblige the sale. EDGAR holds notices from 2023-04-13 on.",
+      "",
+      "Args:",
+      "    symbol: Ticker, e.g. \"AAPL\".",
+      "    limit: Notices to return (default 50, at most 100).",
+      "    offset: Notices to skip. Next page: offset=next_offset with the",
+      "        answer's build. A build replaced since fails with error rebuilt;",
+      "        start again at offset 0.",
+      "",
+      "Returns:",
+      "    dict: {symbol, build, notices_total, offset, next_offset, covered_from?,",
+      "    count, data, source}. covered_from, present while older notices still",
+      "    load, is the earliest filing date held.",
+      "    data is a list of {filing_date, seller, seller_cik, relationship,",
+      "    security_class, shares_to_sell, market_value, approx_sale_date,",
+      "    plan_adoption_date, acquired, sold_past_3_months, accession, url, form,",
+      "    amends}, one per notice and security class, newest filed first;",
+      "    next_offset is null on the last page. form is 144 or 144/A; a 144/A",
+      "    restates in full the notice whose accession is amends (null for a 144),",
+      "    so use it in place of that notice. market_value is US dollars; relationship",
+      "    is a list of director, officer, ten_percent_owner, other; acquired is a",
+      "    list of {date, nature, shares}; sold_past_3_months of {date, shares,",
+      "    proceeds}. Dates \"YYYY-MM-DD\". On error: {error: <code>, detail, symbol}."
+    ],
+    "params": [
+      "build",
+      "limit",
+      "offset",
       "symbol"
     ],
     "required": [
@@ -542,7 +815,7 @@
       "    limit: Max contracts (default 50, max 1000).",
       "",
       "Returns:",
-      "    dict: {symbol, underlying_ticker, currency, timezone, count, data,",
+      "    dict: {symbol, underlying_ticker, currency?, timezone, count, data,",
       "    source, truncated?}. data: list of {ticker, contract_type,",
       "    expiration_date, strike_price, shares_per_contract, primary_exchange};",
       "    strike_price in `currency` major units. truncated: true if more",
@@ -596,22 +869,23 @@
   },
   "mcp:options:get_options_snapshot": {
     "doc_lines": [
-      "Fetch real-time snapshots for options contracts; use for live quotes.",
-      "",
-      "Session OHLCV is always present; bid/ask and last trade populate during",
-      "market hours. ginlix-data only.",
+      "Options snapshots: session prices, greeks, IV and open interest.",
       "",
       "Args:",
-      "    options_tickers: One or more OCC tickers, comma-separated",
-      "        (e.g. \"O:AAPL260618C00220000,O:AAPL260618C00230000\").",
+      "    options_tickers: OCC tickers, comma-separated, e.g. \"O:AAPL260618C00220000\".",
       "",
       "Returns:",
-      "    dict: {currency, timezone, count, data, source}. currency/timezone are",
-      "    the underlying's, set only when all contracts share one (else omitted).",
-      "    data: list of snapshot dicts, each with ticker, name, market_status,",
-      "    session (OHLCV + change), last_quote (bid/ask/midpoint), last_trade",
-      "    (price/size); prices in `currency` major units. On error:",
-      "    {error: <code>, detail}."
+      "    dict: {currency?, timezone?, count, data, source}. data: list of",
+      "    {ticker, name, market_status, session, greeks, implied_volatility,",
+      "    open_interest, break_even_price, underlying_asset, last_quote,",
+      "    last_trade}, keys if known.",
+      "    session: OHLCV, change, timeframe (\"DELAYED\": 15 min), last_updated",
+      "    (when the feed showed it), stale (true: not traded this session;",
+      "    close, change, volume are the last_updated day's); an undated session",
+      "    may be from any past day. greeks {delta, gamma, theta, vega};",
+      "    implied_volatility decimal; underlying_asset {ticker, price,",
+      "    last_updated, timeframe}. Times exchange-local \"YYYY-MM-DD HH:MM:SS\";",
+      "    prices in `currency` major units. On error: {error: <code>, detail}."
     ],
     "params": [
       "options_tickers"
@@ -634,7 +908,7 @@
       "    to_date: Same format.",
       "",
       "Returns:",
-      "    dict: {symbol, asset_type, interval, currency, timezone, count, data,",
+      "    dict: {symbol, asset_type, interval, currency?, timezone, count, data,",
       "    source, price_treatment, name?, in_progress?, truncated?, incomplete?}.",
       "    data: list of {date, open, high, low, close, volume} ascending; date",
       "    exchange-local \"YYYY-MM-DD[ HH:MM:SS]\"; prices in `currency` major",
@@ -701,7 +975,7 @@
       "    end_date: Same format.",
       "",
       "Returns:",
-      "    dict: {symbol, interval, currency, timezone, count, data, source,",
+      "    dict: {symbol, interval, currency?, timezone, count, data, source,",
       "    price_treatment, name?, in_progress?, truncated?, incomplete?}. data:",
       "    list of {date, open, high, low, close, volume} ascending (oldest first);",
       "    date exchange-local \"YYYY-MM-DD[ HH:MM:SS]\"; prices in `currency` major",

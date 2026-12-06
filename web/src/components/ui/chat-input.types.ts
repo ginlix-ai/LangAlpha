@@ -1,12 +1,23 @@
+import type { UploadFailure } from '@/lib/partUpload';
 import type { WidgetContextSnapshot } from '@/pages/Dashboard/widgets/framework/contextSnapshot';
 
+/** Where a composer file's upload stands. */
+export type TileUpload =
+  /** `percent` sent; null once the bytes are in and the server is storing them. */
+  | { status: 'uploading'; percent: number | null }
+  /** `readyAt`: when the server had it, which its expiry counts from. */
+  | { status: 'ready'; attachmentId: string; readyAt: number }
+  | { status: 'failed'; failure: UploadFailure };
+
+/**
+ * A file in the composer. It uploads from the moment it is added; the message
+ * names it by its attachment id once it is ready.
+ */
 export interface FileAttachment {
   id: string;
   file: File;
   type: string;
-  preview: string | null;
-  uploadStatus: 'pending' | 'uploading' | 'complete';
-  dataUrl: string | null;
+  upload: TileUpload;
 }
 
 /** A whole file, whose `@path` is a word of the draft. */
@@ -100,11 +111,25 @@ export interface ModelOptions {
   widgetSnapshots?: WidgetContextSnapshot[];
 }
 
+/** A file a send carries, already on the server under `attachmentId`. */
 export interface ReadyAttachment {
   file: File;
-  dataUrl: string | null;
+  attachmentId: string;
   type: string;
-  preview: string | null;
+  /** When the server had it ready, which its expiry counts from; unknown is now. */
+  readyAt?: number;
+}
+
+/** A file coming back to the composer: given back by a send, or kept in a
+ *  draft under its tile's `id`. With an `attachmentId` the server holds it
+ *  still; without one it uploads again. */
+export interface HeldFile {
+  id?: string;
+  file: File;
+  type: string;
+  attachmentId?: string;
+  /** When the server had it ready; unknown is now. */
+  readyAt?: number;
 }
 
 /**

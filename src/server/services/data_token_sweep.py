@@ -4,7 +4,8 @@ A turn's start writes a fresh token when the current one runs low, but a
 sandbox can go on working with no turn starting: a long turn, a background
 task, an always-on computer. This sweep writes one into each running computer
 whose token runs low and that the idle reaper would keep running: always-on,
-used lately, or with work in flight. An idle one is left alone, since writing
+used lately, with work in flight, or a machine of the user's own, which is
+never stopped for being idle. An idle one is left alone, since writing
 into a sandbox counts as activity at its provider (Daytona's auto-stop, E2B's
 pause deadline) and would hold off that stop for good; its next turn's start
 writes the token before any of that turn's code runs. Every worker runs the
@@ -69,6 +70,21 @@ async def running_sandbox(row: dict[str, Any]) -> AsyncIterator[Any | None]:
         yield runtime if await runtime.get_state() == RuntimeState.RUNNING else None
 
 
+@asynccontextmanager
+async def running_machine(row: dict[str, Any]) -> AsyncIterator[tuple[Any, str] | None]:
+    """:func:`running_sandbox`'s runtime and the internal sources its runtimes
+    are shipped under, or None when it is not running. E2B resumes a sandbox
+    it attaches to, so one paused meanwhile is read again and not worked on."""
+    from ptc_agent.core.paths import SandboxLayout
+    from ptc_agent.core.sandbox.runtime import RuntimeState
+
+    async with running_sandbox(row) as runtime:
+        if runtime is None or await runtime.refresh_state() != RuntimeState.RUNNING:
+            yield None
+        else:
+            yield runtime, SandboxLayout(await runtime.fetch_working_dir()).internal_src
+
+
 def token_writer(runtime: Any, path: str) -> Callable[[dict[str, Any]], Awaitable[bool]]:
     """Writes a token file at ``path`` in a sandbox ``running_sandbox``
     found running, unless it stopped since: E2B resumes a sandbox it
@@ -88,16 +104,27 @@ async def keeps_running(row: dict[str, Any]) -> bool:
     """Whether the idle reaper would leave the computer running: always-on,
     used within the idle limit of its own provider, or with work in
     flight, failing toward active as the reaper does. Settings no
-    provider can be built from rule out a write as well."""
-    if row.get("is_always_on"):
-        return True
+    provider can be built from rule out a write as well.
+
+    A machine of the user's own is never stopped for being idle, so it always
+    is: a server or an app the agent left running there calls the data
+    servers hours after the last turn, with nothing stamping the machine
+    active, and a write there holds off no provider's stop. One whose tunnel
+    is down is passed over at the write (``computer_unreachable``)."""
     from src.server.services.computer_manager import ComputerManager
+    from src.server.services.idle_policy import spared_by_idle_sweep
     from src.server.services.runs.executor import LocalRunExecutor
 
     try:
+        if spared_by_idle_sweep(row):
+            return True
+    except ValueError:
+        return False
+    manager = ComputerManager.get_instance()
+    try:
         # The reaper's own limit, so a computer it is about to stop for
         # being idle is not the one thing keeping it awake at the provider.
-        idle_timeout = ComputerManager.get_instance()._idle_timeout_for(row)
+        idle_timeout = manager._idle_timeout_for(row)
     except ValueError:
         return False
     last_activity = row.get("last_activity")
@@ -286,12 +313,18 @@ class DataTokenSweeper:
         from ptc_agent.core.paths import SandboxLayout
         from src.server.database import computer_data_tokens as db
         from src.server.services import data_tokens
+        from src.server.services.ssh_computers import computer_unreachable
 
         sandbox_id = str(row["provider_ref"])
         # Read again under the lock: a turn's start or a sibling's pass since
         # the listing may have written one already.
         current = await db.load(computer_id)
         if not data_tokens.due(current, sandbox_id):
+            return False
+        if await computer_unreachable(row):
+            # A machine of the user's own that is asleep or offline has
+            # nothing that could use a token until it is back, and dialing it
+            # only fails. Its claim brings it round again next pass.
             return False
 
         async with running_sandbox(row) as runtime:
@@ -300,7 +333,9 @@ class DataTokenSweeper:
             path = SandboxLayout(await runtime.fetch_working_dir()).mcp_tokens
             return await data_tokens.push(
                 computer_id,
-                str(row["user_id"]),
+                # None for a shared workspace's computer no member's turn
+                # has minted for yet.
+                str(row["user_id"]) if row["user_id"] else "",
                 sandbox_id,
                 token_writer(runtime, path),
                 generation=current.generation,

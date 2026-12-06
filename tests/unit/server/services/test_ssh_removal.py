@@ -20,9 +20,9 @@ import pytest
 
 from ptc_agent.config.core import SSHConfig
 from ptc_agent.core.sandbox.providers._ssh_authorized_key import remove_script
+from ptc_agent.core.sandbox.providers._ssh_root import root_dir_script
 from ptc_agent.core.sandbox.providers._ssh_shell import (
     home_shared_script,
-    root_dir_script,
     uninstall_script,
 )
 from ptc_agent.core.sandbox.providers._ssh_transport import ScriptResult
@@ -862,6 +862,10 @@ def test_a_root_that_is_a_disk_of_its_own_empties_on_that_disk(tmp_path, name):
         f"echo '/dev/disk9 100 1 99 1% {root}'\n"
     )
     (bin_dir / "df").chmod(0o755)
+    # Lists after a pause, so the detached delete has taken the trash in the
+    # root first: the order that once let the root, and its mark, go.
+    (bin_dir / "ls").write_text('#!/bin/sh\nsleep 0.5\nexec /bin/ls "$@"\n')
+    (bin_dir / "ls").chmod(0o755)
 
     files = _uninstall(home, str(root), path=f"{bin_dir}:/usr/bin:/bin")
 

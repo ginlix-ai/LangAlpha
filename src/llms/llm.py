@@ -26,11 +26,11 @@ from .model_spec import (
     reasoning_block,
 )
 from .preferences import compaction_profile_for
-from .pricing_utils import get_price_tier
+from .pricing_utils import get_list_rates
 from .provider_compaction import native_compaction_kind
 from .reasoning import apply_reasoning_effort
 from .reasoning_lineage import ROUTE_ENDPOINT_SEP
-from .task_costs import task_cost
+from .task_costs import task_cost, task_cost_baseline, task_cost_estimate
 
 load_dotenv()
 
@@ -319,6 +319,15 @@ class ModelConfig:
                 return key
         return model_name
 
+    def _baseline_list_rates(self) -> Optional[tuple[float, float]]:
+        """The task-cost baseline model's list rates, which an estimate is
+        a multiple of, or None without a baseline or a price for it."""
+        baseline = task_cost_baseline()
+        info = self.llm_config.get(baseline["model"]) if baseline else None
+        if not info:
+            return None
+        return get_list_rates(info.get("model_id", baseline["model"]), info.get("provider"))
+
     def listed_models(self) -> list[tuple[str, dict[str, Any]]]:
         """The rows the catalog lists: the visible ones, a Claude Code row only
         on a deployment that runs Claude Code turns.
@@ -344,6 +353,7 @@ class ModelConfig:
     def get_model_metadata(self) -> dict[str, dict[str, Any]]:
         """Return {model_key: {sdk, provider, access_type, ...}} for all listed models."""
         result = {}
+        baseline_rates = self._baseline_list_rates()
         for model_name, model_info in self.listed_models():
             provider = model_info.get("provider", "unknown")
             provider_info = self.get_provider_info(provider)
@@ -402,16 +412,26 @@ class ModelConfig:
             native = native_compaction_kind(model_info, provider_info)
             if native:
                 entry["native_compaction"] = native
-            # Cost tier (1-5) derived live from canonical providers.json pricing —
-            # not stored in models.json, so it auto-syncs when prices change.
-            price_tier = get_price_tier(model_info.get("model_id", model_name), provider)
-            if price_tier is not None:
-                entry["price"] = price_tier
+            # List rates, USD per 1M tokens, read live from providers.json so
+            # they follow every price change.
+            rates = get_list_rates(model_info.get("model_id", model_name), provider)
+            if rates is not None:
+                entry["pricing"] = {
+                    "input": round(rates[0], 4),
+                    "output": round(rates[1], 4),
+                }
             # What a typical benchmark task costs at each level the model
-            # offers, against a baseline model (see task_costs.py).
+            # offers, against a baseline model (see task_costs.py), else the
+            # estimate its list price gives on the same scale.
             costs = task_cost(self._task_cost_key(model_name, model_info, provider_info), efforts)
             if costs is not None:
                 entry["task_cost"] = costs
+            else:
+                estimate = task_cost_estimate(rates, baseline_rates)
+                # A free model, or one too cheap to round above zero, has no
+                # estimate to show: a cost of nothing says nothing.
+                if estimate is not None and round(estimate, 4) > 0:
+                    entry["task_cost_estimate"] = round(estimate, 4)
             # Mark variants that require their own API key (different env_key from parent).
             # e.g. z-ai-cn needs ZAI_CN_API_KEY, not ZAI_API_KEY.
             parent_provider = provider_info.get("parent_provider")
@@ -499,10 +519,6 @@ _UNSET = object()  # Sentinel to distinguish "no override" from "override to Non
 # It bounds the wait for the first chunk too, so a timeout is retried once
 # rather than the full count (``is_stalled_stream``).
 STREAM_CHUNK_TIMEOUT_S = 600.0
-
-# Header spellings the first-party codex clients send — codex-rs:
-# session-id/thread-id, opencode/hermes: session_id.
-_CODEX_SESSION_HEADERS = ("session-id", "thread-id", "session_id")
 
 
 def _derive_codex_affinity(cache_key: str) -> str:
@@ -1118,57 +1134,18 @@ class LLM:
         return ChatDashScope(**self._build_openai_params(cache_key))
 
     def _get_codex_llm(self, cache_key: str | None = None):
-        """Get Codex OAuth LLM (store=false, stateless)."""
-        from src.llms.extension.codex import ChatCodexOpenAI, codex_identity_headers
+        """Get Codex OAuth LLM (store=false, stateless): the OpenAI client's
+        params, streamed, under the headers codex-rs sends."""
+        from src.llms.extension.codex import ChatCodexOpenAI, codex_request_headers
 
-        params = {
-            "model": self.model,
-            "api_key": self._resolve_api_key(),
-            "streaming": True,
-            "stream_usage": True,
-            "max_retries": 5,
-            "timeout": 600.0,
-            "stream_chunk_timeout": STREAM_CHUNK_TIMEOUT_S,
-        }
-        params.update(self._resolve_base_url("base_url"))
-
-        if self.use_response_api:
-            params["output_version"] = "responses/v1"
-
-        params.update(self.parameters)
-
-        # First-party identity (see ``codex_identity_headers``). Built after the
-        # parameters merge so a parameters["default_headers"] entry augments the
-        # mapping instead of clobbering it.
-        params["default_headers"] = _merged_default_headers(
-            params,
-            codex_identity_headers(),
-            self.default_headers,
-        )
-
-        # Cache affinity: the codex backend routes its prompt cache by session
-        # headers, not by prompt_cache_key (wire-tested ~3× fewer warm-chain
-        # misses). Pinned headers win over the derived value, checked
-        # case-insensitively so a differently-cased pin can't end up
-        # contradicting a derived duplicate on the wire.
-        if cache_key:
-            affinity = _derive_codex_affinity(cache_key)
-            present = {k.lower() for k in params["default_headers"]}
-            for header in _CODEX_SESSION_HEADERS:
-                if header not in present:
-                    params["default_headers"][header] = affinity
-
-        # The codex backend 400s on explicit-caching params — never forward the opt-in.
+        params = self._build_openai_params(cache_key)
+        params.setdefault("streaming", True)
+        # The codex backend 400s on explicit-caching params: never forward the opt-in.
         params.pop("prompt_cache_options", None)
-
-        if self.extra_body:
-            params["extra_body"] = self.extra_body
-
-        if cache_key:
-            existing_mk = params.get("model_kwargs") or {}
-            params["model_kwargs"] = {**existing_mk, "prompt_cache_key": cache_key}
-
-        self._hold_params_to_egress(params, "openai")
+        params["default_headers"] = codex_request_headers(
+            params.get("default_headers") or {},
+            _derive_codex_affinity(cache_key) if cache_key else None,
+        )
         return ChatCodexOpenAI(**params)
 
     def _get_deepseek_llm(self):
