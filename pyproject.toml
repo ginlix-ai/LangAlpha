@@ -254,4 +254,6 @@ dev = [
     # Ceiling: tests/integration/conftest.py turns its last rerun of a Daytona
     # outage into a skip, which leans on how it reports reruns.
     "pytest-rerunfailures>=16.7,<17",
+    # In the group the tests install, so the unit job and `make lint` find it.
+    "ruff",
 ]
