@@ -95,12 +95,6 @@ jobs:
       # No -v: under xdist it interleaves four workers' lines. -rfE lists
       # failures and errors at the end, and the JUnit file has every result.
       - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit.xml
-      # The same suite as a deployment with no pack; tests about a pack skip.
-      - run: LANGALPHA_TEST_PACKS= uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit-nopack.xml
-        if: ${{ !cancelled() }}
-      # The sample pack, whose root is not one the suites above search.
-      - run: LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example uv run pytest tests/unit/packs/example -rfE --tb=short --junitxml=test-results/backend-unit-example.xml
-        if: ${{ !cancelled() }}
       # The backend half of `make lint`. Its banned imports are the ones that
       # load a module a second time under another name.
       - run: uv run ruff check src/ libs/market-protocol/ libs/chartkit/ libs/edgar-engine/
@@ -118,6 +112,33 @@ jobs:
         if: always()
         with:
           name: backend-unit-results
+          path: test-results/
+
+  # The unit suite as a deployment with no pack runs it; tests about a pack
+  # skip. A job of its own, beside backend-unit: as a second pass in that job
+  # it doubled the longest job of the workflow.
+  backend-unit-no-packs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "latest"
+      - run: uv sync --group dev --extra test --extra claude-code
+      - run: sudo apt-get install -y ripgrep
+      - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit-nopack.xml
+        env:
+          LANGALPHA_TEST_PACKS: ""
+      # The sample pack, whose root is not one the suites search.
+      - run: uv run pytest tests/unit/packs/example -rfE --tb=short --junitxml=test-results/backend-unit-example.xml
+        if: ${{ !cancelled() }}
+        env:
+          LANGALPHA_TEST_PACK_ROOTS: examples/packs
+          LANGALPHA_TEST_PACKS: example
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-unit-no-packs-results
           path: test-results/
 
   # The scripts Claude Code runs on a user's own computer, on a real Mac:
