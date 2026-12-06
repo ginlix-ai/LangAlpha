@@ -118,13 +118,13 @@ async def test_discover_all_known(sandbox, skill_dirs):
     """Test 3: adiscover_skills with all skills known → 0 downloads."""
     section("Test 3: adiscover_skills with known_skills (0 downloads expected)")
 
-    from harness.agent.backends.daytona import DaytonaBackend
+    from harness.agent.backends import SandboxBackend
     from harness.agent.middleware.skills.discovery import (
         SkillMetadata,
         adiscover_skills,
     )
 
-    backend = DaytonaBackend(sandbox=sandbox)
+    backend = SandboxBackend(sandbox=sandbox)
 
     # Build known_skills from manifest
     manifest = sandbox.skills_manifest
@@ -176,10 +176,10 @@ async def test_discover_empty_known(sandbox, skill_dirs):
     """Test 4: adiscover_skills with no known skills → downloads all."""
     section("Test 4: adiscover_skills with empty known_skills (downloads expected)")
 
-    from harness.agent.backends.daytona import DaytonaBackend
+    from harness.agent.backends import SandboxBackend
     from harness.agent.middleware.skills.discovery import adiscover_skills
 
-    backend = DaytonaBackend(sandbox=sandbox)
+    backend = SandboxBackend(sandbox=sandbox)
 
     # Wrap adownload_files to count calls
     original_download = backend.adownload_files
@@ -223,13 +223,13 @@ async def test_discover_partial_known(sandbox, skill_dirs):
     """Test 5: adiscover_skills with partial known → downloads only unknown."""
     section("Test 5: adiscover_skills with partial known_skills")
 
-    from harness.agent.backends.daytona import DaytonaBackend
+    from harness.agent.backends import SandboxBackend
     from harness.agent.middleware.skills.discovery import (
         SkillMetadata,
         adiscover_skills,
     )
 
-    backend = DaytonaBackend(sandbox=sandbox)
+    backend = SandboxBackend(sandbox=sandbox)
     manifest = sandbox.skills_manifest
     assert manifest and manifest.get("skills")
 
@@ -280,7 +280,7 @@ async def test_middleware_integration(sandbox, skill_dirs):
     """Test 6: SkillsMiddleware receives known_skills from manifest."""
     section("Test 6: SkillsMiddleware integration with known_skills")
 
-    from harness.agent.backends.daytona import DaytonaBackend
+    from harness.agent.backends import SandboxBackend
     from harness.agent.middleware.skills.discovery import SkillMetadata
     from harness.agent.middleware.skills.middleware import SkillsMiddleware
 
@@ -291,7 +291,7 @@ async def test_middleware_integration(sandbox, skill_dirs):
         name: SkillMetadata(**meta) for name, meta in manifest["skills"].items()
     }
 
-    backend = DaytonaBackend(sandbox=sandbox)
+    backend = SandboxBackend(sandbox=sandbox)
 
     middleware = SkillsMiddleware(
         backend=backend,
