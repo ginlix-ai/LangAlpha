@@ -33,6 +33,7 @@ from src.server.database.runs import credit_ledger
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.database.runs import lifecycle as tl_db
+from src.server.services.runs import fence_presence
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,8 @@ class RecoveryScanner:
                 return
             except TimeoutError:
                 pass
+            if fence_presence.retaking():
+                continue
             try:
                 await self.scan_once()
             except asyncio.CancelledError:
@@ -307,9 +310,11 @@ class RecoveryScanner:
         recovered = 0
         self._warned_stuck &= {str(r["conversation_response_id"]) for r in open_runs}
         for run in open_runs:
-            if self._stop_event.is_set():
+            if self._stop_event.is_set() or fence_presence.retaking():
                 # Shutting down: current run finished cleanly; leave the
-                # rest to sibling workers or the next startup scan.
+                # rest to sibling workers or the next startup scan. Or this
+                # process's presence session ended while the pass ran, and
+                # a free lock no longer proves a run dead.
                 break
             run_id = str(run["conversation_response_id"])
             thread_id = str(run["conversation_thread_id"])
@@ -394,7 +399,7 @@ class RecoveryScanner:
 
         recovered = 0
         for run in open_task_runs:
-            if self._stop_event.is_set():
+            if self._stop_event.is_set() or fence_presence.retaking():
                 break
             task_run_id = str(run["task_run_id"])
             thread_id = str(run["thread_id"])

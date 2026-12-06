@@ -1,7 +1,9 @@
 """An unfenced server process starts only as the one on its database, and
 nothing fenced starts beside it, read from one advisory lock every process
 holds for its life: shared when fenced, exclusive when not. A process whose
-session ends takes the lock again, or stops serving."""
+session ends takes the lock again. It stops serving where another process
+took it meanwhile, and an unfenced one also where the database stays out of
+reach."""
 
 import asyncio
 
@@ -175,7 +177,7 @@ async def test_a_process_whose_lock_another_took_meanwhile_stops_serving(db, los
 
 
 @pytest.mark.asyncio
-async def test_a_process_that_cannot_reach_the_database_to_retake_stops_serving(db, lost):
+async def test_an_unfenced_process_that_cannot_reach_the_database_to_retake_stops_serving(db, lost):
     await fence_presence.claim(fenced=False)
     db.reachable = False
     for _ in range(20):
@@ -184,6 +186,92 @@ async def test_a_process_that_cannot_reach_the_database_to_retake_stops_serving(
             break
     assert lost and "could not be taken again" in lost[0] and "connection refused" in lost[0]
     await fence_presence.release()
+
+
+@pytest.mark.asyncio
+async def test_a_fenced_process_outlasts_a_database_it_cannot_reach(db, lost):
+    await fence_presence.claim(fenced=True)
+    first = fence_presence._conn
+    assert not fence_presence.retaking()
+    db.reachable = False
+    # Well past the unfenced limit.
+    await _real_sleep(4 * fence_presence.RETAKE_S)
+    assert lost == [] and fence_presence.retaking()
+    db.reachable = True
+    await _settle()
+    assert lost == [] and not fence_presence.retaking()
+    assert fence_presence._conn is not first and fence_presence._conn.held is True
+    await fence_presence.release()
+
+
+@pytest.mark.asyncio
+async def test_a_fenced_process_stops_on_finding_an_unfenced_one_after_an_outage(db, lost):
+    await fence_presence.claim(fenced=True)
+    db.reachable = False
+    await _real_sleep(4 * fence_presence.RETAKE_S)
+    assert lost == []
+    intruder = _Session(db, "an unfenced start")
+    db.sessions.append(intruder)
+    assert db.take(intruder, shared=False)
+    db.reachable = True
+    await _settle()
+    assert len(lost) == 1 and "an unfenced process took it" in lost[0]
+    # Still without the lock, so nothing of it scans on the way out.
+    assert fence_presence.retaking()
+    await fence_presence.release()
+    assert not fence_presence.retaking()
+
+
+@pytest.mark.asyncio
+async def test_a_scan_pass_probes_no_further_run_once_the_session_has_ended(monkeypatch):
+    from src.server.services.runs import recovery
+
+    scanner = recovery.RecoveryScanner()
+    probed: list[str] = []
+
+    class Probe:
+        async def execute(self, _sql, params):
+            probed.append("probe")
+            # The presence session ends while this run is looked at.
+            monkeypatch.setattr(recovery.fence_presence, "retaking", lambda: True)
+
+            class Held:
+                async def fetchone(self):
+                    return (False,)
+
+            return Held()
+
+    runs = [
+        {"conversation_response_id": f"run-{i}", "conversation_thread_id": f"thread-{i}"}
+        for i in range(3)
+    ]
+    monkeypatch.setattr(scanner, "_note_fenced", lambda *a: None)
+    assert await scanner._scan(runs, Probe()) == 0
+    assert probed == ["probe"]
+
+
+@pytest.mark.asyncio
+async def test_the_recovery_scan_waits_while_the_lock_is_being_taken_again(monkeypatch):
+    from src.server.services.runs import recovery
+
+    scanner = recovery.RecoveryScanner()
+    passes = 0
+    retaking = True
+
+    async def scan_once():
+        nonlocal passes
+        passes += 1
+        scanner._stop_event.set()
+
+    monkeypatch.setattr(recovery, "get_recovery_scan_interval", lambda: 0.01)
+    monkeypatch.setattr(recovery.fence_presence, "retaking", lambda: retaking)
+    monkeypatch.setattr(scanner, "scan_once", scan_once)
+    loop = asyncio.create_task(scanner._loop())
+    await _real_sleep(0.1)
+    assert passes == 0 and not loop.done()
+    retaking = False
+    await asyncio.wait_for(loop, timeout=2)
+    assert passes == 1
 
 
 def test_a_session_name_is_no_other_processs_and_keeps_the_end_of_the_host(monkeypatch):
@@ -197,3 +285,16 @@ def test_a_session_name_is_no_other_processs_and_keeps_the_end_of_the_host(monke
     monkeypatch.setattr(fence_presence, "_RUN_TOKEN", fence_presence.secrets.token_urlsafe(12))
     assert fence_presence.application_name() != mine
     assert len(fence_presence._RUN_TOKEN) >= 16
+
+
+@pytest.mark.asyncio
+async def test_health_is_503_while_the_lock_is_being_taken_again(monkeypatch):
+    import json
+
+    from src.server.app.utilities import health_check
+
+    monkeypatch.setattr(fence_presence, "retaking", lambda: True)
+    response = await health_check()
+    assert response.status_code == 503
+    body = json.loads(response.body)
+    assert body["presence"] == "retaking" and body["draining"] is False

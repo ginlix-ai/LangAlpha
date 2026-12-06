@@ -553,7 +553,11 @@ then `curl localhost:8000/health`) returns JSON:
 - 503 `"draining"` while the pod hands its turns over;
 - 503 `"unhealthy"` while a required built-in remote MCP server failed
   discovery. Each worker answers for itself. A server you can do without is
-  marked `readiness: optional` in the config, which keeps the pod ready.
+  marked `readiness: optional` in the config, which keeps the pod ready;
+- 503 `"unhealthy"` with `"presence": "retaking"` while a worker that lost
+  its database session takes its presence lock again. Through a database
+  failover every pod answers this until the database is back, and none is
+  restarted for it.
 
 The readiness probe reads `/health`; the startup and liveness probes only
 check that a worker answers. The SSH gateway has no HTTP endpoint: a listening

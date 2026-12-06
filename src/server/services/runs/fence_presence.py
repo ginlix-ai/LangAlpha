@@ -12,20 +12,28 @@ of its own in the app database every process shares: shared when fenced,
 exclusive when not. An unfenced start beside any other process, or a fenced
 start beside an unfenced one, is refused before recovery or any loop that
 runs turns begins. A process whose session ends takes the lock again at
-once, and stops serving, through the drain a SIGTERM starts, where it
-cannot. The session is this process's execution context; the lock in
-Postgres is what every other process reads.
+once. Where another process took it meanwhile in a way this one cannot
+share, it stops serving, through the drain a SIGTERM starts. Where the
+database cannot be reached, an unfenced process stops the same way after
+``RETAKE_S``, and a fenced one keeps trying. Stopping would protect nothing
+of a fenced process's: a run writes through the session that holds its
+lock, so one whose session ended with the database writes nothing more,
+and its recovery scan and its readiness wait until the lock is held again
+(``retaking``). The session is this process's execution context; the lock
+in Postgres is what every other process reads.
 
 The lock keeps a second process from starting; it does not fence a write.
 Between a session's end and its retake another process can take the lock
-and run its recovery. A fenced process's runs still hold their own locks
-through that, so they are left for it to hand over as it stops. An unfenced
+and run its recovery. A fenced process's runs whose sessions lived still
+hold their own locks through that, so they are left for it to hand over as
+it stops. An unfenced
 process's hold none, on either side of the gap: its open turns are
 finalized as lost while it still executes them, it goes on writing them
 until its drain cancels them, and the process that took the lock may admit
 a new turn on the same thread meanwhile; and where the unfenced process is
 the one that took the lock, the scanner of the fenced one it displaced may
-reap its new runs until that one stops its scan. That window is why a
+reap its new runs in the seconds before that one sees its own session has
+ended. That window is why a
 deployment of more than one process, or one that starts the new process
 before the old one stops, runs fenced.
 
@@ -77,9 +85,16 @@ CLAIM_POLL_S = 0.5
 #: to waiting on its socket.
 CHECK_S = 5.0
 
-#: How long a process whose session ended tries to take the lock again
-#: before it stops serving, while the database cannot be reached.
+#: How long an unfenced process whose session ended tries to take the lock
+#: again before it stops serving, while the database cannot be reached.
 RETAKE_S = 15.0
+
+#: How often a process still trying to take the lock again says so.
+RETAKE_NOTE_S = 30.0
+
+#: The longest pause between two tries, which start a second apart: every
+#: worker of a deployment tries at once while its database comes back.
+RETAKE_PAUSE_MAX_S = 5.0
 
 LISTEN_CHANNEL = "langalpha_fence_presence"
 
@@ -104,6 +119,16 @@ class FencePresenceRefused(RuntimeError):
 _conn: Any = None
 _fenced: bool | None = None
 _watch: asyncio.Task | None = None
+_retaking = False
+
+
+def retaking() -> bool:
+    """True from this process's session ending until it holds the lock again.
+
+    An unfenced process may start in that gap, and its live runs hold no
+    lock, so a recovery scan would read them as dead. The scanner probes
+    no run while this is true, and ``/health`` answers 503."""
+    return _retaking
 
 
 #: Tells this process's sessions from every other process's: a pid and a
@@ -271,12 +296,15 @@ async def _until_lost(conn: Any) -> BaseException | None:
 
 
 async def _retake(fenced: bool) -> tuple[Any, str]:
-    """A session holding the lock again, or None and why it could not be had."""
+    """A session holding the lock again, or None and why this process must
+    stop. A fenced process is never stopped for a database it cannot reach,
+    only for a holder it cannot share the lock with."""
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + RETAKE_S
+    started = noted = loop.time()
+    pause = 1.0
     error: BaseException | None = None
     ended = False
-    while loop.time() < deadline:
+    while fenced or loop.time() < started + RETAKE_S:
         try:
             conn, holders = await _open_and_take(fenced)
             if conn is not None:
@@ -290,7 +318,14 @@ async def _retake(fenced: bool) -> tuple[Any, str]:
             error = None  # only this process's own session, not yet gone
         except (psycopg.Error, OSError) as e:
             error = e
-        await asyncio.sleep(1.0)
+        if loop.time() >= noted + RETAKE_NOTE_S:
+            noted = loop.time()
+            logger.warning(
+                f"Run fence presence lock not taken again after {noted - started:.0f}s"
+                f"{f' ({error})' if error else ''}; still trying"
+            )
+        await asyncio.sleep(pause)
+        pause = min(pause * 2, RETAKE_PAUSE_MAX_S)
     return None, (
         f"its session ended and it could not be taken again in {RETAKE_S:.0f}s "
         f"({error or "this process's own ended session still held it"}); another process "
@@ -322,9 +357,10 @@ def _loss_hazard(fenced: bool, holders: list[tuple]) -> str:
 
 
 async def _keep() -> None:
-    global _conn
+    global _conn, _retaking
     while True:
         why = await _until_lost(_conn)
+        _retaking = True
         logger.warning(f"Run fence presence lock lost with its session ({why}); taking it again")
         try:
             await _conn.close()
@@ -335,6 +371,7 @@ async def _keep() -> None:
             await _stop_serving(hazard)
             return
         _conn = conn
+        _retaking = False
         logger.warning("Run fence presence lock taken again")
 
 
@@ -360,7 +397,7 @@ async def _stop_serving(hazard: str) -> None:
 async def release() -> None:
     """Let the lock go with its session, once nothing of this process's
     runs is left to finalize."""
-    global _conn, _fenced, _watch
+    global _conn, _fenced, _watch, _retaking
     if _watch is not None:
         _watch.cancel()
         try:
@@ -368,6 +405,7 @@ async def release() -> None:
         except BaseException:
             pass
         _watch = None
+    _retaking = False
     if _conn is not None:
         try:
             await _conn.close()

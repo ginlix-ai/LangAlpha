@@ -127,9 +127,10 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 10
             failureThreshold: 60
-          # Out of the Service while draining (503 with "draining": true), and
-          # while a required built-in MCP server is down (see README.md,
-          # "Health").
+          # Out of the Service while draining (503 with "draining": true),
+          # while a required built-in MCP server is down, and while it takes
+          # its presence lock again after a lost database session (see
+          # README.md, "Health").
           readinessProbe:
             httpGet:
               path: /health
