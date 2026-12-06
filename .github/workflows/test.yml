@@ -101,6 +101,10 @@ jobs:
       # The sample pack, whose root is not one the suites above search.
       - run: LANGALPHA_TEST_PACK_ROOTS=examples/packs LANGALPHA_TEST_PACKS=example uv run pytest tests/unit/packs/example -rfE --tb=short --junitxml=test-results/backend-unit-example.xml
         if: ${{ !cancelled() }}
+      # The backend half of `make lint`. Its banned imports are the ones that
+      # load a module a second time under another name.
+      - run: uv run ruff check src/ libs/market-protocol/ libs/chartkit/ libs/edgar-engine/
+        if: ${{ !cancelled() }}
       # What the pull request changes in the pack contract, against its base:
       # a removed or changed line needs a version bump and upgrade notes.
       - name: Pack contract changes
