@@ -738,7 +738,7 @@ as `extraResources`, at `Resources/backend/`:
 |---|---|
 | `python/` | python-build-standalone through `uv python install`, relocatable, with the locked dependencies installed into the prefix from `uv export --frozen --no-dev`. Not a venv: those record the absolute path they were made at |
 | `app/` | the backend's source and everything it reads from its tree, from `git ls-files`, so an overlay or a `.env` cannot come along |
-| `web/` | `web/` built with `VITE_HOST_MODE=oss` and no API base, served by the backend itself through `LANGALPHA_WEB_DIST`, so API and app are one origin |
+| `web/` | `web/` built with `VITE_HOST_MODE=oss`, no API base, and the packs the staged backend runs (its `config.yaml`'s `packs` as `VITE_PACKS`, whatever the builder's `web/.env` says), served by the backend itself through `LANGALPHA_WEB_DIST`, so API and app are one origin |
 | `pg/` | Postgres 18 from zonky's embedded-postgres-binaries on Maven Central, pinned by SHA-256. Its macOS archives are EnterpriseDB's own signed builds, thinned here to one architecture |
 | `valkey/` | built from the pinned source tag, since the project publishes no macOS binaries |
 

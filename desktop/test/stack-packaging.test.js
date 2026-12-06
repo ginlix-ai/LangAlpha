@@ -28,6 +28,13 @@ describe('packaging the backend', () => {
     assert.equal(localRequirementsRemoved(text), 'aiohttp==3.0 \\\n    --hash=sha256:abc')
   })
 
+  test('a web .env is blanked for the build, but for where pack source is found', async () => {
+    const { blankedWebEnv } = await load()
+    const text = ['VITE_SENTRY_DSN=https://x', 'export VITE_PACKS=finance', 'VITE_PACK_ROOTS=src/packs,examples/packs', 'OTHER=1'].join('\n')
+    // VITE_PACKS empty would be a build with no pack; the bundle sets it from the staged server.
+    assert.deepEqual(blankedWebEnv(text), { VITE_SENTRY_DSN: '', VITE_PACKS: '' })
+  })
+
   test('each library beside Postgres ships a pinned license text that THIRD-PARTY.md names', async () => {
     const { PG_LIBRARIES, thirdPartyNotes } = await load()
     for (const platform of ['darwin', 'linux']) {

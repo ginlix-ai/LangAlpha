@@ -482,30 +482,50 @@ function stageCli({ app }) {
   copyFileSync(path.join(cli, 'dist', 'la.mjs'), path.join(app, 'cli', 'dist', 'la.mjs'))
 }
 
+/** Where a build finds pack source, which is the checkout's layout and not an address to blank. */
+const WEB_SOURCE_ENV = new Set(['VITE_PACK_ROOTS'])
+
+/** A web `.env` file's VITE_ names, each set to empty, parsed as vite parses it (`export NAME=` included). */
+export function blankedWebEnv(text) {
+  return Object.fromEntries(
+    Object.keys(parseEnv(text))
+      .filter((name) => name.startsWith('VITE_') && !WEB_SOURCE_ENV.has(name))
+      .map((name) => [name, '']),
+  )
+}
+
+/** The packs the staged server runs, as `VITE_PACKS` takes them: an empty string is none. */
+function stagedPacks({ python, app }) {
+  // Only what the staged Python needs: the builder's own settings are not the tree's.
+  const env = { PATH: process.env.PATH, PYTHONPATH: `${path.join(app, 'src')}${path.delimiter}${app}`, PYTHONDONTWRITEBYTECODE: '1' }
+  return capture(python, ['-c', 'from src.packs import get_packs; print(",".join(get_packs()))'], { cwd: app, env })
+}
+
 /**
  * The web app for serving from the backend's own origin: OSS mode, with an empty
  * API base so every request is same-origin. A local `web/.env` is deployment
  * configuration for that checkout's own dev server, so anything it sets is
- * blanked rather than baked into a build for somebody else.
+ * blanked rather than baked into a build for somebody else. The packs are not
+ * the builder's to set either: a pack runs on both sides or on neither, so the
+ * build carries the ones the staged server runs.
  */
-function stageWeb({ tree }) {
+function stageWeb({ tree, python, app }) {
   const web = path.join(repo, 'web')
   const out = path.join(tree, 'web')
   run('pnpm', ['install', '--frozen-lockfile'], { cwd: web })
   const blank = {}
   for (const entry of readdirSync(web)) {
     if (!entry.startsWith('.env') || entry === '.env.example') continue
-    // Parsed as vite parses it, `export NAME=` included.
-    for (const name of Object.keys(parseEnv(readFileSync(path.join(web, entry), 'utf8')))) {
-      if (name.startsWith('VITE_')) blank[name] = ''
-    }
+    Object.assign(blank, blankedWebEnv(readFileSync(path.join(web, entry), 'utf8')))
   }
   // The shell's own VITE_ variables are the same kind of configuration, and vite
   // reads them over any file (VITE_CDN_BASE would become the build's base).
-  const shell = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('VITE_')))
+  const shell = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('VITE_') || WEB_SOURCE_ENV.has(name)))
+  const packs = stagedPacks({ python, app })
+  log(`web: packs ${packs || '(none)'}`)
   run('pnpm', ['exec', 'vite', 'build', '--outDir', out, '--emptyOutDir'], {
     cwd: web,
-    env: { ...shell, ...blank, VITE_HOST_MODE: 'oss', VITE_API_BASE_URL: '', NODE_ENV: 'production' },
+    env: { ...shell, ...blank, VITE_HOST_MODE: 'oss', VITE_API_BASE_URL: '', VITE_PACKS: packs, NODE_ENV: 'production' },
   })
   if (!existsSync(path.join(out, 'index.html'))) throw new Error('the web build left no index.html')
   log(`web: ${MB(sizeOf(out))}`)
@@ -850,7 +870,7 @@ export async function bundleBackend({ out, cacheDir = process.env.DESKTOP_BUNDLE
     const { python, version } = stagePython({ tree, platform, arch, work })
     const app = stageApp({ tree })
     stageCli({ app })
-    stageWeb({ tree })
+    stageWeb({ tree, python, app })
     await stagePostgres({ tree, platform, arch, cacheDir, work })
     await stageValkey({ tree, cacheDir, work })
 
