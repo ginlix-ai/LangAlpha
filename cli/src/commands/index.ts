@@ -1,3 +1,4 @@
+import { apps } from "./apps.js";
 import { auth } from "./auth.js";
 import { automations } from "./automations.js";
 import type { Command } from "./command.js";
@@ -9,4 +10,4 @@ import { skills } from "./skills.js";
 import { threads } from "./threads.js";
 import { workspaces } from "./workspaces.js";
 
-export const COMMANDS: readonly Command[] = [...auth, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...skills, ...models];
+export const COMMANDS: readonly Command[] = [...auth, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...skills, ...models, ...apps];

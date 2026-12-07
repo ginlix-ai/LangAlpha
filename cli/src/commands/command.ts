@@ -25,6 +25,8 @@ export interface Ctx<F extends string = string, O extends string = string, P ext
   api: Api;
   args: Args<F | GlobalFlag, O, P>;
   json: boolean;
+  /** A ``passthrough`` command's words after its own, as typed. */
+  argv?: readonly string[];
 }
 
 type RequiredOperand<S> = S extends `${string}?` ? never : S extends `${infer N}...` ? N : S;
@@ -43,6 +45,11 @@ export interface Command<O extends readonly string[] = readonly string[], F exte
   /** Rewrites the parsed words before they are bound, for a command whose operands
    *  may be named in another form than the one it takes. */
   prepare?(parsed: Parsed): Parsed;
+  /** Left out of every list of commands, though it runs when named. */
+  hidden?: boolean;
+  /** Its words are another program's: everything after its own reaches it
+   *  unread (``Ctx.argv``), and only global options before them are this one's. */
+  passthrough?: boolean;
   run(ctx: Ctx<Extract<keyof F, string>, RequiredOperand<O[number]>, OptionalOperand<O[number]>>): Promise<number | void>;
 }
 
@@ -59,12 +66,23 @@ export const WORKSPACE: Flag = { type: "string", short: "w", value: "WS", help: 
 export const MODEL: Flag = { type: "string", short: "m", value: "MODEL", help: "the model to run the turn on" };
 export const YES: Flag = { type: "bool", short: "y", help: "skip the confirmation" };
 
-export type Selection = GrammarSelection<Command>;
+export interface Selection extends GrammarSelection<Command> {
+  /** A ``passthrough`` command's words after its own, as typed. */
+  passed?: readonly string[];
+}
 
 /** Find the command ``argv`` names. Its words come first; only global
  *  options may precede them. */
 export function select(commands: readonly Command[], argv: readonly string[]): Selection {
-  return selectIn(commands, GLOBAL, argv);
+  const selection = selectIn(commands, GLOBAL, argv);
+  const { command, words } = selection;
+  if (!command?.passthrough) return selection;
+  return { ...selection, rest: argv.slice(0, argv.length - words.length), passed: words.slice(command.words.length) };
+}
+
+/** The commands a list of them shows. */
+export function listed(commands: readonly Command[]): Command[] {
+  return commands.filter((c) => !c.hidden);
 }
 
 export function parseFor(command: Command | undefined, argv: readonly string[]): Parsed {
