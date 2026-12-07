@@ -333,8 +333,8 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   // `user.json` included), and read at turn end.
   const profileWrittenRef = useRef(false);
 
-  // When the agent writes to a memory- or memo-tier path, invalidate the
-  // matching queries so the Memory / Memo tab reflects the new content
+  // When the agent writes to a memory-tier path, invalidate the matching
+  // queries so the Memory tab reflects the new content
   // without a manual refresh. classifyAgentPath is the single source of
   // truth — same logic the chat row click routing uses.
   const handleFileArtifact = useCallback((event: { payload?: Record<string, unknown> }) => {
@@ -351,8 +351,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           queryKey: queryKeys.memory.workspace(workspaceId),
         });
       }
-    } else if (info.kind === 'memo') {
-      queryClient.invalidateQueries({ queryKey: queryKeys.memo.all });
     } else if (info.kind === 'user-data' && info.entity !== 'automations') {
       // Re-read at turn end rather than now: the profile files are rows the
       // server writes on save, and the turn may write several.
@@ -1042,7 +1040,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     panelTarget,
     handleTargetHandled,
     handleTargetMemoryHandled,
-    handleTargetMemoHandled,
     rightPanelType,
     setRightPanelType,
     rightPanelWidth,
@@ -2212,7 +2209,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   target={panelTarget}
                   onTargetHandled={handleTargetHandled}
                   onTargetMemoryHandled={handleTargetMemoryHandled}
-                  onTargetMemoHandled={handleTargetMemoHandled}
                   onOpenPage={handleOpenPage}
                   onOpenSubagentTask={openSubagentTaskFromPanel}
                   transcript={transcript}
@@ -2288,7 +2284,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       target={panelTarget}
                       onTargetHandled={handleTargetHandled}
                       onTargetMemoryHandled={handleTargetMemoryHandled}
-                      onTargetMemoHandled={handleTargetMemoHandled}
                       onOpenPage={handleOpenPage}
                       onOpenSubagentTask={openSubagentTaskFromPanel}
                       transcript={transcript}

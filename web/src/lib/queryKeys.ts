@@ -297,11 +297,6 @@ export const queryKeys = {
     workspace: (wsId: string) => [...queryKeys.memory.all, 'workspace', wsId],
     workspaceRead: (wsId: string, key: string) => [...queryKeys.memory.workspace(wsId), 'read', key],
   },
-  memo: {
-    all:  ['memo'],
-    list: () => [...queryKeys.memo.all, 'list'],
-    read: (key: string) => [...queryKeys.memo.all, 'read', key],
-  },
   mcp: {
     all:       ['mcp'],
     // The account's servers (not workspace-scoped).

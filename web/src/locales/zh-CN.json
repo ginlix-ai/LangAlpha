@@ -1833,18 +1833,7 @@
     "pastedText": "粘贴的文本",
     "chartInPanel": "面板中的图表",
     "pastedLines_one": "粘贴的文本 · {{count}} 行",
-    "pastedLines_other": "粘贴的文本 · {{count}} 行",
-    "addToMemo": "添加到备忘录",
-    "syncWithMemo": "同步到备忘录",
-    "memoAdding": "正在将 \"{{name}}\" 添加到备忘录",
-    "memoUploading": "正在上传…",
-    "memoAddSuccess": "已将 \"{{name}}\" 添加到备忘录",
-    "memoUpdateSuccess": "\"{{name}}\" 已同步至最新",
-    "memoGenerating": "正在生成描述…",
-    "viewInMemo": "在备忘录中查看",
-    "memoAddError": "添加到备忘录失败",
-    "memoUnsupportedType": "备忘录仅支持 .md、.txt、.csv、.json 或 .pdf 文件。",
-    "inMemo": "已在备忘录中"
+    "pastedLines_other": "粘贴的文本 · {{count}} 行"
   },
   "excelViewer": {
     "parsing": "正在解析表格…",
@@ -2053,7 +2042,7 @@
       "defaultModel": "默认模型",
       "defaultModelDesc": "运行所有对话，无论是在单个工作区还是跨所有工作区。",
       "backgroundModel": "后台模型",
-      "backgroundModelDesc": "运行后台任务：生成对话标题、读取网页、总结备忘录。",
+      "backgroundModelDesc": "运行后台任务：生成对话标题、读取网页。",
       "backgroundPlaceholder": "选择后台模型...",
       "defaultsToBackground": "默认使用后台模型",
       "backgroundSameAsDefault": "与默认模型相同",

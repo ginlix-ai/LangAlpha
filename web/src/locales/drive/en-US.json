@@ -271,6 +271,16 @@
     "submit": "Move here",
     "moving": "Moving..."
   },
+  "saveCopy": {
+    "title": "Save {{name}} to Drive",
+    "description": "Pick the folder to save a copy in.",
+    "submit": "Save here",
+    "saving": "Saving {{name}} to Drive",
+    "reading": "Reading the file",
+    "saved": "Saved {{name}} to {{folder}}",
+    "open": "Open",
+    "failed": "Could not save {{name}} to Drive"
+  },
   "upload": {
     "title": "Uploads",
     "waiting": "Waiting",

@@ -2,7 +2,6 @@
   "tabs": {
     "files": "Workspace",
     "memory": "Memory",
-    "memo": "Memo",
     "drive": "Drive",
     "driveMemos": "Memos",
     "driveTrash": "Trash",
@@ -187,6 +186,7 @@
   "deleteSelected": "Delete selected",
   "cancelSelection": "Cancel selection",
   "download": "Download",
+  "saveToDrive": "Save to Drive…",
   "downloadOptions": "Download options",
   "downloadFailed": "Couldn't download the file",
   "preparing": "Preparing…",
@@ -260,21 +260,6 @@
   "focusSectionMissing": "No section named {{anchor}}",
   "focusJump": "Go to the referenced spot",
   "focusDismiss": "Clear highlight",
-  "memoBanner": {
-    "fresh": "In memo — up to date.",
-    "stale": "In memo — workspace version differs from the saved memo.",
-    "checking": "In memo — checking…",
-    "unknown": "In memo.",
-    "sync": "Sync to memo",
-    "syncing": "Syncing…",
-    "viewDiff": "View diff",
-    "diffTitle": "Diff: {{name}}",
-    "diffSubtitle": "Left: saved memo. Right: current workspace file.",
-    "diffLeftLabel": "Saved memo",
-    "diffLeftHint": "what's stored",
-    "diffRightLabel": "Workspace file",
-    "diffRightHint": "current"
-  },
   "error": {
     "notFound": "File not found",
     "notFoundHint": "The file path may be incorrect, or the file has been deleted.",

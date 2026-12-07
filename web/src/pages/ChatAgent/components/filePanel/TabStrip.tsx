@@ -50,10 +50,9 @@ interface TabStripProps {
   treeOpen: boolean;
   /** Null where the panel is locked to one file and has no tree to show. */
   onToggleTree: (() => void) | null;
-  /** The reader's stores, offered here only where the tree that pins them
-   *  never renders: a panel locked to one file has no other way to them. */
+  /** The reader's memory, offered here only where the tree that pins it
+   *  never renders: a panel locked to one file has no other way to it. */
   onOpenMemory?: (() => void) | null;
-  onOpenMemo?: (() => void) | null;
   /** Null where the host cannot lay the panel over what it sits beside. */
   onToggleExpanded?: (() => void) | null;
   expanded?: boolean;
@@ -154,8 +153,6 @@ function describe(tab: FileTab, t: TFunction, source: TabSource, root: string | 
       return { name: t('chat.workspaceSettings'), Glyph: Settings, detail: null };
     case 'memory':
       return { name: t('filePanel:tabs.memory'), Glyph: BookMarked, detail: null };
-    case 'memo':
-      return { name: t('filePanel:tabs.memo'), Glyph: ScrollText, detail: null };
     case 'status':
       return { name: t('filePanel:tabs.status'), Glyph: Activity, detail: null };
     case 'browser':
@@ -403,7 +400,6 @@ export function TabStrip({
   treeOpen,
   onToggleTree,
   onOpenMemory = null,
-  onOpenMemo = null,
   onToggleExpanded = null,
   expanded = false,
   onPanelClose,
@@ -606,11 +602,6 @@ export function TabStrip({
         {onOpenMemory && (
           <button type="button" onClick={onOpenMemory} className="file-panel-icon-btn" title={t('filePanel:tabs.memory')} aria-label={t('filePanel:tabs.memory')}>
             <BookMarked className="h-4 w-4" />
-          </button>
-        )}
-        {onOpenMemo && (
-          <button type="button" onClick={onOpenMemo} className="file-panel-icon-btn" title={t('filePanel:tabs.memo')} aria-label={t('filePanel:tabs.memo')}>
-            <ScrollText className="h-4 w-4" />
           </button>
         )}
         {onToggleExpanded && (

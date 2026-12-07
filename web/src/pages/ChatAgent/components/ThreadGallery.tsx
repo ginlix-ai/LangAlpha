@@ -276,7 +276,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     askPanel,
     handleTargetHandled,
     handleTargetMemoryHandled,
-    handleTargetMemoHandled,
     handleFilesLeaveGuardChange,
     leaveFiles,
   } = usePanelAsks();
@@ -959,7 +958,6 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                 target={panelTarget}
                 onTargetHandled={handleTargetHandled}
                 onTargetMemoryHandled={handleTargetMemoryHandled}
-                onTargetMemoHandled={handleTargetMemoHandled}
                 onOpenFile={handleOpenFile}
                 persistTabs={false}
                 files={panelFiles}

@@ -85,7 +85,6 @@ export function useRightPanel({
     askCount,
     handleTargetHandled,
     handleTargetMemoryHandled,
-    handleTargetMemoHandled,
     handleFilesLeaveGuardChange,
     leaveFiles,
   } = usePanelAsks();
@@ -814,7 +813,6 @@ export function useRightPanel({
     panelTarget,
     handleTargetHandled,
     handleTargetMemoryHandled,
-    handleTargetMemoHandled,
     rightPanelType,
     setRightPanelType,
     rightPanelWidth,

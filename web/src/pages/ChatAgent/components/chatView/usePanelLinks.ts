@@ -23,10 +23,10 @@ export function nextPanelOverride(named: string | null, ownWorkspaceId: string):
  */
 export function usePanelAsks() {
   // Single source of truth for what the file panel is pointed at. Exactly one
-  // target is ever set (file/preview/chart/tool/sources/memory/memo/status);
-  // the panel opens or focuses the tab that owns `.kind`. Each self-clears once
-  // consumed (the handled callbacks): on arrival for most kinds, once the entry
-  // is selected for memory and memo.
+  // target is ever set (file/preview/chart/drive/tool/sources/memory/status/
+  // browser); the panel opens or focuses the tab that owns `.kind`. Each
+  // self-clears once consumed (the handled callbacks): on arrival for most
+  // kinds, once the entry is selected for memory.
   const [panelTarget, setPanelTarget] = useState<PanelTarget | null>(null);
   // Counts every ask, so the same folder, port or symbol asked for twice
   // arrives twice. See `PanelTarget`.
@@ -37,7 +37,7 @@ export function usePanelAsks() {
   // The asks so far, so an open that waits on a fetch can drop itself when a
   // newer ask landed first.
   const askCount = useCallback(() => targetSeqRef.current, []);
-  // Stable handlers: these land in useEffect deps in MemoryPanel/MemoPanel/
+  // Stable handlers: these land in useEffect deps in MemoryPanel and
   // FilePanel. Inline arrows would create a new identity on every host
   // render, re-triggering those effects on every streaming chunk (the
   // `targetKey == null` guard makes them no-ops, but the wakeup is wasted).
@@ -47,7 +47,6 @@ export function usePanelAsks() {
   // by kind alone would drop that newer ask unread.
   const handleTargetHandled = useCallback((seq?: number) => setPanelTarget((pt) => (isOneShotKind(pt?.kind) && pt?.seq === seq ? null : pt)), []);
   const handleTargetMemoryHandled = useCallback((seq?: number) => setPanelTarget((pt) => (pt?.kind === 'memory' && pt.seq === seq ? null : pt)), []);
-  const handleTargetMemoHandled = useCallback((seq?: number) => setPanelTarget((pt) => (pt?.kind === 'memo' && pt.seq === seq ? null : pt)), []);
 
   // The file panel holds its drafts in memory, and closing the panel unmounts
   // it. The exits the host owns go through the panel's own leave guard, the
@@ -69,7 +68,6 @@ export function usePanelAsks() {
     askCount,
     handleTargetHandled,
     handleTargetMemoryHandled,
-    handleTargetMemoHandled,
     handleFilesLeaveGuardChange,
     leaveFiles,
   };
