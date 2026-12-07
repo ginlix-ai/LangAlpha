@@ -440,38 +440,80 @@ function compileBytecode(python, tree, dirs) {
  * Someone debugging an install reads the source it was built from, and a build
  * from an edited checkout would otherwise send them to the wrong one.
  */
-function sourceOf() {
+function sourceOf(roots = []) {
   const commit = capture('git', ['-C', repo, 'rev-parse', 'HEAD'])
-  const changes = capture('git', ['-C', repo, 'status', '--porcelain', '--', ...APP_PATHS], {
+  const changes = capture('git', ['-C', repo, 'status', '--porcelain', '--', ...APP_PATHS, ...roots], {
     maxBuffer: 64 * 1024 * 1024,
   })
   return { commit, modified: changes.length > 0 }
 }
 
-/** The tracked files under APP_PATHS, plus new ones, and nothing gitignored: no overlay, .env or stray .pyc. */
-function stageApp({ tree }) {
-  const app = path.join(tree, 'app')
+/** The tracked files under `paths`, plus new ones, and nothing gitignored: no overlay, .env or stray .pyc. */
+function copySource(paths, app) {
   // NUL-separated, since git otherwise quotes a name with non-ASCII in it, which
   // then names no file and would be skipped.
-  const listed = capture('git', ['-C', repo, 'ls-files', '-z', '-co', '--exclude-standard', '--', ...APP_PATHS], {
+  const listed = capture('git', ['-C', repo, 'ls-files', '-z', '-co', '--exclude-standard', '--', ...paths], {
     maxBuffer: 64 * 1024 * 1024,
   }).split('\0').filter(Boolean)
   let copied = 0
   for (const rel of listed) {
     const from = path.join(repo, rel)
-    if (!existsSync(from)) continue
+    const to = path.join(app, rel)
+    if (!existsSync(from) || existsSync(to)) continue
     const stat = lstatSync(from)
     // Only keeps a folder in git. electron-builder would drop it anyway, and the
     // comparison after packaging would then count it as a file that went missing.
     if (stat.isDirectory() || path.basename(rel) === '.gitkeep') continue
-    const to = path.join(app, rel)
     mkdirSync(path.dirname(to), { recursive: true })
     if (stat.isSymbolicLink()) symlinkSync(readlinkSync(from), to)
     else copyFileSync(from, to)
     copied++
   }
+  return copied
+}
+
+/** Only what the staged Python needs: the builder's own settings are not the tree's. */
+function stagedEnv(app) {
+  return { PATH: process.env.PATH, PYTHONPATH: `${path.join(app, 'src')}${path.delimiter}${app}`, PYTHONDONTWRITEBYTECODE: '1' }
+}
+
+const PACK_ROOTS = `
+import json
+from src.config.pack_roots import DEFAULT_ROOT, REPOSITORY, pack_roots
+print(json.dumps([
+    root.relative_to(REPOSITORY).as_posix() if root.is_relative_to(REPOSITORY) else str(root)
+    for root in pack_roots() if root != DEFAULT_ROOT
+]))
+`
+
+/**
+ * The folders a root list names inside the checkout, as the package carries
+ * them. One outside it has no place in the tree a package is, so it is refused
+ * here and not found missing when the app starts.
+ */
+export function carriedRoots(roots) {
+  const outside = roots.filter((root) => path.isAbsolute(root) || root === '..' || root.startsWith('../'))
+  if (outside.length) {
+    throw new Error(`config.yaml's pack_roots names ${outside.join(', ')}, outside this checkout, which a package cannot carry`)
+  }
+  return roots
+}
+
+/**
+ * The backend's own tree, and then each folder its `config.yaml` finds packs
+ * in beyond `src/packs`: the staged server reads that list, so a pack kept in
+ * another root is carried or the server would not start.
+ */
+export function stageApp({ tree, python }) {
+  const app = path.join(tree, 'app')
+  let copied = copySource(APP_PATHS, app)
+  const roots = carriedRoots(JSON.parse(capture(python, ['-c', PACK_ROOTS], { cwd: app, env: stagedEnv(app) })))
+  if (roots.length) {
+    copied += copySource(roots, app)
+    log(`app: pack roots ${roots.join(', ')}`)
+  }
   log(`app: ${copied} files`)
-  return app
+  return { app, roots }
 }
 
 function stageCli({ app }) {
@@ -496,9 +538,7 @@ export function blankedWebEnv(text) {
 
 /** The packs the staged server runs, as `VITE_PACKS` takes them: an empty string is none. */
 function stagedPacks({ python, app }) {
-  // Only what the staged Python needs: the builder's own settings are not the tree's.
-  const env = { PATH: process.env.PATH, PYTHONPATH: `${path.join(app, 'src')}${path.delimiter}${app}`, PYTHONDONTWRITEBYTECODE: '1' }
-  return capture(python, ['-c', 'from src.packs import get_packs; print(",".join(get_packs()))'], { cwd: app, env })
+  return capture(python, ['-c', 'from src.packs import get_packs; print(",".join(get_packs()))'], { cwd: app, env: stagedEnv(app) })
 }
 
 /**
@@ -868,7 +908,7 @@ export async function bundleBackend({ out, cacheDir = process.env.DESKTOP_BUNDLE
   const work = mkdtempSync(path.join(path.dirname(tree), '.bundle-work-'))
   try {
     const { python, version } = stagePython({ tree, platform, arch, work })
-    const app = stageApp({ tree })
+    const { app, roots } = stageApp({ tree, python })
     stageCli({ app })
     stageWeb({ tree, python, app })
     await stagePostgres({ tree, platform, arch, cacheDir, work })
@@ -886,7 +926,7 @@ export async function bundleBackend({ out, cacheDir = process.env.DESKTOP_BUNDLE
       postgres: { version: POSTGRES.version, major: POSTGRES.major },
       valkey: { version: VALKEY.version },
       migrationsDigest: migrationsDigest(app),
-      source: sourceOf(),
+      source: sourceOf(roots),
     }, null, 2)}\n`)
     // The manifest says from here on that the tree is a bundle's, and the mark would ship.
     rmSync(path.join(tree, BUILDING_MARK))

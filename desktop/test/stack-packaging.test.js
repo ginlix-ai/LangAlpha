@@ -35,6 +35,13 @@ describe('packaging the backend', () => {
     assert.deepEqual(blankedWebEnv(text), { VITE_SENTRY_DSN: '', VITE_PACKS: '' })
   })
 
+  test('a pack root inside the checkout is carried, and one outside it is refused', async () => {
+    const { carriedRoots } = await load()
+    assert.deepEqual(carriedRoots([]), [])
+    assert.deepEqual(carriedRoots(['examples/packs']), ['examples/packs'])
+    assert.throws(() => carriedRoots(['examples/packs', '/opt/packs', '../shared']), /names \/opt\/packs, \.\.\/shared, outside this checkout/)
+  })
+
   test('each library beside Postgres ships a pinned license text that THIRD-PARTY.md names', async () => {
     const { PG_LIBRARIES, thirdPartyNotes } = await load()
     for (const platform of ['darwin', 'linux']) {
