@@ -375,3 +375,26 @@ async def calls_of(user_id: str, call_id: str) -> list[dict[str, Any]]:
                 (call_id, user_id),
             )
             return list(await cur.fetchall())
+
+
+async def job_counts_of_thread(thread_id: str, user_id: str) -> list[dict[str, Any]]:
+    """The paid calls ``user_id`` made for ``thread_id`` by vendor and tool,
+    held ones left out. A crawl's polls share its job, so a job counts once,
+    as the tool that started it."""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT vendor, tool, COUNT(*)::int AS count
+                FROM (
+                    SELECT vendor, (ARRAY_AGG(tool ORDER BY id))[1] AS tool
+                    FROM metered_vendor_calls
+                    WHERE thread_id = %s AND user_id = %s AND status <> 'held'
+                    GROUP BY vendor, COALESCE(job_ref, id::text)
+                ) jobs
+                GROUP BY vendor, tool
+                ORDER BY count DESC, tool
+                """,
+                (thread_id, user_id),
+            )
+            return list(await cur.fetchall())

@@ -15,7 +15,7 @@ from src.tools.web.manifest import (
 )
 from src.server.services.infrastructure_costs import (
     INFRASTRUCTURE_PRICING,
-    _map_tool_to_service,
+    service_name,
     calculate_infrastructure_credits,
     format_infrastructure_usage,
 )
@@ -48,15 +48,15 @@ class TestPricingTable:
 
 class TestServiceMapping:
     def test_depth_suffix_stripped(self):
-        assert _map_tool_to_service("TavilySearchTool:deep") == "tavily_search"
-        assert _map_tool_to_service("TavilySearchTool:standard") == "tavily_search"
+        assert service_name("TavilySearchTool:deep") == "tavily_search"
+        assert service_name("TavilySearchTool:standard") == "tavily_search"
 
     def test_bare_key_unchanged(self):
-        assert _map_tool_to_service("TavilySearchTool") == "tavily_search"
-        assert _map_tool_to_service("SerperSearchTool") == "serper_search"
+        assert service_name("TavilySearchTool") == "tavily_search"
+        assert service_name("SerperSearchTool") == "serper_search"
 
     def test_unknown_tool_lowercases_base(self):
-        assert _map_tool_to_service("FutureTool:deep") == "futuretool"
+        assert service_name("FutureTool:deep") == "futuretool"
 
 
 class TestCalculateCredits:
