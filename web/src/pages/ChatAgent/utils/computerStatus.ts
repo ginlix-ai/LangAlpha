@@ -115,6 +115,15 @@ export function isComputerStatusTerminal(status: string | undefined | null): boo
  */
 const TRANSITIONAL_STATUSES = new Set(['creating', 'starting', 'stopping']);
 
+/**
+ * A machine nobody should start or stop yet: one moving between states, or
+ * in a status this build has not heard of, which `computerStatusUi` already
+ * draws as moving, since it may be a running box.
+ */
+export function isComputerInMotion(status: string | undefined | null): boolean {
+  return !status || !isKnownStatus(status) || TRANSITIONAL_STATUSES.has(status);
+}
+
 export function isComputerStatusTransitional(status: string | undefined | null): boolean {
   return !!status && TRANSITIONAL_STATUSES.has(status);
 }

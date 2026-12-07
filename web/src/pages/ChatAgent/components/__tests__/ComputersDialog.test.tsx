@@ -201,9 +201,23 @@ describe('ComputersDialog', () => {
     // The first frame usually goes out before anyone listens, so no stage is step one.
     expect(row).toHaveTextContent('Preparing · Creating the sandbox (1 of 3)');
     expect(row).toHaveTextContent("You can create workspaces on it once it's ready.");
-    expect(within(row).getByRole('button', { name: /start/i })).toBeDisabled();
+    // Nothing to start or stop while it is being built.
+    expect(within(row).queryByRole('button', { name: /^(start|stop)$/i })).not.toBeInTheDocument();
     // An ordinary restart keeps its own word.
     expect(screen.queryByText('Starting')).not.toBeInTheDocument();
+  });
+
+  it('offers no Start on a status this build does not know, which may be a running machine', async () => {
+    mockGetComputers.mockResolvedValue({
+      ...LIVE_LIST,
+      computers: LIVE_LIST.computers.map((computer) =>
+        computer.computer_id === SECOND_ID ? { ...computer, status: 'resizing' } : computer),
+    });
+    open();
+
+    const row = (await screen.findAllByTestId('computer-card'))[1];
+    expect(row).toHaveTextContent('Updating');
+    expect(within(row).queryByRole('button', { name: /^(start|stop)$/i })).not.toBeInTheDocument();
   });
 
   it('moves the step on as the stream names it, and never back', async () => {
