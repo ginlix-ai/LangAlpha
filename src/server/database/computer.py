@@ -149,7 +149,10 @@ def bind_provider_ref_statement(
     last start's failure, and the toolset stamp, which the sandbox before it
     earned. A rebuild a host outage authorized also fences on
     that outage still running: the old sandbox resuming meanwhile ends it,
-    and then the old one is kept.
+    and then the old one is kept. Under a spec change in progress the
+    computer bind also records the tier its sandbox was built at
+    (``built_tier``, null for one it did not build), which is how the
+    change's settle tells a rebuild at its target from any other bind.
     """
     always_on_guard = (
         "\n                  AND c.is_always_on = %(expected_always_on)s"
@@ -185,6 +188,14 @@ def bind_provider_ref_statement(
         ),
     }
     if authority == "computer":
+        computer_set = (
+            f"{common['computer_set']},\n"
+            "                    spec_change = CASE"
+            " WHEN c.spec_change->>'state' = 'in_progress'"
+            " THEN c.spec_change"
+            " || jsonb_build_object('bound_tier', %(built_tier)s::text)"
+            " ELSE c.spec_change END"
+        )
         return shadowed_write(
             authority="computer",
             computer_returning=_COMPUTER_COLS,
@@ -194,7 +205,7 @@ def bind_provider_ref_statement(
                 " %(expected_previous)s"
             ),
             select=f"SELECT {returning}, {SHADOWED_IDS} FROM comp",
-            **common,
+            **{**common, "computer_set": computer_set},
         )
     if authority == "workspace":
         return shadowed_write(
@@ -1207,6 +1218,7 @@ async def try_bind_computer_provider_ref(
     platform_secret_version: int,
     expected_always_on: Optional[bool] = None,
     expected_host_unavailable_since: Optional[datetime] = None,
+    built_tier: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """The sole provider_ref writer uses CAS to prevent orphaned concurrent provisions.
 
@@ -1229,6 +1241,7 @@ async def try_bind_computer_provider_ref(
                 "platform_secret_version": platform_secret_version,
                 "expected_always_on": expected_always_on,
                 "expected_host_unavailable_since": expected_host_unavailable_since,
+                "built_tier": built_tier,
             },
         )
         row = await cur.fetchone()
@@ -1335,19 +1348,34 @@ async def set_computer_resource_tier(
     *,
     expected_status: str | None = None,
     expected_provider_ref: str | None = None,
+    spec_claim_id: str | None = None,
     conn=None,
 ) -> Optional[Dict[str, Any]]:
+    """``spec_claim_id`` makes this the spec change's own write: it lands only
+    for that claim and records on it the sandbox the tier was set over, so a
+    settle finding another one bound knows it was built at this tier."""
     if expected_status is not None:
+        stamp = (
+            ",\n                    spec_change = c.spec_change"
+            " || jsonb_build_object('from_ref', c.provider_ref)"
+            if spec_claim_id is not None
+            else ""
+        )
+        claim_guard = (
+            "\n                  AND c.spec_change->>'claim_id' = %(claim_id)s"
+            if spec_claim_id is not None
+            else ""
+        )
         async with _computer_cursor(conn) as cur:
             await cur.execute(
                 shadowed_write(
                     authority="computer",
-                    computer_set="resource_tier = %(value)s",
+                    computer_set=f"resource_tier = %(value)s{stamp}",
                     workspace_set="resource_tier = %(value)s",
                     computer_guard=(
                         "\n                  AND c.status = %(expected_status)s"
                         "\n                  AND c.provider_ref IS NOT DISTINCT FROM"
-                        " %(expected_ref)s"
+                        f" %(expected_ref)s{claim_guard}"
                     ),
                     computer_returning=_COMPUTER_COLS,
                     workspace_returning="w.workspace_id",
@@ -1362,6 +1390,7 @@ async def set_computer_resource_tier(
                     "value": tier,
                     "expected_status": expected_status,
                     "expected_ref": expected_provider_ref,
+                    "claim_id": spec_claim_id,
                 },
             )
             row = await cur.fetchone()

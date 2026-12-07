@@ -45,6 +45,7 @@ from harness.core.sandbox.retry import RetryPolicy, async_retry_with_backoff
 from harness.core.sandbox.runtime import (
     HostUnavailablePolicy,
     PreviewInfo,
+    READY_WAIT_S,
     RuntimeState,
     SandboxFailureKind,
     SandboxGoneError,
@@ -297,7 +298,7 @@ class Sandbox:
             return ""
         return await self._runtime_call(self.runtime.login_config_home, retry_policy=RetryPolicy.SAFE)
 
-    async def _wait_ready(self) -> None:
+    async def _wait_ready(self, timeout: float | None = READY_WAIT_S) -> None:
         """Wait for sandbox to be ready. Call at start of methods needing sandbox.
 
         Raises typed sandbox errors, never a bare ``RuntimeError``: this runs
@@ -317,10 +318,10 @@ class Sandbox:
             return
 
         try:
-            await asyncio.wait_for(self._ready_event.wait(), timeout=300)
+            await asyncio.wait_for(self._ready_event.wait(), timeout=timeout)
         except asyncio.TimeoutError:
             raise SandboxTransientError(
-                "Sandbox is still starting: initialization timed out after 300s"
+                f"Sandbox is still starting: initialization timed out after {timeout:g}s"
             )
 
         if self._init_error:
@@ -689,8 +690,9 @@ class Sandbox:
     def _safe_call(self, func: Callable[..., Any], *args: Any) -> Any:
         return self._runtime_call(func, *args, retry_policy=RetryPolicy.SAFE)
 
-    async def ensure_sandbox_ready(self) -> None:
-        await self._wait_ready()
+    async def ensure_sandbox_ready(self, *, timeout: float | None = READY_WAIT_S) -> None:
+        """Wait for a lazy init; ``timeout=None`` leaves the bound to the caller."""
+        await self._wait_ready(timeout)
 
         assert self.runtime is not None
         # Only set from config default when _work_dir is unset (fresh sandbox).

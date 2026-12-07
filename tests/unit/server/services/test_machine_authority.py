@@ -143,6 +143,7 @@ class TestBindingThroughTheMachine(_Base):
             expected_previous_provider_ref=None,
             platform_secret_version=4,
             expected_host_unavailable_since=None,
+            built_tier=None,
         )
         assert bound is row
 

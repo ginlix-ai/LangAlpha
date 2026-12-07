@@ -17,6 +17,11 @@ if TYPE_CHECKING:
     )
 
 
+# How long a call waits for a lazy init before it reports the sandbox as still
+# starting: an archived restore's own budget.
+READY_WAIT_S = 300.0
+
+
 class SandboxTransientError(RuntimeError):
     """Transient sandbox transport error.
 

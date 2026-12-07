@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 from harness.core.sandbox.migration import LayoutMigrationError
 from harness.core.sandbox.providers.ssh_errors import connect_failure
 from harness.core.sandbox.runtime import (
+    READY_WAIT_S,
     RuntimeState,
     SandboxGoneError,
     SandboxTransientError,
@@ -74,6 +75,15 @@ logger = logging.getLogger(__name__)
 # with its timeout, then one short command.
 _OWNER_MACHINE_PROBE_S = 20
 
+# The longest a claimed start may run, from its claim to its promotion: the
+# restart and a lazy start's Phase 2 share it. It is also the longest a caller
+# waits on another's start whose claim is still renewed, counted from when it
+# began to wait, which is never before that claim. A first build on a
+# person's machine over a slow link has taken eight minutes; past this a start
+# is more likely wedged than slow, and is reverted rather than renewed forever.
+_START_DEADLINE_S = 30 * 60
+
+
 
 class _MachineLeftRunning(Exception):
     """A stop claimed the machine after the attach read it as running."""
@@ -97,6 +107,7 @@ class SessionLifecycleMixin:
         expected_previous_sandbox_id: str | None,
         platform_secret_version: int,
         expected_host_unavailable_since: datetime | None = None,
+        built_tier: str | None = None,
     ) -> Optional[Dict[str, Any]]:
         """The computers.provider_ref CAS elects one provisioner.
 
@@ -111,6 +122,7 @@ class SessionLifecycleMixin:
             expected_previous_provider_ref=expected_previous_sandbox_id,
             platform_secret_version=platform_secret_version,
             expected_host_unavailable_since=expected_host_unavailable_since,
+            built_tier=built_tier,
         )
         if computer is None:
             return None
@@ -191,6 +203,8 @@ class SessionLifecycleMixin:
         # Versions piggyback the slow-path row read; early warm returns leave None.
         ws_mcp_version: int | None = None
         ws_platform_secret_version: int | None = None
+        # When a start this acquire claims must have promoted (loop clock).
+        start_by: float | None = None
 
         async with self._observed_lock(
             computer_id, "workspace.session.acquire", cached_on_entry=_was_cached
@@ -308,11 +322,15 @@ class SessionLifecycleMixin:
                     # refusing it here is what left a crashed create unusable
                     # from the only page that addresses it.
                     if status != ComputerStatus.STARTING:
+                        start_by = (
+                            asyncio.get_running_loop().time() + _START_DEADLINE_S
+                        )
                         session = await self._claim_and_restart(
                             binding,
                             workspace_user_id,
                             on_state_observed,
                             from_status=status,
+                            start_by=start_by,
                         )
                     if session is not None:
                         needs_sync = True
@@ -392,20 +410,32 @@ class SessionLifecycleMixin:
 
         # Expensive sync is idempotent or self-guarded, so it runs outside the lock.
         _mark("lock_and_init")
-        session = await self._complete_phase2_sync(
-            binding,
-            session,
-            workspace_user_id=workspace_user_id,
-            needs_sync=needs_sync,
-            needs_deferred_sync=needs_deferred_sync,
-            phase2_owner=phase2_owner,
-            phase2_event=phase2_event,
-            mark=_mark,
-            ws_mcp_version=ws_mcp_version,
-            ws_platform_secret_version=ws_platform_secret_version,
-            skills_signature=skills_signature,
-            assets_later=assets_later,
-        )
+        # A lazy start's Phase 2 renews the start claim until it promotes the
+        # start, so it is bounded by what the claimed restart left of the
+        # start's deadline: one wedged before the promotion is reverted rather
+        # than renewed for good, and the whole start ends inside the wait a
+        # caller gives it. Phase 2 lifts the bound at the promotion, past which
+        # the start is running. One joining a start this acquire did not claim
+        # waits on its owner under a bound of its own.
+        if needs_deferred_sync and start_by is None:
+            start_by = asyncio.get_running_loop().time() + _START_DEADLINE_S
+        start_deadline = asyncio.timeout_at(start_by if needs_deferred_sync else None)
+        async with start_deadline:
+            session = await self._complete_phase2_sync(
+                binding,
+                session,
+                workspace_user_id=workspace_user_id,
+                needs_sync=needs_sync,
+                needs_deferred_sync=needs_deferred_sync,
+                phase2_owner=phase2_owner,
+                phase2_event=phase2_event,
+                mark=_mark,
+                ws_mcp_version=ws_mcp_version,
+                ws_platform_secret_version=ws_platform_secret_version,
+                skills_signature=skills_signature,
+                assets_later=assets_later,
+                start_deadline=start_deadline,
+            )
 
         if _session_phases:
             total = sum(_session_phases.values())
@@ -722,6 +752,7 @@ class SessionLifecycleMixin:
         ws_platform_secret_version: int | None = None,
         skills_signature: str | None = None,
         assets_later: bool = False,
+        start_deadline: asyncio.Timeout | None = None,
     ) -> Session | None:
         """Sync outside the machine lock; operations are idempotent or self-guarded.
 
@@ -743,9 +774,12 @@ class SessionLifecycleMixin:
                         "wait on and does not own one"
                     )
                 try:
+                    # A deferred start's owner may promote at any point in
+                    # its deadline, which the caller's bound already holds
+                    # this wait to; an ordinary sync is waited on briefly.
                     await asyncio.wait_for(
                         phase2_event.wait(),
-                        timeout=self.start_wait_timeout,
+                        timeout=None if needs_deferred_sync else self.start_wait_timeout,
                     )
                 except asyncio.TimeoutError:
                     logger.warning(
@@ -823,7 +857,13 @@ class SessionLifecycleMixin:
                         mark("tier_reclaim")
                         return reclaimed
 
-                await session.sandbox.ensure_sandbox_ready()
+                # A deferred start's reconnect may outlast the usual readiness
+                # wait (an archived restore alone has 300 s), and reverting
+                # the row while it still boots invites a second start, so it
+                # is waited on for as long as the start's deadline allows.
+                await session.sandbox.ensure_sandbox_ready(
+                    timeout=None if needs_deferred_sync else READY_WAIT_S
+                )
                 mark("sandbox_ready")
 
                 # Resync before MCP/assets so warm and always-on sandboxes receive secret
@@ -893,8 +933,12 @@ class SessionLifecycleMixin:
                             session,
                             fallback_sandbox_id=binding.provider_ref,
                         )
-                        await update_workspace_activity(workspace_id)
+                        # Promoted: from here a deadline or an error must not
+                        # revert a computer other workers may already be using.
                         machine.pending_lazy_sync = False
+                        if start_deadline is not None:
+                            start_deadline.reschedule(None)
+                        await update_workspace_activity(workspace_id)
                         # After the promotion, so the start is usable first.
                         self._queue_reconnect_syncs_soon(
                             computer_id, session.sandbox, opened=workspace_id
@@ -1079,7 +1123,9 @@ class SessionLifecycleMixin:
         pending_lazy_sync restricts reversion to unpromoted lazy starts, and
         only such a start records *failure* as the machine's: first, while the
         row is still this start's, so a client reading it on the stopped frame
-        finds the reason."""
+        finds the reason. Only a row still starting is reverted: a cancel can
+        land after the running write committed, while the publish that wrote
+        it still awaits its events, and other workers may be on it by then."""
         machine = self._machine_if_known(binding.computer_id)
         if machine is None or not machine.pending_lazy_sync:
             return
@@ -1088,8 +1134,8 @@ class SessionLifecycleMixin:
         if failure is not None:
             await record_start_failure(binding.computer_id, failure)
         try:
-            reverted = await update_workspace_status(
-                workspace_id=workspace_id, status="stopped"
+            reverted = await update_computer_status(
+                binding.computer_id, ComputerStatus.STOPPED, expected="starting"
             )
         except Exception:
             # Do not mask the sync failure; a failed revert leaves waiters to time out.
@@ -1450,8 +1496,12 @@ class SessionLifecycleMixin:
         on_state_observed: Callable[[str], None] | None,
         *,
         from_status: str,
+        start_by: float,
     ) -> Optional[Session]:
-        """Revert failed start claims so waiters need not exhaust the 300s timeout."""
+        """Revert failed start claims so waiters need not exhaust the 300s timeout.
+
+        ``start_by`` is the start's deadline on the loop clock, which its
+        Phase 2 shares."""
         refuse_start(binding.computer_id)
         workspace_id = binding.workspace_id
         claimed = await self._claim_machine_for_start(binding, from_status=from_status)
@@ -1478,24 +1528,36 @@ class SessionLifecycleMixin:
 
         try:
             logger.info(f"Restarting workspace {workspace_id} (claimed for start)")
-            return await self._restart_workspace(
-                binding,
-                claimed,
-                user_id=workspace_user_id,
-                lazy_init=True,
-                on_state_observed=_observe_and_broadcast,
-            )
+            # Renewed for as long as the restart runs: a first build, a rebuild
+            # from backup or a reconnect waiting out a slow boot can each take
+            # minutes (a first build on a slow link took 482 s in production),
+            # and an unrenewed claim ages past the reaper's threshold, so other
+            # workers' waiters read the start as abandoned. Bounded, so a
+            # restart wedged on a call that never answers is reverted below
+            # rather than held as a live start until the worker restarts.
+            async with self._computer_start_heartbeat(
+                claimed_computer_id
+            ), asyncio.timeout_at(start_by):
+                return await self._restart_workspace(
+                    binding,
+                    claimed,
+                    user_id=workspace_user_id,
+                    lazy_init=True,
+                    on_state_observed=_observe_and_broadcast,
+                )
         except (Exception, asyncio.CancelledError) as e:
             # Do not mask the start error if revert fails; waiters still have the 300s timeout.
             # CancelledError included: a dropped SSE client mid-provision must
             # not leave the claim standing for every sibling on the machine.
             # The failure goes on the row first, so the stopped frame finds
             # it, and both under one shield, so a cancel cannot skip the revert.
+            # Only a row still starting: a restart publishes running before it
+            # returns, and other workers may be on it once it has.
             async def _settle(error: BaseException) -> None:
                 if not isinstance(error, asyncio.CancelledError):
                     await record_start_failure(claimed_computer_id, error)
-                await update_workspace_status(
-                    workspace_id=workspace_id, status="stopped"
+                await update_computer_status(
+                    claimed_computer_id, ComputerStatus.STOPPED, expected="starting"
                 )
 
             try:
@@ -1524,36 +1586,36 @@ class SessionLifecycleMixin:
             else poll_interval_s
         )
         max_interval = max(base_interval, 2.0)
-        deadline = time.monotonic() + timeout
+        began = time.monotonic()
+        deadline = began + timeout
 
         # Publishers key on workspaces.computer_id. A computers join can hide that
         # row behind a fence and incorrectly select a different channel.
         prior = await db_get_workspace(workspace_id)
         computer_id = prior.get("computer_id") if prior else None
 
-        async with subscribe_to_status(
-            workspace_id, computer_id=computer_id
-        ) as wait_for_notify:
-            # Subscribe before rereading so a racing publish cannot be missed.
+        async def ended() -> Optional[Dict[str, Any]]:
+            """The row once the start has ended; None while it still starts."""
             workspace = await db_get_workspace(workspace_id)
             if not workspace:
                 raise ValueError(
                     f"Workspace {workspace_id} not found while waiting for start"
                 )
-            status = workspace["status"]
-            if status == "running":
-                return workspace
-            if status == "error":
+            if workspace["status"] == "error":
                 raise RuntimeError(f"Workspace {workspace_id} failed to start")
-            if status != "starting":
-                return workspace
+            return None if workspace["status"] == "starting" else workspace
+
+        async with subscribe_to_status(
+            workspace_id, computer_id=computer_id
+        ) as wait_for_notify:
+            # Subscribe before rereading so a racing publish cannot be missed.
+            if (done := await ended()) is not None:
+                return done
 
             interval = base_interval
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-
+            cap = began + max(timeout, _START_DEADLINE_S)
+            claim_live = False
+            while (remaining := deadline - time.monotonic()) > 0:
                 if wait_for_notify is not None:
                     # Bound missed-publish latency with a 30s DB reread.
                     kind, _payload = await wait_for_notify(min(remaining, 30.0))
@@ -1564,22 +1626,30 @@ class SessionLifecycleMixin:
                     await asyncio.sleep(min(interval, remaining))
                     interval = min(interval * 2, max_interval)
 
-                workspace = await db_get_workspace(workspace_id)
-                if not workspace:
-                    raise ValueError(
-                        f"Workspace {workspace_id} not found while waiting for start"
-                    )
-                status = workspace["status"]
-                if status == "running":
-                    return workspace
-                if status == "error":
-                    raise RuntimeError(f"Workspace {workspace_id} failed to start")
-                if status != "starting":
-                    return workspace
+                if (done := await ended()) is not None:
+                    return done
 
+                if time.monotonic() >= deadline:
+                    # Past the plain wait, a start whose claim is still renewed
+                    # is slow, not dead: wait on in steps that each end when
+                    # the claim would go stale, so a dead owner is given up on
+                    # when the reaper would take it over.
+                    expires_in = await self._start_claim_expires_in(computer_id)
+                    claim_live = expires_in > 0
+                    if not claim_live and (done := await ended()) is not None:
+                        # The owner finished between the read above and
+                        # this one, which is why its claim is gone.
+                        return done
+                    deadline = min(cap, time.monotonic() + min(30.0, expires_in))
+
+        cause = (
+            "its start is still running past the start deadline"
+            if claim_live
+            else "another worker may have died mid-start"
+        )
         raise RuntimeError(
-            f"Workspace {workspace_id} stuck in 'starting' after {timeout:.0f}s; "
-            "another worker may have died mid-start"
+            f"Workspace {workspace_id} stuck in 'starting' after "
+            f"{time.monotonic() - began:.0f}s; {cause}"
         )
 
     async def _restart_workspace(

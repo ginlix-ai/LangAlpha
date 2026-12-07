@@ -4,10 +4,10 @@ One file of the ComputerManager split; see the package __init__."""
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
@@ -108,7 +108,48 @@ def _record_added(
         },
     )
 
+# A computer row in one of these is held by a start (``_claim_and_restart``,
+# or a first provision) and renewed by its heartbeat.
+START_CLAIM_STATUSES = ("starting", "creating")
+
+
+def start_claim_expires_in(
+    computer: Mapping[str, Any] | None, *, now: datetime, stale_after: float
+) -> float:
+    """Seconds until the computer's start claim goes stale unrenewed, which is
+    when the stuck-start reaper reverts it; 0 when it holds no start claim.
+
+    The one rule for both the reaper and a caller waiting on another's start,
+    so the waiter gives up on a start exactly when recovery takes it over. A
+    claim with no stamp is never reaped, so it reads as just renewed.
+    """
+    if not computer or computer.get("status") not in START_CLAIM_STATUSES:
+        return 0.0
+    updated_at = computer.get("updated_at")
+    if not isinstance(updated_at, datetime):
+        return stale_after
+    if updated_at.tzinfo is None:
+        updated_at = updated_at.replace(tzinfo=timezone.utc)
+    return max(0.0, stale_after - (now - updated_at).total_seconds())
+
+
 class MachineLifecycleMixin:
+    async def _start_claim_expires_in(self, computer_id: str | None) -> float:
+        """``start_claim_expires_in`` for the computer as read now; 0 when it
+        cannot be read, since an unreadable claim is not a live one."""
+        if not computer_id:
+            return 0.0
+        try:
+            computer = await get_computer(computer_id)
+        except Exception as e:  # noqa: BLE001 - an unreadable claim is not a live one
+            logger.warning(
+                "Could not read the start claim of computer %s: %s", computer_id, e
+            )
+            return 0.0
+        return start_claim_expires_in(
+            computer, now=datetime.now(timezone.utc), stale_after=self.reap_stuck_after
+        )
+
     @asynccontextmanager
     async def _computer_start_heartbeat(self, computer_id: str):
         """Keep a live cross-worker start newer than the stuck-start threshold."""
@@ -909,6 +950,7 @@ class MachineLifecycleMixin:
                         platform_secret_version=secret_version or 0,
                         expected_always_on=current_always_on,
                         expected_host_unavailable_since=outage_since,
+                        built_tier=tier or "standard",
                     )
                 if published is not None:
                     break

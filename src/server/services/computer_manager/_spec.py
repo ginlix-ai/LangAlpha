@@ -123,12 +123,15 @@ def _spec_refusal(
         # its own claim marked took_over, and rebuilds.
         return True
     status = computer.get("status")
-    if computer.get("provider_ref") and status not in (
-        ComputerStatus.RUNNING,
-        ComputerStatus.STOPPED,
+    if status == ComputerStatus.STARTING or (
+        computer.get("provider_ref")
+        and status not in (ComputerStatus.RUNNING, ComputerStatus.STOPPED)
     ):
         # A transient state may have an in-flight op holding the sandbox;
-        # replacing it underneath that op would race it.
+        # replacing it underneath that op would race it. A start with no
+        # sandbox yet is the first build, which read its size off the row
+        # when it claimed the start: a tier written under it names a size
+        # that build never had, and its bind would read as the change's.
         raise ComputerBusyError(
             f"Cannot change spec while this computer is {status!r}; "
             "wait for the current operation to finish"
@@ -301,8 +304,9 @@ class ComputerSpecMixin:
           (``_recover_sandbox`` restores the files and applies always-on);
         - **stopped**: destroy the sandbox so the next start recreates it at the
           new tier, after a strict backup of the stopped copy;
-        - **never-started**: just persist the tier, still under the machine lock
-          so a change racing the initial create serializes behind it.
+        - **never-started**: just persist the tier, fenced on the status read
+          under the machine lock. A first build already starting refuses the
+          change, and one that claims the start after the write sizes from it.
 
         Claimed and settled on the row like an accepted change, so a failed one
         reverts the tier and reports its outcome the same way. A downgrade whose
@@ -388,7 +392,6 @@ class ComputerSpecMixin:
         self, computer_id: str, claim_id: str, exc: BaseException | None
     ) -> None:
         error = spec_change_error(exc) if exc is not None else None
-        state = "failed" if error else "succeeded"
         try:
             row = await settle_computer_spec_change(
                 computer_id,
@@ -398,11 +401,16 @@ class ComputerSpecMixin:
         except Exception:
             logger.exception("Could not record the spec change outcome of %s", computer_id)
             return
+        # The row's word: a failure after the rebuild bound its new sandbox
+        # settles as reached.
+        state = ((row or {}).get("spec_change") or {}).get("state") or (
+            "failed" if error else "succeeded"
+        )
         logger.info(
             "Spec change of computer %s settled %s%s",
             computer_id,
             state,
-            f" ({error.code})" if error else "",
+            f" ({error.code})" if error and state == "failed" else "",
         )
         if row is not None:
             await publish_computer_status_change(
@@ -493,12 +501,15 @@ class ComputerSpecMixin:
         await self._assert_spec_claim_owned(computer_id, claim_id)
         # Persisted inside the lock, fenced on the status and sandbox it was
         # decided on, so the create/recover paths read the right size and the
-        # new tier is not visible before this owns the critical section.
+        # new tier is not visible before this owns the critical section. It
+        # records that sandbox on the claim: one bound after it was built at
+        # this tier, which is how a failed change's settle tells it reached.
         updated = await db_set_computer_resource_tier(
             computer_id,
             tier,
             expected_status=status,
             expected_provider_ref=sandbox_id,
+            spec_claim_id=claim_id,
         )
         if updated is None:
             raise ComputerBusyError(

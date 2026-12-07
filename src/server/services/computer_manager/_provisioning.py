@@ -579,7 +579,9 @@ class ProvisioningMixin:
         Earlier publication looks stale and can trigger retirement mid-restore,
         removing the cleanup handle and orphaning a billed sandbox. Discovery also
         requires publication for its liveness gate. ws_version=None forces MCP
-        resolution; failures and cancellation must destroy the partial provision.
+        resolution; failures and cancellation before the bind must destroy the
+        partial provision. After it the row names the sandbox, which is kept
+        unless the restore could not guard the next backup.
         ``core_config`` has no default: the sandbox is built on the provider it
         names, so the deployment's would put another kind's computer on the
         wrong backend."""
@@ -588,6 +590,9 @@ class ProvisioningMixin:
         dir_name = binding.dir_name
 
         session = self._session_handle(binding, core_config)
+        sandbox_id: str | None = None
+        bind_sent = False
+        bound = False
         try:
             await session.initialize(
                 tier=tier,
@@ -631,12 +636,14 @@ class ProvisioningMixin:
             secret_version = await certify_platform_secrets(
                 core_config, runtime=session.sandbox.runtime, kind=binding.kind
             )
+            bind_sent = True
             workspace = await self._bind_machine_identity(
                 binding,
                 sandbox_id=sandbox_id,
                 expected_previous_sandbox_id=expected_previous_sandbox_id,
                 platform_secret_version=secret_version,
                 expected_host_unavailable_since=expected_host_unavailable_since,
+                built_tier=tier or "standard",
             )
             if workspace is None:
                 # The losing sandbox is unreferenced and billed: destroy it and retry attach.
@@ -647,6 +654,7 @@ class ProvisioningMixin:
                     extra={"workspace_id": workspace_id, "sandbox_id": sandbox_id},
                 )
                 raise SandboxIdentityLostError(workspace_id, sandbox_id)
+            bound = True
 
             # Only the bound sandbox can be published without appearing stale.
             self._put_session(computer_id, session, workspace_id=workspace_id)
@@ -672,11 +680,41 @@ class ProvisioningMixin:
 
             self._record_sync(computer_id, workspace_id)
             return session, workspace
-        except (Exception, asyncio.CancelledError):
+        except (Exception, asyncio.CancelledError) as e:
+            if bind_sent and not bound and not isinstance(e, SandboxIdentityLostError):
+                # Cut inside the bind: its write commits before the
+                # notifications and the read-back it then awaits, so whether
+                # the row names this sandbox is the row's to say.
+                bound = await self._row_names_sandbox(computer_id, sandbox_id)
+            if bound and not isinstance(e, RestoreGuardUnavailable):
+                # The row names this sandbox, and another worker may already
+                # be on it: deleting it would take the computer from under
+                # them. The restore flag post_init raised still holds off a
+                # pruning backup, and the next acquire retries the restore.
+                await self._retire_session(
+                    computer_id, session, reason="its provision failed after the bind"
+                )
+                raise
             # Cancellation is a BaseException and must also destroy partial provisions;
             # a disconnect can otherwise leave a billed sandbox no row will ever name.
             await self._clear_session(computer_id, evict_session=session)
             raise
+
+    async def _row_names_sandbox(self, computer_id: str, sandbox_id: str | None) -> bool:
+        """Whether the computer row names *sandbox_id*; an unanswered read counts
+        as yes. Deleting a sandbox the row names takes the computer from under
+        every worker on it, while keeping one it does not name costs only what
+        the sandbox bills, so the doubt keeps it."""
+        try:
+            async with asyncio.timeout(10):
+                computer = await get_computer(computer_id)
+        except Exception as e:
+            logger.warning(
+                f"Could not read whether computer {computer_id} names sandbox "
+                f"{sandbox_id} after its bind was cut ({e}); keeping it"
+            )
+            return True
+        return computer is not None and computer.get("provider_ref") == sandbox_id
 
     async def _recover_sandbox(
         self,

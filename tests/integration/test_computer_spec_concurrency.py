@@ -18,7 +18,10 @@ from harness.config.core import (
     FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig,
 )
 from src.server.database.computer import create_computer, get_computer
-from src.server.database.computer_spec_change import claim_computer_spec_change
+from src.server.database.computer_spec_change import (
+    claim_computer_spec_change,
+    settle_computer_spec_change,
+)
 from src.server.database.sql_fences import SPEC_CHANGE_STALE_SECONDS
 from src.server.contracts.computer_errors import ComputerBusyError, SpecChangeLostError
 from src.server.services.computer_manager import ComputerManager
@@ -101,6 +104,35 @@ async def test_a_failed_change_puts_the_last_good_tier_back(seed_user, test_db_p
     assert row["resource_tier"] == "performance"
     assert row["spec_change"]["state"] == "failed"
     assert row["spec_change"]["target_tier"] == "max"
+
+
+async def _bind(test_db_pool, computer_id, ref, built_tier):
+    """Bind *ref* through the real statement, as a start that built it at
+    *built_tier* would, and put the row back to stopped for what follows."""
+    from src.server.database.computer import try_bind_computer_provider_ref
+
+    current = (await get_computer(computer_id))["provider_ref"]
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET status='starting' WHERE computer_id=%s", (computer_id,)
+        )
+    with (
+        patch("src.server.database.computer._publish_shadowed", AsyncMock()),
+        patch("src.server.database.computer._note_usage", AsyncMock()),
+    ):
+        bound = await try_bind_computer_provider_ref(
+            computer_id,
+            provider_ref=ref,
+            expected_previous_provider_ref=current,
+            platform_secret_version=0,
+            built_tier=built_tier,
+        )
+    assert bound is not None
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET status='stopped' WHERE computer_id=%s", (computer_id,)
+        )
+    return bound
 
 
 async def _age_claim(test_db_pool, computer_id, *keys):
@@ -193,10 +225,10 @@ async def test_a_takeover_rebuilds_rather_than_answering_unchanged(
 async def test_a_takeover_back_to_the_old_tier_still_rebuilds(
     seed_user, test_db_pool
 ):
-    """The dead worker may have recreated the machine at its target before it
-    died. A retry back to the old tier then reads as unchanged once the claim
-    has reverted the row, yet the machine is at the target size: the takeover
-    has to rebuild it."""
+    """The dead worker may have torn the machine down, or built one at its
+    target, before it died, and the row cannot tell. A retry back to the old
+    tier then reads as unchanged once the claim has reverted the row, yet the
+    machine may be at the target size: the takeover has to rebuild it."""
     manager = _manager()
     computer_id = await _stopped_computer(seed_user, test_db_pool, "Spec back")
     await claim_computer_spec_change(computer_id, target_tier="performance")
@@ -255,3 +287,236 @@ async def test_a_runner_that_lost_its_claim_stops_before_teardown(
     # from the tier the takeover reverted to.
     assert row["spec_change"]["state"] == "in_progress"
     assert row["resource_tier"] == "standard"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("before_tier_write", "tier_write", "after_tier_write", "built_at", "reached"),
+    [
+        (None, True, "spec-new", "max", True),
+        (None, True, "spec-recovered", "standard", False),
+        (None, True, "spec-attached", None, False),
+        (None, True, None, None, False),
+        ("spec-recovered", True, None, None, False),
+        (None, False, "spec-new", "max", False),
+    ],
+    ids=[
+        "rebuilt",
+        "bound-since-at-the-old-size",
+        "attached-since",
+        "never-bound",
+        "bound-before-the-tier-write",
+        "no-tier-write",
+    ],
+)
+async def test_a_failed_change_whose_rebuild_bound_a_new_sandbox_keeps_its_tier(
+    seed_user, test_db_pool, before_tier_write, tier_write, after_tier_write, built_at, reached
+):
+    """A rebuild cut after its bind keeps a sandbox built at the target size:
+    the settle reads that off the row and counts the change reached, so the
+    tier is not reverted under it. The baseline is the sandbox the change's
+    tier write was fenced on, and the size is the one the bind says it built:
+    a sandbox another worker bound before it, one bound since at the old size
+    (a recovery sized before the tier write) or attached rather than built,
+    and a change that never wrote its tier all revert."""
+    from src.server.database.computer import set_computer_resource_tier
+
+    computer_id = await _stopped_computer(
+        seed_user, test_db_pool, f"spec-settle-{before_tier_write}-{tier_write}-{after_tier_write}"
+    )
+    claimed = await claim_computer_spec_change(computer_id, target_tier="max")
+    claim_id = claimed["spec_change"]["claim_id"]
+
+    async def bind(ref, built_tier):
+        await _bind(test_db_pool, computer_id, ref, built_tier)
+
+    if before_tier_write:
+        await bind(before_tier_write, "standard")
+    if tier_write:
+        written = await set_computer_resource_tier(
+            computer_id,
+            "max",
+            expected_status="stopped",
+            expected_provider_ref=before_tier_write or "spec-test",
+            spec_claim_id=claim_id,
+        )
+        assert written["spec_change"]["from_ref"] == (before_tier_write or "spec-test")
+    else:
+        # Persisted by some other writer; the change never got that far.
+        async with test_db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE computers SET resource_tier='max' WHERE computer_id=%s",
+                (computer_id,),
+            )
+    if after_tier_write:
+        await bind(after_tier_write, built_at)
+
+    row = await settle_computer_spec_change(
+        computer_id,
+        claim_id=claim_id,
+        error={"code": "interrupted", "message": "m", "files": []},
+    )
+
+    assert row["spec_change"]["state"] == ("succeeded" if reached else "failed")
+    assert row["resource_tier"] == ("max" if reached else claimed["spec_change"]["from_tier"])
+
+
+@pytest.mark.asyncio
+async def test_the_changes_tier_write_lands_only_for_its_own_claim(seed_user, test_db_pool):
+    from src.server.database.computer import set_computer_resource_tier
+
+    computer_id = await _stopped_computer(seed_user, test_db_pool, "spec-tier-claim")
+    await claim_computer_spec_change(computer_id, target_tier="max")
+
+    assert (
+        await set_computer_resource_tier(
+            computer_id,
+            "max",
+            expected_status="stopped",
+            expected_provider_ref="spec-test",
+            spec_claim_id="someone-else",
+        )
+        is None
+    )
+
+
+async def test_a_takeover_of_a_change_that_rebuilt_keeps_its_tier(seed_user, test_db_pool):
+    """The dead worker bound a sandbox built at its target and died before it
+    settled. The takeover is that settle, so the row keeps the target tier
+    over the machine it describes, and a retry to the old tier is a real
+    change from there rather than one the row already reads as done."""
+    from src.server.database.computer import set_computer_resource_tier
+
+    computer_id = await _stopped_computer(seed_user, test_db_pool, "Spec rebuilt dead")
+    dead = await claim_computer_spec_change(computer_id, target_tier="max")
+    await set_computer_resource_tier(
+        computer_id,
+        "max",
+        expected_status="stopped",
+        expected_provider_ref="spec-test",
+        spec_claim_id=dead["spec_change"]["claim_id"],
+    )
+    await _bind(test_db_pool, computer_id, "spec-at-max", "max")
+    await _age_claim(test_db_pool, computer_id, "started_at", "heartbeat_at")
+
+    taken = await claim_computer_spec_change(computer_id, target_tier="standard")
+
+    assert taken["resource_tier"] == "max"
+    # The size it reached is the owner's, as its settle would have marked it.
+    assert taken["config"]["sized_by_owner"] is True
+    assert taken["spec_change"]["from_tier"] == "max"
+    assert taken["spec_change"]["took_over"] is False
+    assert "from_ref" not in taken["spec_change"]
+    # Cancelled before its own tier write, the replacement leaves the row
+    # at the size the machine was built at.
+    row = await settle_computer_spec_change(
+        computer_id,
+        claim_id=taken["spec_change"]["claim_id"],
+        error={"code": "interrupted", "message": "m", "files": []},
+    )
+    assert row["spec_change"]["state"] == "failed"
+    assert row["resource_tier"] == "max"
+
+
+async def test_a_change_waits_for_a_first_build_already_starting(seed_user, test_db_pool):
+    """A first build sized itself off the row when it claimed the start, so a
+    tier written under it would name a size it never built, and its bind
+    would then read as the change's. The change is refused instead, and the
+    row keeps the tier the build is using."""
+    manager = _manager()
+    computer = await create_computer(seed_user["user_id"], kind="docker", name="Spec first build")
+    computer_id = str(computer["computer_id"])
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET status='starting', provider_ref=NULL WHERE computer_id=%s",
+            (computer_id,),
+        )
+
+    with pytest.raises(ComputerBusyError, match="starting"):
+        await manager.set_computer_spec(computer_id, "max")
+
+    row = await get_computer(computer_id)
+    assert row["resource_tier"] == "standard"
+    assert row["spec_change"] is None
+
+
+async def test_a_start_claimed_under_a_never_started_change_turns_its_tier_write_away(
+    seed_user, test_db_pool
+):
+    """The change read the computer unbuilt under the machine lock;
+    a start that claimed it before the tier write sizes from the old tier, so
+    the write, fenced on the status read, lands nowhere and the change fails
+    without having recorded a sandbox to call its own."""
+    from src.server.database.computer import set_computer_resource_tier
+
+    computer = await create_computer(seed_user["user_id"], kind="docker", name="Spec raced start")
+    computer_id = str(computer["computer_id"])
+    claimed = await claim_computer_spec_change(computer_id, target_tier="max")
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET status='starting' WHERE computer_id=%s",
+            (computer_id,),
+        )
+
+    assert (
+        await set_computer_resource_tier(
+            computer_id,
+            "max",
+            expected_status="creating",
+            expected_provider_ref=None,
+            spec_claim_id=claimed["spec_change"]["claim_id"],
+        )
+        is None
+    )
+    async with test_db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE computers SET status='running', provider_ref='spec-standard'"
+            " WHERE computer_id=%s",
+            (computer_id,),
+        )
+    row = await settle_computer_spec_change(
+        computer_id,
+        claim_id=claimed["spec_change"]["claim_id"],
+        error={"code": "interrupted", "message": "m", "files": []},
+    )
+    assert row["spec_change"]["state"] == "failed"
+    assert row["resource_tier"] == "standard"
+
+
+async def test_a_takeover_of_a_change_bound_since_at_another_size_reverts(
+    seed_user, test_db_pool
+):
+    """A recovery sized before the dead change's tier write bound its sandbox
+    after it. That sandbox is at the old size, so the takeover reverts the
+    tier to it, leaves the owner's mark alone, and rebuilds blind."""
+    from src.server.database.computer import set_computer_resource_tier
+
+    computer_id = await _stopped_computer(seed_user, test_db_pool, "Spec bound old size")
+    dead = await claim_computer_spec_change(computer_id, target_tier="max")
+    await set_computer_resource_tier(
+        computer_id,
+        "max",
+        expected_status="stopped",
+        expected_provider_ref="spec-test",
+        spec_claim_id=dead["spec_change"]["claim_id"],
+    )
+    await _bind(test_db_pool, computer_id, "spec-recovered", "standard")
+    await _age_claim(test_db_pool, computer_id, "started_at", "heartbeat_at")
+
+    taken = await claim_computer_spec_change(computer_id, target_tier="max")
+
+    assert taken["resource_tier"] == "standard"
+    assert taken["spec_change"]["took_over"] is True
+    assert not (taken.get("config") or {}).get("sized_by_owner")
+
+
+async def test_a_bind_outside_a_change_leaves_its_record_alone(seed_user, test_db_pool):
+    """Only a change in progress takes the bind's size: a finished record is
+    history, and a bind must not rewrite it."""
+    computer_id = await _stopped_computer(seed_user, test_db_pool, "Spec bind after")
+    claimed = await claim_computer_spec_change(computer_id, target_tier="max")
+    await settle_computer_spec_change(computer_id, claim_id=claimed["spec_change"]["claim_id"])
+
+    bound = await _bind(test_db_pool, computer_id, "spec-later", "standard")
+
+    assert "bound_tier" not in bound["spec_change"]
