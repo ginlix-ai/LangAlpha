@@ -64,6 +64,23 @@ export function chartPlane(src: ChartPlaneSource): LiveChartPlane {
   };
   chart.subscribeCrosshairMove(onMove);
 
+  // A frame asked for before the chart went away must not reach it: a call
+  // into a removed chart schedules a draw that throws `Object is disposed`.
+  let disposed = false;
+  const frames = new Set<number>();
+  const nextFrame = (run: () => void): number => {
+    const id = requestAnimationFrame(() => {
+      frames.delete(id);
+      if (!disposed) run();
+    });
+    frames.add(id);
+    return id;
+  };
+  const cancelFrame = (id: number) => {
+    cancelAnimationFrame(id);
+    frames.delete(id);
+  };
+
   return {
     area() {
       if (src.grid().bars.length === 0) return null;
@@ -113,7 +130,7 @@ export function chartPlane(src: ChartPlaneSource): LiveChartPlane {
       // above or below them: once it has, the scale widens to take the mark
       // in too, as a drag on the price axis would. A percentage scale has no
       // prices to widen to, and keeps its fit.
-      requestAnimationFrame(() => {
+      nextFrame(() => {
         const scale = series.priceScale();
         const mode = scale.options().mode;
         if (mode !== PriceScaleMode.Normal && mode !== PriceScaleMode.Logarithmic) return;
@@ -135,7 +152,7 @@ export function chartPlane(src: ChartPlaneSource): LiveChartPlane {
       const watcher: IPanePrimitive<Time> = {
         updateAllViews: () => {
           if (raf) return;
-          raf = requestAnimationFrame(() => {
+          raf = nextFrame(() => {
             raf = 0;
             moved();
           });
@@ -143,7 +160,7 @@ export function chartPlane(src: ChartPlaneSource): LiveChartPlane {
       };
       pane.attachPrimitive(watcher);
       return () => {
-        if (raf) cancelAnimationFrame(raf);
+        if (raf) cancelFrame(raf);
         try {
           pane.detachPrimitive(watcher);
         } catch {
@@ -152,6 +169,9 @@ export function chartPlane(src: ChartPlaneSource): LiveChartPlane {
       };
     },
     dispose() {
+      disposed = true;
+      for (const id of frames) cancelAnimationFrame(id);
+      frames.clear();
       try {
         chart.unsubscribeCrosshairMove(onMove);
       } catch {

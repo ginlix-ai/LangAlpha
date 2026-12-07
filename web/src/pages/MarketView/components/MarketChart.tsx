@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useImperativeHandle, useCallback, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createChart, createTextWatermark, ColorType, CrosshairMode, PriceScaleMode, LineType, LineStyle, AreaSeries, BaselineSeries, CandlestickSeries, HistogramSeries, LineSeries } from 'lightweight-charts';
+import { removeChartAfterCleanups } from '@/packs/finance/chartTeardown';
 import type { AreaData, IChartApi, ISeriesApi, ITextWatermarkPluginApi, LogicalRange, MouseEventParams, Time, UTCTimestamp } from 'lightweight-charts';
 import html2canvas from 'html2canvas';
 import './MarketChart.css';
@@ -1187,7 +1188,9 @@ const MarketChart = React.memo(function MarketChart({
       watermarkRef.current = null;
 
       if (chartRef.current) {
-        chartRef.current.remove();
+        // Not removed here: the layer hooks below and the overlays this
+        // renders still detach from it in their own cleanups.
+        removeChartAfterCleanups(chartRef.current);
         chartRef.current = null;
         setChart(null);
       }
