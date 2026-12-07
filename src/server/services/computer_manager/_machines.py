@@ -38,6 +38,7 @@ from src.server.database.computer import (
     update_computer_status,
 )
 from src.server.database.computer_names import insert_under_free_name
+from src.server.database.sql_fences import StartClaim
 from src.server.database.home_stand_in import (
     STAND_IN_HOST,
     adopt_stand_in_host,
@@ -60,7 +61,7 @@ from src.server.database.workspace import (
     WorkspaceDirNameTaken,
 )
 from src.server.models.computer import CLAIMABLE_FOR_START, ComputerStatus
-from src.server.services.computer_start_failure import record_start_failure
+from src.server.services.computer_start_failure import describe_start_failure
 from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.account import refuse_machine_use
@@ -90,6 +91,14 @@ logger = logging.getLogger(__name__)
 # A first Home bind that lost to a flip of the primary reads the new one; a
 # second flip in that window is the user's own, and the next turn retries.
 _HOME_BIND_ATTEMPTS = 3
+
+# A failed start's release is fenced on its claim, so a retry can only land
+# on that claim's own row; without one a lost write wedges the machine at
+# 'starting' until the reaper while /start refuses the user.
+_RELEASE_ATTEMPTS = 3
+_RELEASE_BACKOFF_S = 0.5
+# Its token revoke, best effort as at a stop: the row waits on it in 'starting'.
+_RELEASE_REVOKE_TIMEOUT_S = 30
 
 def default_computer_name(kind: str) -> str:
     return provider_class(kind).default_computer_name
@@ -200,22 +209,27 @@ class MachineLifecycleMixin:
         )
         machine = self._machine_if_known(computer_id)
         if machine is not None:
-            machine.pending_lazy_sync = False
+            machine.lazy_start_claim = None
         # Its owner died or hung, so nothing else will say the start failed:
         # without this it reads as a claim handed back.
         note_start_failure(computer_id, "abandoned")
         return True
 
     @asynccontextmanager
-    async def _computer_start_heartbeat(self, computer_id: str):
-        """Keep a live cross-worker start newer than the stuck-start threshold."""
+    async def _computer_start_heartbeat(self, computer_id: str, start_claim: StartClaim):
+        """Keep a live cross-worker start newer than the stuck-start threshold.
+
+        A renewal that misses means the claim is gone, and the start's fenced
+        writes refuse from then on, so it stops renewing."""
         interval = min(30.0, max(0.1, self.reap_stuck_after / 3))
 
         async def renew() -> None:
             while True:
                 await asyncio.sleep(interval)
                 try:
-                    if not await touch_computer_starting(computer_id):
+                    if not await touch_computer_starting(
+                        computer_id, start_claim=start_claim
+                    ):
                         return
                 except Exception as e:
                     logger.warning(
@@ -615,14 +629,22 @@ class MachineLifecycleMixin:
         return {**computer, "dir_name": bound.get("dir_name")}
 
     async def _provision_first_sandbox(
-        self, workspace: Dict[str, Any], user_id: str | None
+        self,
+        workspace: Dict[str, Any],
+        user_id: str | None,
+        *,
+        start_claim: StartClaim,
     ) -> Session:
         """Instant creation defers provisioning until first start.
 
         Recovery supplies entitled sizing and restores mirrored files for duplicates;
-        a new project has no files to restore."""
+        a new project has no files to restore. The bind is the start's, so it
+        fences on the start's claim."""
         workspace_id = str(workspace["workspace_id"])
-        binding = await self.resolve_binding(workspace_id, workspace=workspace)
+        binding = replace(
+            await self.resolve_binding(workspace_id, workspace=workspace),
+            start_claim=start_claim,
+        )
         session = await self._recover_sandbox(
             binding, user_id, self._core_config_for(binding)
         )
@@ -829,14 +851,18 @@ class MachineLifecycleMixin:
         *,
         user_id: str | None,
         on_state_observed: Callable[[str], None] | None,
+        start_claim: StartClaim | None = None,
     ) -> Session:
         """New sandboxes require the provider-ref CAS to elect one provisioner.
 
         Reconnections already own that binding, so status updates preserve identity
-        and the certified secret generation."""
+        and the certified secret generation. ``start_claim`` is the claim of
+        the start building it; a reconnect to a running row holds none."""
         computer_id = str(computer["computer_id"])
         user_id = user_id or computer.get("user_id")
-        binding = self._binding_from_computer("", computer)
+        binding = replace(
+            self._binding_from_computer("", computer), start_claim=start_claim
+        )
         # A bare start is a (re)provision like any other: the persisted tier and
         # always-on are what the plan granted once, not what it grants now.
         tier = await self._entitled_tier(binding, user_id)
@@ -992,10 +1018,14 @@ class MachineLifecycleMixin:
                 )
 
                 if reconnected:
+                    # A claimed start moves its own 'starting'; a reconnect to
+                    # a running row holds no claim, and another start's
+                    # 'starting' is not its to move.
                     published = await update_computer_status(
                         computer_id,
                         ComputerStatus.RUNNING,
-                        expected=("starting", "running"),
+                        expected=None if binding.start_claim else ComputerStatus.RUNNING,
+                        start_claim=binding.start_claim,
                         expected_always_on=current_always_on,
                     )
                 else:
@@ -1007,6 +1037,10 @@ class MachineLifecycleMixin:
                         expected_always_on=current_always_on,
                         expected_host_unavailable_since=outage_since,
                         built_tier=tier or "standard",
+                        start_claim=binding.start_claim,
+                        # As the reconnect above: a rebuild with no claim is
+                        # of a running row, and binds over nothing else.
+                        expected_running=binding.start_claim is None,
                     )
                 if published is not None:
                     break
@@ -1083,21 +1117,68 @@ class MachineLifecycleMixin:
             computer_id, ComputerStatus.STARTING, extra={"stage": stage}
         )
 
-    async def _revert_machine_start(self, computer_id: str) -> None:
-        """CAS only from starting so failure cannot stop a machine another worker moved."""
-        try:
-            reverted = await update_computer_status(
-                computer_id, ComputerStatus.STOPPED, expected="starting"
-            )
-        except Exception:
-            logger.exception(
-                f"Failed to revert computer {computer_id} after a failed start"
-            )
+    async def _release_start(
+        self,
+        computer_id: str,
+        start_claim: StartClaim,
+        *,
+        failure: BaseException | None = None,
+    ) -> None:
+        """Hand a failed start's claim back: 'stopped' and *failure* in one
+        write fenced on the claim, so the stopped frame finds the reason and a
+        start the reaper took over writes neither onto the next start's row.
+
+        A cancel is no failure of the machine's. The claim is renewed first
+        and the tokens a start may have written into a sandbox it leaves
+        running are revoked while the row still reads this claim's
+        'starting', so no other start can have minted one the revoke ends; a
+        renewal that misses means the claim is gone, and neither is this
+        start's. A failed write is retried, which the fence makes safe. Never
+        raises, so the caller sees the start's own error; a release that
+        still cannot be written is the reaper's.
+        """
+        # Whoever ends this claim ends this worker's lazy start on it, or the
+        # next start here would run that start's Phase 2 on a dead claim.
+        machine = self._machine_if_known(computer_id)
+        if machine is not None and machine.lazy_start_claim == start_claim:
+            machine.lazy_start_claim = None
+        recorded = None
+        if failure is not None and not isinstance(failure, asyncio.CancelledError):
+            recorded = describe_start_failure(failure)
+        for attempt in range(_RELEASE_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(_RELEASE_BACKOFF_S * attempt)
+            try:
+                if not await touch_computer_starting(
+                    computer_id, start_claim=start_claim
+                ):
+                    return
+                try:
+                    # Bounded, so a revoke that hangs cannot hold the row in
+                    # this claim's 'starting' until the reaper; the write
+                    # still follows it, while the claim is current.
+                    async with asyncio.timeout(_RELEASE_REVOKE_TIMEOUT_S):
+                        await self._revoke_computer_tokens(computer_id)
+                except Exception:
+                    logger.exception(
+                        f"Could not revoke the tokens of computer {computer_id} "
+                        "before releasing its start"
+                    )
+                released = await update_computer_status(
+                    computer_id,
+                    ComputerStatus.STOPPED,
+                    start_claim=start_claim,
+                    start_failure=recorded,
+                )
+            except Exception:
+                logger.exception(
+                    f"Failed to release the start of computer {computer_id} "
+                    f"(attempt {attempt + 1} of {_RELEASE_ATTEMPTS})"
+                )
+                continue
+            if released is not None and recorded is not None:
+                note_start_failure(computer_id, recorded["code"])
             return
-        if reverted is not None:
-            # A reconnect writes the token before the start can still fail, and
-            # the resumed sandbox is left running: stopped revokes, as a stop does.
-            await self._revoke_computer_tokens(computer_id)
 
     async def _claim_start_with_capacity(
         self, computer_id: str, *, from_status: str,
@@ -1192,8 +1273,13 @@ class MachineLifecycleMixin:
                 )
                 if claimed is None:
                     return None
-                computer = claimed
-            elif status == ComputerStatus.RUNNING:
+                return await self._build_started_machine(
+                    claimed,
+                    user_id=user_id,
+                    on_state_observed=on_state_observed,
+                    on_start_claimed=on_start_claimed,
+                )
+            if status == ComputerStatus.RUNNING:
                 live = self._machine_session_if_live(computer)
                 if live is not None:
                     # As every acquire does, so a save that did not reach the
@@ -1203,20 +1289,18 @@ class MachineLifecycleMixin:
                     )
                     return live
                 # A running row with no local handle needs a reconnect, which
-                # _build_machine_session re-CASes from 'running'.
-            else:
-                logger.info(
-                    f"Computer {computer_id} is {status!r}; leaving the "
-                    "transition to whoever claimed it"
+                # _build_machine_session re-CASes from 'running'. It holds no
+                # claim, so it has none to renew or release.
+                if on_start_claimed is not None:
+                    on_start_claimed()
+                return await self._build_machine_session(
+                    computer, user_id=user_id, on_state_observed=on_state_observed
                 )
-                return None
-
-            return await self._build_started_machine(
-                computer,
-                user_id=user_id,
-                on_state_observed=on_state_observed,
-                on_start_claimed=on_start_claimed,
+            logger.info(
+                f"Computer {computer_id} is {status!r}; leaving the "
+                "transition to whoever claimed it"
             )
+            return None
 
     async def _build_started_machine(
         self,
@@ -1226,28 +1310,26 @@ class MachineLifecycleMixin:
         on_state_observed: Callable[[str], None] | None = None,
         on_start_claimed: Callable[[], None] | None = None,
     ) -> Session:
-        """Bring up a machine its caller claimed for start, or is reconnecting
-        to, under the machine lock the caller holds; a failure puts it back."""
+        """Bring up a machine its caller claimed for start (*computer* is the
+        row the claim returned), under the machine lock the caller holds; a
+        failure hands the claim back."""
         computer_id = str(computer["computer_id"])
+        start_claim: StartClaim = computer["start_claim_id"]
         try:
             if on_start_claimed is not None:
                 on_start_claimed()
-            async with self._computer_start_heartbeat(computer_id):
+            async with self._computer_start_heartbeat(computer_id, start_claim):
                 return await self._build_machine_session(
-                    computer, user_id=user_id, on_state_observed=on_state_observed
+                    computer,
+                    user_id=user_id,
+                    on_state_observed=on_state_observed,
+                    start_claim=start_claim,
                 )
         except (Exception, asyncio.CancelledError) as e:
-            # Recorded first, while the row is still this start's, so a
-            # client reading it on the stopped frame finds the reason. A
-            # cancel is a shutdown or a dropped client, not the machine's.
-            if not isinstance(e, asyncio.CancelledError):
-                await asyncio.shield(
-                    record_start_failure(computer_id, e)
-                )
             # CancelledError is a BaseException: a client dropping mid
             # provision would otherwise leave the machine at 'starting'
             # for every project on it until the reaper runs.
-            await asyncio.shield(self._revert_machine_start(computer_id))
+            await asyncio.shield(self._release_start(computer_id, start_claim, failure=e))
             raise
 
     async def pick_for_user(
@@ -1347,7 +1429,10 @@ class MachineLifecycleMixin:
                 return computer
 
     async def start_computer(
-        self, computer_id: str, *, on_start_claimed: Callable[[], None] | None = None
+        self,
+        computer_id: str,
+        *,
+        on_start_claimed: Callable[[], None] | None = None,
     ) -> Optional[Dict[str, Any]]:
         """Starting a computer must not require a project folder."""
         session = await self._start_machine(

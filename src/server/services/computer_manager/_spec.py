@@ -34,7 +34,7 @@ from src.server.database.computer_spec_change import (
     heartbeat_computer_spec_change,
     settle_computer_spec_change,
 )
-from src.server.database.sql_fences import SPEC_CHANGE_HEARTBEAT_SECONDS
+from src.server.database.sql_fences import SPEC_CHANGE_HEARTBEAT_SECONDS, StartClaim
 from src.server.database.workspace import (
     get_live_workspace_ids_for_computer,
     get_workspace as db_get_workspace,
@@ -145,9 +145,11 @@ def _claim_id(row: Mapping[str, Any]) -> str:
 
 @dataclass
 class _Replacement:
-    """Where the machine's row goes if a replacement leaves before it binds."""
+    """Where the machine's row goes if a replacement leaves before it binds,
+    and the start claim its release and its new sandbox's bind fence on."""
 
     release_to: str
+    start_claim: StartClaim
 
 
 class ComputerSpecMixin:
@@ -607,26 +609,29 @@ class ComputerSpecMixin:
         BaseException and is caught too: a shutdown mid-replacement releases the
         row like any failure.
         """
-        if not await try_claim_computer_for_start(
+        claimed = await try_claim_computer_for_start(
             computer_id,
             from_status=from_status,
             expected_provider_ref=sandbox_id,
             require_provider_ref=True,
-        ):
+        )
+        if not claimed:
             raise ComputerBusyError(
                 "This computer changed while preparing the spec change; retry"
             )
-        claim = _Replacement(release_to=from_status)
+        claim = _Replacement(
+            release_to=from_status, start_claim=claimed["start_claim_id"]
+        )
         try:
             yield claim
         except BaseException:
             await update_computer_status(
-                computer_id, claim.release_to, expected=ComputerStatus.STARTING
+                computer_id, claim.release_to, start_claim=claim.start_claim
             )
             raise
         if release_on_success:
             await update_computer_status(
-                computer_id, claim.release_to, expected=ComputerStatus.STARTING
+                computer_id, claim.release_to, start_claim=claim.start_claim
             )
 
     async def _replace_stopped_sandbox(
@@ -849,7 +854,9 @@ class ComputerSpecMixin:
             # A recover that fails leaves the ref on the destroyed sandbox.
             await clear_computer_disk(computer_id, sandbox_id=locked_sandbox_id)
             await self._recover_sandbox(
-                binding, user_id, self._core_config_for(binding)
+                replace(binding, start_claim=claim.start_claim),
+                user_id,
+                self._core_config_for(binding),
             )
 
     async def replace_sandbox_for_platform_secrets(

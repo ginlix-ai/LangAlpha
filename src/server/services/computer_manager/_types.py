@@ -15,6 +15,7 @@ from harness.core.sandbox.browser_runtime.protocol import Choices
 from harness.core.sandbox.providers import provider_class
 from harness.core.sandbox.runtime import SandboxProvider
 from harness.core.session import Session
+from src.server.database.sql_fences import StartClaim
 from src.server.services import browser_settings
 from src.server.services.livefs.drive_mount import DriveRuns
 from src.server.services.livefs.tracker import MountTracker
@@ -112,6 +113,9 @@ class ComputerBinding:
     #: The folder layout the machine's last sync reported; None until one has.
     layout_version: Optional[int] = None
     toolset_version: Optional[str] = None
+    #: The start claim this caller holds on the machine's row, which the
+    #: start's own writes fence on; None for a caller that holds none.
+    start_claim: Optional[StartClaim] = None
 
     def with_row(self, row: Mapping[str, Any]) -> "ComputerBinding":
         """This binding with what *row*, a fresher read of the computer, says
@@ -285,9 +289,9 @@ class MachineState:
     # which keeps a failed read out of the cache.
     root_owner_dir: Optional[str] = None
     root_owner_read: bool = False
-    # This worker owns an unpromoted lazy start: it promotes on success and
-    # reverts on failure, so no other path may retire or reap the row.
-    pending_lazy_sync: bool = False
+    # The claim of the unpromoted lazy start this worker owns, which its
+    # Phase 2 fences on in whichever acquire runs it; see pending_lazy_sync.
+    lazy_start_claim: Optional[StartClaim] = None
     # Elevated tier seen at restart; Phase 2 rechecks the entitlement without an
     # extra read for standard-tier machines.
     pending_tier_recheck: bool = False
@@ -329,6 +333,12 @@ class MachineState:
     # path, with no deadline, for the rest of the session.
     catch_up_cut: bool = False
 
+    @property
+    def pending_lazy_sync(self) -> bool:
+        """This worker owns an unpromoted lazy start: it promotes on success
+        and reverts on failure, so no other path may retire or reap the row."""
+        return self.lazy_start_claim is not None
+
     def forget_session(self) -> None:
         """Drop everything the session owned, keeping the lock its caller may hold.
 
@@ -337,7 +347,7 @@ class MachineState:
         and run alongside."""
         self.session = None
         self.meta = None
-        self.pending_lazy_sync = False
+        self.lazy_start_claim = None
         self.pending_tier_recheck = False
         self.resolve_superseded.clear()
         self.phase2_event = None

@@ -1053,7 +1053,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
 
     async def _phase2(self, manager, session, *, lazy, later=True, restored=True, mcp=None):
         @asynccontextmanager
-        async def heartbeat(_computer_id):
+        async def heartbeat(_computer_id, _start_claim):
             yield
 
         released = asyncio.Event()
@@ -1204,7 +1204,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
 
     async def test_a_start_cut_short_before_its_hand_over_records_no_attach(self):
         manager = _make_manager()
-        manager._machine("comp-1").pending_lazy_sync = True
+        manager._machine("comp-1").lazy_start_claim = "claim-1"
 
         with (
             patch.object(
@@ -1236,7 +1236,7 @@ class TestAStartOrAWarmSessionOnATurn(_Base):
         unit = AsyncMock(return_value=True)
 
         @asynccontextmanager
-        async def heartbeat(_computer_id):
+        async def heartbeat(_computer_id, _start_claim):
             yield
 
         def mark(_phase):

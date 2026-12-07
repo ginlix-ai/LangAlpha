@@ -7,7 +7,6 @@ provider's own text.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -84,24 +83,6 @@ def test_any_other_failure_never_shows_the_providers_text():
     assert failure["code"] == "start_failed"
     assert "hunter2" not in failure["message"]
     assert "sbx-1" not in failure["message"]
-
-
-@pytest.mark.asyncio
-async def test_a_write_that_fails_never_replaces_the_starts_own_error():
-    with patch.object(
-        sf, "record_computer_start_failure", AsyncMock(side_effect=OSError("db down"))
-    ) as write:
-        await sf.record_start_failure("c-1", RuntimeError("boom"))
-
-    write.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_nothing_is_written_for_a_project_on_no_computer():
-    with patch.object(sf, "record_computer_start_failure", AsyncMock()) as write:
-        await sf.record_start_failure(None, RuntimeError("boom"))
-
-    write.assert_not_awaited()
 
 
 def test_a_row_that_does_not_parse_reads_as_none():

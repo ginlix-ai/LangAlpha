@@ -470,6 +470,13 @@ class SessionCacheMixin:
         ) or SessionManager.get_cached_session(computer_id)
         if session is None:
             return
+        await self._retire_session_and_tasks(computer_id, session, reason=reason)
+
+    async def _retire_session_and_tasks(
+        self, computer_id: str, session: "Session", *, reason: str
+    ) -> None:
+        """Retire *session* and end the reconnect or init it still runs in the
+        background, leaving its sandbox where it is."""
         await self._retire_session(computer_id, session, reason=reason)
         if session.sandbox is None:
             return

@@ -1750,7 +1750,9 @@ class TestSetComputerSpecDiskGuard:
             patch(
                 "src.server.services.computer_manager._spec."
                 "try_claim_computer_for_start",
-                new=AsyncMock(return_value={"status": "starting"}),
+                new=AsyncMock(
+                    return_value={"status": "starting", "start_claim_id": "claim-1"}
+                ),
             ) as claim,
             patch(
                 "src.server.services.platform_client.platform_gating_active",
@@ -1856,7 +1858,9 @@ class TestSetComputerSpecDiskGuard:
         # machine back running rather than stranding it at 'starting'.
         self.claim.assert_awaited_once()
         mock_status.assert_awaited_once_with(
-            computer_id, ComputerStatus.RUNNING, expected=ComputerStatus.STARTING
+            computer_id,
+            ComputerStatus.RUNNING,
+            start_claim="claim-1",
         )
         # Tier set to target once; the failed settle reverts it in one write.
         assert [c.args for c in mock_set_tier.await_args_list] == [
@@ -1983,7 +1987,7 @@ class TestSetComputerSpecDiskGuard:
         wm._backup_machine_files_to_db = AsyncMock()
         with (
             patch("src.server.services.computer_manager._spec.Session", return_value=probe),
-            patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting"})),
+            patch("src.server.services.computer_manager._spec.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
             patch("src.server.services.computer_manager._spec.update_computer_status", AsyncMock()),
             pytest.raises(RuntimeError, match="Cannot downgrade"),
         ):

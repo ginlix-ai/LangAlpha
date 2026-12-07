@@ -10,6 +10,7 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager, contextmanager, ExitStack
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, call, patch
@@ -137,6 +138,18 @@ def _stub_computer_minting():
             f"{_LIFECYCLE}.computer_has_config_hash",
             new=AsyncMock(return_value=False),
         ),
+    ):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _start_claim_held():
+    """A release renews its claim before it revokes and writes, and these
+    pool-less tests hold the claim; whether the release lands is the status
+    mock's answer."""
+    with patch(
+        "src.server.services.computer_manager._machines.touch_computer_starting",
+        new=AsyncMock(return_value=True),
     ):
         yield
 
@@ -310,6 +323,7 @@ def _claimed_computer(*workspace_ids, **overrides):
     return {
         **_STUB_COMPUTER,
         "status": "starting",
+        "start_claim_id": "claim-1",
         "shadowed_workspace_ids": [str(w) for w in workspace_ids],
         **overrides,
     }
@@ -972,7 +986,7 @@ class TestIdentityIsStale:
         session.sandbox.sandbox_id = local_id
         session.sandbox.is_ready = MagicMock(return_value=ready)
         if owns_lazy_init:
-            wm._machine(_STUB_COMPUTER_ID).pending_lazy_sync = True
+            wm._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1"
         return wm._identity_is_stale(_binding("ws-1"), session, identity)
 
     def test_agreeing_running_row_is_served(self):
@@ -1142,7 +1156,10 @@ class TestBackupFilesStrict:
         wm._recover_sandbox.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @cm_patch("try_claim_computer_for_start", AsyncMock(return_value=True))
+    @cm_patch(
+        "try_claim_computer_for_start",
+        AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"}),
+    )
     @cm_patch("SessionManager")
     @patch(f"{_PROVISIONING}.update_computer_status", new_callable=AsyncMock)
     async def test_migration_rechecks_sibling_runs_after_claim(
@@ -1173,13 +1190,16 @@ class TestBackupFilesStrict:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.RUNNING,
-            expected=ComputerStatus.STARTING,
+            start_claim="claim-1",
         )
         mock_sessions.cleanup_session.assert_not_called()
         wm._recover_sandbox.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @cm_patch("try_claim_computer_for_start", AsyncMock(return_value=True))
+    @cm_patch(
+        "try_claim_computer_for_start",
+        AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"}),
+    )
     @cm_patch("SessionManager")
     @patch(f"{_PROVISIONING}.update_computer_status", new_callable=AsyncMock)
     async def test_migration_aborts_when_old_sandbox_delete_is_unconfirmed(
@@ -1214,11 +1234,14 @@ class TestBackupFilesStrict:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.STOPPED,
-            expected=ComputerStatus.STARTING,
+            start_claim="claim-1",
         )
 
     @pytest.mark.asyncio
-    @cm_patch("try_claim_computer_for_start", AsyncMock(return_value=True))
+    @cm_patch(
+        "try_claim_computer_for_start",
+        AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"}),
+    )
     @cm_patch("SessionManager")
     @patch(f"{_PROVISIONING}.update_computer_status", new_callable=AsyncMock)
     async def test_migration_continues_when_old_sandbox_is_already_gone(
@@ -1254,7 +1277,10 @@ class TestBackupFilesStrict:
         mock_status.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @cm_patch("try_claim_computer_for_start", AsyncMock(return_value=True))
+    @cm_patch(
+        "try_claim_computer_for_start",
+        AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"}),
+    )
     @cm_patch("SessionManager")
     @patch(f"{_PROVISIONING}.update_computer_status", new_callable=AsyncMock)
     async def test_migration_reads_usage_before_its_cleanup_deletes_the_sandbox(
@@ -3118,7 +3144,7 @@ class TestReapStuckStarting:
                 - timedelta(seconds=manager.reap_stuck_after + 1),
             )
         ]
-        manager._machine(computer_id).pending_lazy_sync = True
+        manager._machine(computer_id).lazy_start_claim = "claim-1"
 
         reverted = await manager.reap_stuck_starting_workspaces()
 
@@ -3279,7 +3305,7 @@ class TestShutdown:
         wm = WorkspaceManager(config)
         machine = wm._machine("ws-1")
         machine.session = _make_mock_session()
-        machine.pending_lazy_sync = True
+        machine.lazy_start_claim = "claim-1"
         machine.last_sync_at = time.monotonic()
 
         await wm.shutdown()
@@ -3845,7 +3871,7 @@ class TestSandboxRecovery:
     @pytest.mark.parametrize("lazy", [True, False], ids=["lazy-start", "running"])
     @cm_patch("db_get_workspace")
     @cm_patch("SessionManager")
-    @patch(f"{_LIFECYCLE}.update_computer_status", new_callable=AsyncMock)
+    @patch(f"{_MACHINES}.update_computer_status", new_callable=AsyncMock)
     @patch(f"{_LIFECYCLE}.update_workspace_status", new_callable=AsyncMock)
     @cm_patch("update_workspace_activity")
     async def test_phase2_failed_recovery_releases_the_lazy_claim(
@@ -3859,8 +3885,8 @@ class TestSandboxRecovery:
     ):
         """The clear before the recovery forgets the claim; without the release
         the row stays starting until the reaper. It releases only while the row
-        is still this start's, since a recovery on another worker may have
-        bound its own sandbox meanwhile."""
+        is still this claim's 'starting', which a recovery that bound, here or
+        on another worker, has ended."""
         manager = self._make_manager()
         ws_id = str(uuid.uuid4())
         workspace = _make_workspace(workspace_id=ws_id, status="running")
@@ -3872,7 +3898,7 @@ class TestSandboxRecovery:
         )
         manager._machine(_STUB_COMPUTER_ID).session = session
         manager._machine(_STUB_COMPUTER_ID).last_sync_at = None
-        manager._machine(_STUB_COMPUTER_ID).pending_lazy_sync = lazy
+        manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1" if lazy else None
         mock_session_mgr.cleanup_session = AsyncMock()
         manager._recover_sandbox = AsyncMock(side_effect=RuntimeError("restore failed"))
 
@@ -3883,10 +3909,11 @@ class TestSandboxRecovery:
             mock_computer_status.assert_awaited_once_with(
                 _STUB_COMPUTER_ID,
                 "stopped",
-                expected="starting",
-                expected_provider_ref=claimed,
-                require_provider_ref=True,
+                start_claim="claim-1",
+                start_failure=ANY,
             )
+            # The recovery's bind holds the lazy start's claim too.
+            assert manager._recover_sandbox.await_args.args[0].start_claim == "claim-1"
         else:
             mock_computer_status.assert_not_awaited()
         assert not any(
@@ -4040,7 +4067,7 @@ class TestSandboxRecovery:
         ):
             session = lazy_session
             manager._machine(_STUB_COMPUTER_ID).session = session
-            manager._machine(_STUB_COMPUTER_ID).pending_lazy_sync = True
+            manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1"
             return session
 
         with (
@@ -4081,7 +4108,7 @@ class TestSandboxRecovery:
             binding, workspace, user_id=None, lazy_init=True, on_state_observed=None
         ):
             manager._machine(_STUB_COMPUTER_ID).session = lazy_session
-            manager._machine(_STUB_COMPUTER_ID).pending_lazy_sync = True
+            manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1"
             return lazy_session
 
         revert = AsyncMock()
@@ -4132,7 +4159,7 @@ class TestSandboxRecovery:
         ):
             await asyncio.sleep(0.5)
             manager._machine(_STUB_COMPUTER_ID).session = lazy_session
-            manager._machine(_STUB_COMPUTER_ID).pending_lazy_sync = True
+            manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1"
             return lazy_session
 
         began = time.monotonic()
@@ -4179,7 +4206,7 @@ class TestSandboxRecovery:
         rollback = AsyncMock(return_value=None)
         with (
             patch.object(manager, "_restart_workspace", side_effect=stalls_after_publishing),
-            patch(f"{_LIFECYCLE}.update_computer_status", rollback),
+            patch(f"{_MACHINES}.update_computer_status", rollback),
             patch(f"{_LIFECYCLE}._START_DEADLINE_S", 0.2),
             _patch_identity(workspace),
             _patch_machine_bind(workspace, computer_id=_STUB_COMPUTER_ID),
@@ -4191,10 +4218,46 @@ class TestSandboxRecovery:
 
         rollback.assert_awaited_once()
         assert rollback.await_args.args[1] == "stopped"
-        assert rollback.await_args.kwargs["expected"] == "starting"
+        assert rollback.await_args.kwargs["start_claim"] == "claim-1"
         assert not any(
             c.kwargs.get("status") == "stopped" for c in mock_status.await_args_list
         )
+
+    @pytest.mark.asyncio
+    @cm_patch("SessionManager")
+    @patch(f"{_LIFECYCLE}.update_workspace_status", new_callable=AsyncMock)
+    @cm_patch("update_workspace_activity")
+    async def test_a_lazy_start_whose_claim_was_taken_drops_its_handle(
+        self, mock_activity, mock_status, mock_session_mgr
+    ):
+        """Its fenced 'starting' write misses: the row is another start's, so
+        nothing is cached or attached, and the handle initialize_lazy cached
+        is retired with its reconnect rather than left for a later start."""
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        workspace = _make_workspace(workspace_id=ws_id, status="stopped")
+        session = _make_mock_session()
+        mock_session_mgr.get_session.return_value = session
+        mock_status.return_value = None
+        manager._put_session = MagicMock()
+        manager._on_session_attached = MagicMock()
+        manager._retire_session_and_tasks = AsyncMock()
+        manager._compute_sandbox_config_hash = MagicMock(return_value="stable")
+        workspace["config"] = {"sandbox_config_hash": "stable"}
+
+        with pytest.raises(SandboxTransientError, match="lost its start claim"):
+            await manager._restart_workspace(
+                replace(_binding(ws_id), start_claim="claim-1"),
+                workspace,
+                user_id="user-1",
+                lazy_init=True,
+            )
+
+        manager._retire_session_and_tasks.assert_awaited_once_with(
+            _STUB_COMPUTER_ID, session, reason="start claim lost"
+        )
+        manager._put_session.assert_not_called()
+        manager._on_session_attached.assert_not_called()
 
     @pytest.mark.asyncio
     @cm_patch("SessionManager")
@@ -4796,7 +4859,7 @@ class TestPhase2ErrorNarrowing:
         )
         manager._maybe_restore_files = AsyncMock()
         # An unpromoted lazy start: this worker owns the row's transition.
-        manager._machine(_STUB_COMPUTER_ID).pending_lazy_sync = True
+        manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1"
         manager._machine(_STUB_COMPUTER_ID).session = session
         manager._machine(_STUB_COMPUTER_ID).last_sync_at = None
         mock_session_mgr.cleanup_session = AsyncMock()
@@ -4804,15 +4867,15 @@ class TestPhase2ErrorNarrowing:
         with (
             pytest.raises(SandboxTransientError),
             _patch_identity(workspace),
-            patch(f"{_LIFECYCLE}.update_computer_status", AsyncMock(return_value={})) as revert,
+            patch(f"{_MACHINES}.update_computer_status", AsyncMock(return_value={})) as revert,
         ):
             await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         # Row reverted so cross-worker losers re-claim immediately instead of
         # the caller returning a sandbox behind a 'stopped' row.
-        # Reverted only from starting, so a promoted row is never undone.
+        # Released only on its own claim, so a promoted row is never undone.
         assert revert.await_args.args[1] == "stopped"
-        assert revert.await_args.kwargs["expected"] == "starting"
+        assert revert.await_args.kwargs["start_claim"] == "claim-1"
         assert not manager._pending_lazy_start(_STUB_COMPUTER_ID)
         # has_failed() was False — the healthy session is left cached (not
         # cleared); the next request re-claims against the reverted row.
@@ -4869,7 +4932,7 @@ class TestClearSessionHelper:
         config = _make_config()
         manager = WorkspaceManager.get_instance(config=config)
         manager._machine(_STUB_COMPUTER_ID).session = _make_mock_session()
-        manager._machine(_STUB_COMPUTER_ID).pending_lazy_sync = True
+        manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1"
         mock_sm.cleanup_session = AsyncMock()
 
         await manager._clear_session(_STUB_COMPUTER_ID)
@@ -4898,7 +4961,7 @@ class TestClearSessionHelper:
         config = _make_config()
         manager = WorkspaceManager.get_instance(config=config)
         manager._machine(_STUB_COMPUTER_ID).session = _make_mock_session()
-        manager._machine(_STUB_COMPUTER_ID).pending_lazy_sync = True
+        manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1"
         mock_sm.cleanup_session = AsyncMock(side_effect=RuntimeError("MCP stuck"))
 
         await manager._clear_session(_STUB_COMPUTER_ID)  # must swallow
@@ -5109,16 +5172,16 @@ class TestIntermediateStartingStatus:
         mock_session_mgr.get_session.return_value = lazy_session
         mock_session_mgr.cleanup_session = AsyncMock()
 
-        with pytest.raises(SandboxTransientError), patch(f"{_LIFECYCLE}.update_computer_status", AsyncMock(return_value={})) as revert:
+        with pytest.raises(SandboxTransientError), patch(f"{_MACHINES}.update_computer_status", AsyncMock(return_value={})) as revert:
             await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         status_calls = [c.kwargs for c in mock_status.await_args_list]
         # 'starting' from the claim/restart, then 'stopped' from the Phase 2
         # failure revert — and crucially never 'running'.
         assert {c["status"] for c in status_calls} == {"starting"}
-        # Reverted only from starting, so a promoted row is never undone.
+        # Released only on its own claim, so a promoted row is never undone.
         assert revert.await_args.args[1] == "stopped"
-        assert revert.await_args.kwargs["expected"] == "starting"
+        assert revert.await_args.kwargs["start_claim"] == "claim-1"
         # Pending-sync marker cleared so the workspace isn't wedged.
         assert not manager._pending_lazy_start(_STUB_COMPUTER_ID)
 
@@ -5149,14 +5212,14 @@ class TestIntermediateStartingStatus:
         mock_session_mgr.get_session.return_value = lazy_session
 
         # Unpromoted lazy start: the failure is surfaced, not swallowed.
-        with pytest.raises(RuntimeError, match="daytona hiccup"), patch(f"{_LIFECYCLE}.update_computer_status", AsyncMock(return_value={})) as revert:
+        with pytest.raises(RuntimeError, match="daytona hiccup"), patch(f"{_MACHINES}.update_computer_status", AsyncMock(return_value={})) as revert:
             await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
         status_calls = [c.kwargs for c in mock_status.await_args_list]
         assert {c["status"] for c in status_calls} == {"starting"}
-        # Reverted only from starting, so a promoted row is never undone.
+        # Released only on its own claim, so a promoted row is never undone.
         assert revert.await_args.args[1] == "stopped"
-        assert revert.await_args.kwargs["expected"] == "starting"
+        assert revert.await_args.kwargs["start_claim"] == "claim-1"
         assert not manager._pending_lazy_start(_STUB_COMPUTER_ID)
 
     @pytest.mark.asyncio
@@ -5184,12 +5247,12 @@ class TestIntermediateStartingStatus:
         )
         mock_session_mgr.get_session.return_value = lazy_session
 
-        with pytest.raises(asyncio.CancelledError), patch(f"{_LIFECYCLE}.update_computer_status", AsyncMock(return_value={})) as revert:
+        with pytest.raises(asyncio.CancelledError), patch(f"{_MACHINES}.update_computer_status", AsyncMock(return_value={})) as revert:
             await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
-        # Reverted only from starting, so a promoted row is never undone.
+        # Released only on its own claim, so a promoted row is never undone.
         assert revert.await_args.args[1] == "stopped"
-        assert revert.await_args.kwargs["expected"] == "starting"
+        assert revert.await_args.kwargs["start_claim"] == "claim-1"
         assert not manager._pending_lazy_start(_STUB_COMPUTER_ID)
 
     @pytest.mark.asyncio
@@ -6642,10 +6705,12 @@ class TestMaybeReclaimLazyTier:
 
     @pytest.mark.asyncio
     @patch(f"{_ENTITLEMENTS}.get_computer")
-    async def test_recovery_failure_rearms_pending_and_raises(self, mock_get_computer):
-        """A failed recovery re-arms the record's pending_lazy_sync flag so
-        Phase 2's generic handler reverts the claim row to 'stopped' and
-        re-raises, instead of tolerating the failure as a warm re-sync hiccup."""
+    async def test_a_failed_recovery_raises_and_puts_no_claim_on_the_machine(
+        self, mock_get_computer
+    ):
+        """The claim stays on the binding: Phase 2 releases it from there
+        (``test_reclaim_recovery_failure_reverts_to_stopped``), and the
+        machine's slot may by now be a replacement start's."""
         manager = self._make_manager()
         ws_id = str(uuid.uuid4())
         mock_get_computer.return_value = self._elevated()
@@ -6657,9 +6722,45 @@ class TestMaybeReclaimLazyTier:
 
         with pytest.raises(RuntimeError, match="recover boom"):
             await manager._maybe_reclaim_lazy_tier(
-                _binding(ws_id, self._elevated()), "user-1", session
+                replace(_binding(ws_id, self._elevated()), start_claim="claim-1"),
+                "user-1",
+                session,
             )
-        assert manager._pending_lazy_start(_STUB_COMPUTER_ID)
+        assert manager._machine(_STUB_COMPUTER_ID).lazy_start_claim is None
+
+    @pytest.mark.asyncio
+    @patch(f"{_ENTITLEMENTS}.get_computer")
+    async def test_a_start_that_replaced_the_session_keeps_its_claim(
+        self, mock_get_computer
+    ):
+        """A start that replaced the session during the clear holds its own
+        claim; the recovery neither overwrites it nor clears it after."""
+        manager = self._make_manager()
+        machine = manager._machine(_STUB_COMPUTER_ID)
+        mock_get_computer.return_value = self._elevated()
+        session = _make_mock_session()
+        machine.session = session
+        manager._entitled_tier = AsyncMock(return_value="standard")
+        manager._destroy_sandbox = AsyncMock()
+
+        async def replaced(*_a, **_k):
+            machine.lazy_start_claim = "claim-of-the-replacement"
+
+        manager._clear_session = AsyncMock(side_effect=replaced)
+        seen = []
+        manager._recover_sandbox = AsyncMock(
+            side_effect=lambda *_a, **_k: seen.append(machine.lazy_start_claim)
+            or _make_mock_session()
+        )
+
+        await manager._maybe_reclaim_lazy_tier(
+            replace(_binding(str(uuid.uuid4()), self._elevated()), start_claim="claim-1"),
+            "user-1",
+            session,
+        )
+
+        assert seen == ["claim-of-the-replacement"]
+        assert machine.lazy_start_claim == "claim-of-the-replacement"
 
 
 class TestPhase2TierReclaim:
@@ -6726,7 +6827,7 @@ class TestPhase2TierReclaim:
         ws_id = str(uuid.uuid4())
         workspace = self._elevated_workspace(ws_id)
         mock_get_ws.return_value = workspace
-        mock_claim.return_value = dict(self._ELEVATED_COMPUTER)
+        mock_claim.return_value = {**self._ELEVATED_COMPUTER, "start_claim_id": "claim-1"}
         mock_get_computer.return_value = dict(self._ELEVATED_COMPUTER)
         mock_ent_get_computer.return_value = dict(self._ELEVATED_COMPUTER)
         mock_session_mgr.cleanup_session = AsyncMock()
@@ -6778,7 +6879,7 @@ class TestPhase2TierReclaim:
         manager = self._make_manager()
         ws_id = str(uuid.uuid4())
         mock_get_ws.return_value = self._elevated_workspace(ws_id)
-        mock_claim.return_value = dict(self._ELEVATED_COMPUTER)
+        mock_claim.return_value = {**self._ELEVATED_COMPUTER, "start_claim_id": "claim-1"}
         mock_get_computer.return_value = dict(self._ELEVATED_COMPUTER)
         mock_ent_get_computer.return_value = dict(self._ELEVATED_COMPUTER)
 
@@ -6791,10 +6892,10 @@ class TestPhase2TierReclaim:
         heartbeat = []
 
         @asynccontextmanager
-        async def start_heartbeat(computer_id):
-            heartbeat.append(("enter", computer_id))
+        async def start_heartbeat(computer_id, start_claim):
+            heartbeat.append(("enter", computer_id, start_claim))
             yield
-            heartbeat.append(("exit", computer_id))
+            heartbeat.append(("exit", computer_id, start_claim))
 
         manager._computer_start_heartbeat = start_heartbeat
 
@@ -6804,14 +6905,18 @@ class TestPhase2TierReclaim:
         assert result is lazy_session
         manager._destroy_sandbox.assert_not_awaited()
         manager._recover_sandbox.assert_not_awaited()
-        statuses = [c.kwargs.get("status") for c in mock_status.await_args_list]
-        assert "running" in statuses
+        promoted = [
+            c.kwargs for c in mock_status.await_args_list
+            if c.kwargs.get("status") == "running"
+        ]
+        # The promotion is the claim's, whichever acquire runs Phase 2.
+        assert [p.get("start_claim") for p in promoted] == ["claim-1"]
         # Renewed through the claimed restart, then again through Phase 2.
         assert heartbeat == [
-            ("enter", _STUB_COMPUTER_ID),
-            ("exit", _STUB_COMPUTER_ID),
-            ("enter", _STUB_COMPUTER_ID),
-            ("exit", _STUB_COMPUTER_ID),
+            ("enter", _STUB_COMPUTER_ID, "claim-1"),
+            ("exit", _STUB_COMPUTER_ID, "claim-1"),
+            ("enter", _STUB_COMPUTER_ID, "claim-1"),
+            ("exit", _STUB_COMPUTER_ID, "claim-1"),
         ]
 
     @pytest.mark.asyncio
@@ -6837,7 +6942,7 @@ class TestPhase2TierReclaim:
         manager = self._make_manager()
         ws_id = str(uuid.uuid4())
         mock_get_ws.return_value = self._elevated_workspace(ws_id)
-        mock_claim.return_value = dict(self._ELEVATED_COMPUTER)
+        mock_claim.return_value = {**self._ELEVATED_COMPUTER, "start_claim_id": "claim-1"}
         mock_get_computer.return_value = dict(self._ELEVATED_COMPUTER)
         mock_ent_get_computer.return_value = dict(self._ELEVATED_COMPUTER)
         mock_session_mgr.cleanup_session = AsyncMock()
@@ -6849,13 +6954,111 @@ class TestPhase2TierReclaim:
         manager._destroy_sandbox = AsyncMock()
         manager._recover_sandbox = AsyncMock(side_effect=RuntimeError("recover boom"))
 
-        with _patch_resolve(self._ELEVATED_COMPUTER), patch(f"{_LIFECYCLE}.update_computer_status", AsyncMock(return_value={})) as revert:
+        with _patch_resolve(self._ELEVATED_COMPUTER), patch(f"{_MACHINES}.update_computer_status", AsyncMock(return_value={})) as revert:
             with pytest.raises(RuntimeError, match="recover boom"):
                 await manager.get_session_for_workspace(ws_id, user_id="user-1")
 
-        # Reverted only from starting, so a promoted row is never undone.
+        # Released only on its own claim, so a promoted row is never undone.
         assert revert.await_args.args[1] == "stopped"
-        assert revert.await_args.kwargs["expected"] == "starting"
+        assert revert.await_args.kwargs["start_claim"] == "claim-1"
+
+    @pytest.mark.asyncio
+    @patch(f"{_ENTITLEMENTS}.get_computer", new_callable=AsyncMock)
+    @patch(f"{_LIFECYCLE}.get_computer", new_callable=AsyncMock)
+    @cm_patch("db_get_workspace")
+    @cm_patch("SessionManager")
+    @cm_patch("update_workspace_activity")
+    @patch(f"{_LIFECYCLE}.update_workspace_status", new_callable=AsyncMock)
+    @patch("src.server.services.computer_manager._machines.try_claim_computer_for_start", new_callable=AsyncMock)
+    async def test_a_promoted_starts_failed_reclaim_still_raises(
+        self,
+        mock_claim,
+        mock_status,
+        mock_activity,
+        mock_session_mgr,
+        mock_get_ws,
+        mock_get_computer,
+        mock_ent_get_computer,
+    ):
+        """A restart forced to a full init has promoted before Phase 2 and
+        holds no claim to release, but the reclaim destroyed its sandbox: the
+        session it cleared is never handed back."""
+        manager = self._make_manager()
+        ws_id = str(uuid.uuid4())
+        workspace = self._elevated_workspace(ws_id)
+        workspace["config"] = {"sandbox_config_hash": "older"}
+        mock_get_ws.return_value = workspace
+        mock_claim.return_value = {**self._ELEVATED_COMPUTER, "start_claim_id": "claim-1"}
+        mock_get_computer.return_value = dict(self._ELEVATED_COMPUTER)
+        mock_ent_get_computer.return_value = dict(self._ELEVATED_COMPUTER)
+        mock_session_mgr.cleanup_session = AsyncMock()
+        mock_session_mgr.get_session.return_value = _make_mock_session()
+        manager._sync_restore_and_reconcile = AsyncMock()
+        manager._apply_session_platform_secret = AsyncMock()
+        manager._entitled_tier = AsyncMock(return_value="standard")
+        manager._destroy_sandbox = AsyncMock()
+        manager._recover_sandbox = AsyncMock(side_effect=RuntimeError("recover boom"))
+
+        with (
+            _patch_resolve(self._ELEVATED_COMPUTER),
+            patch(f"{_LIFECYCLE}.computer_has_config_hash", AsyncMock(return_value=False)),
+            patch(f"{_MACHINES}.update_computer_status", AsyncMock()) as release,
+            pytest.raises(RuntimeError, match="recover boom"),
+        ):
+            await manager.get_session_for_workspace(ws_id, user_id="user-1")
+
+        manager._recover_sandbox.assert_awaited_once()
+        release.assert_not_awaited()
+
+
+class TestPhase2PromotesOnlyItsOwnClaim:
+    def setup_method(self):
+        WorkspaceManager.reset_instance()
+
+    def teardown_method(self):
+        WorkspaceManager.reset_instance()
+
+    @pytest.mark.asyncio
+    @patch(f"{_LIFECYCLE}.get_computer", new_callable=AsyncMock)
+    @cm_patch("db_get_workspace")
+    @cm_patch("SessionManager")
+    @cm_patch("update_workspace_activity")
+    @patch(f"{_LIFECYCLE}.update_workspace_status", new_callable=AsyncMock)
+    async def test_a_claimless_phase_2_does_not_publish_over_a_replacement_start(
+        self, mock_status, mock_activity, mock_session_mgr, mock_get_ws, mock_get_computer
+    ):
+        """A start that promoted in its restart runs Phase 2 holding no claim.
+        A lazy start that took the machine meanwhile sets the shared flag; this
+        Phase 2 must not publish running over it."""
+        manager = WorkspaceManager.get_instance(config=_make_config())
+        for name in (
+            "_sync_sandbox_assets", "_maybe_restore_files", "_apply_session_mcp",
+            "_apply_autostop_for_always_on", "_reconcile_skills",
+            "_ensure_project_attached", "_publish_workspace_running_with_current_always_on",
+        ):
+            setattr(manager, name, AsyncMock(return_value=None))
+        machine = manager._machine(_STUB_COMPUTER_ID)
+        ws_id = str(uuid.uuid4())
+        mock_get_ws.return_value = _make_workspace(workspace_id=ws_id, status="stopped")
+        mock_get_computer.return_value = {**_STUB_COMPUTER, "status": "stopped"}
+        session = _make_mock_session()
+
+        async def replaced(**_k):
+            machine.lazy_start_claim = "claim-of-the-replacement"
+
+        session.sandbox.ensure_sandbox_ready = AsyncMock(side_effect=replaced)
+
+        async def promoted_restart(*_a, **_k):
+            machine.session = session
+            return session
+
+        manager._claim_and_restart = AsyncMock(side_effect=promoted_restart)
+
+        with _patch_resolve({**_STUB_COMPUTER, "status": "stopped"}):
+            await manager.get_session_for_workspace(ws_id, user_id="user-1")
+
+        manager._publish_workspace_running_with_current_always_on.assert_not_awaited()
+        assert machine.lazy_start_claim == "claim-of-the-replacement"
 
 
 class TestRecoverSandboxEntitledTier:
@@ -7014,7 +7217,7 @@ class TestSetWorkspaceSpec:
         probe.stop = AsyncMock()
         with (
             patch(f"{_SPEC}.Session", return_value=probe),
-            patch(f"{_SPEC}.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting"})),
+            patch(f"{_SPEC}.try_claim_computer_for_start", AsyncMock(return_value={"status": "starting", "start_claim_id": "claim-1"})),
             patch(f"{_SPEC}.update_computer_status", AsyncMock()),
         ):
             yield probe
@@ -7248,7 +7451,7 @@ class TestSetWorkspaceSpec:
         manager = self._make_manager()
         mock_get_computer.return_value = self._computer(resource_tier="standard")
         mock_get_ws.return_value = _make_workspace(workspace_id="ws-1")
-        mock_claim.return_value = self._computer(status="starting")
+        mock_claim.return_value = {**self._computer(status="starting"), "start_claim_id": "claim-1"}
         mock_cm_session_mgr.cleanup_session = AsyncMock()
         attached = _make_mock_session()
         attached.sandbox.sandbox_id = "sb-1"
@@ -7267,7 +7470,7 @@ class TestSetWorkspaceSpec:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.STOPPED,
-            expected=ComputerStatus.STARTING,
+            start_claim="claim-1",
         )
         # Tier persisted to the target once; the failed settle reverts it.
         assert [c.args for c in mock_set_tier.await_args_list] == [
@@ -7298,7 +7501,7 @@ class TestSetWorkspaceSpec:
         manager = self._make_manager()
         mock_get_computer.return_value = self._computer(resource_tier="standard")
         mock_get_ws.return_value = _make_workspace(workspace_id="ws-1")
-        mock_claim.return_value = self._computer(status="starting")
+        mock_claim.return_value = {**self._computer(status="starting"), "start_claim_id": "claim-1"}
         mock_cm_session_mgr.cleanup_session = AsyncMock()
         attached = _make_mock_session()
         attached.sandbox.sandbox_id = "sb-1"
@@ -7315,7 +7518,7 @@ class TestSetWorkspaceSpec:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.STOPPED,
-            expected=ComputerStatus.STARTING,
+            start_claim="claim-1",
         )
         assert self._settled_error() == "unknown"
 
@@ -7423,15 +7626,16 @@ class TestSetWorkspaceSpec:
         manager = self._make_manager()
         mock_get_computer.return_value = self._computer(resource_tier="standard")
         mock_get_ws.return_value = _make_workspace(workspace_id="ws-1")
-        mock_claim.return_value = self._computer(status="starting")
+        mock_claim.return_value = {**self._computer(status="starting"), "start_claim_id": "claim-1"}
         mock_cm_session_mgr.cleanup_session = AsyncMock()
         attached = _make_mock_session()
         attached.sandbox.sandbox_id = "sb-1"
         manager._machine(_STUB_COMPUTER_ID).session = attached
         order: list[str] = []
-        mock_claim.side_effect = lambda *a, **k: order.append("claim") or (
-            self._computer(status="starting")
-        )
+        mock_claim.side_effect = lambda *a, **k: order.append("claim") or {
+            **self._computer(status="starting"),
+            "start_claim_id": "claim-1",
+        }
         manager._backup_machine_files_to_db = AsyncMock(
             side_effect=lambda *a, **k: order.append("backup")
         )
@@ -7467,7 +7671,7 @@ class TestSetWorkspaceSpec:
         manager = self._make_manager()
         mock_get_computer.return_value = self._computer(resource_tier="standard")
         mock_get_ws.return_value = _make_workspace(workspace_id="ws-1")
-        mock_claim.return_value = self._computer(status="starting")
+        mock_claim.return_value = {**self._computer(status="starting"), "start_claim_id": "claim-1"}
         attached = _make_mock_session()
         attached.sandbox.sandbox_id = "sb-1"
         manager._machine(_STUB_COMPUTER_ID).session = attached
@@ -7485,7 +7689,7 @@ class TestSetWorkspaceSpec:
         mock_status.assert_awaited_once_with(
             _STUB_COMPUTER_ID,
             ComputerStatus.RUNNING,
-            expected=ComputerStatus.STARTING,
+            start_claim="claim-1",
         )
         assert self._settled_error() == "unknown"
 
@@ -7642,7 +7846,7 @@ class TestSetWorkspaceSpec:
         manager = self._make_manager()
         mock_get_computer.return_value = self._computer(resource_tier="standard")
         mock_get_ws.return_value = _make_workspace(workspace_id="ws-1")
-        mock_claim.return_value = self._computer(status="starting")
+        mock_claim.return_value = {**self._computer(status="starting"), "start_claim_id": "claim-1"}
         mock_cm_session_mgr.cleanup_session = AsyncMock()
         self._running_machine(manager)
         self.heartbeat.side_effect = [True, False]
@@ -7655,7 +7859,7 @@ class TestSetWorkspaceSpec:
         manager._destroy_sandbox.assert_not_awaited()
         manager._recover_sandbox.assert_not_awaited()
         mock_status.assert_awaited_once_with(
-            _STUB_COMPUTER_ID, "running", expected="starting"
+            _STUB_COMPUTER_ID, "running", start_claim="claim-1"
         )
 
     @pytest.mark.asyncio
@@ -7727,7 +7931,7 @@ class TestSetWorkspaceSpec:
         manager = self._make_manager()
         mock_get_computer.return_value = self._computer(resource_tier="standard")
         mock_get_ws.return_value = _make_workspace(workspace_id="ws-1")
-        mock_claim.return_value = self._computer(status="starting")
+        mock_claim.return_value = {**self._computer(status="starting"), "start_claim_id": "claim-1"}
         mock_cm_session_mgr.cleanup_session = AsyncMock()
         self._running_machine(manager)
 
@@ -7762,7 +7966,7 @@ class TestSetWorkspaceSpec:
         manager = self._make_manager()
         mock_get_computer.return_value = self._computer(resource_tier="standard")
         mock_get_ws.return_value = _make_workspace(workspace_id="ws-oldest")
-        mock_claim.return_value = self._computer(status="starting")
+        mock_claim.return_value = {**self._computer(status="starting"), "start_claim_id": "claim-1"}
         mock_cm_session_mgr.cleanup_session = AsyncMock()
         self._running_machine(manager)
 
@@ -7874,7 +8078,10 @@ class TestSetWorkspaceSpec:
         mock_get_ws.return_value = _make_workspace(workspace_id="ws-1")
         self._running_machine(manager)
         manager._drop_empty_machine_sandbox = AsyncMock(return_value=True)
-        mock_claim.return_value = self._computer(status="starting", resource_tier="max")
+        mock_claim.return_value = {
+            **self._computer(status="starting", resource_tier="max"),
+            "start_claim_id": "claim-1",
+        }
         manager._build_started_machine = AsyncMock(side_effect=RuntimeError("no capacity"))
 
         with _patch_machine_activity(), _patch_live_ids(), pytest.raises(RuntimeError):
@@ -8141,7 +8348,7 @@ class TestPlatformSecretWiring:
         manager = WorkspaceManager.get_instance(config=_make_config())
         session = _make_mock_session()
         manager._machine(_STUB_COMPUTER_ID).session = session
-        manager._machine(_STUB_COMPUTER_ID).pending_lazy_sync = True
+        manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1"
         manager._machine(_STUB_COMPUTER_ID).last_sync_at = time.monotonic()
 
         with (
@@ -8187,7 +8394,7 @@ class TestPlatformSecretWiring:
         session.sandbox.runtime = MagicMock()
         session.platform_secret_version = None
         manager._machine(_STUB_COMPUTER_ID).session = session
-        manager._machine(_STUB_COMPUTER_ID).pending_lazy_sync = True
+        manager._machine(_STUB_COMPUTER_ID).lazy_start_claim = "claim-1"
         manager._machine(_STUB_COMPUTER_ID).pending_tier_recheck = True
 
         with (
@@ -8370,6 +8577,9 @@ class TestPlatformSecretWiring:
             platform_secret_version=0,
             expected_host_unavailable_since=None,
             built_tier="standard",
+            start_claim=None,
+            # Holding no claim, it binds only over a running row.
+            expected_running=True,
         )
         status.assert_not_awaited()
 
