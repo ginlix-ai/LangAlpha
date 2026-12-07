@@ -612,14 +612,12 @@ async def install_tool_modules(
     }
     uploads.append((json.dumps(args).encode("utf-8"), args_path))
 
-    await sandbox._runtime_call(
-        sandbox.runtime.upload_files,
+    await sandbox._upload_files_call(
         uploads,
         retry_policy=RetryPolicy.SAFE,
     )
 
-    result = await sandbox._runtime_call(
-        sandbox.runtime.exec,
+    result = await sandbox._exec_call(
         _build_command(args_path),
         retry_policy=RetryPolicy.SAFE,
     )

@@ -53,6 +53,7 @@ from harness.core.sandbox.providers._ssh_shell import (
     stop_script,
 )
 from harness.core.sandbox.runtime import (
+    DOWNLOAD_MAX_BYTES,
     ExecResult,
     PreviewInfo,
     RuntimeState,
@@ -68,10 +69,7 @@ STATE_FRESH_S = 10.0
 # Management scripts: state reads, layout, kills.
 SHORT_S = 30
 UPLOAD_CONCURRENCY = 8
-# What the server holds of a file the machine sends, so a machine cannot fill
-# the memory every other user's turns share. A whole download matches what
-# the file relay accepts (RELAY_MAX_BYTES); the env file is never near its cap.
-DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024
+# What the server holds of the env file the machine sends; it is never near it.
 ENV_MAX_BYTES = 1024 * 1024
 LIST_MAX_ENTRIES = 10_000
 

@@ -25,6 +25,7 @@ import pytest
 from harness.core.sandbox.runtime import SandboxTransientError
 from src.server.app.workspace_files.crud import list_workspace_files
 from src.server.services.shared_workspaces.access import Access
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 # Every listing also carries the user's data files, read from their rows.
 # These tests pin the routing; test_workspace_files_virtual.py pins those.
@@ -692,7 +693,7 @@ class _LocalShell:
         return SimpleNamespace(stdout=done.stdout, stderr=done.stderr, exit_code=done.returncode)
 
 
-class _LocalSandbox:
+class _LocalSandbox(FakeSandboxCalls):
     """The sandbox surface the read and the guarded write use, over a folder here."""
 
     sandbox_id = "sb-local"

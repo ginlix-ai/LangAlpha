@@ -24,6 +24,7 @@ from harness.core.sandbox.tree_upload import (
     build_tar_gz,
     upload_tree,
 )
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 
 class _LocalRuntime:
@@ -55,11 +56,11 @@ def _sandbox(root: Path) -> SimpleNamespace:
     async def runtime_call(func, *args, retry_policy, **kwargs):
         return await func(*args, **kwargs)
 
-    return SimpleNamespace(
+    return with_call_helpers(SimpleNamespace(
         runtime=_LocalRuntime(),
         layout=SimpleNamespace(internal=str(root / "_internal")),
         _runtime_call=runtime_call,
-    )
+    ))
 
 
 def _members(archive: bytes) -> dict[str, tarfile.TarInfo]:

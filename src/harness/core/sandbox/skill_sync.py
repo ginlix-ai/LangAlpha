@@ -894,8 +894,7 @@ async def _run(
         }
     )
     if len(encoded) <= _MAX_ENV_ARGS:
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             _COMMAND,
             env={_ARGS_ENV: encoded},
             retry_policy=retry_policy,
@@ -903,14 +902,12 @@ async def _run(
     else:
         args_file = f"{internal}/.skill-sync-args-{secrets.token_hex(8)}.json"
         try:
-            await sandbox._runtime_call(
-                sandbox.runtime.upload_file,
+            await sandbox._upload_call(
                 encoded.encode(),
                 args_file,
                 retry_policy=RetryPolicy.SAFE,
             )
-            result = await sandbox._runtime_call(
-                sandbox.runtime.exec,
+            result = await sandbox._exec_call(
                 _COMMAND,
                 env={_ARGS_FILE_ENV: args_file},
                 retry_policy=retry_policy,
@@ -918,8 +915,7 @@ async def _run(
         finally:
             with anyio.move_on_after(_CLEANUP_TIMEOUT_SECONDS, shield=True):
                 try:
-                    await sandbox._runtime_call(
-                        sandbox.runtime.exec,
+                    await sandbox._exec_call(
                         f"rm -f {shlex.quote(args_file)}",
                         retry_policy=RetryPolicy.SAFE,
                     )
@@ -1088,11 +1084,8 @@ async def download_tree(
         retry_policy=RetryPolicy.SAFE,
     )
     assert sandbox.runtime is not None
-    raw = await sandbox._runtime_call(
-        sandbox.runtime.download_file, out, retry_policy=RetryPolicy.SAFE
-    )
-    await sandbox._runtime_call(
-        sandbox.runtime.exec,
+    raw = await sandbox._download_call(out, retry_policy=RetryPolicy.SAFE)
+    await sandbox._exec_call(
         f"rm -f {shlex.quote(out)}",
         retry_policy=RetryPolicy.SAFE,
     )

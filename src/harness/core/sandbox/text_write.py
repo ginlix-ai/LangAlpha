@@ -285,8 +285,7 @@ async def _exec_text_write_once(
     )
     try:
         assert sandbox.runtime is not None
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             command,
             timeout=30,
             retry_policy=RetryPolicy.SAFE,
@@ -468,8 +467,7 @@ async def _discard_staged(sandbox: "Sandbox", staged: str | None) -> None:
         return
     try:
         assert sandbox.runtime is not None
-        await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        await sandbox._exec_call(
             f"rm -f -- {shlex.quote(staged)}",
             timeout=10,
             retry_policy=RetryPolicy.UNSAFE,

@@ -39,8 +39,7 @@ async def _install_dependencies(sandbox: "Sandbox") -> None:
 
     try:
         assert sandbox.runtime is not None
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             install_cmd,
             retry_policy=RetryPolicy.SAFE,
         )
@@ -58,8 +57,7 @@ async def _install_dependencies(sandbox: "Sandbox") -> None:
 
     # Install Scrapling browsers (Camoufox for StealthyFetcher)
     try:
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             "scrapling install",
             retry_policy=RetryPolicy.SAFE,
         )
@@ -128,13 +126,11 @@ async def _upload_discovery_client(
 
 async def _upload_client(sandbox: "Sandbox", code: str, path: str) -> None:
     assert sandbox.runtime is not None
-    await sandbox._runtime_call(
-        sandbox.runtime.exec,
+    await sandbox._exec_call(
         f"mkdir -p {shlex.quote(posixpath.dirname(path))}",
         retry_policy=RetryPolicy.SAFE,
     )
-    await sandbox._runtime_call(
-        sandbox.runtime.upload_file,
+    await sandbox._upload_call(
         code.encode("utf-8"),
         path,
         retry_policy=RetryPolicy.SAFE,
@@ -203,13 +199,11 @@ async def discover_user_mcp_schemas(
         out_path = f"{layout.internal}/.mcp_discover_{uuid.uuid4().hex}.json"
         async with sem:
             try:
-                await sandbox._runtime_call(
-                    sandbox.runtime.exec,
+                await sandbox._exec_call(
                     f"cd {shlex.quote(work_dir)} && "
                     + _discover_call(client_path, name, out_path),
                     timeout=sandbox._DISCOVERY_EXEC_TIMEOUT_S,
                     retry_policy=RetryPolicy.SAFE,
-                    total_timeout=float(sandbox._DISCOVERY_EXEC_TIMEOUT_S + 30),
                 )
                 listing = _read_listing(await sandbox.adownload_file_bytes(out_path))
                 if listing is None:
@@ -227,8 +221,7 @@ async def discover_user_mcp_schemas(
             finally:
                 # Best-effort temp-file cleanup; never fail discovery on it.
                 try:
-                    await sandbox._runtime_call(
-                        sandbox.runtime.exec,
+                    await sandbox._exec_call(
                         f"rm -f {shlex.quote(out_path)}",
                         retry_policy=RetryPolicy.SAFE,
                     )
@@ -241,8 +234,7 @@ async def discover_user_mcp_schemas(
         # Best-effort removal of this call's discovery client; never fail
         # discovery on cleanup.
         try:
-            await sandbox._runtime_call(
-                sandbox.runtime.exec,
+            await sandbox._exec_call(
                 f"rm -f {shlex.quote(client_path)}",
                 retry_policy=RetryPolicy.SAFE,
             )
@@ -375,19 +367,16 @@ async def check_user_mcp_server(
         async with asyncio.timeout_at(deadline):
             await _upload_client(sandbox, code, client_path)
             if vault:
-                await sandbox._runtime_call(
-                    sandbox.runtime.upload_file,
+                await sandbox._upload_call(
                     json.dumps(dict(vault)).encode("utf-8"),
                     vault_path,
                     retry_policy=RetryPolicy.SAFE,
                 )
             # UNSAFE: a retried run would find the files the first one removed.
-            result = await sandbox._runtime_call(
-                sandbox.runtime.exec,
+            result = await sandbox._exec_call(
                 f"sh -c {q(script)}",
                 timeout=run_s + 15,
                 retry_policy=RetryPolicy.UNSAFE,
-                total_timeout=float(run_s + 20),
             )
             raw = await sandbox.adownload_file_bytes(out_path)
     finally:
@@ -426,8 +415,7 @@ async def check_user_mcp_server(
 
 async def _remove_check_files(sandbox: "Sandbox", paths: tuple[str, ...]) -> None:
     try:
-        await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        await sandbox._exec_call(
             "rm -f " + " ".join(shlex.quote(p) for p in paths),
             retry_policy=RetryPolicy.SAFE,
         )
@@ -485,8 +473,7 @@ async def _start_internal_mcp_servers(
     )
     sandbox.mcp_server_sessions = {"supervisor": {"log": log_path, "started": False}}
     try:
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             command,
             retry_policy=RetryPolicy.SAFE,
         )
@@ -543,8 +530,7 @@ async def _install_package(sandbox: "Sandbox", package: str) -> bool:
     try:
         logger.info(f"Auto-installing missing package: {package}")
         assert sandbox.runtime is not None
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             # Quoted at the sink as well as filtered at the parser: this is the
             # only place a caller-supplied name becomes shell text, so it should
             # be safe for callers that don't come through missing_import.

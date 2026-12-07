@@ -22,6 +22,7 @@ from harness.core.tool_generator import ToolFunctionGenerator
 from src.server.models.mcp_server import McpServerInput
 from src.server.services import mcp_command_check as cc
 from src.server.services.mcp_validation import Passed
+from tests.unit.sandbox_call_fakes import with_call_helpers
 
 _USER = "user-1"
 
@@ -291,14 +292,14 @@ class TestAnswers:
             return b'{"status": "ok", "tools": [{"name": "t", "description": "d"}]}'
 
         runtime = SimpleNamespace(exec=AsyncMock(), upload_file=AsyncMock())
-        computer = SimpleNamespace(
+        computer = with_call_helpers(SimpleNamespace(
             runtime=runtime,
             _work_dir="/home/workspace",
             _wait_ready=AsyncMock(),
             _runtime_call=runtime_call,
             tool_generator=ToolFunctionGenerator(),
             adownload_file_bytes=download,
-        )
+        ))
 
         async def real_run(config, vault, **kwargs):
             return await mcp_setup.check_user_mcp_server(computer, config, vault, **kwargs)

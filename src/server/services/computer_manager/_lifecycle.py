@@ -88,10 +88,11 @@ _START_DEADLINE_S = 30 * 60
 # stop sat 14 h on one, holding the machine lock). The stop then fails into
 # the reconcile, which leaves the machine as its provider has it.
 _STOP_BACKUP_DEADLINE_S = 15 * 60
-# The whole stop under its heartbeat: the backup, the provider stop (bounded
-# at 120 s) and the reconcile after a failure. Past it the stop unwinds, its
-# heartbeat lapses, and the stuck-stop sweep settles the row.
-_STOP_DEADLINE_S = _STOP_BACKUP_DEADLINE_S + 5 * 60
+# The whole stop under its heartbeat: the backup, the provider stop (which
+# the provider bounds, up to six minutes for an E2B pause) and the reconcile
+# after a failure. Past it the stop unwinds, its heartbeat lapses, and the
+# stuck-stop sweep settles the row.
+_STOP_DEADLINE_S = _STOP_BACKUP_DEADLINE_S + 10 * 60
 # How long the stop heartbeat outlives that deadline: the unwind after it (the
 # session retire, the reconcile) has bounds of its own. A stop still running
 # past it ignored its cancel, and its heartbeat lapses rather than hold the

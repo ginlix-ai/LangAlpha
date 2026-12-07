@@ -132,8 +132,7 @@ async def _read_vault_digest(sandbox: "Sandbox") -> str | None:
     """
     assert sandbox.runtime is not None
     path = shlex.quote(sandbox.layout.vault_secrets)
-    result = await sandbox._runtime_call(
-        sandbox.runtime.exec,
+    result = await sandbox._exec_call(
         f"if [ ! -e {path} ]; then echo absent; "
         f"elif command -v sha256sum >/dev/null 2>&1; then sha256sum {path}; "
         # A macOS machine may have only shasum, which prints the same line.
@@ -178,15 +177,13 @@ async def _publish_changed_vault(
     assert sandbox.runtime is not None
     path = sandbox.layout.vault_secrets
     if vault_secrets:
-        await sandbox._runtime_call(
-            sandbox.runtime.upload_file,
+        await sandbox._upload_call(
             content,
             path,
             retry_policy=RetryPolicy.SAFE,
         )
     else:
-        await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        await sandbox._exec_call(
             f"rm -f {shlex.quote(path)}",
             retry_policy=RetryPolicy.SAFE,
         )
@@ -548,8 +545,7 @@ async def _read_unified_manifest(sandbox: "Sandbox") -> dict[str, Any] | None:
     """
     assert sandbox.runtime is not None
     try:
-        raw = await sandbox._runtime_call(
-            sandbox.runtime.download_file,
+        raw = await sandbox._download_call(
             sandbox._unified_manifest_path,
             retry_policy=RetryPolicy.SAFE,
         )
@@ -601,8 +597,7 @@ async def _write_unified_manifest(
     that the agent cannot access, but the system needs to write to.
     """
     assert sandbox.runtime is not None
-    await sandbox._runtime_call(
-        sandbox.runtime.upload_file,
+    await sandbox._upload_call(
         json.dumps(manifest, sort_keys=True).encode("utf-8"),
         sandbox._unified_manifest_path,
         retry_policy=RetryPolicy.SAFE,
@@ -621,8 +616,7 @@ async def _cleanup_legacy_manifests(sandbox: "Sandbox") -> None:
     assert sandbox.runtime is not None
     try:
         rm_cmd = "rm -f " + " ".join(shlex.quote(p) for p in legacy_paths)
-        await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        await sandbox._exec_call(
             rm_cmd,
             retry_policy=RetryPolicy.SAFE,
         )
@@ -703,10 +697,8 @@ async def _upload_mcp_server_files_impl(sandbox: "Sandbox") -> set[str]:
                 )
 
     assert sandbox.runtime is not None
-    runtime = sandbox.runtime
 
-    await sandbox._runtime_call(
-        runtime.exec,
+    await sandbox._exec_call(
         f"mkdir -p {shlex.quote(mcp_servers_dir)}",
         retry_policy=RetryPolicy.SAFE,
     )
@@ -714,8 +706,7 @@ async def _upload_mcp_server_files_impl(sandbox: "Sandbox") -> set[str]:
     # Batch upload — single HTTP request via upload_files
     if files_to_upload:
         batch = [(local, remote) for _, local, remote in files_to_upload]
-        await sandbox._runtime_call(
-            runtime.upload_files,
+        await sandbox._upload_files_call(
             batch,
             retry_policy=RetryPolicy.SAFE,
         )
@@ -747,8 +738,7 @@ async def _prune_mcp_server_files(sandbox: "Sandbox", expected: set[str]) -> Non
         ]
         if files_to_remove:
             rm_cmd = "rm -f " + " ".join(shlex.quote(p) for p in files_to_remove)
-            await sandbox._runtime_call(
-                sandbox.runtime.exec,
+            await sandbox._exec_call(
                 rm_cmd,
                 retry_policy=RetryPolicy.SAFE,
             )
@@ -1186,7 +1176,6 @@ async def _prune_disabled_tool_modules(
     if claim in sandbox._disabled_modules_pruned:
         return
 
-    runtime = sandbox.runtime
     disabled = [
         server.name for server in sandbox.config.mcp.servers if not server.enabled
     ]
@@ -1203,8 +1192,7 @@ async def _prune_disabled_tool_modules(
         paths.extend(f"{workspace.tools_docs}/{name}" for name in disabled)
 
     async def remove_one(path: str) -> None:
-        await sandbox._runtime_call(
-            runtime.exec,
+        await sandbox._exec_call(
             f"rm -rf {shlex.quote(path)}",
             retry_policy=RetryPolicy.SAFE,
         )
@@ -1331,8 +1319,7 @@ async def _download_skills_lock(sandbox: "Sandbox") -> dict[str, Any] | None:
     lock_path = f"{sandbox.layout.skills}/{LOCK_FILENAME}"
     assert sandbox.runtime is not None
     try:
-        raw = await sandbox._runtime_call(
-            sandbox.runtime.download_file,
+        raw = await sandbox._download_call(
             lock_path,
             retry_policy=RetryPolicy.SAFE,
         )
@@ -1387,7 +1374,6 @@ async def _prune_remote_skills(
         # on a new sandbox this is the usual case.
         return
     assert sandbox.runtime is not None
-    runtime = sandbox.runtime
     skills_base = sandbox.layout.skills
     entries = await sandbox.als_directory(skills_base)
     if not entries:
@@ -1425,8 +1411,7 @@ async def _prune_remote_skills(
         return
 
     async def remove_one(path: str) -> None:
-        await sandbox._runtime_call(
-            runtime.exec,
+        await sandbox._exec_call(
             f"rm -rf {shlex.quote(path)}",
             retry_policy=RetryPolicy.SAFE,
         )
@@ -1472,7 +1457,6 @@ async def _upload_skills(
     disabled = _resolve_disabled_skills(disabled)
 
     assert sandbox.runtime is not None
-    runtime = sandbox.runtime
 
     if manifest is None:
         manifest = await sandbox._compute_skills_module(
@@ -1643,8 +1627,7 @@ async def _upload_skills(
         # The install removes its staging dir itself; this covers a failure
         # before or during it. A leftover is swept once it is an hour old.
         try:
-            await sandbox._runtime_call(
-                runtime.exec,
+            await sandbox._exec_call(
                 f"rm -rf {shlex.quote(staging)}",
                 retry_policy=RetryPolicy.SAFE,
             )

@@ -210,10 +210,6 @@ REPLACE_UNLESS_NEWER_SCRIPT = (
 )
 
 
-def _direct_call(func: Callable[..., Awaitable[Any]], *args: Any) -> Awaitable[Any]:
-    return func(*args)
-
-
 async def publish_private_file(
     runtime: Any,
     path: str,
@@ -222,7 +218,8 @@ async def publish_private_file(
     what: str,
     script: str = REPLACE_SCRIPT,
     args: tuple[str, ...] = (),
-    call: Callable[..., Awaitable[Any]] = _direct_call,
+    exec_call: Callable[[str], Awaitable[Any]] | None = None,
+    upload_call: Callable[[bytes, str], Awaitable[Any]] | None = None,
 ) -> bool:
     """Write a credential file the sandbox reads on every call, atomically
     and owner-only.
@@ -232,13 +229,16 @@ async def publish_private_file(
     one, and two workers writing at once each land whole. True only on a
     confirmed write: ``exec`` reports a failed replace as a nonzero exit, not
     an exception, so the exit code is checked, and a caller must not record a
-    write it did not make.
+    write it did not make. ``exec_call`` and ``upload_call`` stand in for
+    the runtime's own, so a sandbox can run them under its retries.
     """
+    run = exec_call or runtime.exec
+    upload = upload_call or runtime.upload_file
     # 128-bit unique temp, so concurrent writers never share a staging file.
     tmp_path = f"{path}.{secrets.token_hex(16)}.tmp"
     published = False
     try:
-        await call(runtime.upload_file, json.dumps(payload).encode("utf-8"), tmp_path)
+        await upload(json.dumps(payload).encode("utf-8"), tmp_path)
         # chmod before the rename, so the file is 0600 the instant it appears
         # at the real path (uploads land 0644); argv keeps the paths out of
         # the shell.
@@ -251,7 +251,7 @@ async def publish_private_file(
                 *(shlex.quote(arg) for arg in args),
             ]
         )
-        result = await call(runtime.exec, command)
+        result = await run(command)
         if getattr(result, "exit_code", -1) != 0:
             # stdout carries both streams; stderr is set only when the
             # command could not run at all.
@@ -273,7 +273,7 @@ async def publish_private_file(
         # accumulate them either.
         if not published:
             try:
-                await call(runtime.exec, f"rm -f {shlex.quote(tmp_path)}")
+                await run(f"rm -f {shlex.quote(tmp_path)}")
             except Exception:
                 pass
 
@@ -283,7 +283,8 @@ async def publish_token_file(
     path: str,
     payload: dict[str, Any],
     *,
-    call: Callable[..., Awaitable[Any]] = _direct_call,
+    exec_call: Callable[[str], Awaitable[Any]] | None = None,
+    upload_call: Callable[[bytes, str], Awaitable[Any]] | None = None,
 ) -> bool:
     """Write a token file the server mints, its ``payload`` dated by
     ``iat_ms``: a file, not an env var, so a fresh token reaches running
@@ -296,7 +297,8 @@ async def publish_token_file(
         what=f"token file {posixpath.basename(path)}",
         script=REPLACE_UNLESS_NEWER_SCRIPT,
         args=(str(payload["iat_ms"]),),
-        call=call,
+        exec_call=exec_call,
+        upload_call=upload_call,
     )
 
 

@@ -43,6 +43,7 @@ from harness.core.sandbox.tool_overlay import (
 )
 from harness.core.sandbox.vault_helper import VAULT_MODULE_SOURCE
 from tests.unit.core.sandbox.fake_provider import fake_provider
+from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 
 def _make_config(servers=None) -> CoreConfig:
@@ -722,7 +723,7 @@ class TestInternalPackagesUpload:
         async def upload_file(_content, dest):
             refuse_vault(dest)
 
-        runtime = AsyncMock(spec=SandboxRuntime)
+        runtime = with_runtime_deadlines(AsyncMock(spec=SandboxRuntime))
         runtime.exec.return_value = ExecResult(stdout="", stderr="", exit_code=0)
         runtime.upload_files.side_effect = upload_files
         runtime.upload_file.side_effect = upload_file
@@ -1437,7 +1438,7 @@ def discovery_sandbox():
             _user("beta", transport="http", url="https://b.test"),
         ]
     )
-    runtime = AsyncMock(spec=SandboxRuntime)
+    runtime = with_runtime_deadlines(AsyncMock(spec=SandboxRuntime))
     runtime.id = "rt-1"
     runtime.working_dir = "/home/workspace"
     runtime.exec = AsyncMock(return_value=ExecResult("", "", 0))

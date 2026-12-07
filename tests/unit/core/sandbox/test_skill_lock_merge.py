@@ -28,9 +28,10 @@ from harness.agent.middleware.skills.lock import (
 )
 from harness.core.sandbox import skill_sync
 from tests.unit.restored_overlay import archive, python3_on_path
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 
-class _ShellSandbox:
+class _ShellSandbox(FakeSandboxCalls):
     """Runs the command the host builds, on this machine's own filesystem."""
 
     def __init__(self, working_dir: Path) -> None:

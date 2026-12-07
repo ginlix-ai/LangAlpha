@@ -220,7 +220,6 @@ async def start_preview_server(
             session_id,
             command,
             retry_policy=RetryPolicy.UNSAFE,
-            total_timeout=30,
         )
     except BaseException:
         # A session with no command lists as running, which would hold the
@@ -275,8 +274,7 @@ async def start_and_get_preview_url(
     if port not in sandbox._preview_locks:
         sandbox._preview_locks[port] = asyncio.Lock()
     async with sandbox._preview_locks[port]:
-        occupied = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        occupied = await sandbox._exec_call(
             f"bash -c '(echo > /dev/tcp/localhost/{port}) >/dev/null 2>&1'",
             timeout=5,
             retry_policy=RetryPolicy.SAFE,
@@ -294,8 +292,7 @@ async def start_and_get_preview_url(
         # a single lightweight runtime.exec call with an internal retry loop.
         max_attempts = max(int(startup_timeout / 0.5), 1)
         try:
-            result = await sandbox._runtime_call(
-                sandbox.runtime.exec,
+            result = await sandbox._exec_call(
                 f"bash -c 'for i in $(seq 1 {max_attempts}); do"
                     f" (echo > /dev/tcp/localhost/{port}) 2>/dev/null && echo READY && exit 0;"
                     f" sleep 0.5; done; echo TIMEOUT'",

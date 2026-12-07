@@ -33,6 +33,7 @@ from harness.core.sandbox.runtime import (
     SandboxFailureKind,
     SandboxProvider,
 )
+from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 WORK_DIR = "/home/workspace"
 
@@ -156,7 +157,7 @@ def _make_sandbox(runtime: _FakeRuntime):
         "harness.core.sandbox.sandbox.create_provider", return_value=provider
     ):
         sandbox = Sandbox(config=_make_config())
-    sandbox.runtime = runtime
+    sandbox.runtime = with_runtime_deadlines(runtime)
     sandbox.sandbox_id = "sbx-1"
     return sandbox
 

@@ -29,6 +29,7 @@ from harness.core.sandbox.assets import publish_vault_secrets, sync_sandbox_asse
 from harness.core.sandbox.migration import CURRENT_LAYOUT_VERSION
 from harness.core.sandbox.runtime import ExecResult, SandboxRuntime
 from tests.unit.core.sandbox.fake_provider import fake_provider
+from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 WORK_DIR = "/home/workspace"
 DIR_NAME = "acme-ab12"
@@ -53,7 +54,7 @@ def _make_sandbox():
         sandbox = Sandbox(config=config)
     sandbox._work_dir = WORK_DIR
     sandbox.mcp_registry = None
-    runtime = AsyncMock(spec=SandboxRuntime)
+    runtime = with_runtime_deadlines(AsyncMock(spec=SandboxRuntime))
     runtime.working_dir = WORK_DIR
     runtime.fetch_working_dir = AsyncMock(return_value=WORK_DIR)
     sandbox.runtime = runtime

@@ -10,6 +10,7 @@ import asyncio
 import dataclasses
 import functools
 import hashlib
+import math
 import shlex
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -52,9 +53,6 @@ _SYSTEM_CODE = SandboxLayout.SYSTEM_CODE_DIR
 
 # The limit a failure is judged against when no exec set one: a wait chunk's.
 _DEFAULT_LIMIT_S = _jobs.WAIT_CHUNK_S + _jobs.EXEC_MARGIN_S
-# The budget a job's file upload and its retries run under: ``_runtime_call``'s
-# own, named here so a failed upload is judged against it.
-_UPLOAD_LIMIT_S = 120
 # A code run that ended on a missing import installs it and reruns, this often.
 _INSTALL_RERUNS = 2
 # What a code run whose job could not be set up reports, on a full disk and
@@ -111,12 +109,10 @@ async def execute_bash_command(
     command_hash = hashlib.sha256(command.encode()).hexdigest()[:16]
     try:
         assert sandbox.runtime is not None
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        result = await sandbox._exec_call(
             f"cd {shlex.quote(working_dir)} && {command}",
             timeout=timeout,
             retry_policy=RetryPolicy.UNSAFE,
-            total_timeout=timeout + 30,
         )
     except Exception as e:
         duration = time.monotonic() - began
@@ -234,12 +230,10 @@ class _JobExec:
         assert sandbox.runtime is not None
         began = time.monotonic()
         try:
-            return await sandbox._runtime_call(
-                sandbox.runtime.exec,
+            return await sandbox._exec_call(
                 script,
                 timeout=timeout,
                 retry_policy=retry_policy,
-                total_timeout=timeout + 60,
             )
         except Exception as e:
             ran_s = time.monotonic() - began
@@ -252,19 +246,20 @@ def _job_upload(sandbox: "Sandbox") -> _jobs.UploadFn:
 
     async def upload(files: Sequence[tuple[str, bytes]]) -> None:
         assert sandbox.runtime is not None
+        # The runtime's own deadline for these files, read here only so a
+        # failed upload is judged against the limit it ran under.
+        limit = math.ceil(
+            sandbox.runtime.upload_files_deadline_s([len(content) for _, content in files])
+        )
         began = time.monotonic()
         try:
-            await sandbox._runtime_call(
-                sandbox.runtime.upload_files,
+            await sandbox._upload_files_call(
                 [(content, path) for path, content in files],
                 retry_policy=RetryPolicy.SAFE,
-                total_timeout=_UPLOAD_LIMIT_S,
             )
         except Exception as e:
             ran_s = time.monotonic() - began
-            raise JobExecFailed(
-                e, timed_out=_timed_out(e, ran_s, _UPLOAD_LIMIT_S), limit=_UPLOAD_LIMIT_S
-            ) from e
+            raise JobExecFailed(e, timed_out=_timed_out(e, ran_s, limit), limit=limit) from e
 
     return upload
 

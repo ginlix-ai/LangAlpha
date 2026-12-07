@@ -61,7 +61,9 @@ class _Sandbox:
         self._content = content
         self._work_dir = work_dir
         self.downloaded: str | None = None
-        self.runtime = types.SimpleNamespace(download_file_stream=self.stream)
+        self.runtime = types.SimpleNamespace(
+            download_file_stream=self.stream, transfer_deadline_s=lambda size: 120.0
+        )
         self._download_semaphore = asyncio.Semaphore(4)
         self.config = types.SimpleNamespace(
             filesystem=types.SimpleNamespace(working_directory=work_dir)

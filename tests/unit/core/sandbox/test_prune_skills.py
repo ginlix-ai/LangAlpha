@@ -33,6 +33,7 @@ from harness.core.sandbox.runtime import (
     SandboxProvider,
     SandboxRuntime,
 )
+from tests.unit.sandbox_call_fakes import with_runtime_deadlines
 
 
 def _make_config(**overrides) -> CoreConfig:
@@ -53,7 +54,7 @@ def _dir_entry(name: str, path: str) -> dict:
 
 @pytest.fixture
 def mock_runtime():
-    runtime = AsyncMock(spec=SandboxRuntime)
+    runtime = with_runtime_deadlines(AsyncMock(spec=SandboxRuntime))
     runtime.id = "mock-runtime-1"
     runtime.working_dir = "/home/workspace"
     # The lock merge runs through an exec'd script whose stdout is parsed as

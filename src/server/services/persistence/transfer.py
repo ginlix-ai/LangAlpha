@@ -590,9 +590,7 @@ async def _upload_runtime(sandbox: Any) -> None:
     """
     script = _script_path(sandbox)
     source = _TRANSFER_RUNTIME_SOURCE.read_bytes()
-    await sandbox._runtime_call(
-        sandbox.runtime.upload_file, source, script, retry_policy=RetryPolicy.SAFE
-    )
+    await sandbox._upload_call(source, script, retry_policy=RetryPolicy.SAFE)
     logger.info(f"Uploaded the file transfer runtime to {script}")
 
 
@@ -661,13 +659,9 @@ async def run_transfer_op(
         if len(encoded) <= INLINE_SPEC_LIMIT:
             cmd = f"python3 {shlex.quote(script)} {op} --spec-b64 {encoded}"
         else:
-            await sandbox._runtime_call(
-                runtime.upload_file, payload, in_path, retry_policy=RetryPolicy.SAFE
-            )
+            await sandbox._upload_call(payload, in_path, retry_policy=RetryPolicy.SAFE)
             cmd = f"python3 {shlex.quote(script)} {op} {shlex.quote(in_path)}"
-        return await sandbox._runtime_call(
-            runtime.exec, cmd, timeout_s, retry_policy=RetryPolicy.SAFE
-        )
+        return await sandbox._exec_call(cmd, timeout_s, retry_policy=RetryPolicy.SAFE)
 
     def stale(out: Any) -> bool:
         if out is None:

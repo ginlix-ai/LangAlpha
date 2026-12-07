@@ -71,13 +71,11 @@ async def _ship_code(sandbox: Sandbox) -> bool:
     assert sandbox.runtime is not None
     shipped = LIVEFS.shipped_dir(sandbox.layout.internal_src)
     try:
-        await sandbox._runtime_call(
-            sandbox.runtime.exec,
+        await sandbox._exec_call(
             f"mkdir -p {shlex.quote(shipped)}",
             retry_policy=RetryPolicy.SAFE,
         )
-        await sandbox._runtime_call(
-            sandbox.runtime.upload_files,
+        await sandbox._upload_files_call(
             [(data, f"{shipped}/{name}") for name, data in LIVEFS.files],
             retry_policy=RetryPolicy.SAFE,
         )
@@ -99,11 +97,11 @@ async def execute(
 ) -> Any:
     """One daemon command as root, its result as the runtime gave it."""
     assert sandbox.runtime is not None
-    return await sandbox._runtime_call(
-        sandbox.runtime.exec_as_root,
+    return await sandbox._exec_call(
         _command(sandbox.layout, action, *args, private=private),
         timeout_s,
-        env,
+        root=True,
+        env=env,
         retry_policy=retry_policy,
     )
 
@@ -162,9 +160,7 @@ async def probe(sandbox: Sandbox, command: str, marker: str) -> bool | None:
     """Whether ``command`` printed ``marker`` (None: the exec failed)."""
     assert sandbox.runtime is not None
     try:
-        result = await sandbox._runtime_call(
-            sandbox.runtime.exec, command, retry_policy=RetryPolicy.SAFE
-        )
+        result = await sandbox._exec_call(command, retry_policy=RetryPolicy.SAFE)
     except Exception:  # noqa: BLE001 - unknown, so the caller changes nothing
         return None
     return marker in (getattr(result, "stdout", "") or "")

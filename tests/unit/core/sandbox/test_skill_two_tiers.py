@@ -32,6 +32,7 @@ from harness.core.sandbox.retry import async_retry_with_backoff
 from harness.core.sandbox.runtime import SandboxTransientError
 from harness.core.sandbox.tree_upload import TreeUploadError
 from tests.unit.restored_overlay import archive, python3_on_path
+from tests.unit.sandbox_call_fakes import FakeSandboxCalls
 
 ROOT = "/home/workspace"
 
@@ -65,7 +66,7 @@ class _ShellRuntime:
         )
 
 
-class _FakeSandbox:
+class _FakeSandbox(FakeSandboxCalls):
     def __init__(self, working_dir: str) -> None:
         self.working_dir = working_dir
         self._work_dir = working_dir
