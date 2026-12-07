@@ -152,7 +152,6 @@ describe('TokenUsageRing', () => {
       expect(screen.queryByRole('list', { hidden: true })).toBeNull();
       expect(panel.textContent).not.toContain('computer is running');
       expect(screen.getByText('Compact at')).toBeTruthy();
-      expect(screen.getByText('This thread')).toBeTruthy();
       cleanup();
     }
   });
@@ -162,16 +161,18 @@ describe('TokenUsageRing', () => {
     expect(panel.textContent).not.toContain('/ 1M');
   });
 
-  it('shows the window when the model declares one, and the hit rates', async () => {
-    await open();
+  it("shows the window when the model declares one, and the last reply's cache share", async () => {
+    const panel = await open();
     expect(screen.getByText('/ 1M', { exact: false })).toBeTruthy();
-    expect(screen.getByText('60%')).toBeTruthy();
-    expect(screen.getByText('last call 98%')).toBeTruthy();
+    expect(screen.getByText('Read from cache, last reply')).toBeTruthy();
+    expect(screen.getByText('98%')).toBeTruthy();
+    // The thread's totals are the usage panel's under the composer.
+    expect(panel.textContent).not.toContain('This thread');
   });
 
   it('hides a hit rate it cannot know rather than showing 0%', async () => {
     await open({ totalCached: null, lastCached: null });
-    expect(screen.queryByText('Cache hit rate')).toBeNull();
+    expect(screen.queryByText('Read from cache, last reply')).toBeNull();
     expect(screen.queryByText('0%')).toBeNull();
   });
 });

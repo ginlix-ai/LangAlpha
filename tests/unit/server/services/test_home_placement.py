@@ -170,10 +170,10 @@ async def test_a_gate_judges_a_home_turn_on_the_computer_it_would_run_on(
     rows["placed"].assert_not_called()
 
 
-def _start(away, *, retry=False):
+def _start(away, *, retry=False, home=True):
     from src.server.services.home_placement import HomeTurnStart
 
-    return HomeTurnStart(workspace_id=HOME, away=away, retry=retry)
+    return HomeTurnStart(workspace_id=HOME, home=home, away=away, retry=retry)
 
 
 def _away():
@@ -200,14 +200,28 @@ def test_a_turn_in_the_stand_in_states_it_on_its_rows_and_stream():
 
 
 @pytest.mark.asyncio
-async def test_a_turn_at_home_adds_nothing_to_its_start():
+async def test_a_turn_at_home_states_it_on_its_row_and_adds_nothing_else_to_its_start():
     start = _start(None)
     then = AsyncMock()
 
-    assert start.query_metadata() == {} and start.run_metadata() == {}
-    assert start.moved_off is None and start.frame() is None
+    # A null, which a reconnect repeats, so a reload never guesses.
+    assert start.query_metadata() == {"home_fallback": None}
+    assert _start(None, home=False).query_metadata() == {}
+    assert start.run_metadata() == {}
+    assert start.moved_off is None
     assert start.in_start(USER, "run-1", then) is then
     assert start.in_start(USER, "run-1", None) is None
+
+
+def test_a_turn_at_home_says_so_on_its_stream_and_a_workspace_turn_says_nothing():
+    """A client reads the running turn's computer from this frame alone, so a
+    Home turn on its own computer states it too rather than staying silent."""
+    import json
+
+    frame = _start(None).frame()
+    assert frame.startswith("id: 0\nevent: turn_placement\n")
+    assert json.loads(frame.split("data: ", 1)[1]) == {"home_fallback": None, "workspace_id": HOME}
+    assert _start(None, home=False).frame() is None
 
 
 @pytest.mark.asyncio

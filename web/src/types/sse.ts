@@ -537,8 +537,8 @@ export interface HomeFallback {
 }
 
 /**
- * Sent once near the start of a Home turn that runs on the cloud stand-in,
- * and of a retry of a Home turn, where null says this attempt runs on Home.
+ * Sent once near the start of every Home turn: the cloud stand-in it runs on,
+ * or null for Home's own computer, which on a retry clears the first attempt's.
  * A reconnect to a turn that ran there sends it again, with no id and no
  * `workspace_id`, ahead of the run's own frames.
  */

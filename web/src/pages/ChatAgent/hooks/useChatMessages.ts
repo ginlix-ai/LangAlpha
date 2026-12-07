@@ -544,6 +544,9 @@ export function useChatMessages(
     currentReasoningIdRef.current = null;
     currentToolCallIdRef.current = null;
     currentRunIdRef.current = runId;
+    // A new run says again where it runs; a resume after an interrupt, which
+    // skips the stream-end cleanup, must not show the last run's computer.
+    setTurnStatus({ homeStandIn: undefined });
   };
   // Highest turn_index this view has RENDERED, compared against
   // /status.latest_turn_index by the reactivation staleness check (a run that
@@ -964,8 +967,9 @@ export function useChatMessages(
         dropParked();
         setIsCompacting(false);
         // A send held on the thread we're leaving is no wait of B's, nor
-        // is its CLI wait. A workspace starting is still the workspace's.
-        setTurnStatus({ turnHeld: null, cliQueue: null });
+        // is its CLI wait or where its turn ran. A workspace starting is
+        // still the workspace's.
+        setTurnStatus({ turnHeld: null, cliQueue: null, homeStandIn: undefined });
         // Reset refs
         contentOrderCounterRef.current = 0;
         currentReasoningIdRef.current = null;

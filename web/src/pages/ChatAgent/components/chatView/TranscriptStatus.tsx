@@ -1,7 +1,6 @@
 import type React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Clock, Info } from 'lucide-react';
-import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card';
+import { Clock } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
 import { AnimatePresence, motion, useReducedMotion } from '@/lib/framer';
 import { DURATION, EASE_COLLAPSE, TWEEN } from '@/lib/motion';
@@ -31,8 +30,8 @@ interface TranscriptStatusProps {
   modelStatus: ModelStatus | null;
   isLoading: boolean;
   retired: RetiredModel | null;
-  /** What the turn waits on, its workspace's start merged with the warm
-   *  the page itself watches. */
+  /** What the turn waits on. Its computer's start is not said here: the
+   *  computer's button under the composer says it. */
   turnStatus: TurnStatus;
   /** The model the thread runs, which a hand-off's wait names. */
   model: string | null;
@@ -73,7 +72,7 @@ export function TranscriptStatus({
   modelStatus,
   isLoading,
   retired,
-  turnStatus: { workspaceStarting, turnHeld, cliQueue },
+  turnStatus: { turnHeld, cliQueue },
   model,
   compaction,
   queuedSend,
@@ -89,9 +88,6 @@ export function TranscriptStatus({
     lines.push({ key: 'model', node: <ModelStatusPill modelStatus={modelStatus} isLoading={isLoading} /> });
   }
   if (retired) lines.push({ key: 'retired', node: <RetiredModelNotice {...retired} /> });
-  if (workspaceStarting) {
-    lines.push({ key: 'workspace', node: <WorkspaceStartingLine archived={workspaceStarting === 'archived'} /> });
-  }
   if (turnHeld !== null && turnHeld !== 'compact') {
     lines.push({ key: 'turnHeld', node: <TurnHeldLine reason={turnHeld} model={model} /> });
   }
@@ -172,40 +168,6 @@ function TurnHeldLine({ reason, model }: { reason: string; model: string | null 
   return (
     <StatusLine glyph={<Loader size={12} className="text-(--color-accent-primary)" />}>
       {text}
-    </StatusLine>
-  );
-}
-
-function WorkspaceStartingLine({ archived }: { archived: boolean }): React.ReactElement {
-  const { t } = useTranslation();
-  return (
-    <StatusLine live={false} glyph={<Loader size={12} className="text-(--color-accent-primary)" />}>
-      <span>{t(archived ? 'chat.workspaceRestoring' : 'chat.workspaceStarting')}</span>
-      <HoverCard openDelay={150} closeDelay={100}>
-        <HoverCardTrigger asChild>
-          <button
-            type="button"
-            aria-label={t('chat.workspaceStateHelp')}
-            className="inline-flex items-center justify-center rounded-full p-0.5 hover:opacity-80 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
-            style={{ color: 'var(--color-text-quaternary)' }}
-          >
-            <Info className="h-3 w-3" />
-          </button>
-        </HoverCardTrigger>
-        <HoverCardContent side="top" align="start" className="w-80 text-xs leading-relaxed">
-          <div className="font-medium mb-1" style={{ color: 'var(--color-text-primary)' }}>
-            {t(archived ? 'chat.workspaceStateArchivedTitle' : 'chat.workspaceStateStartingTitle')}
-          </div>
-          <p style={{ color: 'var(--color-text-secondary)' }}>
-            {t(archived ? 'chat.workspaceStateArchivedBody' : 'chat.workspaceStateStartingBody')}
-          </p>
-          {archived && (
-            <p className="mt-2" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t('chat.workspaceStateArchivedFootnote')}
-            </p>
-          )}
-        </HoverCardContent>
-      </HoverCard>
     </StatusLine>
   );
 }

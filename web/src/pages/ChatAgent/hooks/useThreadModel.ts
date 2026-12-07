@@ -179,6 +179,9 @@ export function useThreadModel({
     });
     // A turn can change what its next call sends ahead of the messages.
     void queryClient.invalidateQueries({ queryKey: queryKeys.threads.context(liveThreadId) });
+    // Its usage rows are written as it settles. Read here rather than by the
+    // bar under the composer, which is gone while the composer is docked.
+    void queryClient.invalidateQueries({ queryKey: queryKeys.threads.usage(liveThreadId) });
   }, [isLoading, liveThreadId, queryClient]);
 
   const dismissOffer = useCallback(() => {

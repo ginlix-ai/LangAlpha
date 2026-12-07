@@ -281,7 +281,10 @@ export function SpecRow({ computer, onChangeSpec }: Pick<ComputerSpecRowsProps, 
  * the machine themselves. A machine that paired with another account is the
  * exception, since only Reconnect brings it back.
  */
-export function StartFailureAction({ computer, actions }: { computer: Computer; actions: MachineActions }) {
+export function StartFailureAction({ computer, actions }: {
+  computer: Computer;
+  actions: Pick<MachineActions, 'powerBusy' | 'reinstall' | 'reconnect'>;
+}) {
   const { t } = useTranslation();
   const remedy = startFailureRemedy(computer);
   if (!remedy) return null;
@@ -300,7 +303,7 @@ export function StartFailureAction({ computer, actions }: { computer: Computer; 
 /** Start or Stop, whichever the machine is not. Neither while it moves between
  *  states, where its spinner already says what is happening, and no Start for
  *  a machine Reconnect alone can bring back. */
-export function PowerButton({ computer, actions }: { computer: Computer; actions: MachineActions }) {
+export function PowerButton({ computer, actions }: { computer: Computer; actions: Pick<MachineActions, 'powerBusy' | 'power'> }) {
   const { t } = useTranslation();
   const specChange = activeSpecChange(computer);
   const own = useOwnMachineHeld(computer);

@@ -45,6 +45,7 @@ import { useThreadTuning } from '../hooks/useThreadTuning';
 import { useForeignRunCatchUp } from '../hooks/useForeignRunCatchUp';
 import { useComputerFolders } from '../hooks/useComputerFolders';
 import { useComputer } from '../hooks/useComputers';
+import { useHomePlacement } from '../hooks/useHomePlacement';
 import { saveChatSession, getChatSession, clearChatSession } from '../hooks/utils/chatSessionRestore';
 import type { PreviewData } from '../hooks/utils/types';
 import { useCardState } from '../hooks/useCardState';
@@ -96,6 +97,8 @@ import SubagentStatusBar from './SubagentStatusBar';
 import { latestRun } from '../session/subagents/taskRuns';
 import { ComposerTray, ComposerTrayStrip } from './chatView/ComposerTray';
 import { ReconnectingChip } from './chatView/trayChips';
+import { ComposerStatusBar } from './chatView/ComposerStatusBar';
+import { ComposerGround } from './chatView/ComposerGround';
 import { TrayDock } from './chatView/trayLiquid';
 import { readComposerTray } from '@/lib/composerTray';
 import { useThreadStatusValue } from './chatView/useThreadStatusValue';
@@ -1035,6 +1038,19 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
 
   // Right-panel controller (chatView/useRightPanel).
   const { data: chatComputer } = useComputer(workspaceRecord?.computer_id ?? null);
+  // The bar under the composer names and acts on the computer Home's turn
+  // runs on: a running turn's own, as its stream said, since it stays there
+  // whatever becomes of Home's machine; else, and until the stream says,
+  // where the next turn would run, the stand-in while Home's machine can't
+  // be reached.
+  const { data: homePlacement } = useHomePlacement({ enabled: isHome });
+  const nextStandIn = homePlacement?.unreachable ? homePlacement.stand_in?.computer_id : undefined;
+  const standInId = !isHome
+    ? undefined
+    : isLoading && turnStatus.homeStandIn !== undefined
+      ? turnStatus.homeStandIn ?? undefined
+      : nextStandIn;
+  const { data: standInComputer } = useComputer(standInId ?? null);
   const browserOn = useFeatureEnabled(BROWSER_FEATURE);
   const {
     panelTarget,
@@ -2025,13 +2041,18 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
             </SubagentTelemetryContext>
 
             {/* Input Area */}
-            {/* Floats over the message list, which runs the full column height, so
-                the padding, corners and gaps around the composer are transparent
-                and message text shows through. The wrapper's height is published
-                as --composer-h for the list's bottom padding and the jump pill. */}
+            {/* Floats over the message list, which runs the full column height.
+                The rows over the composer float with the transcript showing
+                between them; from the composer's top edge down the column is
+                the page's ground (composerGround.css), so nothing reads through
+                under the status bar. The wrapper's height is published as
+                --composer-h for the list's bottom padding and the jump pill. */}
             <div
               ref={publishComposerHeight}
-              className={`absolute inset-x-0 bottom-0 z-10 pointer-events-none ${isMobile ? 'p-3' : 'p-4'} flex justify-center`}
+              className={cn(
+                'composer-home absolute inset-x-0 bottom-0 z-10 pointer-events-none flex justify-center',
+                isMobile ? 'px-3 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'px-4 pt-4 pb-2',
+              )}
             >
               {/* Re-declares --composer-h for the same reason the transcript
                   content does (TRANSCRIPT_BOTTOM_PAD): nothing in the stack
@@ -2069,38 +2090,52 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                         title={othersTurnWords(t, othersTurn.name, othersTurn.waiting)}
                       />
                     )}
-                    <div data-handoff="composer">
-                      <ChatInput
-                        ref={chatInputRef}
-                        onSend={handleSendWithAttachments}
-                        draftKey={composerDraftKey}
-                        {...composerDeck}
-                        disabled={isLoadingHistory || !workspaceId || !!pendingInterrupt}
-                        sendHeld={!!othersTurn}
-                        onStop={handleStopButton}
-                        isLoading={isLoading}
-                        isCompacting={!!isCompacting}
-                        files={mentionFiles}
-                        tokenUsage={tokenUsage}
-                        tokenUsagePending={isLoadingHistory}
-                        threadId={panelThreadId}
-                        onAction={handleAction}
-                        model={threadModel.model}
-                        sendModel={threadModel.sendModel}
-                        onPickModel={pickThreadModel}
-                        threadModels={threadModels}
-                        subagentsAllowed={threadSubagents.allowed}
-                        onToggleSubagents={threadSubagents.setAllowed}
-                        tuning={threadTuning.tuning}
-                        onPickReasoningEffort={threadTuning.setReasoningEffort}
-                        onPickFastMode={threadTuning.setFastMode}
-                        selectedWorkspaceId={workspaceId}
-                        inHome={isHome}
-                        header={tray.strip}
-                        toolbarStatus={(privacyChip || tray.dock) && <>{privacyChip}{tray.dock}</>}
-                        notices={composerNotices}
-                      />
-                    </div>
+                    <ComposerGround home={getComposer} scroller={getMainScrollRoot} docked={composerDock.docked}>
+                      <div data-handoff="composer">
+                        <ChatInput
+                          ref={chatInputRef}
+                          onSend={handleSendWithAttachments}
+                          draftKey={composerDraftKey}
+                          {...composerDeck}
+                          disabled={isLoadingHistory || !workspaceId || !!pendingInterrupt}
+                          sendHeld={!!othersTurn}
+                          onStop={handleStopButton}
+                          isLoading={isLoading}
+                          isCompacting={!!isCompacting}
+                          files={mentionFiles}
+                          tokenUsage={tokenUsage}
+                          tokenUsagePending={isLoadingHistory}
+                          threadId={panelThreadId}
+                          onAction={handleAction}
+                          model={threadModel.model}
+                          sendModel={threadModel.sendModel}
+                          onPickModel={pickThreadModel}
+                          threadModels={threadModels}
+                          subagentsAllowed={threadSubagents.allowed}
+                          onToggleSubagents={threadSubagents.setAllowed}
+                          tuning={threadTuning.tuning}
+                          onPickReasoningEffort={threadTuning.setReasoningEffort}
+                          onPickFastMode={threadTuning.setFastMode}
+                          selectedWorkspaceId={workspaceId}
+                          inHome={isHome}
+                          header={tray.strip}
+                          toolbarStatus={(privacyChip || tray.dock) && <>{privacyChip}{tray.dock}</>}
+                          notices={composerNotices}
+                        />
+                      </div>
+                      {/* At a file's foot the chat's computer and spend are not
+                          what the reader is looking at, and a floating composer
+                          has no ground for a line of text to sit on. */}
+                      {!composerDock.docked && (
+                        <ComposerStatusBar
+                          computer={(standInId ? standInComputer : chatComputer) ?? null}
+                          starting={displayTurnStatus.workspaceStarting}
+                          threadId={panelThreadId ?? null}
+                          tokenUsage={tokenUsage}
+                          running={isLoading}
+                        />
+                      )}
+                    </ComposerGround>
                     {/* Last in the stack: the parent's sibling gap gives every
                         row after the first a top margin, so one mounted ahead
                         of the others would shift them by it. */}
