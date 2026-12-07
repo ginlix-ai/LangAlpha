@@ -94,6 +94,16 @@ class TestGetIncomeStatementsPlaceholderRows:
         assert len(result) == 1
         assert result[0]["date"] == "2025-12-31"
 
+    def test_operating_revenue_stands_in_for_total(self):
+        # Yahoo stopped publishing Total Revenue in late 2026.
+        df = _make_income_stmt_df(
+            rows=[("Operating Revenue", [200.0]), ("Gross Profit", [80.0])],
+            dates=["2026-09-30"],
+        )
+        result = self._run(df)
+        assert result[0]["revenue"] == 200.0
+        assert result[0]["grossProfitRatio"] == 0.4
+
 
 @pytest.mark.parametrize(
     "missing_metric",

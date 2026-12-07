@@ -127,9 +127,10 @@ class TestYfFundamentalsLive:
         assert result["source"] == "yfinance"
         data = result["data"]
         assert len(data) > 0
-        # Should have common financial metrics (Yahoo-native metric names).
-        keys = set(data.keys())
-        assert keys & {"Total Revenue", "Net Income", "Gross Profit"}
+        # The docstring names "Total Revenue"; agent code indexes it directly.
+        revenue = data.get("Total Revenue") or {}
+        assert any(v for v in revenue.values()), sorted(data)
+        assert "Net Income" in data
 
     def test_get_income_statement_annual(self):
         from plugins.yfinance.yf_fundamentals_mcp_server import get_income_statement
@@ -195,6 +196,7 @@ class TestYfFundamentalsLive:
         assert result["statement_type"] == "income"
         assert _SYMBOL in result["data"]
         assert "MSFT" in result["data"]
+        assert "Total Revenue" in result["data"]["MSFT"]
 
     def test_compare_valuations(self):
         from plugins.yfinance.yf_fundamentals_mcp_server import compare_valuations
