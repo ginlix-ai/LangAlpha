@@ -40,3 +40,46 @@ def test_init_otel_survives_broken_instrumentor(monkeypatch):
         # Must not raise.
         result = otel.init_otel()
         assert result is True  # tried to enable, even though classpatches failed
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_response_is_one_span_whatever_its_event_count():
+    """A replay yields thousands of SSE events back to back; a span for each
+    overflowed the batch queue and dropped other requests' spans with them."""
+    fastapi_instrumentation = pytest.importorskip(
+        "opentelemetry.instrumentation.fastapi", reason="observability extra not installed"
+    )
+    import httpx
+    from fastapi import FastAPI
+    from fastapi.responses import StreamingResponse
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.trace import SpanKind
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from src.observability.otel import FASTAPI_INSTRUMENT_KWARGS
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    app = FastAPI()
+
+    @app.get("/replay")
+    async def replay():
+        async def events():
+            for i in range(100):
+                yield f"id: {i}\ndata: {{}}\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    instrumentor = fastapi_instrumentation.FastAPIInstrumentor
+    instrumentor.instrument_app(app, tracer_provider=provider, **FASTAPI_INSTRUMENT_KWARGS)
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            assert (await client.get("/replay")).status_code == 200
+    finally:
+        instrumentor.uninstrument_app(app)
+
+    (span,) = exporter.get_finished_spans()
+    assert span.kind is SpanKind.SERVER
