@@ -247,7 +247,8 @@ AUTOMATION_WEBHOOK_SECRET: str = os.getenv("AUTOMATION_WEBHOOK_SECRET", "")
 # Base URL of a channel gateway's API, path prefix included. Set together with
 # INTERNAL_SERVICE_TOKEN, it gives the agent send_message and
 # list_message_targets, which deliver to the messaging channels connected to
-# the user's account. Unset, neither tool exists.
+# the user's account, and passes `la <app>` commands (`la slack`) on to it.
+# Unset, neither tool exists and `la <app>` is refused.
 CHANNEL_GATEWAY_URL: str = _url("CHANNEL_GATEWAY_URL").rstrip("/")
 
 # Apple Push Notification service, for the iOS app. Push is on only when the

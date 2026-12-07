@@ -31,7 +31,9 @@ export function webGrammar(): string {
   const grammar = readFileSync(GRAMMAR_SOURCE, "utf8");
   // Copied as it stands, so it can name nothing outside itself.
   if (/^\s*(import|export .* from)\b/m.test(grammar)) throw new Error(`${GRAMMAR_SOURCE} must not import`);
-  const commands = COMMANDS.map(
+  // A passthrough command's words are another program's, which this grammar
+  // cannot read; the web app names an `la <app>` command on its own.
+  const commands = COMMANDS.filter((c) => !c.passthrough).map(
     (c) => `  ${JSON.stringify({ words: c.words, operands: c.operands ?? [], flags: parseOnly(c.flags) })},`,
   );
   return `${HEADER}

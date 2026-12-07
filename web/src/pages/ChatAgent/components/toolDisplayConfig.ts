@@ -3,7 +3,7 @@ import {
   Search, Globe, FilePlus, FileText, FilePen, FolderSearch, SquareChevronRight, Wrench,
   Newspaper, Brain, User, Clock, ClipboardList, Zap, Settings, Terminal,
   Sparkles, BookText, BookMarked, HardDrive, Plug, Send, Contact, AlarmClock, Activity,
-  Copy, LayoutDashboard,
+  Copy, LayoutDashboard, MessagesSquare,
 } from 'lucide-react';
 import toolParts from 'virtual:packs/chatTools';
 import { mergeLookup } from '@/packs/merge';
@@ -17,7 +17,7 @@ import { LARGE_TOOL_RESULTS_PREFIX } from './filePanel/fileMeta';
 import { messagingAppName, platformOf } from './messaging/messageDelivery';
 import { quietArg, wakeupArgCount, wakeupArgListed } from '../session/wakeupArgs';
 import type { TFn } from '@/lib/elapsed';
-import { bashFailed, laStepOf, type LaStep } from '../utils/laCommand';
+import { appCommandOf, bashFailed, laStepOf, type AppCommand, type LaStep } from '../utils/laCommand';
 import { laActiveLabel, laCompletedTitle, laStepObject, type LaNames } from './laStepLabels';
 import type { ArtifactRecord } from './ToolCallDetailView';
 import type { LiveState } from './messageList/activityTypes';
@@ -106,20 +106,47 @@ interface LaCallInfo {
   step: LaStep;
 }
 
-type CallInfo = AgentPathInfo | LaCallInfo;
+/** A Bash call that runs `la <app>`, named by the app and its leading words. */
+interface AppCallInfo {
+  kind: 'app';
+  command: AppCommand;
+}
+
+type CallInfo = AgentPathInfo | LaCallInfo | AppCallInfo;
+
+function isPathInfo(info: CallInfo | null): info is AgentPathInfo {
+  return !!info && info.kind !== 'la' && info.kind !== 'app';
+}
+
+/** The app and the words an `la <app>` row names: `Slack`, `channel open`. */
+function appCommandWords(command: AppCommand): { app: string; command: string } {
+  return { app: messagingAppName(command.app) ?? command.app, command: command.words.join(' ') };
+}
+
+function appCommandTitle(command: AppCommand, t?: TFn): string {
+  const words = appCommandWords(command);
+  return t ? t('toolArtifact:tool.appCommand', words) : `${words.app} · ${words.command}`;
+}
+
+function appCommandActiveLabel(command: AppCommand, t?: TFn): string {
+  const words = appCommandWords(command);
+  return t ? t('toolArtifact:inProgress.appCommand', words) : `running ${words.app} ${words.command}...`;
+}
 
 /** A path an ordinary file tool names: its row reads in the tool's own words. */
 function isPlainFile(info: CallInfo | null): boolean {
-  return !!info && info.kind !== 'la' && AGENT_PATH_TRAITS[info.kind].plainFile;
+  return isPathInfo(info) && AGENT_PATH_TRAITS[info.kind].plainFile;
 }
 
 /**
  * What a call's args make it: the path a Read/Write/Edit names, or the `la`
- * step a Bash call runs. Null for all other calls.
+ * step or `la <app>` command a Bash call runs. Null for all other calls.
  */
 function classifyFromArgs(toolName: string, args: ToolCallArgs | undefined, root?: string | null): CallInfo | null {
   if (!args) return null;
   if (toolName === 'Bash') {
+    const command = appCommandOf(toolName, args);
+    if (command) return { kind: 'app', command };
     const step = laStepOf(toolName, args);
     return step ? { kind: 'la', step } : null;
   }
@@ -184,6 +211,7 @@ export function getDisplayName(
 
 function displayNameOf(info: CallInfo | null, rawToolName: string, t: TFn | undefined, context: ToolTitleContext): string {
   if (info) {
+    if (info.kind === 'app') return appCommandTitle(info.command, t);
     if (info.kind === 'skill') {
       return t ? t('toolArtifact:tool.skill') : 'Skill';
     }
@@ -240,7 +268,8 @@ function pathIcon(info: AgentPathInfo, write: boolean): LucideIcon | null {
 
 export function getToolIcon(rawToolName: string, args?: ToolCallArgs, root?: string | null): LucideIcon {
   const info = classifyFromArgs(rawToolName, args, root);
-  const glyph = info && info.kind !== 'la' ? pathIcon(info, FILE_WRITE_TOOLS.has(rawToolName)) : null;
+  if (info?.kind === 'app') return MessagesSquare;
+  const glyph = isPathInfo(info) ? pathIcon(info, FILE_WRITE_TOOLS.has(rawToolName)) : null;
   if (glyph) return glyph;
   if (parseDirectToolName(rawToolName)) return Plug;
   return toolEntry(rawToolName)?.icon || Wrench;
@@ -257,6 +286,7 @@ function inProgressTextOf(info: CallInfo | null, rawToolName: string, args: Tool
   // short-circuit the generic Read/Write/Edit/Bash branches below.
   if (info) {
     if (info.kind === 'la') return laActiveLabel(info.step, t);
+    if (info.kind === 'app') return appCommandActiveLabel(info.command, t);
     if (info.kind === 'skill' && rawToolName === 'Read') {
       return info.name
         ? (tr?.('activatingSkillName', { name: info.name }) ?? `activating skill ${info.name}...`)
@@ -619,6 +649,8 @@ export function categorizeTool(toolName: string, toolCall: ToolCall | undefined,
     // An `la` step manages the user's workspaces and threads rather than
     // running code of the agent's own, so a header counts it as a step.
     if (info.kind === 'la') return 'generic';
+    // So does an `la <app>` command, which acts in a messaging app.
+    if (info.kind === 'app') return 'generic';
   }
   if (toolName === 'ExecuteCode' || toolName === 'Bash') return 'code';
   if (toolName === 'WebSearch' || toolName === 'WebFetch') return 'web';

@@ -128,6 +128,7 @@ async def call_context(computer_id: str, call_id: str | None) -> CallContext | N
         timezone=filed.get("timezone"),
         run_id=filed.get("run_id"),
         agent=filed.get("agent"),
+        platform=filed.get("platform"),
     )
 
 

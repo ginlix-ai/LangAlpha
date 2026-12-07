@@ -16,6 +16,8 @@ export interface ErrorFacts {
   detail?: unknown;
   /** A structured refusal's kind, for a caller that answers one. */
   reason?: string;
+  /** What failed underneath: the connection's own error, for one that did not connect. */
+  cause?: unknown;
 }
 
 export class CliError extends Error {
@@ -28,7 +30,7 @@ export class CliError extends Error {
     readonly code: number = Exit.error,
     facts: ErrorFacts = {},
   ) {
-    super(message);
+    super(message, facts.cause === undefined ? undefined : { cause: facts.cause });
     this.status = facts.status;
     this.detail = facts.detail;
     this.reason = facts.reason;
@@ -49,9 +51,14 @@ function reasons(e: unknown): string[] {
   return e instanceof AggregateError ? [...new Set(e.errors.flatMap(reasons))] : [];
 }
 
+/** What a failed connection says of itself, for a message. */
+export function connectionFailure(e: unknown): string {
+  return (e instanceof Error && e.cause instanceof Error ? reasons(e.cause).join("; ") : "") || String(e);
+}
+
 export function unreachable(where: string, e: unknown): CliError {
-  const why = (e instanceof Error && e.cause instanceof Error ? reasons(e.cause).join("; ") : "") || String(e);
-  return new CliError(`Cannot reach ${where} (${why})`, Exit.error, { reason: "unreachable" });
+  const why = connectionFailure(e);
+  return new CliError(`Cannot reach ${where} (${why})`, Exit.error, { reason: "unreachable", cause: e });
 }
 
 /** ``reason`` is the refusal's kind: a request that stopped waiting in the app

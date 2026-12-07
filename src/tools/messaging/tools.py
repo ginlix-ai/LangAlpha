@@ -370,7 +370,7 @@ async def gateway_request(
     )
 
 
-async def _call(
+async def gateway_call(
     method: str,
     path: str,
     *,
@@ -379,6 +379,9 @@ async def _call(
     params: dict[str, Any] | None = None,
     body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """``gateway_request`` for a call whose only answer is a 200 JSON object:
+    any other answer is a ``GatewayError`` saying whether the request may
+    have been acted on."""
     answer = await gateway_request(
         method, path, user_id=user_id, timeout=timeout, params=params, body=body
     )
@@ -571,7 +574,7 @@ async def _send(
     if execution_id:
         body["automation_execution_id"] = execution_id
     try:
-        data = await _call(
+        data = await gateway_call(
             "POST",
             "/agent/send",
             user_id=turn["user_id"],
@@ -716,7 +719,7 @@ async def _list_message_targets(config: RunnableConfig) -> str:
         if value
     }
     try:
-        data = await _call(
+        data = await gateway_call(
             "GET",
             "/agent/targets",
             user_id=turn["user_id"],

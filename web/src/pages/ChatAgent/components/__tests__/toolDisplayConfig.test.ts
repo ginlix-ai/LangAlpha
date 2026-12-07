@@ -4,7 +4,9 @@
  * and a Write/Edit on it reads as the same call on an ordinary file.
  */
 import { describe, it, expect } from 'vitest';
-import { Clock, Contact, HardDrive, Send, User, Wrench } from 'lucide-react';
+import {
+  Clock, Contact, HardDrive, MessagesSquare, Send, Terminal, User, Wrench,
+} from 'lucide-react';
 import {
   categorizeTool,
   getActiveLabel,
@@ -294,5 +296,38 @@ describe('a Drive file: a plain file with its own glyph', () => {
 
   it('shows the Drive glyph', () => {
     expect(getToolIcon('Read', read.args)).toBe(HardDrive);
+  });
+});
+
+describe('an `la <app>` Bash call: named by its app and leading words', () => {
+  const bash = (command: string) => ({ args: { command, description: 'Open the channel' } });
+  const open = bash(`la slack channel open --title 'Q3 model review'`);
+  const publish = bash('la slack channel publish - --name Notes');
+
+  it('draws every app command with one glyph', () => {
+    expect(getToolIcon('Bash', open.args)).toBe(MessagesSquare);
+    expect(getToolIcon('Bash', publish.args)).toBe(MessagesSquare);
+    expect(getToolIcon('Bash', bash('ls -la').args)).toBe(Terminal);
+  });
+
+  it('names the app and the words, translated and not, whether or not it has ended', () => {
+    expect(getDisplayName('Bash', undefined, open.args)).toBe('Slack · channel open');
+    expect(getCompletedRowTitle('Bash', publish)).toBe('Slack · channel publish');
+    expect(getCompletedRowTitle('Bash', open, tIdentity)).toBe('toolArtifact:tool.appCommand');
+    expect(getCompletedRowTitle('Bash', bash('ls -la'))).toBe('Bash');
+  });
+
+  it('keeps the call\'s own description as its pill', () => {
+    expect(getCompletedSummary('Bash', open)).toBe('Open the channel');
+  });
+
+  it('says what it is running while it runs', () => {
+    expect(getActiveLabel('Bash', open)).toBe('running Slack channel open...');
+    expect(getInProgressText('Bash', publish, tIdentity)).toBe('toolArtifact:inProgress.appCommand');
+  });
+
+  it('counts as a step, not as code', () => {
+    expect(categorizeTool('Bash', open)).toBe('generic');
+    expect(categorizeTool('Bash', bash('ls -la'))).toBe('code');
   });
 });

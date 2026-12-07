@@ -67,15 +67,26 @@ class CallContext:
     #: The turn's subagents with no Bash tool. A call that names none of them
     #: (the main agent, or a save a command made through the mount) can run ``la``.
     no_bash: tuple[str, ...] = ()
+    #: The surface the turn answers on (``configurable["platform"]``, such
+    #: as ``slack``), read per call as ``run_id`` is: a command that acts in
+    #: the turn's chat reads it here.
+    platform: str | None = None
 
     def for_call(self, config: Mapping[str, Any] | None) -> CallContext:
-        """This context as one tool call runs it, with the run and the agent
-        its config names: the tool's metadata keeps the turn's ``run_id``,
-        and a subagent's run adds its ``subagent_type``."""
+        """This context as one tool call runs it, with the run, the agent
+        and the surface its config names: the tool's metadata keeps the
+        turn's ``run_id``, a subagent's run adds its ``subagent_type``, and
+        ``configurable`` carries the turn's ``platform``."""
         metadata = (config or {}).get("metadata") or {}
         run_id = metadata.get("run_id") or (config or {}).get("run_id")
         agent = metadata.get("subagent_type") or "main"
-        return replace(self, run_id=str(run_id) if run_id else None, agent=str(agent))
+        platform = ((config or {}).get("configurable") or {}).get("platform")
+        return replace(
+            self,
+            run_id=str(run_id) if run_id else None,
+            agent=str(agent),
+            platform=str(platform) if platform else None,
+        )
 
     @property
     def can_run_la(self) -> bool:

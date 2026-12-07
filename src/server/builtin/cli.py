@@ -1,4 +1,5 @@
-"""The ``la`` CLI: its token on every computer, and what it asks the user."""
+"""The ``la`` CLI: its token on every computer, what it asks the user, and
+the ``la <app>`` commands it passes to the messaging service."""
 
 from __future__ import annotations
 
@@ -7,11 +8,13 @@ from src.server.builtin._singleton import singleton
 
 
 def _http() -> HttpPart:
+    from src.server.app.app_cli import router as app_cli_router
     from src.server.app.cli_approvals import router as cli_approvals_router
 
     return HttpPart(
         routers=(
             cli_approvals_router,  # /api/v1/cli/approvals - What la asks the user
+            app_cli_router,  # /api/v1/apps/{app}/cli - `la <app>`, passed to the messaging service
         ),
     )
 

@@ -87,6 +87,12 @@ class CliCall:
     #: The workspace the command ran in, filed the same way: which folder a
     #: command means by default, checked against the user like any other id.
     workspace_id: str | None = None
+    #: The turn's run, the agent that ran the command (``main`` or a
+    #: subagent's name) and the surface the turn answers on, filed the same
+    #: way (``CallContext``).
+    run_id: str | None = None
+    agent: str | None = None
+    platform: str | None = None
 
     def running_thread(self) -> str | None:
         """The thread the command runs in; None for a command that names no
@@ -157,6 +163,9 @@ async def _computer_principal(request: Request, token: str) -> Principal:
         call_id,
         str(thread_id) if thread_id else None,
         str(workspace_id) if workspace_id else None,
+        run_id=context.run_id if context is not None else None,
+        agent=context.agent if context is not None else None,
+        platform=context.platform if context is not None else None,
     )
     return principal
 

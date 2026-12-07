@@ -378,6 +378,17 @@ async def test_who_a_command_runs_for_is_read_back_by_its_own_computer_and_call(
 
 
 @pytest.mark.asyncio
+async def test_the_turns_run_agent_and_surface_are_read_back_with_the_call(redis):
+    # `la <app>` acts for the turn's own chat, which only these name.
+    context = CallContext(
+        workspace_id="ws-1", thread_id="thread-1", run_id="run-1", agent="main", platform="slack"
+    )
+    await outcomes.open_call(COMPUTER, CALL_A, context)
+
+    assert await outcomes.call_context(COMPUTER, CALL_A) == context
+
+
+@pytest.mark.asyncio
 async def test_a_turn_with_subagents_that_have_no_bash_still_files_who_it_runs_for(redis):
     # The filing is JSON: a field it cannot carry would lose the whole context,
     # and a save through the mount would then name no conversation.

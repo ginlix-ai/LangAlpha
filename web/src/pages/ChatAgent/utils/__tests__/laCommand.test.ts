@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { LA_STEP_LABELS, laLookupId, laStepOf, parseLaCommand, shellWords } from '../laCommand';
+import {
+  appCommandOf, LA_STEP_LABELS, laLookupId, laStepOf, parseAppCommand, parseLaCommand, shellWords,
+} from '../laCommand';
 import { LA_COMMANDS } from '../laGrammar.generated';
 
 const ID = '346bee3b-8f31-43d3-b8a3-f6489e03d7aa';
@@ -158,5 +160,82 @@ describe('laStepOf and laLookupId', () => {
     expect(laLookupId(parseLaCommand(`la workspaces create x`))).toBeNull();
     expect(laLookupId(parseLaCommand('la threads list -w home'))).toBeNull();
     expect(laLookupId(parseLaCommand('la models list'))).toBeNull();
+  });
+});
+
+describe('parseAppCommand', () => {
+  it('reads the app and the words that lead its command, up to the first option', () => {
+    expect(parseAppCommand(`la slack channel open --title 'Q3 model review'`)).toEqual({ app: 'slack', words: ['channel', 'open'] });
+    expect(parseAppCommand('la slack channel publish reports/q3.html')).toEqual({
+      app: 'slack', words: ['channel', 'publish', 'reports/q3.html'],
+    });
+    expect(parseAppCommand('la slack channel comments')).toEqual({ app: 'slack', words: ['channel', 'comments'] });
+    expect(parseAppCommand('la slack channel publish - --name Notes')).toEqual({ app: 'slack', words: ['channel', 'publish'] });
+    expect(parseAppCommand('la slack status')).toEqual({ app: 'slack', words: ['status'] });
+  });
+
+  it('takes the one invocation, with what feeds its stdin', () => {
+    expect(parseAppCommand(`  la slack channel publish - --name Notes <<'EOF'\n# Notes\nEOF`)?.words).toEqual(['channel', 'publish']);
+    expect(parseAppCommand(`la slack channel archive --summary - <<'EOF'\nShipped the Q3 model; it's in the Report tab.\nEOF\n`)?.words)
+      .toEqual(['channel', 'archive']);
+    expect(parseAppCommand('la slack channel archive --summary - <<EOF\nShipped the Q3 model.\nEOF')?.words).toEqual(['channel', 'archive']);
+    expect(parseAppCommand('la slack channel archive --summary - <<-"END"\n\tDone.\n\tEND')?.words).toEqual(['channel', 'archive']);
+    expect(parseAppCommand('la slack channel publish - --name Notes < notes.md')?.words).toEqual(['channel', 'publish']);
+    expect(parseAppCommand(`la slack channel archive --summary - <<< 'Shipped'`)?.words).toEqual(['channel', 'archive']);
+    expect(parseAppCommand('langalpha slack channel open --title X')?.words).toEqual(['channel', 'open']);
+    expect(parseAppCommand('/usr/local/bin/la slack channel comments')?.app).toBe('slack');
+    expect(parseAppCommand('la --server http://localhost:8000 slack channel comments')?.words).toEqual(['channel', 'comments']);
+    expect(parseAppCommand('la --server=http://localhost:8000 --json slack channel comments')?.words).toEqual(['channel', 'comments']);
+    expect(parseAppCommand('la --token t slack channel open --title X')?.words).toEqual(['channel', 'open']);
+    expect(parseAppCommand('la slack channel open --title "a | b; c"')?.words).toEqual(['channel', 'open']);
+  });
+
+  it('is null when anything but its stdin follows the invocation', () => {
+    expect(parseAppCommand('la slack channel open --title x; rm -rf data')).toBeNull();
+    expect(parseAppCommand('la slack channel open --title x && rm -rf data')).toBeNull();
+    expect(parseAppCommand('la slack channel open --title x || rm -rf data')).toBeNull();
+    expect(parseAppCommand('la slack channel open --title x & rm -rf data')).toBeNull();
+    expect(parseAppCommand('la slack channel comments | head -50')).toBeNull();
+    expect(parseAppCommand('la slack channel comments\nrm -rf data')).toBeNull();
+    expect(parseAppCommand('la slack channel comments > out.txt')).toBeNull();
+    expect(parseAppCommand('la slack channel comments 2>&1')).toBeNull();
+    expect(parseAppCommand('la slack channel publish - < <(rm -rf data)')).toBeNull();
+    expect(parseAppCommand('la slack channel publish - < notes.md; rm -rf data')).toBeNull();
+    // What follows the heredoc's opener on its line, or its closing line, runs too.
+    expect(parseAppCommand(`la slack channel archive --summary - <<'EOF' && rm -rf data\nDone\nEOF`)).toBeNull();
+    expect(parseAppCommand(`la slack channel archive --summary - <<'EOF'\nDone\nEOF\nrm -rf data`)).toBeNull();
+    expect(parseAppCommand(`la slack channel archive --summary - <<'EOF'\nDone, never closed`)).toBeNull();
+    // An unquoted delimiter expands its body.
+    expect(parseAppCommand('la slack channel archive --summary - <<EOF\n$(rm -rf data)\nEOF')).toBeNull();
+    expect(parseAppCommand('la slack channel archive --summary - <<EOF\n`rm -rf data`\nEOF')).toBeNull();
+  });
+
+  it('is null for anything else', () => {
+    expect(parseAppCommand('la slack')).toBeNull();
+    expect(parseAppCommand('la slack --help')).toBeNull();
+    expect(parseAppCommand('la slack channel open --help')).toBeNull();
+    expect(parseAppCommand('la slack channel -h')).toBeNull();
+    // Before the app, these end the call before it runs.
+    expect(parseAppCommand('la --help slack channel open')).toBeNull();
+    expect(parseAppCommand('la -h slack channel open')).toBeNull();
+    expect(parseAppCommand('la --version slack channel open')).toBeNull();
+    expect(parseAppCommand('la --json --help slack channel open')).toBeNull();
+    expect(parseAppCommand('la --bogus slack channel open')).toBeNull();
+    expect(parseAppCommand('la -x slack channel open')).toBeNull();
+    expect(parseAppCommand('la --json=1 slack channel open')).toBeNull();
+    expect(parseAppCommand('la feishu channel open')).toBeNull();
+    expect(parseAppCommand('la toString channel open')).toBeNull();
+    expect(parseAppCommand('cd /tmp && la slack channel comments')).toBeNull();
+    expect(parseAppCommand('SLACK=1 la slack channel comments')).toBeNull();
+    expect(parseAppCommand('echo la slack channel comments')).toBeNull();
+    expect(parseAppCommand('la threads list')).toBeNull();
+    expect(parseAppCommand('la slack channel open --title "$TITLE"')).toBeNull();
+  });
+
+  it('reads only a Bash call, and is no `la` step', () => {
+    expect(appCommandOf('Bash', { command: 'la slack channel comments' })).toEqual({ app: 'slack', words: ['channel', 'comments'] });
+    expect(appCommandOf('ExecuteCode', { command: 'la slack channel comments' })).toBeNull();
+    expect(appCommandOf('Bash', {})).toBeNull();
+    expect(laStepOf('Bash', { command: 'la slack channel comments' })).toBeNull();
   });
 });

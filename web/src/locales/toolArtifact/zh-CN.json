@@ -91,6 +91,7 @@
     "user": "账号",
     "sendMessage": "发送消息",
     "messageTargets": "发送目标",
+    "appCommand": "{{app}} · {{command}}",
     "scheduleWakeup": "唤醒"
   },
   "completed": {
@@ -188,6 +189,7 @@
     "sendingTo": "发送到 {{app}}...",
     "sendingMessage": "发送消息...",
     "listingMessageTargets": "获取发送目标...",
+    "appCommand": "运行 {{app}} {{command}}...",
     "processing": "处理中...",
     "la": {
       "listWorkspaces": "列出工作区...",
