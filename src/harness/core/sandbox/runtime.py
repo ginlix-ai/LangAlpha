@@ -830,6 +830,11 @@ class SandboxProvider(ABC):
         """
         return False
 
+    def is_transition_in_progress(self, exc: Exception) -> bool:
+        """True when a start was refused because the sandbox is already
+        changing state. Waiting settles it; sending the start again does not."""
+        return False
+
     def classify_error(self, exc: Exception) -> SandboxFailureKind:
         """Classify *exc* into a failure kind for callers to act on.
 

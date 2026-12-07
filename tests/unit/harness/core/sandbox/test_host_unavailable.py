@@ -427,3 +427,246 @@ async def test_a_removal_still_keeps_a_sandbox_left_for_salvage():
     await sandbox.cleanup()
 
     runtime.delete.assert_not_awaited()
+
+
+STATE_CHANGE = "Sandbox state change in progress"
+
+
+@pytest.mark.asyncio
+async def test_a_start_refused_mid_transition_is_detected_on_the_real_sdk_error():
+    exc = await _sdk_start_error(STATE_CHANGE, status=409)
+
+    assert _daytona().is_transition_in_progress(exc) is True
+    assert _daytona().is_host_unavailable(exc) is False
+
+
+def _ticking(step: float):
+    """``time.monotonic`` that moves *step* seconds a read, so the waits'
+    deadlines pass with ``asyncio.sleep`` patched out."""
+    now = {"t": 0.0}
+
+    def tick():
+        now["t"] += step
+        return now["t"]
+
+    return tick
+
+
+class _Booting(_Runtime):
+    """Stopped when first read; the start is refused 409 while the provider
+    boots it, and later reads walk through *after*."""
+
+    def __init__(self, failure: Exception, after: list[RuntimeState]):
+        super().__init__(failure)
+        self._reads = iter([RuntimeState.STOPPED, *after])
+        self._last = RuntimeState.STOPPED
+        self.recover_from_error = AsyncMock()
+
+    async def get_state(self):
+        self._last = next(self._reads, self._last)
+        return self._last
+
+
+@pytest.mark.asyncio
+async def test_a_start_refused_mid_transition_waits_for_the_boot_to_land():
+    """Prod 2026-12-03..06: seven turns, each an automation's or a wakeup's
+    first start of a stopped Daytona sandbox, failed on this 409 while the
+    boot it named went on to finish."""
+    failure = await _sdk_start_error(STATE_CHANGE, status=409)
+    sandbox, runtime = _sandbox(None)
+    booting = _Booting(failure, [RuntimeState.STARTING, RuntimeState.STARTING, RuntimeState.RUNNING])
+    sandbox.provider._runtime = booting
+
+    with patch("asyncio.sleep", new=AsyncMock()):
+        await sandbox.reconnect(SANDBOX)
+
+    booting.fetch_working_dir.assert_awaited_once()
+    booting.recover_from_error.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_start_whose_boot_errors_is_a_retry_at_once():
+    """Daytona abandons a container start after 120 s and leaves the sandbox in
+    error: the wait ends at that sighting, the next open recovers it, and the
+    refusal stays the error's cause for the logs."""
+    failure = await _sdk_start_error(STATE_CHANGE, status=409)
+    sandbox, _ = _sandbox(None)
+    booting = _Booting(failure, [RuntimeState.STARTING, RuntimeState.ERROR])
+    sandbox.provider._runtime = booting
+    sleep = AsyncMock()
+
+    with (
+        patch("asyncio.sleep", new=sleep),
+        pytest.raises(SandboxTransientError, match="did not finish starting") as raised,
+    ):
+        await sandbox.reconnect(SANDBOX)
+
+    assert "state 'error'" in str(raised.value)
+    assert raised.value.__cause__ is failure
+    assert sleep.await_count == 2
+    booting.recover_from_error.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_start_left_stopped_is_a_retry_once_the_wait_ends():
+    """No boot under way after all: never started again from here, where a
+    start mid-archive would error the sandbox beyond recovery."""
+    failure = await _sdk_start_error(STATE_CHANGE, status=409)
+    sandbox, _ = _sandbox(None)
+    sandbox.provider._runtime = _Booting(failure, [RuntimeState.STOPPED])
+
+    with (
+        patch("asyncio.sleep", new=AsyncMock()),
+        patch("harness.core.sandbox.reconnect.time.monotonic", _ticking(5.0)),
+        pytest.raises(SandboxTransientError, match="state 'stopped'") as raised,
+    ):
+        await sandbox.reconnect(SANDBOX)
+
+    assert raised.value.__cause__ is failure
+
+
+@pytest.mark.asyncio
+async def test_a_refused_start_still_booting_at_the_deadline_keeps_its_refusal():
+    """Stuck in starting goes through the outage clock, which waits; the 409
+    stays the cause the logs show."""
+    failure = await _sdk_start_error(STATE_CHANGE, status=409)
+    sandbox, _ = _sandbox(None, _policy())
+    sandbox.provider._runtime = _Booting(failure, [RuntimeState.STARTING])
+
+    with (
+        patch("asyncio.sleep", new=AsyncMock()),
+        patch("harness.core.sandbox.reconnect.time.monotonic", _ticking(5.0)),
+        pytest.raises(SandboxTransientError, match="state 'starting'") as raised,
+    ):
+        await sandbox.reconnect(SANDBOX)
+
+    assert raised.value.__cause__ is failure
+
+
+@pytest.mark.asyncio
+async def test_a_boot_found_starting_that_errors_ends_the_wait_at_once():
+    sandbox, _ = _sandbox(None)
+    found = _Booting(None, [RuntimeState.ERROR])
+    found._reads = iter([RuntimeState.STARTING, RuntimeState.ERROR])
+    sandbox.provider._runtime = found
+    sleep = AsyncMock()
+
+    with (
+        patch("asyncio.sleep", new=sleep),
+        pytest.raises(SandboxTransientError, match="state 'error'"),
+    ):
+        await sandbox.reconnect(SANDBOX)
+
+    assert sleep.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_boot_still_under_way_at_the_deadline_is_a_retry():
+    """Still starting at the end of the wait is a sandbox that exists: the
+    retry card, never a replacement."""
+    failure = await _sdk_start_error(STATE_CHANGE, status=409)
+    sandbox, _ = _sandbox(None)
+    sandbox.provider._runtime = _Booting(failure, [RuntimeState.STARTING])
+
+    with (
+        patch("asyncio.sleep", new=AsyncMock()),
+        patch("harness.core.sandbox.reconnect.time.monotonic", _ticking(5.0)),
+        pytest.raises(SandboxTransientError, match="did not finish starting") as raised,
+    ):
+        await sandbox.reconnect(SANDBOX)
+
+    assert "state 'starting'" in str(raised.value)
+    assert not isinstance(raised.value, SandboxGoneError)
+
+
+@pytest.mark.parametrize(
+    "raw", ["creating", "pulling_snapshot", "pending_build", "building_snapshot", "resuming"]
+)
+def test_a_boot_step_on_a_cold_runner_reads_as_starting(raw):
+    """Read as error, a start went into a boot already under way and drew the
+    409 on every open until the boot ended. The usage ledger reads them as
+    before, deciding nothing."""
+    from harness.core.sandbox.providers.daytona import _ALLOCATION_STATES
+    from harness.core.sandbox.providers.daytona_runtime import _RUNTIME_STATES
+
+    assert _RUNTIME_STATES[raw] is RuntimeState.STARTING
+    assert _ALLOCATION_STATES.get(raw) is None
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_hangs_ends_the_wait_near_its_deadline():
+    """Each read gets what is left of the wait, so a provider read that hangs
+    cannot hold a boot wait past its deadline by the read's own budget."""
+    import asyncio
+    import time
+
+    from harness.core.sandbox import reconnect
+
+    async def hangs(*_args):
+        await asyncio.Event().wait()
+
+    began = time.monotonic()
+    with (
+        patch.object(reconnect, "_read_state", hangs),
+        patch.object(reconnect, "_LAST_READ_S", 0.05),
+        pytest.raises(SandboxTransientError, match="did not answer a state read"),
+    ):
+        await reconnect._wait_out(
+            None, SANDBOX, "starting", until=lambda s: s == "running", for_s=0.1
+        )
+
+    assert time.monotonic() - began < 1.0
+
+
+@pytest.mark.asyncio
+async def test_a_read_cut_at_the_deadline_never_reads_as_stuck():
+    """The sandbox may have reached running while the read hung, so the state
+    before it is no sighting: an outage clock already past its threshold must
+    not be asked to rebuild a computer that may be running."""
+    from harness.core.sandbox import reconnect
+
+    async def hangs(*_args):
+        await asyncio.Event().wait()
+
+    policy = _policy(rebuild=True)
+    sandbox, _ = _sandbox(None, policy)
+    with (
+        patch.object(reconnect, "_read_state", hangs),
+        patch.object(reconnect, "_LAST_READ_S", 0.05),
+        patch.object(reconnect, "_START_WAIT_S", 0.1),
+        pytest.raises(SandboxTransientError, match="did not answer a state read"),
+    ):
+        await reconnect._await_boot(sandbox, SANDBOX, "starting")
+
+    policy.rebuild_now.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_slow_note_of_a_move_is_not_cut_by_the_reads_budget():
+    """A move read inside the budget is told to the outage clock however long
+    that takes: cut there, the wait would end on the state before the move,
+    which the clock may still hold, and read the sandbox as stuck in it."""
+    import asyncio
+
+    from harness.core.sandbox import reconnect
+
+    noted = []
+
+    async def reads_running(*_args):
+        return "running"
+
+    async def slow_note(_sandbox, _sandbox_id, state):
+        await asyncio.sleep(0.3)
+        noted.append(state)
+
+    with (
+        patch.object(reconnect, "_read_state", reads_running),
+        patch.object(reconnect, "_note_state", slow_note),
+        patch.object(reconnect, "_LAST_READ_S", 0.05),
+    ):
+        state = await reconnect._wait_out(
+            None, SANDBOX, "starting", until=lambda s: s == "running", for_s=0.1
+        )
+
+    assert state == "running"
+    assert noted == ["running"]

@@ -71,6 +71,16 @@ def is_daytona_host_unavailable(exc: Exception) -> bool:
     return any("host recovers" in str(current).lower() for current in _chain(exc))
 
 
+def is_daytona_transition_in_progress(exc: Exception) -> bool:
+    """Daytona refused the call because the sandbox is already changing state.
+
+    It answers 409 "state change in progress" to a start, stop or delete while
+    another is being carried out; only waiting settles it.
+    """
+
+    return daytona_error_status(exc) == 409
+
+
 def is_transient_daytona_error(exc: Exception) -> bool:
     """Classify a Daytona SDK error as transient (retryable).
 

@@ -39,6 +39,18 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
+# How long a reconnect waits on a boot already under way (``_await_boot``).
+# Daytona abandons a container start after 120 s, so this outlasts a boot that
+# will succeed; a start Daytona refused mid-transition (held ~60 s) plus this
+# stays inside the 300 s a lazy start's caller waits (``_wait_ready``).
+_START_WAIT_S = 150
+# The least a wait's last read is given, past the wait's own deadline, so a
+# read sent just before it can still answer.
+_LAST_READ_S = 5.0
+# The waits back off to one read every 5 s, so their sleeps pass any deadline
+# here within this many reads; the count only bounds a clock that stands still.
+_WAIT_POLLS = 60
+
 
 async def reconnect(
     sandbox: Sandbox,
@@ -122,7 +134,9 @@ async def _reconnect(
     async def start(call: Callable[..., Any], *, timeout: int) -> None:
         nonlocal started
         started = True
-        await _start_runtime(sandbox, sandbox_id, call, timeout=timeout)
+        await _start_runtime(
+            sandbox, sandbox_id, call, timeout=timeout, state=state_value
+        )
 
     if on_state_observed is not None:
         try:
@@ -155,30 +169,7 @@ async def _reconnect(
             "Sandbox is starting, waiting for ready",
             sandbox_id=sandbox_id,
         )
-        for _ in range(40):  # Max ~20 seconds
-            await asyncio.sleep(0.5)
-            state_value = await _poll(sandbox, sandbox_id, state_value)
-            if state_value == "running":
-                break
-        if state_value != "running":
-            # Transient, not gone: the state was just read back, which is
-            # positive evidence the sandbox exists. ``SandboxGoneError`` is
-            # the authorization to replace, and its handlers in
-            # ``workspace_manager`` call ``_clear_session`` first, which
-            # deletes the runtime, so calling a slow boot "gone" destroys a
-            # live sandbox and restores it from a DB backup. Only the outage
-            # clock may call it lost, and then it is kept. The word
-            # "starting" is load-bearing: it is what renders the retry card.
-            await _stuck(
-                sandbox,
-                sandbox_id,
-                "starting",
-                state_value,
-                SandboxTransientError(
-                    f"Sandbox {sandbox_id} is still starting "
-                    f"(state '{state_value}' after ~20s)"
-                ),
-            )
+        state_value = await _await_boot(sandbox, sandbox_id, state_value)
         _mark_rc("wait_starting")
     elif state_value == "stopping":
         # Wait for sandbox to finish stopping, then start it.
@@ -186,11 +177,13 @@ async def _reconnect(
             "Sandbox is stopping, waiting before start",
             sandbox_id=sandbox_id,
         )
-        for _ in range(20):  # Max ~10 seconds
-            await asyncio.sleep(0.5)
-            state_value = await _poll(sandbox, sandbox_id, state_value)
-            if state_value == "stopped":
-                break
+        state_value = await _wait_out(
+            sandbox,
+            sandbox_id,
+            state_value,
+            until=lambda s: s == "stopped",
+            for_s=10,
+        )
         if state_value == "stopped":
             logger.info(
                 "Sandbox finished stopping, starting it",
@@ -233,14 +226,14 @@ async def _reconnect(
             "Sandbox is being archived, waiting before restore",
             sandbox_id=sandbox_id,
         )
-        # A deadline, not a poll count: each poll is also a provider read,
-        # and the restore after it has its own 300s budget.
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
-            await asyncio.sleep(0.5)
-            state_value = await _poll(sandbox, sandbox_id, state_value)
-            if state_value != "archiving":
-                break
+        # The restore after it has its own 300s budget.
+        state_value = await _wait_out(
+            sandbox,
+            sandbox_id,
+            state_value,
+            until=lambda s: s != "archiving",
+            for_s=45,
+        )
         # A cancelled archive ends stopped, which starts like any other,
         # or running, when something else already started it.
         if state_value not in ("archived", "stopped", "running"):
@@ -327,13 +320,20 @@ async def _reconnect(
 
 
 async def _start_runtime(
-    sandbox: Sandbox, sandbox_id: str, start: Callable[..., Any], *, timeout: int
+    sandbox: Sandbox,
+    sandbox_id: str,
+    start: Callable[..., Any],
+    *,
+    timeout: int,
+    state: str,
 ) -> None:
-    """Start the sandbox, telling a recovering host apart from other failures.
+    """Start the sandbox from *state*, telling the refusals apart from failures.
 
-    Such a host refuses every start until it is back, so the policy decides
-    between waiting for it (transient) and rebuilding elsewhere (gone). The
-    policy failing is no answer, and waiting is the default.
+    A start refused because the provider is already changing the sandbox's
+    state is a boot under way, waited out as one found starting. A recovering
+    host refuses every start until it is back, so the policy decides between
+    waiting for it (transient) and rebuilding elsewhere (gone). The policy
+    failing is no answer, and waiting is the default.
     """
     try:
         # Only reconnect calls this, and a reconnect from inside it would
@@ -347,6 +347,16 @@ async def _start_runtime(
     except SandboxGoneError:
         raise
     except Exception as e:
+        if sandbox.provider.is_transition_in_progress(e):
+            # Another start, often another worker's, is bringing it up; failing
+            # here failed turns whose boot landed seconds later.
+            logger.info(
+                "Sandbox start refused mid-transition; waiting for the boot",
+                sandbox_id=sandbox_id,
+                error=str(e),
+            )
+            await _await_boot(sandbox, sandbox_id, state, refused=e)
+            return
         if not sandbox.provider.is_host_unavailable(e):
             raise
         await _wait_or_rebuild(
@@ -357,10 +367,96 @@ async def _start_runtime(
         )
 
 
-async def _poll(sandbox: Sandbox, sandbox_id: str, previous: str) -> str:
+async def _await_boot(
+    sandbox: Sandbox,
+    sandbox_id: str,
+    state: str,
+    *,
+    refused: Exception | None = None,
+) -> str:
+    """Wait for a boot under way to end running; *state* is the state last
+    read, and *refused* the start a boot already under way turned away.
+
+    A boot that ends anywhere else is a retry, not handled here: the next open
+    starts or recovers it from what it reads, inside its own budget.
+    """
+    # An error ends it too: Daytona abandons a container start there, and
+    # nothing brings the sandbox back from it but a recovery.
+    state = await _wait_out(
+        sandbox,
+        sandbox_id,
+        state,
+        until=lambda s: s in ("running", "error"),
+        for_s=_START_WAIT_S,
+    )
+    if state == "running":
+        return state
+    # Transient, not gone: the state was just read back, which is positive
+    # evidence the sandbox exists. ``SandboxGoneError`` is the authorization
+    # to replace, and its handlers in ``workspace_manager`` call
+    # ``_clear_session`` first, which deletes the runtime, so calling a slow
+    # boot "gone" destroys a live sandbox and restores it from a DB backup.
+    # Only the outage clock may call it lost, and then it is kept. The word
+    # "starting" is load-bearing: it is what renders the retry card.
+    waiting = SandboxTransientError(
+        f"Sandbox {sandbox_id} did not finish starting (state '{state}')"
+    )
+    waiting.__cause__ = refused
+    await _stuck(sandbox, sandbox_id, "starting", state, waiting)
+
+
+async def _wait_out(
+    sandbox: Sandbox,
+    sandbox_id: str,
+    state: str,
+    *,
+    until: Callable[[str], bool],
+    for_s: float,
+) -> str:
+    """Read the sandbox's state until *until* holds of it or *for_s* runs out,
+    and return the state last read.
+
+    *state* is the last one read before, so the first read is told to the
+    outage clock if it differs. It always reads at least once: a start the
+    provider refused mid-transition has not yet seen the boot it waits on.
+    A sandbox that leaves its transition and comes back to it is waited on
+    through the move, which the clock hears as a new attempt. The last read
+    may start at *for_s* and answer up to ``_LAST_READ_S`` after it, so a
+    boot that finished just then is used rather than reported as stuck. A
+    read that does not answer by then fails the open: the sandbox may have
+    moved meanwhile, so the state before it is no evidence of being stuck.
+    """
+    deadline = time.monotonic() + for_s
+    interval = 0.5
+    for _ in range(_WAIT_POLLS):
+        await asyncio.sleep(min(interval, max(0.0, deadline - time.monotonic())))
+        interval = min(interval * 1.5, 5.0)
+        # Each read gets what is left of the wait: one that hangs would
+        # otherwise hold the wait past its deadline by the read's own budget.
+        read = asyncio.timeout(max(deadline - time.monotonic(), _LAST_READ_S))
+        try:
+            async with read:
+                seen = await _read_state(sandbox, sandbox_id)
+        except TimeoutError as e:
+            if not read.expired():
+                raise
+            raise SandboxTransientError(
+                f"Sandbox {sandbox_id} did not answer a state read within its wait"
+            ) from e
+        # Outside the read's budget: a move the clock was not told of must
+        # fail the open, never end the wait on the state before it.
+        if seen != state:
+            await _note_state(sandbox, sandbox_id, seen)
+        state = seen
+        if until(state) or time.monotonic() >= deadline:
+            break
+    return state
+
+
+async def _read_state(sandbox: Sandbox, sandbox_id: str) -> str:
     """Read the sandbox's state again while waiting out a transition.
 
-    Every move the wait sees is told to the outage clock, running included,
+    The wait tells every move it sees to the outage clock, running included,
     or a sandbox that left its stuck transition and came back to it within
     one wait would keep the clock its earlier sighting started.
     """
@@ -370,10 +466,7 @@ async def _poll(sandbox: Sandbox, sandbox_id: str, previous: str) -> str:
         retry_policy=RetryPolicy.SAFE,
         allow_reconnect=False,
     )
-    state = (await sandbox.runtime.get_state()).value
-    if state != previous:
-        await _note_state(sandbox, sandbox_id, state)
-    return state
+    return (await sandbox.runtime.get_state()).value
 
 
 async def _note_state(sandbox: Sandbox, sandbox_id: str, state: str) -> None:
@@ -447,6 +540,9 @@ async def _wait_or_rebuild(
             f"host unavailable: {cause or waiting}",
             outage_since=outage_since,
         ) from cause
+    if cause is None:
+        # What *waiting* already names, as a refused start's 409.
+        raise waiting
     raise waiting from cause
 
 
