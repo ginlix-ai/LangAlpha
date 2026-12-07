@@ -248,6 +248,9 @@ export const ChartLayerOverlay = React.memo(function ChartLayerOverlay({
     const pane = chart.panes()[pinPane];
     if (!pane) return;
     let raf = 0;
+    // Set by the cleanup: a repaint the detach itself causes must not ask for
+    // a frame that would read the chart once it is gone.
+    let detached = false;
     // lightweight-charts has no event for a pan or zoom of a price scale, a pane
     // resized, or an autoscale on a new bar, but it updates every primitive's
     // views on each redraw of the pane, which is when the layer moves too. A
@@ -255,15 +258,16 @@ export const ChartLayerOverlay = React.memo(function ChartLayerOverlay({
     // and nothing at all while the chart is still.
     const watcher: IPanePrimitive<Time> = {
       updateAllViews: () => {
-        if (raf) return;
+        if (raf || detached) return;
         raf = requestAnimationFrame(() => {
           raf = 0;
-          reanchor();
+          if (!detached) reanchor();
         });
       },
     };
     pane.attachPrimitive(watcher);
     return () => {
+      detached = true;
       if (raf) cancelAnimationFrame(raf);
       try {
         pane.detachPrimitive(watcher);
