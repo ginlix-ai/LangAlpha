@@ -5,8 +5,8 @@
 # rebuild. A thread pinned below rebuild_before rebuilds at its next turn
 # start, whatever its size; a build below a thread's pinned version, a
 # rollback, never forces one. When to bump: templates/AGENTS.md.
-prompt_version: 3
-rebuild_before: 3
+prompt_version: 4
+rebuild_before: 4
 
 defaults:
   # Runtime variables (set at render time, these are just documentation)
@@ -35,10 +35,6 @@ defaults:
 
   # Long-term memory (store-backed; injected via the runtime-context baseline)
   memory_enabled: true
-
-  # User-managed memo store (read-only for the agent; count injected via
-  # the runtime-context baseline; the static prompt component describes it)
-  memo_enabled: true
 
   # The user's Drive (agent reads and writes it, and looks when a task
   # needs it). Off unless the build has the Drive route.

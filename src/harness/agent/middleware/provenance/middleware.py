@@ -68,7 +68,6 @@ from harness.agent.provenance.trace import (
 from harness.core.paths import (
     AGENT_HISTORY_DIRS,
     LEGACY_ROOT_TOOLS_DIR,
-    MEMO_USER_DIR,
     MEMORY_USER_DIR,
     SANDBOX_ROOTS,
     SandboxLayout,
@@ -81,7 +80,6 @@ logger = logging.getLogger(__name__)
 
 # Filesystem path prefixes used to classify reads — the same constants the
 # CompositeFilesystemBackend routes in agent.py are wired from.
-_MEMO_PREFIX = f"{MEMO_USER_DIR}/"
 _MEMORY_PREFIXES = (
     f"{MEMORY_USER_DIR}/",
     f"{WorkspaceLayout.MEMORY_DIR}/",
@@ -91,8 +89,8 @@ _MEMORY_PREFIXES = (
 # with — skill docs, generated tool/MCP wrapper modules, system trace files,
 # spilled prior tool results — NOT external data its analysis is based on, so
 # they emit no provenance. Roots mirror AGENT_SYSTEM_DIRS in paths.py; note
-# .agents is split: the memo and memory subtrees named above stay tracked
-# (memo_read / memory_read / file_read), only these infra subdirs are skipped.
+# .agents is split: the memory subtrees named above stay tracked
+# (memory_read / file_read), only these infra subdirs are skipped.
 # The wrappers are named three ways because a read can arrive from any of the
 # three: the computer-tier directory, the per-workspace one the agent addresses
 # relatively, and the root-level ``tools`` a sandbox built before the split
@@ -137,7 +135,7 @@ def _normalize_sandbox_path(path: str, root: str | None = None) -> str:
     p = raw.lstrip("/").removeprefix("./")
     rooted = False
     # The root the agent's absolute paths start with (e.g.
-    # /home/workspace/.agents/...) goes before the infra/memo/memory prefix
+    # /home/workspace/.agents/...) goes before the infra/memory prefix
     # checks, which would otherwise miss every absolute path.
     for candidate in computer_roots(root):
         bare = candidate.strip("/")
@@ -163,10 +161,8 @@ def _normalize_sandbox_path(path: str, root: str | None = None) -> str:
 
 
 def _classify_file_source_type(path: str, root: str | None = None) -> str:
-    """Map a read path to memo_read / memory_read / file_read by prefix."""
+    """Map a read path to memory_read / file_read by prefix."""
     normalized = _normalize_sandbox_path(path, root)
-    if normalized.startswith(_MEMO_PREFIX):
-        return "memo_read"
     if any(normalized.startswith(prefix) for prefix in _MEMORY_PREFIXES):
         return "memory_read"
     return "file_read"

@@ -14,7 +14,12 @@ from harness.core.sandbox.livefs_mount import CallContext
 from src.server.agent_files.automations import AutomationsBackend
 from src.server.agent_files.channels import ChannelsBackend
 from src.server.agent_files.db_json_route import DbJsonRoute
-from src.server.agent_files.drive import DriveAbsent, DriveRoute, drive_service
+from src.server.agent_files.drive import (
+    MEMOS_ARE_DRIVE_FILES,
+    DriveRoute,
+    NothingHere,
+    drive_service,
+)
 from src.server.agent_files.subagents import SubagentsBackend
 from src.server.agent_files.user_data import UserDataBackend
 
@@ -71,7 +76,15 @@ def file_routes(build: RouteBuild) -> tuple[Any, ...]:
                 call=build.call,
             )
         )
+        # Memos were read from this folder before they were Drive files, and
+        # an epoch frozen then (``MemoRef``) still points its thread at it.
+        routes.append(
+            NothingHere(
+                root_prefix=f"{root}/{SandboxLayout.USER_DIR}/memo/",
+                why=MEMOS_ARE_DRIVE_FILES,
+            )
+        )
     else:
         # A write here would make a real folder where the Drive's link goes.
-        routes.append(DriveAbsent(root_prefix=drive_prefix))
+        routes.append(NothingHere(root_prefix=drive_prefix))
     return tuple(routes)

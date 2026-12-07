@@ -91,7 +91,7 @@ _PATH_ARGS: Mapping[str, str] = {
 _MOUNTED = (MOUNT, GENERATIONS)
 
 _SERVER_KEPT_ELSEWHERE = (
-    "Memory, memos, the profile, automations and workflows are the same on "
+    "Memory, the profile, automations and workflows are the same on "
     "every computer: leave out `computer` to use them."
 )
 

@@ -139,10 +139,7 @@ DRIVE_UNAVAILABLE = (
 )
 #: The Drive is not this computer's to have: ``.agents/drive`` is reserved
 #: for its link, so a folder made there would be set aside once it is linked.
-DRIVE_NOT_HERE = (
-    "The Drive is not available here: it is an experiment the user turns on in "
-    "Settings, under Experiments, and it does not reach shared workspaces."
-)
+DRIVE_NOT_HERE = "The Drive is not available here. Keep the file in the workspace."
 
 
 def drive_refusal(disk: DriveDisk) -> str | None:

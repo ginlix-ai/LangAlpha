@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Emit the frontend's copy of the sandbox layout.
 
-The browser classifies agent paths (memory, memo, skills, user data) and
+The browser classifies agent paths (memory, skills, user data) and
 has to agree with the backend on every prefix. Rather than a second hand-kept
 list, this writes ``agentPaths.generated.ts`` from ``SandboxLayout``, and a
 unit test regenerates and diffs it so drift fails CI.
@@ -27,7 +27,6 @@ from harness.core.paths import (  # noqa: E402
     LEGACY_ROOT_CODE_DIR,
     LEGACY_ROOT_DIRS,
     LEGACY_ROOT_TOOLS_DIR,
-    MEMO_INDEX_FILENAME,
     MEMORY_INDEX_FILENAME,
     AUTOMATION_FILE_NAME,
     DRIVE_PERSONAL,
@@ -104,7 +103,6 @@ def render() -> str:
     for export_name, owner, attr in (
         ("MEMORY_USER_DIR", SandboxLayout, "MEMORY_USER_DIR"),
         ("MEMORY_WORKSPACE_DIR", WorkspaceLayout, "MEMORY_DIR"),
-        ("MEMO_USER_DIR", SandboxLayout, "MEMO_USER_DIR"),
         ("AUTOMATIONS_DIR", SandboxLayout, "AUTOMATIONS_DIR"),
         ("USER_AGENTS_DIR", SandboxLayout, "USER_AGENTS_DIR"),
         ("SKILLS_DIR", WorkspaceLayout, "SKILLS_DIR"),
@@ -130,8 +128,7 @@ def render() -> str:
     out.append(f"export const AGENT_MD_FILE = '{WorkspaceLayout.AGENT_MD_FILE}';\n\n")
 
     out.append("export const MEMORY_INDEX_FILENAME = ")
-    out.append(f"'{MEMORY_INDEX_FILENAME}';\n")
-    out.append(f"export const MEMO_INDEX_FILENAME = '{MEMO_INDEX_FILENAME}';\n\n")
+    out.append(f"'{MEMORY_INDEX_FILENAME}';\n\n")
 
     out.append(
         "/** The directories of DB-backed files (rows in Postgres), each beside\n"

@@ -113,7 +113,7 @@ class FileOperationMiddleware(AgentMiddleware):
 
         ``file_path`` is the workspace-relative spelling and ``sandbox_path`` the
         one the tool was called with: the browser routes on the relative form
-        (a folder's absolute path matches none of its memory or memo prefixes)
+        (a folder's absolute path matches none of its memory prefixes)
         and keeps the absolute one for opening the file where it sits.
 
         Args:

@@ -10,8 +10,8 @@ You run on a **computer**: one sandbox machine that belongs to the user. Each of
 ## Reference files
 
 - **Earlier work**: The user points back at an earlier conversation or at work done in another thread or workspace; a compaction summary; a background task's steps; a tool result saved to a file: `.agents/skills/langalpha-doc/references/history.md`.
-- **Files**: Where things live, how a path resolves, why Grep or Glob missed a file, memory and memo storage, what the user sees in the file panel: `.agents/skills/langalpha-doc/references/files.md`.
-- **The Drive**, the user's files kept across every workspace and computer: whether it is turned on, putting a file in it, files that are not text, a save that did not land, memos and their record, history and trash: `.agents/skills/langalpha-doc/references/drive.md`.
+- **Files**: Where things live, how a path resolves, why Grep or Glob missed a file, memory storage, what the user sees in the file panel: `.agents/skills/langalpha-doc/references/files.md`.
+- **The Drive**, the user's files kept across every workspace and computer: whether you have it, putting a file in it, files that are not text, a save that did not land, memos and their record, history and trash: `.agents/skills/langalpha-doc/references/drive.md`.
 - **The computer**: Processes, output and timeouts, CPUs and disk, installed packages, what survives a stop or a rebuild, data-server tools from code, secrets: `.agents/skills/langalpha-doc/references/computer.md`.
 - **Skills**: Installing a skill, an `npx skills add` command included, or writing, changing or saving one, here or for every workspace: `.agents/skills/langalpha-doc/references/skills.md`.
 - **Data sources and plugins**: The user wants a new data source, MCP server, brokerage connection or plugin, a server needs a key, or a server you expected is missing: `.agents/skills/langalpha-doc/references/plugins.md`.
@@ -25,7 +25,7 @@ You run on a **computer**: one sandbox machine that belongs to the user. Each of
 - Grep skips hidden and git-ignored files and folders, `.agents/` included (`.agents/memory/` aside), unless `path` points inside one.
 - Only workspace folders are backed up, and not their virtual environments. Installed packages, the computer root and `/tmp` survive a stop but not a rebuild of the computer.
 - A turn is written to its thread's transcript when it completes, so do not look there for the turn in progress.
-- Memory, memos, the profile, workflows and automations are held by the server. Bash and code reach them only through the file mount, where a save the server refuses shows under NOT SAVED in the result, not in the exit status. Without the mount, a command naming a memory, memo or automations path is refused before it runs. The chat-app settings in `.agents/user/channels/` are file tools only: a command naming them is always refused.
+- Memory, the profile, workflows and automations are held by the server. Bash and code reach them only through the file mount, where a save the server refuses shows under NOT SAVED in the result, not in the exit status. Without the mount, a command naming a memory or automations path is refused before it runs. The chat-app settings in `.agents/user/channels/` are file tools only: a command naming them is always refused.
 - In a markdown file, an image path resolves from the workspace folder, not from the file's own folder.
 - `plt.show()` output goes nowhere. Save charts with `savefig` into `<task>/charts/` and link the file.
 

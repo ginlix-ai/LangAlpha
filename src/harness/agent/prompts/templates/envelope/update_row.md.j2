@@ -150,7 +150,7 @@ The user turned subagents back on for this thread. Delegate to them when it help
 {% endif %}
 {% elif update.kind == "file_mount" %}
 {% if update.provenance.get("serving") is false %}
-The file mount is not serving on this computer for now. Bash and code cannot open the files kept on the server (memory, memos, profile, automations, workflows); use Read, Edit and Write for them. Transcripts of past conversations are out of reach until it serves again.
+The file mount is not serving on this computer for now. Bash and code cannot open the files kept on the server (memory, profile, automations, workflows); use Read, Edit and Write for them. Transcripts of past conversations are out of reach until it serves again.
 {% else %}
 The file mount is serving again on this computer.
 {% endif %}

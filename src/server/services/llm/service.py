@@ -21,9 +21,8 @@ Two code paths:
   (``llm_client`` is None → ``create_llm`` fallback). It is the seam a future
   deduction hook will read.
 
-Memo metadata generation is the first caller; thread titles, follow-up
-suggestions, hint messages, and the insight-service fallback are the
-anticipated next callers. The interface accepts both structured
+Its callers include thread titles, the insight service, and MCP server
+descriptions. The interface accepts both structured
 (``response_schema=Type[BaseModel]``) and free-form (``response_schema=None``)
 modes; ``return_token_usage`` is plumbed through so a single billing hook
 can land here later.

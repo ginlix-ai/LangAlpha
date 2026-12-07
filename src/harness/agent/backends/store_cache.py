@@ -1,4 +1,4 @@
-"""Per-request store cache shared between memory/memo middleware + backends.
+"""Per-request store cache shared between memory middleware + backends.
 
 Background
 ----------

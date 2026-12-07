@@ -449,10 +449,7 @@ async def get_skill_limits() -> SkillLimitsResponse:
 async def _upload_skill_archive(
     user_id: str, file: UploadFile, *, workspace_id: str | None = None
 ) -> SkillInfo:
-    """Shared upload pipeline for both scopes.
-
-    Mirrors the memo upload's phase ordering (:func:`store_skill_archive`).
-    """
+    """Shared upload pipeline for both scopes."""
     try:
         raw = await read_capped(file, MAX_SKILL_ARCHIVE_BYTES)
     except HTTPException as e:

@@ -94,7 +94,6 @@ POINTS = (
             directory.removeprefix(SandboxLayout.USER_DIR + "/")
             for directory in (
                 SandboxLayout.MEMORY_USER_DIR,
-                SandboxLayout.MEMO_USER_DIR,
                 *USER_DATA_DIRS,
             )
         ),

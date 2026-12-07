@@ -1,13 +1,12 @@
 """Object-storage adapter for user-skill archives (canonical zip bytes).
 
-Same shape as ``memo_binary_storage``: a thin wrapper over ``src.utils.storage``
-that routes archives to the configured object storage when one exists, and
-otherwise signals the caller to fall back to an inline blob on the row.
+A thin wrapper over ``src.utils.storage`` that routes archives to the
+configured object storage when one exists, and otherwise signals the caller to
+fall back to an inline blob on the row.
 
-Keys are content-addressed rather than UUID-based (the one deliberate
-difference from the memo adapter): the canonical re-zip makes identical skill
-content produce identical bytes, so re-uploading an unchanged skill resolves to
-the same key and the PUT is idempotent.
+Keys are content-addressed rather than UUID-based: the canonical re-zip makes
+identical skill content produce identical bytes, so re-uploading an unchanged
+skill resolves to the same key and the PUT is idempotent.
 """
 
 from __future__ import annotations
@@ -100,7 +99,7 @@ async def store_archive(*, user_id: str, content: bytes, content_hash: str) -> s
 
     storage_key = build_storage_key(user_id, content_hash)
     # upload_bytes is a synchronous boto3 call; off-load so we don't block the
-    # event loop (same pattern as memo_binary_storage).
+    # event loop.
     success = await asyncio.to_thread(
         _storage_upload_bytes, storage_key, content, _ARCHIVE_CONTENT_TYPE
     )

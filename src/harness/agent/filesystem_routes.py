@@ -1,8 +1,8 @@
 """The store-backed routes mounted over a build's sandbox filesystem.
 
-Memory, memo, workflows and what the installed parts serve (the user's own
-data) all reach the agent as files under the sandbox root, each served by a
-route rather than the sandbox. Which of them exist is a single question
+Memory, workflows and what the installed parts serve (the user's own data)
+all reach the agent as files under the sandbox root, each served by a route
+rather than the sandbox. Which of them exist is a single question
 about identity, so the gates that answer it live here with the mounting they
 gate.
 
@@ -24,7 +24,6 @@ from harness.agent.backends import (
     RequestScopedStoreCache,
     StoreBackend,
     WorkflowsBackend,
-    memo_namespace,
     prebuilt_workflow_backend,
     user_memory_namespace,
     workflow_namespace,
@@ -38,7 +37,6 @@ from harness.agent.middleware.runtime_context import (
     MemoryTierSource,
 )
 from harness.core.paths import (
-    MEMO_USER_DIR,
     MEMORY_INDEX_FILENAME,
     MEMORY_USER_DIR,
     WORKFLOW_DIR,
@@ -53,14 +51,13 @@ from harness.core.sandbox.livefs_mount import CallContext
 class IdentityGates:
     """Which identity-derived surfaces a build gets.
 
-    Memory, memo and the workflow store are opt-in on identity: without a user
+    Memory and the workflow store are opt-in on identity: without a user
     id they are disabled entirely rather than falling back to a shared
     namespace that would cross-pollinate unauthenticated sessions.
     """
 
     user_memory: bool
     workspace_memory: bool
-    memo: bool
     user_data: bool
     workflow: bool
     workflow_fs: bool
@@ -76,8 +73,8 @@ class IdentityGates:
         return self.user_memory or self.workspace_memory
 
     def prompt_vars(self) -> dict[str, bool]:
-        """What a prompt may point at of the person's own, beside memory and
-        memos: their memory tier, and the data of theirs a computer of theirs
+        """What a prompt may point at of the person's own, beside memory:
+        their memory tier, and the data of theirs a computer of theirs
         holds (profile and automation files, vault secrets, other
         workspaces). A shared workspace has neither, so its prompts, the
         main agent's and its subagents', leave both out."""
@@ -101,12 +98,11 @@ def resolve_identity_gates(
     if not own_data:
         # A shared workspace: its computer and its memory are a holder's,
         # which has no person behind it. Only the workspace's own memory is
-        # there; nothing of any one member's (their memory, memos, profile
+        # there; nothing of any one member's (their memory, profile
         # and automation files, workflows, chat-app settings, Drive) is.
         return IdentityGates(
             user_memory=False,
             workspace_memory=identified and bool(workspace_id),
-            memo=False,
             user_data=False,
             workflow=workflow,
             workflow_fs=False,
@@ -116,7 +112,6 @@ def resolve_identity_gates(
     return IdentityGates(
         user_memory=identified,
         workspace_memory=identified and bool(workspace_id),
-        memo=identified,
         # Independent of `store`: the user's data files (profile and
         # automations) talk to the application DB tables, not the LangGraph
         # store.
@@ -225,7 +220,6 @@ def build_filesystem_backend(
     ]
     if not (
         gates.memory
-        or gates.memo
         or gates.user_data
         or gates.workflow
         or gates.channels
@@ -237,14 +231,14 @@ def build_filesystem_backend(
             sandbox=backend, routes=_one_per_root(part_routes)
         ), None
 
-    # One cache per agent (≈ per request). Shared by every memory/memo
+    # One cache per agent (≈ per request). Shared by every memory and workflow
     # backend route and the baseline's turn-boundary read, so a turn pays
     # one set of store reads even when the agent also touches the files.
     # Agent-side writes invalidate the affected key so reads in later
     # rounds within the same turn see the fresh value.
     store_cache: RequestScopedStoreCache | None = (
         RequestScopedStoreCache()
-        if (gates.memory or gates.memo or gates.workflow_fs)
+        if (gates.memory or gates.workflow_fs)
         else None
     )
     layout = layout or SandboxLayout(sandbox_root).for_workspace(None)
@@ -289,26 +283,6 @@ def build_filesystem_backend(
                 namespace_factory=_workspace_namespace,
                 root_prefix=workspace_memory,
                 sandbox_backend=backend,
-                cache=store_cache,
-            )
-        )
-
-    if gates.memo:
-
-        def _memo_namespace() -> tuple[str, ...]:
-            return memo_namespace(user_id)
-
-        routes.append(
-            StoreBackend(
-                store=store,
-                namespace_factory=_memo_namespace,
-                root_prefix=f"{sandbox_root}/{MEMO_USER_DIR}/",
-                sandbox_backend=backend,
-                read_only=True,
-                read_only_error=(
-                    "Memo is user-managed. Ask the user to edit or "
-                    "upload via the memo panel."
-                ),
                 cache=store_cache,
             )
         )

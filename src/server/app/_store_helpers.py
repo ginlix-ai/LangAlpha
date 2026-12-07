@@ -1,9 +1,9 @@
 """Shared helpers for routers that read and write the agent long-term store.
 
-memory.py (user/workspace memory) and memo.py (user-managed documents) share
-the same BaseStore wire protocol, auth + timeout story, and list-pagination
-shape. Anything that isn't tied to a specific response model lives here so
-adding a third tier in the future doesn't fork the pattern.
+memory.py (user/workspace memory) and workflows.py share the same BaseStore
+wire protocol, auth + timeout story, and list-pagination shape. Anything that
+isn't tied to a specific response model lives here so adding another tier in
+the future doesn't fork the pattern.
 """
 
 from __future__ import annotations
@@ -130,7 +130,7 @@ async def paginate_namespace(
 
     Returns (entries, truncated) where truncated indicates the namespace had
     more than ``max_list_limit`` items. Callers supply ``value_to_entry`` so
-    memory and memo can shape their own response rows independently.
+    each router can shape its own response rows independently.
     """
     entries: list[E] = []
     offset = 0

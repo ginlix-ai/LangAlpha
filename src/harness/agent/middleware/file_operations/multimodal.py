@@ -38,7 +38,6 @@ from harness.agent.tools.computer_reach import (
     ComputerUnreachable,
     ran_elsewhere,
 )
-from harness.agent.tools.file_ops import is_memo_text_path
 from harness.core.project_context import project_bound
 from harness.core.sandbox.files import FileOverCap
 from src.utils.guarded_fetch import (
@@ -237,11 +236,6 @@ def _is_visual_request(file_path: str) -> bool:
     # A URL could be either an image or a PDF; only the bytes will say.
     if file_path.startswith(("http://", "https://")):
         return True
-
-    # A memo PDF is served as extracted text and has no sandbox-FS copy to
-    # fetch, so intercepting it would trade real content for a not-found error.
-    if is_memo_text_path(file_path):
-        return False
 
     return Path(file_path).suffix.lower() in VISUAL_EXTENSIONS
 

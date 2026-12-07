@@ -25,7 +25,6 @@ from harness.agent.tools.mount_guard import run_guarded
 from harness.agent.tools.turn_tool import input_schema
 from harness.agent.tools.utils import resource_tier_of
 from harness.core.paths import (
-    MEMO_USER_DIR,
     MEMORY_USER_DIR,
     WorkspaceLayout,
 )
@@ -42,16 +41,13 @@ from src.observability import (
 logger = structlog.get_logger(__name__)
 
 # Same guard as bash: without the file mount, sandbox Python cannot reach the
-# store-backed memory or user-managed memo store. Memo paths are additionally
-# read-only to the agent.
+# store-backed memory.
 _MEMORY_ROUTE_ERROR = (
     f"ERROR: Store-backed paths ({MEMORY_USER_DIR}/**, "
-    f"{WorkspaceLayout.MEMORY_DIR}/**, "
-    f"{MEMO_USER_DIR}/**) are managed by the long-term memory/memo system and "
+    f"{WorkspaceLayout.MEMORY_DIR}/**) are managed by the long-term memory system and "
     "are NOT on the sandbox filesystem. Read them with the Read tool before this "
     "call and pass the content in as a string; write memory paths with "
-    "Write/Edit. Memo paths are read-only — ask the user to upload via the memo "
-    "panel. ExecuteCode cannot persist to memory or memo."
+    "Write/Edit. ExecuteCode cannot persist to memory."
 )
 
 
