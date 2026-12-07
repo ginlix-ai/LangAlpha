@@ -28,7 +28,7 @@ const { createLifecycle } = require('./lifecycle')
 const { createGlance } = require('./glance')
 const { createCommands, commandFromArgv } = require('./commands')
 const { alive, appSenderWindow, gatedIpc } = require('./sender')
-const { readPacks, shownKey } = require('./packItems')
+const { packAnswer } = require('./packItems')
 const { recordWindowFacts, windowFactsOf, watchLoads } = require('./pageFacts')
 const { createSetupWindow } = require('./setupWindow')
 const { createBrowserHost } = require('./browserHost')
@@ -67,14 +67,7 @@ let deferredLink = null
 // and a second launch moves focus again before the link it carries is
 // delivered.
 let lastSentOutWindow = null
-// The packs the app's page last said it offers, with the origin that said it,
-// so an answer from a server this install has since left counts for nothing.
-let packsAnswer = null
-
-/** The packs the app offers, or null until a page of the current app origin has said. */
-function offeredPacks() {
-  return packsAnswer && packsAnswer.origin === origins.appOrigin() ? packsAnswer.packs : null
-}
+const packs = packAnswer(() => origins.appOrigin())
 
 const remoteControl = createRemoteControl({ onMenuChange: installMenu })
 
@@ -560,7 +553,7 @@ const glance = createGlance({
     // Framed as far as the page is concerned: a panel has no window buttons to
     // keep clear of, so it reserves no strip.
     recordFacts: (win) => recordWindowFacts(win, { chromeHidden: false, role: 'menubar' }),
-    packs: offeredPacks,
+    packs: packs.offered,
   },
 })
 
@@ -772,13 +765,7 @@ function registerIpc() {
   // Any window showing the app: the main window's page and the menu bar's both
   // read the server's features.
   gatedIpc((event) => appSenderWindow(event)).on('shell:set-packs', (raw) => {
-    const packs = readPacks(raw)
-    if (!packs) return
-    // The application menu follows the current origin's answer, but the Dock
-    // and tray menus may still show the last answer of a server left since.
-    const shown = [shownKey(offeredPacks()), shownKey(packsAnswer ? packsAnswer.packs : null)]
-    packsAnswer = { origin: origins.appOrigin(), packs }
-    if (shown.every((key) => key === shownKey(packs))) return
+    if (!packs.take(raw)) return
     installMenu()
     glance.packsChanged()
   })
@@ -824,7 +811,7 @@ function installMenu() {
     onGlance: () => glance.show(),
     menubarEnabled: settings.get().menubar.enabled,
     onToggleMenubar: (enabled) => settings.update({ menubar: { enabled } }),
-    packs: offeredPacks(),
+    packs: packs.offered(),
   }))
   // A rebuilt menu starts with Back, Forward and every command disabled.
   syncNavMenu(BrowserWindow.getFocusedWindow())

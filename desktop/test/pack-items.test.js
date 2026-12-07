@@ -6,7 +6,7 @@
 const { test, describe } = require('node:test')
 const assert = require('node:assert/strict')
 
-const { PACK_ITEMS, readPacks, offers, shownKey } = require('../src/packItems.js')
+const { PACK_ITEMS, readPacks, offers, shownKey, packAnswer } = require('../src/packItems.js')
 
 describe('the packs a page sends', () => {
   test('are its names, each once and sorted', () => {
@@ -53,5 +53,37 @@ describe('what decides the menus', () => {
     assert.equal(shownKey(['finance', 'example']), shownKey(['finance']))
     assert.equal(shownKey([]), shownKey(['example']))
     assert.notEqual(shownKey([]), shownKey(['finance']))
+  })
+})
+
+describe('what the page said', () => {
+  test('is nothing until a page says, and nothing a page could not have meant', () => {
+    const packs = packAnswer(() => 'https://a.example')
+    assert.equal(packs.offered(), null)
+    assert.equal(packs.take('finance'), false)
+    assert.equal(packs.offered(), null)
+  })
+
+  test('changes the menus only when an item shows differently', () => {
+    const packs = packAnswer(() => 'https://a.example')
+    // Every item shows before a page says, as it does with finance offered.
+    assert.equal(packs.take(['finance']), false)
+    assert.deepEqual(packs.offered(), ['finance'])
+    assert.equal(packs.take(['example', 'finance']), false)
+    assert.equal(packs.take([]), true)
+    assert.equal(packs.take([]), false)
+    assert.equal(packs.take(['finance']), true)
+  })
+
+  test('counts for nothing once the install has left the server that said it', () => {
+    let origin = 'https://a.example'
+    const packs = packAnswer(() => origin)
+    packs.take([])
+    origin = 'https://b.example'
+    assert.equal(packs.offered(), null)
+    // The Dock and tray menus still show the first server's answer, so the
+    // same answer from the new one changes the application menu alone.
+    assert.equal(packs.take([]), true)
+    assert.deepEqual(packs.offered(), [])
   })
 })

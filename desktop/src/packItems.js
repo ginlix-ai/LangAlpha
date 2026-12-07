@@ -6,7 +6,7 @@
 // shows: a page with no `setPacks` to call offers every area these items lead
 // to.
 //
-// Pure, like `policy`: the menus ask it, and main keeps the answer.
+// The menus ask it, and `packAnswer` keeps what the page said.
 
 const PACK_ITEMS = Object.freeze({
   finance: Object.freeze([
@@ -46,4 +46,27 @@ function shownKey(packs) {
   return Object.keys(PACK_ITEMS).filter((pack) => !packs || packs.includes(pack)).join(',')
 }
 
-module.exports = { PACK_ITEMS, readPacks, offers, shownKey }
+/**
+ * What the app's page last said it offers, kept with the origin that said it,
+ * so an answer from a server this install has since left counts for nothing.
+ */
+function packAnswer(appOrigin) {
+  let answer = null
+  /** The packs the app offers, or null until a page of the current app origin has said. */
+  const offered = () => (answer && answer.origin === appOrigin() ? answer.packs : null)
+  return {
+    offered,
+    /** Keeps what a page sent, and says whether any menu shows differently for it. */
+    take(raw) {
+      const packs = readPacks(raw)
+      if (!packs) return false
+      // The application menu follows the current origin's answer, but the Dock
+      // and tray menus may still show the last answer of a server left since.
+      const shown = [shownKey(offered()), shownKey(answer ? answer.packs : null)]
+      answer = { origin: appOrigin(), packs }
+      return shown.some((key) => key !== shownKey(packs))
+    },
+  }
+}
+
+module.exports = { PACK_ITEMS, readPacks, offers, shownKey, packAnswer }
