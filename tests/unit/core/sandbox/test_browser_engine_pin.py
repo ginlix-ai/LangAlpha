@@ -25,7 +25,9 @@ from harness.core.sandbox.browser_runtime import (
     proxy,
     quality,
     relay,
+    screen,
     system,
+    window,
     wrapper,
 )
 from harness.core.sandbox.browser_runtime.host import Host
@@ -72,6 +74,14 @@ def _managed_policy(tmp_path_factory, monkeypatch):
     policy = tmp_path_factory.mktemp("policy") / "langalpha.json"
     policy.write_text("{}")
     monkeypatch.setattr(host, "CHROME_POLICY_FILE", str(policy))
+
+
+@pytest.fixture(autouse=True)
+def _no_screen(monkeypatch):
+    """No virtual screen, whatever the machine running the tests has installed:
+    a browser on one is kept up by a held page's renewals, a step these count."""
+    monkeypatch.setattr(window.shutil, "which", lambda name: None)
+    monkeypatch.setattr(screen, "which", lambda name: None)
 
 
 @pytest.fixture

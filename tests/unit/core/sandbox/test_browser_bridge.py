@@ -37,16 +37,18 @@ from harness.core.sandbox.browser_runtime import (
     proxy,
     quality,
     relay,
+    screen,
     signin,
     system,
     tabs,
+    video,
     window,
     wrapper,
 )
 from harness.core.sandbox.browser_runtime.devtools import DevToolsError
 from harness.core.sandbox.browser_runtime.host import Host
 from harness.core.sandbox.browser_runtime.launch import Launch
-from harness.core.sandbox.browser_runtime.relay import rewrite_head
+from harness.core.sandbox.browser_runtime.relay import read_upgrade
 from harness.core.sandbox.providers import provider_class
 from harness.core.sandbox.providers._image_recipe import Copy, Run, image_recipe
 from harness.core.sandbox.toolset_runtime import converge as toolset_converge
@@ -72,24 +74,28 @@ def _head(target: str = f"/b/{TOKEN}?pacing=ack&maxFps=10", *extra: str) -> byte
     return ("\r\n".join(lines) + "\r\n\r\n").encode()
 
 
+def _stream_head(head: bytes) -> bytes:
+    """What the bridge sends the engine's stream for *head*."""
+    upgrade, refusal = read_upgrade(head, TOKEN)
+    assert upgrade is not None and not upgrade.video, refusal
+    return upgrade.stream_head()
+
+
 def test_the_upgrade_loses_its_token_and_keeps_the_stream_settings():
-    upgrade, _ = rewrite_head(_head(), TOKEN)
-    assert upgrade is not None
+    upgrade = _stream_head(_head())
     assert upgrade.split(b"\r\n")[0] == b"GET /?pacing=ack&maxFps=10 HTTP/1.1"
     assert TOKEN.encode() not in upgrade
 
 
 def test_only_what_an_upgrade_needs_goes_on():
-    upgrade, _ = rewrite_head(
+    upgrade = _stream_head(
         _head(
             f"/b/{TOKEN}",
             "Origin: https://app.example.com",
             "Cookie: session=1",
             "E2B-Traffic-Access-Token: provider-credential",
-        ),
-        TOKEN,
+        )
     )
-    assert upgrade is not None
     lowered = upgrade.lower()
     assert b"origin" not in lowered
     assert b"cookie" not in lowered
@@ -110,19 +116,19 @@ def test_only_what_an_upgrade_needs_goes_on():
     ],
 )
 def test_nothing_but_the_token_opens_it(target: str):
-    assert rewrite_head(_head(target), TOKEN) == (None, b"403 Forbidden")
+    assert read_upgrade(_head(target), TOKEN) == (None, b"403 Forbidden")
 
 
 def test_the_token_without_an_upgrade_is_refused():
     head = f"GET /b/{TOKEN} HTTP/1.1\r\nHost: x\r\n\r\n".encode()
-    assert rewrite_head(head, TOKEN) == (None, b"426 Upgrade Required")
+    assert read_upgrade(head, TOKEN) == (None, b"426 Upgrade Required")
 
 
 @pytest.mark.parametrize(
     "head", [b"", b"GET\r\n\r\n", f"POST /b/{TOKEN} HTTP/1.1\r\n\r\n".encode(), b"GET / HTTP/1.1"]
 )
 def test_anything_else_is_a_bad_request(head: bytes):
-    assert rewrite_head(head, TOKEN) == (None, b"400 Bad Request")
+    assert read_upgrade(head, TOKEN) == (None, b"400 Bad Request")
 
 
 @pytest.fixture(autouse=True)
@@ -750,6 +756,7 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setattr(quality.os, "cpu_count", lambda: 1)
     # No virtual screen, whatever the machine running the tests has installed.
     monkeypatch.setattr(window.shutil, "which", lambda name: None)
+    monkeypatch.setattr(screen, "which", lambda name: None)
     monkeypatch.setattr(relay, "ensure", lambda wait_s=0.0: True)
     monkeypatch.setattr(proxy, "ensure", lambda: True)
     monkeypatch.setattr(care.Look, "engine_gone", lambda self: False)
@@ -1824,13 +1831,9 @@ def test_every_machine_is_sent_the_browser(kind):
 
 def test_only_the_stream_s_own_settings_reach_it():
     """On some providers the signed preview credential rides in the query."""
-    upgrade, _ = rewrite_head(
-        _head(f"/b/{TOKEN}?pacing=ack&tkn=signed&maxFps=10&X-Daytona-Preview-Token=p&pacing"), TOKEN
-    )
-    assert upgrade is not None
+    upgrade = _stream_head(_head(f"/b/{TOKEN}?pacing=ack&tkn=signed&maxFps=10&X-Daytona-Preview-Token=p&pacing"))
     assert upgrade.split(b"\r\n")[0] == b"GET /?pacing=ack&maxFps=10&pacing HTTP/1.1"
-    upgrade, _ = rewrite_head(_head(f"/b/{TOKEN}?tkn=signed"), TOKEN)
-    assert upgrade is not None
+    upgrade = _stream_head(_head(f"/b/{TOKEN}?tkn=signed"))
     assert upgrade.split(b"\r\n")[0] == b"GET / HTTP/1.1"
 
 
@@ -1848,7 +1851,7 @@ def test_only_the_stream_s_own_settings_reach_it():
     ids=["bare CR", "bare LF", "space fold", "tab fold", "second Host", "no colon", "space in name"],
 )
 def test_a_head_two_parsers_could_read_differently_is_refused(extra: tuple[str, ...]):
-    assert rewrite_head(_head(f"/b/{TOKEN}", *extra), TOKEN) == (None, b"400 Bad Request")
+    assert read_upgrade(_head(f"/b/{TOKEN}", *extra), TOKEN) == (None, b"400 Bad Request")
 
 
 def test_a_bridge_that_cannot_listen_leaves_the_token_alone(state, monkeypatch):
@@ -1875,6 +1878,77 @@ def test_a_bridge_that_cannot_listen_leaves_the_token_alone(state, monkeypatch):
     monkeypatch.setattr(daemon.socket, "socket", Loser)
     assert relay.serve() == 0
     assert (state / protocol.TOKEN_FILE).read_text() == "live"
+
+
+_VIDEO_PATH = f"/b/{TOKEN}{protocol.VIDEO_SUFFIX}"
+
+
+def test_the_token_upgrades_to_the_engine_s_stream_and_the_suffix_to_the_video():
+    stream, refusal = read_upgrade(_head(), TOKEN)
+    assert refusal == b"" and stream is not None and stream.video is False
+    watched, refusal = read_upgrade(_head(_VIDEO_PATH + "?tkn=signed"), TOKEN)
+    assert refusal == b"" and watched is not None and watched.video is True
+    # The video answers the upgrade itself, so it needs the key to accept it with.
+    assert watched.key == b"abc=="
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        f"{_VIDEO_PATH}x",
+        f"{_VIDEO_PATH}/",
+        f"/b/{TOKEN}/VIDEO",
+        f"/b/{TOKEN}/audio",
+        f"/b/wrong{protocol.VIDEO_SUFFIX}",
+        f"/b/{protocol.VIDEO_SUFFIX}",
+        protocol.VIDEO_SUFFIX,
+    ],
+)
+def test_nothing_but_the_token_and_the_suffix_opens_the_video(target: str):
+    assert read_upgrade(_head(target), TOKEN) == (None, b"403 Forbidden")
+
+
+def test_the_video_without_an_upgrade_or_a_key_is_refused():
+    head = f"GET {_VIDEO_PATH} HTTP/1.1\r\nHost: x\r\n\r\n".encode()
+    assert read_upgrade(head, TOKEN) == (None, b"426 Upgrade Required")
+    keyless = (
+        f"GET {_VIDEO_PATH} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    ).encode()
+    assert read_upgrade(keyless, TOKEN) == (None, b"400 Bad Request")
+
+
+def test_only_the_token_the_bridge_recorded_is_served_video(state):
+    assert relay.serves_video(TOKEN) is False
+    protocol.write_state(relay._VIDEO_FILE, relay._mark(TOKEN))
+    assert relay.serves_video(TOKEN) is True
+    assert relay.serves_video("another-token") is False
+    # A digest: the record opens nothing to whoever reads it.
+    assert TOKEN not in (state / relay._VIDEO_FILE).read_text()
+
+
+def test_a_bridge_records_its_video_before_its_token(state, monkeypatch):
+    """A status that reads the token must find the video record beside it, or
+    it would say no video for a bridge that serves it."""
+    monkeypatch.setattr(relay.daemon, "bind", lambda address, port, backlog: object())
+    written: list[str] = []
+    real_write = relay.write_state
+
+    def recording(name: str, text: str, mode: int = 0o600) -> None:
+        written.append(name)
+        real_write(name, text, mode)
+
+    class _Listening(Exception):
+        pass
+
+    def listening():
+        raise _Listening
+
+    monkeypatch.setattr(relay, "write_state", recording)
+    monkeypatch.setattr(relay.tabs, "start", listening)
+    with pytest.raises(_Listening):
+        relay.serve()
+    assert written == [relay._VIDEO_FILE, protocol.TOKEN_FILE]
+    assert relay.serves_video((state / protocol.TOKEN_FILE).read_text())
 
 
 def test_a_second_viewer_holds_until_both_let_go(state):
@@ -1931,6 +2005,33 @@ def test_a_hand_back_lets_go_of_what_the_stream_could_not_before_the_hold_ends(e
     assert hold.held() is False
     # With the open browser's launch, so the engine restarts nothing.
     assert "--force-device-scale-factor=2" in engine_runs[0][1]["AGENT_BROWSER_ARGS"]
+
+
+@pytest.mark.parametrize("display", [":9", ""])
+def test_a_hand_back_lets_go_of_the_screen_s_button_before_the_hold_ends(engine_runs, monkeypatch, display):
+    """A left press through the video is down on the screen itself, which the
+    engine's release never reaches, and another viewer's hold would keep the
+    bridge from letting go of it: the hand-back lets go there first."""
+    launch.write(dataclasses.replace(launch.current(), display=display))
+    hold.control("a", "take")
+    hold.control("b", "take")
+    pressed: list[tuple[str, str, bool, bool]] = []
+
+    class Pointer:
+        def __init__(self, at: str) -> None:
+            self.at = at
+
+        def button(self, name: str, down: bool) -> None:
+            pressed.append((self.at, name, down, hold.holds("a")))
+            assert engine_runs == []
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(machine.xinput, "Pointer", Pointer)
+    assert machine.control("a", "release", protocol.release_commands(_RELEASES)) is False
+    assert pressed == ([(":9", "left", False, True)] if display else [])
+    assert hold.holds("b")
 
 
 @pytest.mark.parametrize("failure", ["exit", "timeout"])
@@ -3193,6 +3294,37 @@ def test_a_browser_on_a_screen_of_its_own_runs_headed_off_the_desktop(state, mon
     assert window_env["DISPLAY"] == ":0"
 
 
+def test_a_browser_on_a_screen_of_its_own_drops_links_for_apps(state, monkeypatch):
+    """Headed Chrome asks before handing an app's link to the desktop, in a
+    dialog no one on a screen of its own sees that holds every click on the
+    page; told it handles every scheme itself, it drops the link instead."""
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    h = host.current()
+    env = Launch("", "retina", screen=True).engine_env(os.environ, h)
+    first, rest = env["PATH"].split(os.pathsep, 1)
+    assert (first, rest) == (str(launch.APP_LINKS), "/usr/bin:/bin")
+    # Shipped executable, to where the runtime's own copy looks for it.
+    shipped = {local: (rel, mode) for local, rel, mode in _internal_package_uploads(Path("src"))}
+    assert shipped[launch.APP_LINKS / "xdg-settings"] == (
+        Path(protocol.PACKAGE_NAME, "app_links", "xdg-settings"), 0o755,
+    )
+
+    def ask(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["env", "-u", "BROWSER", "xdg-settings", *args],
+            env={**os.environ, "PATH": env["PATH"]}, capture_output=True, text=True,
+        )
+
+    # How Chrome asks whether it is the scheme's default handler.
+    answer = ask("check", "default-url-scheme-handler", "snssdk1128", "chrome.desktop")
+    assert answer.returncode == 0 and answer.stdout.startswith("yes")
+    assert ask("check", "default-web-browser", "chrome.desktop").returncode != 0
+    assert ask("get", "default-url-scheme-handler", "snssdk1128").returncode != 0
+    # A window on the person's own screen shows the dialog to them.
+    window_env = Launch("", "standard", window=True).engine_env(os.environ, h)
+    assert window_env["PATH"] == "/usr/bin:/bin"
+
+
 @pytest.mark.parametrize(
     ("platform", "xvfb", "shown", "screen"),
     [
@@ -3800,6 +3932,110 @@ def test_the_status_of_a_browser_chrome_runs_says_the_engine_hosts_it(state, mon
     # browser that is not running hosted anywhere.
     assert protocol.Status.read({"installed": True, "running": True, "token": "t" * 43}).host == "engine"
     assert protocol.Status.read({"installed": True, "running": False, "host": "desktop"}).host == "engine"
+
+
+_ON_SCREEN = Launch("", "standard", screen=True, display=":7")
+
+
+@pytest.fixture
+def watchable(state, monkeypatch):
+    """A running browser on the runtime's screen, with the encoder installed:
+    everything video needs but the bridge's own record."""
+    monkeypatch.setattr(machine, "_browser_up", lambda deadline: True)
+    monkeypatch.setattr(video, "_encoder_installed", lambda: True)
+    token = "t" * 43
+    protocol.write_state(protocol.TOKEN_FILE, token)
+    launch.write(_ON_SCREEN)
+    return token
+
+
+def test_video_is_offered_only_by_a_bridge_that_recorded_it_for_its_token(watchable):
+    """A bridge from before the video runs as long as its browser, and would
+    refuse the video a newer runtime's files say the browser can be watched as."""
+    assert machine.status().video is False
+    protocol.write_state(relay._VIDEO_FILE, relay._mark("another-token"))
+    assert machine.status().video is False
+    protocol.write_state(relay._VIDEO_FILE, relay._mark(watchable))
+    status = machine.status()
+    assert status.video is True
+    assert protocol.Status.read(status.to_wire()).video is True
+
+
+def test_a_bridge_serving_video_offers_none_for_a_browser_off_the_runtime_s_screen(watchable):
+    protocol.write_state(relay._VIDEO_FILE, relay._mark(watchable))
+    launch.write(dataclasses.replace(_ON_SCREEN, display=""))
+    assert machine.status().video is False
+
+
+@pytest.mark.parametrize(
+    ("answer", "video"),
+    [
+        ({"running": True, "video": True}, True),
+        ({"running": True}, False),
+        ({"running": True, "video": "true"}, False),
+        ({"running": True, "video": 1}, False),
+        ({"running": False, "video": True}, False),
+        # A token not of the bridge's shape opens nothing, video included.
+        ({"running": True, "video": True, "token": "short"}, False),
+    ],
+)
+def test_a_status_offers_video_only_for_a_running_browser_that_says_so_exactly(answer, video):
+    assert protocol.Status.read({"installed": True, "token": "t" * 43, **answer}).video is video
+
+
+def test_a_browser_on_the_runtime_s_screen_runs_on_it_in_the_corner(state, monkeypatch):
+    """The video reads the page off that screen at the window's place, and the
+    screen takes only clients holding its cookie."""
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("XAUTHORITY", "/home/person/.Xauthority")
+    h = host.current()
+    env = _ON_SCREEN.engine_env(os.environ, h)
+    assert env["DISPLAY"] == ":7"
+    assert env["XAUTHORITY"] == screen.auth_file()
+    assert "--window-position=0,0" in env["AGENT_BROWSER_ARGS"].split("\n")
+    engine_s = dataclasses.replace(_ON_SCREEN, display="").engine_env(os.environ, h)
+    assert not {"DISPLAY", "XAUTHORITY"} & engine_s.keys()
+    assert "--window-position=0,0" not in engine_s["AGENT_BROWSER_ARGS"].split("\n")
+
+
+@pytest.mark.parametrize(
+    ("launched", "past"),
+    [
+        (_STANDARD, False),
+        (Launch("", "standard", screen=True), False),
+        (_ON_SCREEN, True),
+        (Launch("", "standard", attach="ws://127.0.0.1:1/gate"), True),
+    ],
+)
+def test_a_page_watched_past_the_engine_is_one_a_person_uses_unseen_by_it(launched, past):
+    assert launched.used_past_engine is past
+
+
+def test_a_browser_starting_on_its_own_screen_gets_one_large_enough_for_its_page(state, monkeypatch):
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    monkeypatch.setattr(gate, "_page_max", lambda h, scale: (1600, 1000))
+    asked = []
+    monkeypatch.setattr(screen, "ensure", lambda width, height: asked.append((width, height)) or ":9")
+    launched = _check("act")
+    assert launched.screen and launched.display == ":9"
+    assert asked == [screen.size_for((1600, 1000), launched.stream.scale)]
+
+
+@pytest.mark.parametrize("ensure", [lambda w, h: None, lambda w, h: (_ for _ in ()).throw(OSError())])
+def test_a_screen_that_cannot_start_leaves_the_browser_to_the_engine_s(state, monkeypatch, ensure):
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    monkeypatch.setattr(screen, "ensure", ensure)
+    launched = _check("act")
+    assert launched.screen and launched.display == ""
+
+
+def test_a_close_with_no_browser_starts_no_screen(state, monkeypatch):
+    """It opens nothing, so nothing would draw on one."""
+    monkeypatch.setattr(window, "on_own_screen", lambda: True)
+    asked = []
+    monkeypatch.setattr(screen, "ensure", lambda width, height: asked.append((width, height)) or ":9")
+    assert _check("close").display == ""
+    assert asked == []
 
 
 _TAB = {"targetId": "A", "type": "page"}

@@ -1313,7 +1313,7 @@ def test_the_set_version_follows_the_revision_the_order_and_every_unit_but_not_k
 #: Every table that has shipped, by revision. A change to the table takes a
 #: new revision and a new line here; an existing line never changes, since a
 #: machine that took a revision refuses any table numbered below it.
-_SHIPPED = {1: "7980d11cd0ddf85c"}
+_SHIPPED = {1: "7980d11cd0ddf85c", 2: "3963570cfb817ca4"}
 
 
 def test_every_change_to_the_shipped_table_raises_its_revision():
