@@ -134,6 +134,7 @@ from .agent_change import cancel_tool_calls_it_lacks, opens_afresh, set_aside_ca
 from src.llms.claude_code import is_claude_code_model
 from src.server.services.llm.clients import is_own_key_turn
 from src.server.services.llm.config import apply_fetch_override, resolve_llm_config
+from src.server.services.llm.subagents import run_effort
 from src.server.services.llm.thread_model import NamedModel
 from .steering import open_with_steers_ahead
 from .run_stream_reader import stream_from_log
@@ -1091,6 +1092,12 @@ async def astream_agent_workflow(
             announced={
                 **announced(query_metadata),
                 **identity.announced(user_profile),
+                **_announced_model(
+                    effective_model,
+                    run_effort(getattr(config, "llm_client", None), effective_model)
+                    if effective_model
+                    else None,
+                ),
             },
         )
 
@@ -1317,3 +1324,17 @@ async def astream_agent_workflow(
         # Backstop for any error path that bypassed the normal release
         # (e.g., exception before start_run); idempotent on the scope.
         scope.release_admission()
+
+
+def _announced_model(name: str | None, effort: str | None = None) -> dict[str, str]:
+    """The model a run starts on, named on its stream's first frame
+    (its catalog name, and the name a reader is shown), so a client can say
+    which model answered, and the reasoning level its client sends
+    (``none`` is off), left out for a model with no levels."""
+    if not name:
+        return {}
+    from src.llms.llm import LLM
+
+    entry = LLM.get_model_config().get_model_config(name) or {}
+    named = {"model": name, "model_name": entry.get("display_name") or name}
+    return {**named, "reasoning_effort": effort} if effort else named
