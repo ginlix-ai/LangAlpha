@@ -34,6 +34,11 @@ from src.server.services.computer_manager._types import ComputerBinding
 
 logger = logging.getLogger(__name__)
 
+# How long a stop or delete waits for cancelled catch-ups to let go of the
+# machine. One that ignores its cancel is left behind rather than holding the
+# stop, and the machine lock under it, without end.
+_STOP_CATCH_UP_WAIT_S = 30
+
 #: How long one catch-up may run before it is stopped and its gate opened.
 #: Several times the slowest sync seen (85 s, on a machine of a user's own).
 CATCH_UP_DEADLINE_S = 180.0
@@ -367,4 +372,12 @@ class CatchUpMixin:
         for task in tasks:
             task.cancel()
         if tasks:
-            await asyncio.wait(tasks)
+            _done, pending = await asyncio.wait(tasks, timeout=_STOP_CATCH_UP_WAIT_S)
+            if pending:
+                logger.warning(
+                    "%d catch-up(s) on computer %s did not end within %ds of being "
+                    "cancelled; going on while they may still write to its folders",
+                    len(pending),
+                    computer_id,
+                    _STOP_CATCH_UP_WAIT_S,
+                )

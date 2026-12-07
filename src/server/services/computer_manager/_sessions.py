@@ -454,6 +454,35 @@ class SessionCacheMixin:
             },
         )
 
+    async def _retire_stuck_session(self, computer_id: str, *, reason: str) -> None:
+        """Drop the cached session a stop gave up on (it timed out, or its
+        machine did not answer), and the reconnect or init it may still be
+        running.
+
+        Those are shielded from the callers that gave up on them, so the stop's
+        deadline does not end them; kept, the next call on this worker that
+        meets a transient error would join the one that never answered. A
+        deadline inside ``session.stop()`` has already dropped this worker's
+        cache but not ``SessionManager``'s, which would hand the half-stopped
+        session to the next acquire."""
+        session = self._cached_session(
+            computer_id
+        ) or SessionManager.get_cached_session(computer_id)
+        if session is None:
+            return
+        await self._retire_session(computer_id, session, reason=reason)
+        if session.sandbox is None:
+            return
+        try:
+            async with asyncio.timeout(10):
+                await session.sandbox.cancel_background_tasks()
+        except Exception:
+            logger.warning(
+                "Could not end the background tasks of computer %s's retired session",
+                computer_id,
+                exc_info=True,
+            )
+
     @staticmethod
     def _session_sandbox_id(session: "Session | None") -> str | None:
         sandbox = getattr(session, "sandbox", None) if session is not None else None

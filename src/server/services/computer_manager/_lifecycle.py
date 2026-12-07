@@ -83,6 +83,15 @@ _OWNER_MACHINE_PROBE_S = 20
 # is more likely wedged than slow, and is reverted rather than renewed forever.
 _START_DEADLINE_S = 30 * 60
 
+# A stop's backup has run p99 9 s and at most 29 s in production; one that
+# outlasts this is waiting on a call that will not answer (prod 2026-12-03: a
+# stop sat 14 h on one, holding the machine lock). The stop then fails into
+# the reconcile, which leaves the machine as its provider has it.
+_STOP_BACKUP_DEADLINE_S = 15 * 60
+# The whole stop under its heartbeat: the backup, the provider stop (bounded
+# at 120 s) and the reconcile after a failure. Past it the stop unwinds, its
+# heartbeat lapses, and the stuck-stop sweep settles the row.
+_STOP_DEADLINE_S = _STOP_BACKUP_DEADLINE_S + 5 * 60
 
 
 class _MachineLeftRunning(Exception):
@@ -618,11 +627,11 @@ class SessionLifecycleMixin:
             f"Computer {computer_id} is on its owner's machine, which the stop "
             "could not reach; settling its stop without it"
         )
-        session = self._cached_session(computer_id)
-        if session is not None:
-            await self._retire_session(
-                computer_id, session, reason="the stop could not reach its machine"
-            )
+        # Its reconnect or init may be waiting on the machine that did not
+        # answer, and would act on it after the row reads stopped.
+        await self._retire_stuck_session(
+            computer_id, reason="the stop could not reach its machine"
+        )
         await self._settle_machine_stop(computer_id, ComputerStatus.STOPPED)
 
     async def _reconcile_provider_stop(self, binding: ComputerBinding) -> bool:
@@ -1851,19 +1860,28 @@ class SessionLifecycleMixin:
             # orphan schemas.
             self._cancel_mcp_discovery(computer_id)
             async with computer_stop_heartbeat(computer_id):
-                # And an asset sync still running beside a turn that has
-                # ended, so the backup reads a disk nothing here is writing.
-                # One this worker cannot cancel is given a short while to
-                # end. Under the heartbeat: an acquire waiting on this stop
-                # takes a claim with none for a stuck one and reverts it.
-                await self._stop_catch_ups(computer_id)
-                await wait_for_sync(computer_id)
-                return await self._finish_claimed_stop(
-                    binding,
-                    workspace_id=workspace_id,
-                    durable_sandbox_id=durable_sandbox_id,
-                    back_up=back_up,
-                )
+                try:
+                    async with asyncio.timeout(_STOP_DEADLINE_S):
+                        # And an asset sync still running beside a turn that
+                        # has ended, so the backup reads a disk nothing here
+                        # is writing. One this worker cannot cancel is given
+                        # a short while to end. Under the heartbeat: an
+                        # acquire waiting on this stop takes a claim with none
+                        # for a stuck one and reverts it.
+                        await self._stop_catch_ups(computer_id)
+                        await wait_for_sync(computer_id)
+                        return await self._finish_claimed_stop(
+                            binding,
+                            workspace_id=workspace_id,
+                            durable_sandbox_id=durable_sandbox_id,
+                            back_up=back_up,
+                        )
+                except TimeoutError:
+                    # Either deadline: the backup's comes through the reconcile.
+                    await self._retire_stuck_session(
+                        computer_id, reason="its stop timed out"
+                    )
+                    raise
 
     async def _finish_claimed_stop(
         self,
@@ -1889,12 +1907,13 @@ class SessionLifecycleMixin:
             backup_ms = None
             if binding.files_backup and back_up:
                 backup_started = time.monotonic()
-                folder_count = await self._backup_machine_files_to_db(
-                    computer_id,
-                    workspace_id=workspace_id,
-                    expected_sandbox_id=durable_sandbox_id,
-                    routine=True,
-                )
+                async with asyncio.timeout(_STOP_BACKUP_DEADLINE_S):
+                    folder_count = await self._backup_machine_files_to_db(
+                        computer_id,
+                        workspace_id=workspace_id,
+                        expected_sandbox_id=durable_sandbox_id,
+                        routine=True,
+                    )
                 backup_ms = round((time.monotonic() - backup_started) * 1000)
                 logger.info(
                     "Computer %s stop backup mirrored %d folder(s) in %dms",
@@ -1973,7 +1992,7 @@ class SessionLifecycleMixin:
             return await self._stop_result(computer_id, workspace_id)
 
         except Exception as e:
-            logger.error(f"Error stopping computer {computer_id}: {e}")
+            logger.error(f"Error stopping computer {computer_id}: {type(e).__name__}: {e}")
             try:
                 if await self._reconcile_provider_stop(binding):
                     return await self._stop_result(computer_id, workspace_id)
