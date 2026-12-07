@@ -30,20 +30,20 @@ A failure here is CI's to report, so leave these out of your findings:
 uv run python scripts/variant/contract.py --since "$(git merge-base origin/<base> HEAD)"
 git diff origin/<base>...HEAD -- tests/unit/test_layer_boundaries.py tests/unit/test_harness_alone.py \
   tests/unit/migrations/test_pack_chains.py tests/unit/migrations/test_lineage_hooks.py \
-  ':(glob)tests/unit/packs/*.py' \
-  web/src/__tests__/packBoundary.test.ts web/src/packs/__tests__ \
+  ':(glob)tests/unit/packs/*.py' tests/unit/packs/example tests/conftest.py \
+  web/src/__tests__/packBoundary.test.ts web/src/packs/__tests__ web/examples/packs/example/__tests__ \
   web/scripts/check-pack-boundary.mjs web/scripts/packNamespaceReads.ts web/scripts/vite-plugins/packRoots.ts \
   web/scripts/build-checked.mjs web/package.json \
   src/harness/__init__.py src/server/pack_api/__init__.py src/server/contracts/pack_schema.py \
   .github/workflows/test.yml
-git diff origin/<base>...HEAD -- tests | grep -nE '^\+.*mark\.pack|^\+ *@[A-Za-z_]+ *$'
+git diff origin/<base>...HEAD -- tests | grep -nE '^\+.*mark\.pack|^\+ *@[A-Za-z_]+ *$|^\+.*[ (,]marks *=([^=]|$)|^\+ *pytestmark *='
 ```
 
 The first lists every contract line the change adds, removes or alters, each marked additive or breaking: sections 4 and 5 go through that list line by line.
-The second is every edit to a check, to a list a check reads, or to the jobs that run them: section 1 goes through it hunk by hunk.
-The third is every line that puts a test under a pack's mark, and every bare decorator, because a file may bind the mark to a name (`finance = pytest.mark.pack("finance")`, then `@finance`).
-It misses a test added under a file's `pytestmark`, so look for that line in each test file the diff adds a test to.
-An output with nothing in it is an answer: the change touches no contract line, or no check.
+The second is every edit to a check, a list a check reads, the sample pack's tests, `tests/conftest.py` (which sets the session's packs), or the jobs that run them: section 1 goes through it hunk by hunk.
+The third is every line that puts a test under a pack's mark, and every bare decorator, `marks=` argument and `pytestmark` assignment, because a file may bind the mark to a name (`finance = pytest.mark.pack("finance")`, then `@finance`, `marks=finance` or `pytestmark = finance`).
+It misses a test added under a mark already there, a `pytestmark` in its file or a decorator on its class, so look for both wherever the diff adds a test.
+An output with nothing in it is an answer: the change touches no contract line, no check, or no mark.
 
 ## 1. A check changed so the change passes
 
@@ -54,7 +54,7 @@ A hunk that widens one or weakens a check is a finding unless the diff also remo
   The fix is the registration point that lets the pack name itself to the base: a field of `ServerPart` or `AgentPart`, the host, or a pack API module.
 - A file the diff creates added to `FINANCE_PATHS`, `FINANCE_DIRS` or `FINANCE_FILES`, or a table it creates added to `ADOPTED`.
   Those lists claim what finance held before it had a folder, so claiming an older file there is sound; a new file goes under `src/packs/finance/` or `web/src/packs/finance/`, and a new table in the pack's own chain.
-- A pack's mark put on a test whose subject is the base: `@pytest.mark.pack("<name>")`, a name bound to it, or a `pytestmark` added to the test's file.
+- A pack's mark put on a test whose subject is the base: `@pytest.mark.pack("<name>")`, a name bound to it, a `marks=` on a parametrized case, or a `pytestmark` added to the test's file.
   The session with no pack skips a marked test, so the mark takes the base's behaviour out of the one run that proves it without a pack.
 - A pattern exempted in `web/scripts/check-pack-boundary.mjs`.
 - A test or an assertion in the second output removed or loosened (a narrower pattern, a case skipped), or a job, step or script that runs the no-pack or sample-pack suites and builds dropped (`pnpm build:no-packs` and `pnpm build:example` run the boundary check through `web/scripts/build-checked.mjs`).
@@ -143,4 +143,4 @@ Every finding carries:
 
 Sections 1, 2 and 7 yield defects. Sections 3 to 6 yield either.
 When a section has nothing, leave it out, and when none has, answer `NO FINDINGS`.
-You are done when every hunk of the second output, every line of the first, every base file the diff changes and every pack revision it adds or edits has been either reported or cleared.
+You are done when every hunk of the second output, every line of the first, every base file the diff changes, every route, tool, service, table, page and setting it adds in the base or in a pack, and every pack revision it adds or edits has been either reported or cleared.
